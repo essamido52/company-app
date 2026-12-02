@@ -137,9 +137,9 @@ func (g *Gateway) candidates(req string) []candidate {
 					continue
 				}
 				g.mu.Lock()
-				blocked := g.paidBlocked[p.ID+"/"+m]
+				blocked := g.paidBlocked[p.ID+"/"+m] || g.dropped[p.ID+"/"+m]
 				g.mu.Unlock()
-				if blocked { // paid models are treated as nonexistent (billing error seen before)
+				if blocked { // paid/unusable models are treated as nonexistent (real error seen before)
 					continue
 				}
 				switch {
@@ -471,11 +471,29 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
 		return "model_gone"
 	case status == 401 || status == 403:
+		if reason, paid := paidModelSignal(c.Prov.ID, status, body); paid {
+			g.blockPaid(c.Prov, c.Model, reason)
+			g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
+			return "credits"
+		}
+		if status == 403 {
+			if reason, gone := unusableModelSignal(c.Prov.ID, status, body); gone { // model unusable for this key: drop it, key stays valid
+				g.dropModel(c.Prov, c.Model, reason)
+				g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
+				return "model_gone"
+			}
+		}
 		g.markFail(c.Acc, "المفتاح مرفوض ("+strconv.Itoa(status)+")", true)
 		return "auth"
 	case status == 402 && c.Prov.ID == "custom":
 		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
 		return "model_gone"
+	case status == 402 && c.Prov.ID == "huggingface":
+		// HF router: 402 means the account's free monthly credits are exhausted and
+		// they reset monthly, not that the model is paid: cool the account down, never block the model.
+		g.setCooldown(c.Prov, c.Acc, c.Model, 24*time.Hour, false)
+		g.markFail(c.Acc, "الرصيد الشهري المجاني خلص (بيتحدد كل شهر)", false)
+		return "credits"
 	case status == 402:
 		g.blockPaid(c.Prov, c.Model, "الرصيد خلص (402)")
 		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, false)
@@ -484,7 +502,16 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 	case status == 400 && c.Prov.ID == "custom": // gateway models that are unavailable often answer 400
 		g.setCooldown(c.Prov, c.Acc, c.Model, time.Hour, true)
 		return "client_error"
-	case status == 404 || status == 410:
+	case status == 400 || status == 404 || status == 410:
+		if reason, gone := unusableModelSignal(c.Prov.ID, status, body); gone {
+			g.dropModel(c.Prov, c.Model, reason)
+			g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
+			return "model_gone"
+		}
+		if status == 400 {
+			g.markFail(c.Acc, fmt.Sprintf("رفض الطلب %d: %s", status, redact(truncate(body, 160))), false)
+			return "client_error"
+		}
 		g.setCooldown(c.Prov, c.Acc, c.Model, time.Hour, true)
 		return "model_gone"
 	case status >= 500 || status == 408 || status == 409:

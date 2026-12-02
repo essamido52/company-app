@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,5 +109,111 @@ func TestPaidModelExcluded(t *testing.T) {
 	}
 	if !g2.paidBlocked["p1/paid-m"] {
 		t.Fatal("paid block must persist")
+	}
+}
+
+// handoff11: billing detection is per provider and never confuses rate limits with payments.
+func TestPaidModelSignalPerProvider(t *testing.T) {
+	cases := []struct {
+		prov   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"cloudflare", 403, `{"errors":[{"code":5035,"message":"This model requires a Workers Paid plan. See pricing for details."}]}`, true}, // doc-confirmed
+		{"cloudflare", 403, `{"errors":[{"code":5016,"message":"User has not agreed to Llama3.2 model terms"}]}`, false},                      // model denial, not billing
+		{"cloudflare", 403, `{"errors":[{"code":3023,"message":"Service unavailable for account"}]}`, false},                                  // account blocked, not billing
+		{"openrouter", 429, `{"error":{"code":429,"message":"Rate limit exceeded"}}`, false},                                                  // rate limit is never billing
+		{"google", 429, `{"error":{"code":429,"message":"Resource exhausted"}}`, false},
+		{"groq", 429, `{"error":{"message":"Rate limit reached"}}`, false},
+	}
+	for _, tc := range cases {
+		if _, got := paidModelSignal(tc.prov, tc.status, tc.body); got != tc.want {
+			t.Errorf("paidModelSignal(%s,%d) = %v, want %v", tc.prov, tc.status, got, tc.want)
+		}
+	}
+}
+
+func TestClassifyPerProviderBilling(t *testing.T) {
+	mk := func(id string) (*Gateway, candidate) {
+		g, err := newGateway(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := Provider{ID: id, Name: id, CooldownSec: 60}
+		a := Account{ID: "a1", Label: "a1", Enabled: true}
+		return g, candidate{Prov: p, Acc: a, Model: "m1"}
+	}
+	// cloudflare paid-plan model: blocked, account key stays valid
+	g, c := mk("cloudflare")
+	g.classify(c, 403, http.Header{}, `{"errors":[{"code":5035,"message":"This model requires a Workers Paid plan"}]}`)
+	if !g.paidBlocked["cloudflare/m1"] {
+		t.Fatal("cloudflare paid-plan model must be blocked")
+	}
+	g.mu.Lock()
+	st := g.acc["a1"]
+	g.mu.Unlock()
+	if st != nil && st.Invalid {
+		t.Fatal("cloudflare paid-plan 403 must not invalidate the account key")
+	}
+	// huggingface 402: free monthly credits reset, so the model must NOT be blocked
+	g, c = mk("huggingface")
+	g.classify(c, 402, http.Header{}, `{"error":"You have reached the free monthly usage limit"}`)
+	if g.paidBlocked["huggingface/m1"] {
+		t.Fatal("huggingface 402 must not block the model: free credits reset monthly")
+	}
+	// openrouter 402: model blocked
+	g, c = mk("openrouter")
+	g.classify(c, 402, http.Header{}, `{"error":{"code":402,"message":"Insufficient credits"}}`)
+	if !g.paidBlocked["openrouter/m1"] {
+		t.Fatal("openrouter 402 must block the model")
+	}
+}
+
+// handoff11b: unusable models (not found / no access for this key) are dropped from
+// the real error, never from a fixed list; keys and rate limits are never dropped.
+func TestClassifyDropsUnusableModels(t *testing.T) {
+	mk := func(id string) (*Gateway, candidate) {
+		g, err := newGateway(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := Provider{ID: id, Name: id, CooldownSec: 60}
+		a := Account{ID: "a1", Label: "a1", Enabled: true}
+		return g, candidate{Prov: p, Acc: a, Model: "m1"}
+	}
+	// 404: model gone for good
+	g, c := mk("openrouter")
+	g.classify(c, 404, http.Header{}, `{"error":{"code":404,"message":"No endpoints found"}}`)
+	if !g.dropped["openrouter/m1"] {
+		t.Fatal("404 must drop the model")
+	}
+	// cloudflare 403 terms not agreed: drop the model, keep the key
+	g, c = mk("cloudflare")
+	g.classify(c, 403, http.Header{}, `{"errors":[{"code":5016,"message":"User has not agreed to Llama3.2 model terms"}]}`)
+	if !g.dropped["cloudflare/m1"] {
+		t.Fatal("cloudflare 5016 must drop the model")
+	}
+	g.mu.Lock()
+	st := g.acc["a1"]
+	g.mu.Unlock()
+	if st != nil && st.Invalid {
+		t.Fatal("cloudflare 5016 must not invalidate the key")
+	}
+	// generic 400 with model_not_found body: drop (heuristic)
+	g, c = mk("groq")
+	g.classify(c, 400, http.Header{}, `{"error":{"message":"The model 'm1' does not exist","code":"model_not_found"}}`)
+	if !g.dropped["groq/m1"] {
+		t.Fatal("400 model_not_found must drop the model")
+	}
+	// 429 never drops anything
+	g, c = mk("groq")
+	g.classify(c, 429, http.Header{}, `{"error":{"message":"Rate limit reached"}}`)
+	if g.dropped["groq/m1"] || g.paidBlocked["groq/m1"] {
+		t.Fatal("429 must never drop or block a model")
+	}
+	// dropped models are excluded from candidates like paid ones
+	if cs := g.candidates("m1"); len(cs) != 0 {
+		t.Fatal("dropped model must not be a candidate")
 	}
 }

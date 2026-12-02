@@ -46,6 +46,55 @@ func keepModel(p Provider, id string, pr *struct {
 // blockPaid permanently excludes a model whose provider billed it (402 or
 // billing keywords in the body). Mo's rule: paid models are treated as
 // nonexistent — never listed, never probed, never routed to.
+// dropModel permanently excludes a model the provider says does not exist or is not
+// usable by this key (404/410, per-provider "no such model"/"no access" codes). Mo's
+// rule: detection comes from the real error, never from a fixed list; dropped models
+// are never listed, probed or routed to, same as paid models.
+func (g *Gateway) dropModel(p Provider, model, reason string) {
+	g.mu.Lock()
+	g.dropped[p.ID+"/"+model] = true
+	g.mu.Unlock()
+	g.updateLog("model dropped as unusable: " + p.ID + "/" + model + " (" + reason + ")")
+	go g.saveState()
+}
+
+// unusableModelSignal decides whether an upstream error means "this model does not
+// exist or cannot be used by this key" (permanent drop), as opposed to billing or a
+// rate limit. Per-provider rules, from each provider's documented error contract:
+//   - any provider: 404 / 410 (confirmed: OpenRouter documents 404 as model not
+//     found; Cloudflare documents 410 code 5028 as deprecated model).
+//   - cloudflare 400 code 5007 / "no such model" (doc-confirmed).
+//   - cloudflare 403 code 5016 (terms not agreed) / 5018 / 3041 (account not allowed
+//     for this model) (doc-confirmed): the key is fine, the model is unusable for it.
+//   - generic 400/403/404 with body phrases "model_not_found", "no such model",
+//     "does not exist", "not a chat model", "does not support chat" (HEURISTIC/guess:
+//     OpenAI-style gateways usually use these, but it is not documented per provider).
+func unusableModelSignal(provID string, status int, body string) (string, bool) {
+	if provID == "custom" {
+		return "", false // custom gateways keep their own cooldown semantics
+	}
+	if status == 404 || status == 410 {
+		return "الموديل مش موجود عند المزود", true
+	}
+	lb := strings.ToLower(body)
+	if provID == "cloudflare" {
+		if status == 400 && (strings.Contains(body, `"5007"`) || strings.Contains(lb, "no such model")) {
+			return "الموديل مش موجود عند Cloudflare", true
+		}
+		if status == 403 && modelDeniedSignal(provID, body) {
+			return "الموديل مش متاح للمفتاح ده (شروط أو صلاحية)", true
+		}
+	}
+	if status == 400 || status == 403 || status == 404 {
+		for _, ph := range []string{"model_not_found", "no such model", "does not exist", "not a chat model", "does not support chat", "is not supported for chat"} {
+			if strings.Contains(lb, ph) {
+				return "الموديل غير قابل للاستخدام (من نص الخطأ)", true
+			}
+		}
+	}
+	return "", false
+}
+
 func (g *Gateway) blockPaid(p Provider, model, reason string) {
 	g.mu.Lock()
 	g.paidBlocked[p.ID+"/"+model] = true
@@ -167,3 +216,43 @@ func (g *Gateway) loadModelCache() {
 
 var _ = os.Getenv
 var _ = time.Now
+
+// paidModelSignal decides whether an upstream error means "this model costs money
+// on this provider" (permanent exclusion) as opposed to a rate limit or a bad key.
+// Detection is per provider and based on each provider's documented error contract:
+//   - cloudflare: 403 with internal code 5035 / "requires a Workers Paid plan"
+//     (confirmed: developers.cloudflare.com/workers-ai/platform/errors).
+//   - openrouter: 402 "Insufficient credits" (confirmed: openrouter.ai/docs/api-reference/errors).
+//   - mistral: 402 code 2308 when prepaid credits hit zero (confirmed: docs.mistral.ai/admin/billing-usage/billing).
+//   - nvidia: 402 "payment-required" when NGC cloud credits expire (community-confirmed:
+//     forums.developer.nvidia.com; no official error doc found).
+//   - groq / google / github: no billing status documented. Groq lists only 400-499+500
+//     (console.groq.com/docs/errors); Gemini signals everything as 429 RESOURCE_EXHAUSTED
+//     (ai.google.dev/gemini-api/docs/rate-limits). 429 is NEVER treated as billing here:
+//     it is a rate limit and the account/key is cooled down instead.
+//   - puter / custom: undocumented (guess): a 402 is treated as a per-model block.
+func paidModelSignal(provID string, status int, body string) (string, bool) {
+	lb := strings.ToLower(body)
+	if provID == "cloudflare" && status == 403 {
+		if strings.Contains(body, `"5035"`) || strings.Contains(lb, "requires a workers paid plan") {
+			return "الموديل ده محتاج خطة مدفوعة عند Cloudflare", true
+		}
+	}
+	return "", false
+}
+
+// modelDeniedSignal: the provider refused this model for a non-billing reason, so the
+// account key stays valid and only the model is cooled down.
+//   - cloudflare: 403 code 5016 "has not agreed to ... model terms" and 5018/3041
+//     "account is not allowed to access this model"
+//     (confirmed: developers.cloudflare.com/workers-ai/platform/errors).
+func modelDeniedSignal(provID, body string) bool {
+	if provID != "cloudflare" {
+		return false
+	}
+	lb := strings.ToLower(body)
+	if strings.Contains(body, `"5016"`) || strings.Contains(body, `"5018"`) || strings.Contains(body, `"3041"`) {
+		return true
+	}
+	return strings.Contains(lb, "has not agreed") || strings.Contains(lb, "not allowed to access this model")
+}

@@ -28,7 +28,7 @@ var chat2HTML []byte
 var iconPNG []byte
 
 func newGateway(root string) (*Gateway, error) {
-	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}}
+	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}, dropped: map[string]bool{}}
 	g.loadSettings()
 	g.loadSemCache()
 	g.client = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
@@ -101,12 +101,13 @@ type persisted struct {
 	LastApply    string               `json:"last_apply,omitempty"`
 	LastApplyAt  time.Time            `json:"last_apply_at,omitempty"`
 	Usage        map[string]int       `json:"usage,omitempty"`
-	PaidBlocked  map[string]bool     `json:"paid_blocked,omitempty"`
+	PaidBlocked  map[string]bool      `json:"paid_blocked,omitempty"`
+	Dropped      map[string]bool      `json:"dropped,omitempty"`
 }
 
 func (g *Gateway) saveState() {
 	g.mu.Lock()
-	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage, PaidBlocked: g.paidBlocked}
+	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}
 	err := writeJSON(g.P.State(), p)
 	g.mu.Unlock()
 	_ = err
@@ -120,6 +121,9 @@ func (g *Gateway) loadState() {
 	now := g.now()
 	if p.PaidBlocked != nil {
 		g.paidBlocked = p.PaidBlocked
+	}
+	if p.Dropped != nil {
+		g.dropped = p.Dropped
 	}
 	for k, t := range p.Cool {
 		if t.After(now) {
