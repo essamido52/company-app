@@ -31,7 +31,7 @@ func newGateway(root string) (*Gateway, error) {
 	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}, dropped: map[string]bool{}}
 	g.loadSettings()
 	g.loadSemCache()
-	g.client = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
+	g.client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
 	for _, d := range []string{g.P.Config(), g.P.Data(), g.P.Logs(), filepath.Join(root, "projects")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err

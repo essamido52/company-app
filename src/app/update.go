@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -59,9 +60,9 @@ func exeEntryNames() []string {
 }
 
 type UpdateConfig struct {
-	Repo    string `json:"repo"`
-	Auto    bool   `json:"auto"`
-	AutoSet bool   `json:"auto_set,omitempty"` // true once the user chose auto on or off with the current UI
+	Repo       string `json:"repo"`
+	Auto       bool   `json:"auto"`
+	AutoSet    bool   `json:"auto_set,omitempty"`    // true once the user chose auto on or off with the current UI
 	APIBase    string `json:"api_base,omitempty"`    // for tests or GitHub Enterprise
 	WebBase    string `json:"web_base,omitempty"`    // for tests or GitHub Enterprise (the html site)
 	ETagNative string `json:"etag_native,omitempty"` // ETag of the last releases-list poll (native path)
@@ -344,66 +345,58 @@ func (g *Gateway) logCheckLine(line string) {
 	}
 }
 
-// checkUpdateNetNative looks at the releases list (not just /releases/latest, which
-// skips prereleases) and reports the newest release that ships a -native asset. It never
-// points at the classic web-app zip: the native shell would not be able to apply it.
-func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) UpdateInfo {
-	req, _ := http.NewRequest("GET", cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=10", nil)
-	req.Header.Set("User-Agent", "CompanyApp-updater")
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if cfg.ETagNative != "" {
-		req.Header.Set("If-None-Match", cfg.ETagNative) // 304 = nothing new, and does not burn the rate limit
-	}
-	resp, err := (&http.Client{Timeout: updCheckTimeout, Transport: updTransport}).Do(req)
+type ghAsset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+}
+
+type ghRelease struct {
+	Tag    string    `json:"tag_name"`
+	Body   string    `json:"body"`
+	Assets []ghAsset `json:"assets"`
+}
+
+// fetchReleasesAtom reads the public atom feed (github.com/<owner>/<repo>/releases.atom):
+// it is served by the web CDN, NOT the API, so it is not rate-limited and often works
+// when api.github.com is blocked or its DNS fails. Best-effort: bodies are not in the feed.
+func (g *Gateway) fetchReleasesAtom(cfg UpdateConfig) ([]ghRelease, error) {
+	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
+	b, err := httpGetTimeout(url, 4<<20, updCheckTimeout)
 	if err != nil {
-		if isNetErr(err) {
-			info.Error = updateNetMsg
-		} else {
-			info.Error = "مقدرتش أوصل لمصدر التحديث: " + err.Error()
+		return nil, err
+	}
+	var feed struct {
+		Entries []struct {
+			Title string `xml:"title"`
+			Links []struct {
+				Rel  string `xml:"rel,attr"`
+				Href string `xml:"href,attr"`
+			} `xml:"link"`
+		} `xml:"entry"`
+	}
+	if err := xml.Unmarshal(b, &feed); err != nil {
+		return nil, err
+	}
+	var rels []ghRelease
+	for _, e := range feed.Entries {
+		tag := strings.TrimSpace(e.Title)
+		if tag == "" {
+			continue
 		}
-		return info
+		rels = append(rels, ghRelease{Tag: tag, Assets: []ghAsset{{Name: "Zaynox-windows-amd64-native.zip", URL: strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases/download/" + tag + "/Zaynox-windows-amd64-native.zip"}}})
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotModified { // no new releases since the last poll
-		g.mu.Lock()
-		last := g.lastUpdate
-		g.mu.Unlock()
-		last.Error, last.CheckedAt = "", info.CheckedAt
-		last.Current = info.Current
-		return last
+	if len(rels) == 0 {
+		return nil, errors.New("الـatom feed مفيهوش releases")
 	}
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		info.Error = updateNetMsg // quiet backoff; the loop retries later
-		return info
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil || resp.StatusCode != 200 {
-		info.Error = "مقدرتش أوصل لمصدر التحديث"
-		return info
-	}
-	if et := resp.Header.Get("ETag"); et != "" && et != cfg.ETagNative {
-		cfg.ETagNative = et
-		g.saveUpdateCfg(cfg)
-	}
-	var rels []struct {
-		Tag    string `json:"tag_name"`
-		Body   string `json:"body"`
-		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if err := json.Unmarshal(b, &rels); err != nil {
-		info.Error = "رد مصدر التحديث مش مفهوم"
-		return info
-	}
-	// Pick the NEWEST release that ships a native asset. The releases list is not
-	// ordered by our tag scheme (a full release sorts above prereleases whatever
-	// its number), so taking the first hit can offer an old build: compare every
-	// candidate and keep the best tag (native-win-N numerically, else semver).
-	type cand struct {
-		tag, body, zipURL, sumURL string
-	}
+	return rels, nil
+}
+
+type cand struct {
+	tag, body, zipURL, sumURL string
+}
+
+// pickNativeRelease applies the newest-native-asset rule to a release list and fills info.
+func (g *Gateway) pickNativeRelease(info UpdateInfo, rels []ghRelease) UpdateInfo {
 	var best *cand
 	for _, rel := range rels {
 		var zipURL, sumURL string
@@ -435,6 +428,64 @@ func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) Update
 		info.zipURL, info.sumURL = best.zipURL, best.sumURL
 	}
 	return info
+}
+
+// checkUpdateNetNative looks at the releases list (not just /releases/latest, which
+// skips prereleases) and reports the newest release that ships a -native asset. It never
+// points at the classic web-app zip: the native shell would not be able to apply it.
+func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) UpdateInfo {
+	req, _ := http.NewRequest("GET", cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=10", nil)
+	req.Header.Set("User-Agent", "CompanyApp-updater")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if cfg.ETagNative != "" {
+		req.Header.Set("If-None-Match", cfg.ETagNative) // 304 = nothing new, and does not burn the rate limit
+	}
+	resp, err := (&http.Client{Timeout: updCheckTimeout, Transport: updTransport}).Do(req)
+	if err != nil { // show the REAL error text, then try the atom feed before giving up
+		rels, ferr := g.fetchReleasesAtom(cfg)
+		if ferr == nil {
+			return g.pickNativeRelease(info, rels)
+		}
+		if isNetErr(err) {
+			info.Error = updateNetMsg + " (" + redact(err.Error()) + ")"
+		} else {
+			info.Error = "مقدرتش أوصل لمصدر التحديث: " + redact(err.Error())
+		}
+		return info
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified { // no new releases since the last poll
+		g.mu.Lock()
+		last := g.lastUpdate
+		g.mu.Unlock()
+		last.Error, last.CheckedAt = "", info.CheckedAt
+		last.Current = info.Current
+		return last
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		// rate limit is NOT a DNS problem: say so, and try the atom feed which is not rate-limited
+		rels, ferr := g.fetchReleasesAtom(cfg)
+		if ferr == nil {
+			return g.pickNativeRelease(info, rels)
+		}
+		info.Error = "GitHub API قفل مؤقتا (rate limit " + resp.Status + ") — والـatom feed كمان مردش: " + redact(ferr.Error())
+		return info
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil || resp.StatusCode != 200 {
+		info.Error = "مقدرتش أوصل لمصدر التحديث (HTTP " + resp.Status + ")"
+		return info
+	}
+	if et := resp.Header.Get("ETag"); et != "" && et != cfg.ETagNative {
+		cfg.ETagNative = et
+		g.saveUpdateCfg(cfg)
+	}
+	var rels []ghRelease
+	if err := json.Unmarshal(b, &rels); err != nil {
+		info.Error = "رد مصدر التحديث مش مفهوم"
+		return info
+	}
+	return g.pickNativeRelease(info, rels)
 }
 
 // tagBetter reports whether release tag a is newer than tag/version b.

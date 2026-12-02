@@ -113,8 +113,8 @@ def qss(p):
     #appName {{ font-size: 21px; font-weight: 700; color: {p['text']}; }}
     #appSub {{ font-size: 15.5px; font-weight: 600; letter-spacing: 1.5px; color: {p['muted']}; }}
     #navBtn {{
-        text-align: right; padding: 11px 16px; border: none; border-radius: 10px;
-        color: {p['muted']}; font-size: 15px; font-weight: 600; background: transparent;
+        text-align: right; padding: 11px 10px; border: none; border-radius: 10px;
+        color: {p['muted']}; font-size: 14px; font-weight: 600; background: transparent;
     }}
     #navBtn:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
     #navBtn:checked {{ background: {p['accentSoft']}; color: {p['accent']}; }}
@@ -398,9 +398,9 @@ class Sidebar(QWidget):
     def __init__(self, on_nav, on_theme):
         super().__init__()
         self.setObjectName("sidebar")
-        self.setFixedWidth(236)
+        self.setFixedWidth(252)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 22, 18, 16)
+        lay.setContentsMargins(12, 22, 12, 16)
         lay.setSpacing(8)
 
         head = QHBoxLayout()
@@ -423,13 +423,13 @@ class Sidebar(QWidget):
         lay.addSpacing(18)
 
         self.nav = {}
-        for key, label in (("home", "الرئيسية  Home"), ("chat", "الشات  Chat"),
-                           ("spec", "المواصفات  SPEC"), ("plan", "الخطة  Plan"),
-                           ("models", "الموديلات  Models"), ("gates", "الفحوصات  Gates"),
-                           ("rules", "القواعد  Rules"), ("mkt", "التسويق  Marketing"),
-                           ("err", "الأخطاء والدروس  Errors"), ("res", "النتائج والنسخ  Results"),
-                           ("ops", "التشغيل  Ops"), ("friends", "الأصدقاء  Friends"),
-                           ("owner", "المالك  Owner"), ("sett", "الإعدادات  Settings")):
+        for key, label in (("home", "الرئيسية"), ("chat", "الشات"),
+                           ("spec", "المواصفات"), ("plan", "الخطة"),
+                           ("models", "الموديلات"), ("gates", "الفحوصات"),
+                           ("rules", "القواعد"), ("mkt", "التسويق"),
+                           ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
+                           ("ops", "التشغيل"), ("friends", "الأصدقاء"),
+                           ("owner", "المالك"), ("sett", "الإعدادات")):
             b = QPushButton(label)
             b.setObjectName("navBtn")
             b.setCheckable(True)
@@ -2592,6 +2592,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(QIcon(logo_pixmap(64, THEMES["نهار Day"])))
         self.setLayoutDirection(Qt.RightToLeft)
         self.resize(1100, 760)
+        self.setMinimumSize(860, 560)  # Windows Snap needs a resizable frame with a sane floor
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -2667,6 +2668,7 @@ class MainWindow(QMainWindow):
         self.goto("home")
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
+        self._window_busy = False
         self.backend_state = "starting"
         self._refresh_busy = False
         self._refresh_done.connect(self._apply_refresh)
@@ -2930,9 +2932,21 @@ class MainWindow(QMainWindow):
             self.friends.show_result(True, str(r.get("ok", "اتلغت")))
         self.refresh()
 
+    def moveEvent(self, e):
+        self._window_busy = True
+        super().moveEvent(e)
+
+    def resizeEvent(self, e):
+        self._window_busy = True
+        super().resizeEvent(e)
+
     def refresh(self, sync=False):
+        if self._window_busy:  # a modal drag is in progress: repaint nothing, retry shortly
+            QTimer.singleShot(600, self.refresh)
+            return
         if self._refresh_busy:
             return
+        self._window_busy = False
         self._refresh_busy = True
         proj = self.current_project
         if sync:
@@ -2972,6 +2986,15 @@ class MainWindow(QMainWindow):
         return data
 
     def _apply_refresh(self, data):
+        try:
+            sig = json.dumps(data, sort_keys=True, default=str)
+        except Exception:
+            sig = None
+        if sig and sig == getattr(self, "_last_refresh_sig", None):
+            self._refresh_busy = False
+            return  # nothing changed: do not rebuild any widget
+        if sig:
+            self._last_refresh_sig = sig
         self._refresh_busy = False
         v = data["v"]
         projects = data["projects"]

@@ -11,8 +11,10 @@ package app
 //   - UI look is not tested; what matters is that features really work.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -272,6 +274,35 @@ func init() {
 			return item("provider_probe", "fail", fmt.Sprintf("كل الـ probes فشلت (%d provider) — بص على الأخطاء والدروس", tested))
 		}
 		return item("provider_probe", "pass", fmt.Sprintf("%d/%d provider بيرد تمام", okk, tested))
+	})
+	registerSelfCheck("updater_network", func(g *Gateway) SelfCheckItem { // the exact path the updater uses, leg by leg
+		cfg := g.loadUpdateCfg()
+		if cfg.Repo == "" {
+			return item("updater_network", "not_tested", "مفيش repo متحدد للتحديث")
+		}
+		notes := []string{}
+		d := &net.Resolver{}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		_, derr := d.LookupHost(ctx, "api.github.com")
+		cancel()
+		if derr != nil {
+			notes = append(notes, "DNS النظام فشل: "+redact(derr.Error()))
+			if _, herr := dohLookup("api.github.com"); herr != nil {
+				notes = append(notes, "الـDoH fallback كمان فشل: "+redact(herr.Error()))
+				return item("updater_network", "fail", strings.Join(notes, " | "))
+			}
+			notes = append(notes, "الـDoH fallback شغال")
+		} else {
+			notes = append(notes, "الـDNS شغال")
+		}
+		if _, err := httpGetTimeout(cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=1", 1<<20, 12*time.Second); err != nil {
+			notes = append(notes, "الـAPI مردش: "+redact(err.Error()))
+			if _, ferr := httpGetTimeout(strings.TrimSuffix(cfg.WebBase, "/")+"/"+cfg.Repo+"/releases.atom", 1<<20, 12*time.Second); ferr != nil {
+				return item("updater_network", "fail", strings.Join(notes, " | ")+" | الـatom feed كمان مردش: "+redact(ferr.Error()))
+			}
+			return item("updater_network", "pass", strings.Join(notes, " | ")+" | الـatom feed شغال كبديل")
+		}
+		return item("updater_network", "pass", strings.Join(notes, " | ")+" | الـAPI بيرد")
 	})
 	registerSelfCheck("update_swap_dryrun", func(g *Gateway) SelfCheckItem {
 		exe, err := os.Executable()
