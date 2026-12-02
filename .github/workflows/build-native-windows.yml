@@ -1,6 +1,8 @@
 name: Build Windows native app
 on:
   workflow_dispatch:
+  push:
+    tags: ["winbuild-*"]
 
 permissions:
   contents: write
