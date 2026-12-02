@@ -1,0 +1,62 @@
+name: Build Windows native app
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller and PySide6
+        run: pip install pyinstaller PySide6-Essentials==6.12.1
+
+      - name: Build Go backend (windows gui)
+        run: go build -C src -trimpath -ldflags "-s -w -H windowsgui" -o build\zaynox-backend.exe .\cmd\zaynox
+
+      - name: Build native bundle with PyInstaller
+        run: |
+          mkdir build
+          copy native\zaynox_native.py build\
+          cd build
+          pyinstaller --noconfirm --clean --windowed --name Zaynox ^
+            --add-binary "zaynox-backend.exe;." ^
+            --add-data "..\native\icons;icons" ^
+            --icon "..\installer-assets\zaynox.ico" ^
+            --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets ^
+            --exclude-module PySide6.QtWebEngine --exclude-module PySide6.QtPdf ^
+            --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick ^
+            --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia ^
+            zaynox_native.py
+          cd dist\Zaynox\_internal
+          del /q PySide6\Qt\lib\libQt6Quick* PySide6\Qt\lib\libQt6Qml* PySide6\Qt\lib\libQt6Pdf* PySide6\Qt\lib\libQt6WebEngine* 2>nul
+          rmdir /s /q PySide6\Qt\translations PySide6\Qt\qml 2>nul
+          cd ..\..
+          powershell Compress-Archive -Path Zaynox -DestinationPath Zaynox-windows-amd64-native.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zaynox-windows-amd64-native
+          path: build/dist/Zaynox-windows-amd64-native.zip
+
+      - name: Checksum and publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $z = "build/dist/Zaynox-windows-amd64-native.zip"
+          $h = (Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Path "$z.sha256" -Value $h
+          $tag = "native-win-$env:GITHUB_RUN_NUMBER"
+          gh release create $tag $z "$z.sha256" --repo $env:GITHUB_REPOSITORY --title "Zaynox native Windows build $env:GITHUB_RUN_NUMBER" --notes "SHA-256: $h" --latest=false
