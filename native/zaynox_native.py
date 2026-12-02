@@ -78,7 +78,30 @@ THEMES = {
     ),
 }
 
-FONT = "Noto Sans Arabic"
+FONT = "Noto Sans Arabic UI"
+
+
+def _load_app_font():
+    """Load the bundled Noto Sans Arabic so Arabic renders with correct metrics
+    on every Windows machine (system fonts clip Arabic descenders at some DPIs).
+    Falls back to system fonts when the file is missing. Returns the family name."""
+    global FONT
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    cands = [os.path.join(base, "fonts", "NotoSansArabicUI-Regular.ttf"),
+             os.path.join(base, "_internal", "fonts", "NotoSansArabicUI-Regular.ttf"),
+             os.path.join(base, "native", "fonts", "NotoSansArabicUI-Regular.ttf")]
+    bold = [c.replace("Regular", "Bold") for c in cands]
+    try:
+        for c in cands + bold:
+            if os.path.exists(c):
+                fid = QFontDatabase.addApplicationFont(c)
+                if fid >= 0 and c.endswith("Regular.ttf"):
+                    fams = QFontDatabase.applicationFontFamilies(fid)
+                    if fams:
+                        FONT = fams[0]
+    except Exception:
+        pass
+    return FONT
 
 
 def _chevron(p):
@@ -110,8 +133,8 @@ def qss(p):
     QMainWindow, QStackedWidget {{ background: {p['window']}; }}
 
     #sidebar {{ background: {p['sidebar']}; border-left: 1px solid {p['sidebarBorder']}; }}
-    #appName {{ font-size: 21px; font-weight: 700; color: {p['text']}; }}
-    #appSub {{ font-size: 15.5px; font-weight: 600; letter-spacing: 1.5px; color: {p['muted']}; }}
+    #appName {{ font-size: 21px; font-weight: 700; color: {p['text']}; padding: 4px 0px 8px; }}
+    #appSub {{ font-size: 15.5px; font-weight: 600; letter-spacing: 1.5px; color: {p['muted']}; padding-bottom: 4px; }}
     #navBtn {{
         text-align: right; padding: 9px 10px 13px; border: none; border-radius: 10px;
         min-height: 22px;
@@ -201,6 +224,7 @@ def qss(p):
     #errText {{ font-size: 13px; color: {p['err']}; }}
     #sep {{ background: {p['cardBorder']}; }}
     QScrollArea {{ border: none; background: transparent; }}
+    #navCol {{ background: transparent; }}
     #specInner {{ background: transparent; }}
     QLineEdit {{
         background: {p['inputBg']}; border: 1px solid {p['inputBorder']}; border-radius: 10px;
@@ -426,8 +450,10 @@ class Sidebar(QWidget):
         col.setSpacing(0)
         name = QLabel("زاينوكس")
         name.setObjectName("appName")
+        name.setMinimumHeight(48)  # the layout may squeeze headers on short windows: Arabic ascenders must never crop
         sub = QLabel("Zaynox")
         sub.setObjectName("appSub")
+        sub.setMinimumHeight(26)
         col.addWidget(name)
         col.addWidget(sub)
         head.addLayout(col)
@@ -435,6 +461,11 @@ class Sidebar(QWidget):
         lay.addLayout(head)
         lay.addSpacing(18)
 
+        navw = QWidget()
+        navw.setObjectName("navCol")
+        navLay = QVBoxLayout(navw)
+        navLay.setContentsMargins(0, 0, 0, 0)
+        navLay.setSpacing(2)
         self.nav = {}
         for key, label in (("home", "الرئيسية"), ("chat", "الشات"),
                            ("spec", "المواصفات"), ("plan", "الخطة"),
@@ -447,9 +478,15 @@ class Sidebar(QWidget):
             b.setObjectName("navBtn")
             b.setCheckable(True)
             b.clicked.connect(lambda _=False, k=key: on_nav(k))
-            lay.addWidget(b)
+            navLay.addWidget(b)
             self.nav[key] = b
-        lay.addStretch(1)
+        navLay.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(navw)
+        lay.addWidget(scroll, 1)  # nav scrolls if the window is short; the header never gets squeezed
 
         cap = QLabel("الثيم Theme")
         cap.setObjectName("sideCaption")
@@ -3099,7 +3136,7 @@ def main():
                 break
     app = QApplication(sys.argv)
     fnt = QFont()
-    fnt.setFamilies(["Noto Sans Arabic", "Segoe UI", "Tahoma", "Arial"])
+    fnt.setFamilies([_load_app_font(), "Segoe UI", "Tahoma", "Arial"])
     fnt.setPointSize(10)
     app.setFont(fnt)
     w = MainWindow()
