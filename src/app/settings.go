@@ -10,9 +10,15 @@ import (
 )
 
 type appSettings struct {
-	RedactPII  bool `json:"redact_pii"`
-	SemCache   bool `json:"semantic_cache"`
-	UsageCount bool `json:"usage_count"`
+	RedactPII   bool   `json:"redact_pii"`
+	SemCache    bool   `json:"semantic_cache"`
+	UsageCount  bool   `json:"usage_count"`
+	NightMode   bool   `json:"night_mode"`
+	NightStart  string `json:"night_start"` // "HH:MM" local; empty = always
+	NightEnd    string `json:"night_end"`
+	DebateMode  bool   `json:"debate_mode"`
+	DailyReport bool   `json:"daily_report"`
+	AutoBackup  bool   `json:"auto_backup"`
 }
 
 func defaultSettings() appSettings {

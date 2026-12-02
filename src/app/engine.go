@@ -485,6 +485,15 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 		if !r.waitIfPaused(ctx) {
 			return
 		}
+		if e.g.nightPaused() { // night mode: outside the window we wait, inside we resume
+			e.emit(project, "info", "النظام", "", 0, "وضع الليل: مستني نافذة التشغيل، والشغل محفوظ وهيكمل لوحده.")
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Minute):
+				continue
+			}
+		}
 		items, err := e.g.Mem.NextItems(project, 1)
 		if err != nil {
 			r.set(func(s *RunState) { s.Status = "blocked" })
@@ -551,6 +560,22 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				e.emit(project, "error", role, "", it.Num, "فشل استدعاء الموديل: "+err.Error())
 			}
 			return false
+		}
+		if e.g.getSettings().DebateMode && attempt == 1 { // writer vs attacker: one critique round before gates
+			e.emit(project, "info", "الناقد", "", it.Num, "الناقد بيراجع الشغل قبل التطبيق")
+			crit, cerr := e.call(ctx, r, project, "الناقد", "auto-strong", it.Num, []Msg{
+				{"system", "إنت ناقد صارم. راجع الشغل التالي واشرح أهم غلطة أو نقص فيه بإيجاز، ولو سليم قول: سليم."},
+				{"user", prompt + "\n\nالشغل المقترح:\n" + trunc(out, 40000)},
+			})
+			if cerr == nil && !strings.Contains(crit, "سليم") {
+				out2, rerr := e.call(ctx, r, project, role, hint, it.Num, []Msg{
+					{"system", builderSystem},
+					{"user", prompt + "\n\nملاحظات الناقد، صلّحها:\n" + trunc(crit, 8000)},
+				})
+				if rerr == nil && strings.TrimSpace(out2) != "" {
+					out = out2
+				}
+			}
 		}
 		if _, reqs := parseToolRequests(out); len(reqs) > 0 { // the model asked for outside info first
 			if len(reqs) > mcpMaxCallsPerRound {

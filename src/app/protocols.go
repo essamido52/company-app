@@ -366,7 +366,7 @@ func (g *Gateway) registerProtocols(mux *http.ServeMux) {
 		g.Proxy(rec, r2)
 		ad.encode(w, rec.status, rec.buf.Bytes(), in.Stream)
 	}
-	for _, p := range []string{"/v1/messages", "/v1beta/models/", "/api/chat", "/api/generate", "/v1/responses"} {
+	for _, p := range []string{"/v1/messages", "/v1beta/models/", "/api/chat", "/api/generate", "/v1/responses", "/openai/deployments/", "/v1/chat", "/v2/chat", "/generate", "/completion", "/v1/projects/"} {
 		mux.HandleFunc(p, handler)
 	}
 }

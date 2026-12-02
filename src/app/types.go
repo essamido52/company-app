@@ -112,6 +112,7 @@ type Gateway struct {
 	strikes        map[string]int
 	usage          map[string]int
 	settings       appSettings
+	lastHousekeep  string
 	semMu          sync.Mutex
 	semCache       semCacheStore
 	acc            map[string]*accState
