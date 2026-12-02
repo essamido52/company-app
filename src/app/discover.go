@@ -171,6 +171,12 @@ func (g *Gateway) suggestions() []suggestion {
 		}
 		out = append(out, s)
 	}
+	// catalog extensions (refreshed periodically from the repo; ideas included)
+	seen := map[string]bool{}
+	for _, s2 := range out {
+		seen[s2.Name] = true
+	}
+	out = append(out, g.catalogSuggestions(seen)...)
 	return out
 }
 

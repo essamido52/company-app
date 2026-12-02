@@ -235,6 +235,24 @@ def _log_path():
 LOGPATH = _log_path()
 
 
+def win_toast(title, msg):
+    # Windows toast via PowerShell; best effort, silent on any failure (non-Windows or missing APIs)
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        ps = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+              "$x = New-Object Windows.UI.Notifications.ToastNotificationManager;"
+              "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+              "$n = $t.GetElementsByTagName('text'); $n.Item(0).AppendChild($t.CreateTextNode('" + title.replace("'", "''") + "')) | Out-Null;"
+              "$n.Item(1).AppendChild($t.CreateTextNode('" + msg.replace("'", "''") + "')) | Out-Null;"
+              "$toast = [Windows.UI.Notifications.ToastNotification]::new($t);"
+              "$x.CreateToastNotifier('Zaynox').Show($toast)")
+        import subprocess
+        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                         creationflags=0x08000000)
+    except Exception:
+        pass
+
 def logline(msg):
     try:
         with open(LOGPATH, "a", encoding="utf-8") as f:

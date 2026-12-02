@@ -234,6 +234,33 @@ func (g *Gateway) markOK(a Account, p Provider, model string) {
 	delete(g.strikes, coolKey(p, a, model))
 }
 
+// noteRateLimit reads the provider's own remaining-quota headers and cools the
+// account+model BEFORE the limit runs out, so the next request switches early
+// instead of eating a 429. Providers that send no headers are untouched.
+func (g *Gateway) noteRateLimit(a Account, p Provider, model string, h http.Header) {
+	rem := h.Get("X-RateLimit-Remaining-Requests")
+	if rem == "" {
+		rem = h.Get("X-RateLimit-Remaining")
+	}
+	if rem == "" {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(rem))
+	if err != nil || n > 1 {
+		return
+	}
+	d := time.Duration(p.CooldownSec) * time.Second
+	if rs := h.Get("X-RateLimit-Reset-Requests"); rs != "" {
+		if sec, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(rs, "s"))); err == nil && sec > 0 {
+			d = time.Duration(sec) * time.Second
+		}
+	}
+	g.mu.Lock()
+	g.cool[coolKey(p, a, model)] = g.now().Add(d)
+	g.mu.Unlock()
+	g.updateLog("preemptive switch: " + p.ID + "/" + a.Label + "/" + model + " near limit, cooling " + d.String())
+}
+
 func (g *Gateway) markFail(a Account, msg string, invalid bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -353,6 +380,7 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		}
 		if resp.StatusCode == 200 {
 			g.markOK(c.Acc, c.Prov, c.Model)
+			g.noteRateLimit(c.Acc, c.Prov, c.Model, resp.Header)
 			for k, vs := range resp.Header {
 				lk := strings.ToLower(k)
 				if lk == "content-type" || lk == "cache-control" || strings.HasPrefix(lk, "x-ratelimit") {

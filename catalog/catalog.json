@@ -1,0 +1,7 @@
+{"entries":[
+{"name":"OpenRouter :free auto-router","kind":"فكرة تصميم","how":"صنّف الموديلات بالتجربة الحقيقية زي ما البوابة بتعمل، واقترح الأنسب لكل مهمة","url":"https://openrouter.ai/models"},
+{"name":"vLLM","kind":"تنزيل على الجهاز","how":"سيرفر موديلات OpenAI-compatible عالي الأداء","url":"https://github.com/vllm-project/vllm"},
+{"name":"Text Generation WebUI","kind":"تنزيل على الجهاز","how":"واجهة موديلات محلية بسيرفر API","url":"https://github.com/oobabooga/text-generation-webui"},
+{"name":"shadcn/ui","kind":"فكرة تصميم","how":"مكتبة مكونات كمصدر أفكار تصميم، مش قالب جاهز","url":"https://ui.shadcn.com"},
+{"name":"Tailwind UI patterns","kind":"فكرة تصميم","how":"أنماط واجهات للاقتباس منها كأفكار","url":"https://tailwindui.com"}
+]}

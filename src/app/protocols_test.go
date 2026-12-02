@@ -121,3 +121,74 @@ func jsonUpstream(capture func(map[string]any)) http.Handler {
 		})
 	})
 }
+
+// New handoff8 adapters round trip through the gateway.
+func TestNewAdaptersRoundTrip(t *testing.T) {
+	srv := httptest.NewServer(jsonUpstream(nil))
+	defer srv.Close()
+	mk := func() *Gateway {
+		g, err := newGateway(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		setup(g, []Provider{{ID: "p1", Name: "p1", BaseURL: srv.URL + "/v1", Enabled: true, LimitScope: "account", CooldownSec: 60}},
+			[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
+			map[string][]string{"p1": {"dep1", "tgi", "llamacpp", "gemini-2"}})
+		return g
+	}
+	post := func(g *Gateway, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "http://127.0.0.1"+path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, r)
+		return w
+	}
+	// Azure OpenAI: passthrough shape, deployment from path
+	w := post(mk(), "/openai/deployments/dep1/chat/completions", `{"messages":[{"role":"user","content":"hi"}]}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "hello back") {
+		t.Fatalf("azure: %d %s", w.Code, w.Body.String())
+	}
+	// Cohere v1
+	w = post(mk(), "/v1/chat", `{"model":"dep1","message":"hi"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "hello back") {
+		t.Fatalf("cohere: %d %s", w.Code, w.Body.String())
+	}
+	// HF TGI
+	w = post(mk(), "/generate", `{"inputs":"hi"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "generated_text") {
+		t.Fatalf("tgi: %d %s", w.Code, w.Body.String())
+	}
+	// llama.cpp
+	w = post(mk(), "/completion", `{"prompt":"hi"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "hello back") {
+		t.Fatalf("llamacpp: %d %s", w.Code, w.Body.String())
+	}
+	// Vertex
+	w = post(mk(), "/v1/projects/p/locations/l/publishers/google/models/gemini-2:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "candidates") {
+		t.Fatalf("vertex: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Quota-aware preemptive switch: remaining<=1 cools the account+model.
+func TestNoteRateLimitPreemptive(t *testing.T) {
+	g, err := newGateway(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Provider{ID: "p1", CooldownSec: 60}
+	a := Account{ID: "a1", Provider: "p1"}
+	h := http.Header{}
+	h.Set("X-RateLimit-Remaining-Requests", "1")
+	h.Set("X-RateLimit-Reset-Requests", "30s")
+	g.noteRateLimit(a, p, "m1", h)
+	if !g.cool[coolKey(p, a, "m1")].After(g.now()) {
+		t.Fatal("account+model must cool when remaining is 1")
+	}
+	h2 := http.Header{}
+	h2.Set("X-RateLimit-Remaining-Requests", "50")
+	g2, _ := newGateway(t.TempDir())
+	g2.noteRateLimit(a, p, "m1", h2)
+	if g2.cool[coolKey(p, a, "m1")].After(g2.now()) {
+		t.Fatal("healthy remaining must not cool")
+	}
+}

@@ -804,6 +804,7 @@ func Main() {
 		for {
 			info, fail := g.autoUpdatePass(lastApplyFail)
 			lastApplyFail = fail
+			g.refreshCatalog(g.loadUpdateCfg())
 			if info.Error != "" { // no network or the source is down: back off a little, never hammer it
 				time.Sleep(2 * time.Minute)
 			} else {
