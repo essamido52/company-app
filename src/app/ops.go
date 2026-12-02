@@ -7,6 +7,7 @@ package app
 import (
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -84,15 +85,18 @@ func (g *Gateway) opsSnapshot() []opStatus {
 
 	// linux-inside status: native build, or WSL2 on Windows. Cached detection,
 	// honest states only (installed / missing / native), never implied support.
-	lx := cachedWSL()
-	op = opStatus{ID: "linux", Title: "نظام لينكس"}
-	switch lx.State {
-	case "native-linux", "installed":
-		op.State, op.Detail, op.When = "done", lx.Note, lx.Checked
-	default: // missing or unknown
-		op.State, op.Detail = "idle", lx.Note
+	// The native app runs without WSL, so the row only shows where Linux matters.
+	if NativeUI != "1" || runtime.GOOS == "linux" {
+		lx := cachedWSL()
+		op = opStatus{ID: "linux", Title: "نظام لينكس"}
+		switch lx.State {
+		case "native-linux", "installed":
+			op.State, op.Detail, op.When = "done", lx.Note, lx.Checked
+		default: // missing or unknown
+			op.State, op.Detail = "idle", lx.Note
+		}
+		ops = append(ops, op)
 	}
-	ops = append(ops, op)
 
 	// self update
 	g.mu.Lock()

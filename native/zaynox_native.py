@@ -937,8 +937,9 @@ class ModelsPage(QWidget):
 
         self.on_add = None
         self.on_delete = None
+        self.on_probe = None
 
-    def render(self, data):
+    def render(self, data, probe=None):
         while self.bodyLay.count():
             it = self.bodyLay.takeAt(0)
             w = it.widget()
@@ -1016,6 +1017,58 @@ class ModelsPage(QWidget):
             delBtn.clicked.connect(lambda _=False, i=aid: self.on_delete and self.on_delete(i))
             cl.addWidget(delBtn)
             self.bodyLay.addWidget(card)
+
+        sec3 = QLabel("نتيجة فحص الموديلات")
+        sec3.setObjectName("section")
+        self.bodyLay.addWidget(sec3)
+        pcard = QFrame()
+        pcard.setObjectName("card")
+        pl = QVBoxLayout(pcard)
+        pl.setContentsMargins(18, 14, 18, 14)
+        pl.setSpacing(8)
+        probe = probe or {}
+        working = probe.get("working") or []
+        failures = probe.get("failures") or []
+        if probe.get("running"):
+            stl = QLabel("الفحص شغال دلوقتي… " + str(probe.get("done", 0)) + "/" + str(probe.get("total", 0)))
+            stl.setObjectName("projMeta")
+            pl.addWidget(stl)
+        elif not working and not failures:
+            stl = QLabel("لسه مفيش نتيجة فحص — دوس «افحص الموديلات دلوقتي» والبرنامج هيجرب كل موديل ويوريك الشغال منه بالاسم.")
+            stl.setObjectName("projMeta")
+            stl.setWordWrap(True)
+            pl.addWidget(stl)
+        else:
+            stl = QLabel("شغال " + str(probe.get("ok", 0) + probe.get("limited", 0)) + " · واقع " + str(probe.get("failed", 0)))
+            stl.setObjectName("projMeta")
+            pl.addWidget(stl)
+            for m in working:
+                row = QHBoxLayout()
+                nm = QLabel(str(m))
+                nm.setObjectName("cellText")
+                row.addWidget(nm)
+                row.addStretch(1)
+                row.addWidget(Pill("شغال ✓", "ok"))
+                pl.addLayout(row)
+            for f in failures:
+                row = QHBoxLayout()
+                col = QVBoxLayout()
+                col.setSpacing(2)
+                nm = QLabel(str(f.get("model", "")))
+                nm.setObjectName("cellText")
+                col.addWidget(nm)
+                if f.get("reason"):
+                    rs = QLabel(str(f["reason"]))
+                    rs.setObjectName("projMeta")
+                    col.addWidget(rs)
+                row.addLayout(col, 1)
+                row.addWidget(Pill("واقع", "err"))
+                pl.addLayout(row)
+        pbtn = QPushButton("افحص الموديلات دلوقتي")
+        pbtn.setObjectName("ghostBtn")
+        pbtn.clicked.connect(lambda: self.on_probe and self.on_probe())
+        pl.addWidget(pbtn)
+        self.bodyLay.addWidget(pcard)
 
         addCard = QFrame()
         addCard.setObjectName("card")
@@ -2036,6 +2089,8 @@ class OpsPage(QWidget):
             e.setObjectName("emptyTitle")
             ol.addWidget(e)
         for op in ops:
+            if op.get("id") == "linux" and not sys.platform.startswith("linux"):
+                continue
             top = QHBoxLayout()
             name = QLabel(op.get("title", ""))
             name.setObjectName("projName")
@@ -2423,6 +2478,7 @@ class MainWindow(QMainWindow):
         self.ops.on_run = self.run_action
         self.ops.on_project = self.pick_project
         self.ops.on_file = self.run_file_view
+        self.models.on_probe = self.models_probe
         self.friends.on_approve = self.friend_approve
         self.friends.on_revoke = self.friend_revoke
         self.gates_result = None
@@ -2643,6 +2699,10 @@ class MainWindow(QMainWindow):
         r = api("/api/linux/install", {}, timeout=30)
         self.sett.lxState.setText(str((r or {}).get("message") or (r or {}).get("error") or ""))
 
+    def models_probe(self):
+        api("/api/models/probe", {}, timeout=30)
+        self.refresh()
+
     def run_action(self, action):
         if not self.current_project and action != "stopall":
             self.ops.stateLbl.setText("اختار مشروع الأول")
@@ -2760,7 +2820,7 @@ class MainWindow(QMainWindow):
         self.plan.projBox.blockSignals(False)
         ledger = api("/api/ledger?project=" + self.current_project) if self.current_project else []
         self.plan.render(ledger or [])
-        self.models.render(api("/api/status") or {})
+        self.models.render(api("/api/status") or {}, api("/api/models/probe") or {})
         for pg in (self.gates, self.rules, self.mkt, self.err, self.ops):
             pg.projBox.blockSignals(True)
             pg.projBox.clear()
