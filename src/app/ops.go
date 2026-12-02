@@ -34,9 +34,9 @@ func (g *Gateway) opsSnapshot() []opStatus {
 		op.Progress = fmt.Sprintf("%d/%d", p.Done, p.Total)
 		op.Detail = fmt.Sprintf("شغال %d · واقع %d لحد دلوقتي", p.OK+p.Limited, p.Failed)
 		op.When = p.Started
-	case p.Started == "":
+	case p.Started == "" || (p.Total == 0 && !p.Running):
 		op.State = "idle"
-		op.Detail = "لسه مابدأش"
+		op.Detail = "مفيش موديلات متظبطة لسه — ضيف مفتاح API من صفحة «الموديلات والحسابات»"
 	default:
 		op.State = "done"
 		op.Detail = fmt.Sprintf("شغال %d · واقع %d", p.OK+p.Limited, p.Failed)

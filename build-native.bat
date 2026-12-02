@@ -2,7 +2,7 @@ REM Build the Windows native bundle on a Windows machine (run in repo root).
 REM Produces dist\Zaynox-windows-amd64-native.zip
 REM Requires: Go, Python 3.12, "pip install pyinstaller PySide6-Essentials==6.12.1"
 setlocal
-go build -C src -trimpath -ldflags "-s -w -H windowsgui" -o build\zaynox-backend.exe .\cmd\zaynox
+go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1" -o build\zaynox-backend.exe .\cmd\zaynox
 mkdir build 2>nul
 copy native\zaynox_native.py build\
 cd build

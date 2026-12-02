@@ -4,9 +4,9 @@
 # Windows: run build-native.bat on a Windows machine (PyInstaller cannot cross-build).
 set -e
 cd "$(dirname "$0")"
-go build -C src -trimpath -ldflags "-s -w" -o /tmp/n4build/zaynox-backend ./cmd/zaynox
+go build -C src -trimpath -ldflags "-s -w -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1" -o /tmp/n4build/zaynox-backend ./cmd/zaynox
 mkdir -p /tmp/n4build
-GOOS=linux GOARCH=amd64 go build -C src -trimpath -ldflags "-s -w" -o /tmp/n4build/zaynox-backend ./cmd/zaynox
+GOOS=linux GOARCH=amd64 go build -C src -trimpath -ldflags "-s -w -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1" -o /tmp/n4build/zaynox-backend ./cmd/zaynox
 cp native/zaynox_native.py /tmp/n4build/
 cd /tmp/n4build
 pyinstaller --noconfirm --clean --windowed --name Zaynox \

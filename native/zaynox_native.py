@@ -47,7 +47,7 @@ THEMES = {
         botBubble="#FFFFFF", botBorder="#E7E3D9", botText="#202634",
         ok="#15803D", okSoft="#E3F3E9", warn="#B45309", warnSoft="#FBF0DD",
         err="#C23934", errSoft="#FBE7E5",
-        inputBg="#FFFFFF", inputBorder="#D9D5CB",
+        inputBg="#F6F4EE", inputBorder="#C9C4B8",
         chipBg="#F0EDE4", shadow="#00000000",
     ),
     "ليل Night": dict(
@@ -139,7 +139,7 @@ def qss(p):
     #projMeta {{ font-size: 12px; color: {p['muted']}; }}
     QProgressBar {{
         background: {p['chipBg']}; border: none; border-radius: 6px;
-        height: 12px; text-align: center; font-size: 10.5px; color: {p['muted']};
+        height: 16px; text-align: center; font-size: 10.5px; color: {p['muted']};
     }}
     QProgressBar::chunk {{
         border-radius: 6px;
@@ -327,34 +327,6 @@ class BackendStarter(QObject):
         threading.Thread(target=work, daemon=True).start()
 
 
-def api_text(path, timeout=10):
-    try:
-        with urllib.request.urlopen(BASE + path, timeout=timeout) as r:
-            return r.read().decode("utf-8"), None
-    except urllib.error.HTTPError as e:
-        try:
-            return None, e.read().decode("utf-8")
-        except Exception:
-            return None, str(e)
-    except (urllib.error.URLError, ValueError, OSError) as e:
-        return None, str(e)
-
-
-def ensure_backend(backend_path):
-    if api("/api/version") is not None:
-        return None
-    if not backend_path or not os.path.exists(backend_path):
-        return None
-    env = dict(os.environ, COMPANYAPP_NOBROWSER="1", COMPANYAPP_PORT=PORT)
-    proc = subprocess.Popen([backend_path], env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(100):
-        if api("/api/version", timeout=1) is not None:
-            break
-        time.sleep(0.2)
-    return proc
-
-
 # ------------------------------------------------------------- components ---
 def logo_pixmap(size=40, p=None):
     """Gate mark: nothing ships until it passes the gate (check through an arch)."""
@@ -401,7 +373,7 @@ class Pill(QLabel):
     def __init__(self, text, kind="ok"):
         super().__init__(text)
         self.setObjectName("pill" + {"ok": "Ok", "warn": "Warn", "err": "Err"}[kind])
-        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
 
 class Sidebar(QWidget):
@@ -774,6 +746,10 @@ class SpecsPage(QWidget):
         row.addWidget(self.planBtn)
         row.addStretch(1)
         lay.addLayout(row)
+        self.actMsg = QLabel("")
+        self.actMsg.setObjectName("projMeta")
+        self.actMsg.setWordWrap(True)
+        lay.addWidget(self.actMsg)
 
         self.on_generate = None
         self.on_approve = None
@@ -944,7 +920,7 @@ class ModelsPage(QWidget):
 
         t = QLabel("الموديلات والحسابات")
         t.setObjectName("pageTitle")
-        s = QLabel("المزودين المتاحين ومفاتيح الـ API — providers and API keys")
+        s = QLabel("المزود (provider) هو مصدر الموديلات — زي OpenCode على جهازك. ضيف مفتاح API تحت والبرنامج هيفحص الموديلات ويظهر الشغال منها هنا.")
         s.setObjectName("pageSub")
         lay.addWidget(t)
         lay.addWidget(s)
@@ -981,6 +957,12 @@ class ModelsPage(QWidget):
         sec1 = QLabel("المزودين Providers")
         sec1.setObjectName("section")
         self.bodyLay.addWidget(sec1)
+        if not provs:
+            ep = QLabel("لسه مفيش مزودين متظبطين — البرنامج بيدور على OpenCode تلقائي أول ما يتثبت على جهازك، ولو عندك مفتاح API ضيفه تحت.")
+            ep.setObjectName("emptyTitle")
+            ep.setAlignment(Qt.AlignCenter)
+            ep.setWordWrap(True)
+            self.bodyLay.addWidget(ep)
         for p in provs:
             card = QFrame()
             card.setObjectName("card")
@@ -1079,7 +1061,7 @@ class GatesPage(QWidget):
         t = QLabel("الفحوصات")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("فحوصات حقيقية بدون AI — real quality gates")
+        s = QLabel("بيتأكد إن كل نقطة في الخطة متنفذة بكود حقيقي — فحص صحة الموديلات في «التشغيل»، وأخطاء الموديلات بتتسجل في «الأخطاء والدروس»")
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
@@ -1428,7 +1410,7 @@ class ErrorsPage(QWidget):
         t = QLabel("الأخطاء والدروس")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("كل غلطة بتتسجل وبتتحول لقاعدة — errors become rules")
+        s = QLabel("كل غلطة من الموديلات أو التشغيل بتتسجل هنا وفي ملفات اللوج على جهازك، وبتتحول لقاعدة تمنع تكرارها")
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
@@ -1558,7 +1540,7 @@ class ResultsPage(QWidget):
         t = QLabel("النتائج والنسخ")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("التخزين المضغوط وكل ملف شغل بترجع تشوفه نص مقروء — real storage")
+        s = QLabel("كل ملفات الشغل متخزنة على جهازك أنت، مش على سيرفر — بنضغط القديم منها تلقائي كل ٦ ساعات وتقدر ترجع أي ملف نص مقروء")
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
@@ -1690,7 +1672,7 @@ class SettingsPage(QWidget):
         t = QLabel("الإعدادات")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("التخزين، التحديث الذاتي، الوصول، ونظام لينكس")
+        s = QLabel("التخزين المحلي على جهازك، والتحديث الذاتي من GitHub")
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
@@ -1806,9 +1788,13 @@ class SettingsPage(QWidget):
         self.autoChk.toggled.connect(lambda c: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip(), c))
         self.rbBtn.clicked.connect(lambda: self.on_rollback and self.on_rollback())
         self.diagBtn.clicked.connect(lambda: self.on_diag and self.on_diag())
+        self.linuxCard = c4
+        if getattr(sys, "frozen", False):
+            self.rbBtn.hide()
         self.lxBtn.clicked.connect(lambda: self.on_linux_install and self.on_linux_install())
 
     def render(self, upd, linux):
+        self.linuxCard.setVisible(sys.platform.startswith("linux"))
         info = (upd or {}).get("info") or {}
         if not self.repoIn.hasFocus() and not self.repoIn.text():
             self.repoIn.setText(str(info.get("repo", "")))
@@ -2510,22 +2496,35 @@ class MainWindow(QMainWindow):
             self.refresh()
 
     def spec_generate(self):
-        if self.current_project:
-            api("/api/spec/generate", {"Project": self.current_project}, timeout=280)
-            self.refresh()
+        if not self.current_project:
+            self.spec.actMsg.setText("اعمل مشروع الأول من «الشات» أو «الرئيسية»")
+            return
+        self.spec.actMsg.setText("بولّد المواصفات…")
+        api("/api/spec/generate", {"Project": self.current_project}, timeout=280)
+        self.spec.actMsg.setText("")
+        self.refresh()
 
     def spec_approve(self):
-        if self.current_project:
-            api("/api/spec/approve", {"Project": self.current_project}, timeout=10)
-            self.refresh()
+        if not self.current_project:
+            self.spec.actMsg.setText("اختار مشروع الأول")
+            return
+        self.spec.actMsg.setText("")
+        api("/api/spec/approve", {"Project": self.current_project}, timeout=10)
+        self.refresh()
 
     def spec_plan(self):
-        if self.current_project:
-            api("/api/plan/generate", {"Project": self.current_project}, timeout=280)
-            self.refresh()
+        if not self.current_project:
+            self.spec.actMsg.setText("اختار مشروع الأول")
+            return
+        self.spec.actMsg.setText("بولّد الخطة…")
+        api("/api/plan/generate", {"Project": self.current_project}, timeout=280)
+        self.spec.actMsg.setText("")
+        self.refresh()
 
     def account_add(self, provider, label, key):
         if not provider or not key:
+            if hasattr(self.models, "addMsg") and self.models.addMsg is not None:
+                self.models.addMsg.setText("اكتب اسم المزود والمفتاح الأول")
             return
         r = api("/api/account/add", {"Provider": provider, "Label": label, "Key": key}, timeout=15)
         ok = bool(r and not r.get("error"))
@@ -2575,6 +2574,10 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def send_msg(self, text):
+        if not text.strip():
+            self.chat.input.setPlaceholderText("اكتب رسالة الأول…")
+            return
+        self.chat.input.setPlaceholderText("اكتب رسالتك هنا… type your message")
         if not self.current_project:
             v = api("/api/projects/create", {"Name": "demoapp"})
             self.current_project = "demoapp"
@@ -2642,6 +2645,7 @@ class MainWindow(QMainWindow):
 
     def run_action(self, action):
         if not self.current_project and action != "stopall":
+            self.ops.stateLbl.setText("اختار مشروع الأول")
             return
         r = api("/api/run/" + action, {"Project": self.current_project}, timeout=30)
         self.refresh()
@@ -2810,7 +2814,10 @@ def main():
             if bp:
                 break
     app = QApplication(sys.argv)
-    app.setFont(QFont(FONT, 10))
+    fnt = QFont()
+    fnt.setFamilies(["Noto Sans Arabic", "Segoe UI", "Tahoma", "Arial"])
+    fnt.setPointSize(10)
+    app.setFont(fnt)
     w = MainWindow()
     w.apply_theme("نهار Day")
     if "--shot" in args:

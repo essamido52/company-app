@@ -29,6 +29,9 @@ import (
 var (
 	Version     = "0.12.4"
 	DefaultRepo = ""
+	// NativeUI is "1" for the native (PySide6) build: it checks for -native release
+	// assets only and never auto-applies updates (the desktop shell owns installs).
+	NativeUI = ""
 )
 
 // assetNames lists the release assets this binary accepts for its OS, newest
@@ -39,6 +42,9 @@ func assetNames() []string {
 	base := "Zaynox"
 	if Flavor == "rafeeq" {
 		base = "Rafeeq"
+	}
+	if NativeUI == "1" {
+		return []string{base + "-" + runtime.GOOS + "-amd64-native.zip"}
 	}
 	names := []string{base + "-" + runtime.GOOS + "-amd64.zip"}
 	if Flavor != "rafeeq" {
@@ -333,6 +339,56 @@ func (g *Gateway) logCheckLine(line string) {
 	}
 }
 
+// checkUpdateNetNative looks at the releases list (not just /releases/latest, which
+// skips prereleases) and reports the newest release that ships a -native asset. It never
+// points at the classic web-app zip: the native shell would not be able to apply it.
+func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) UpdateInfo {
+	b, err := httpGetTimeout(cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=10", 4<<20, updCheckTimeout)
+	if err != nil {
+		if isNetErr(err) {
+			info.Error = updateNetMsg
+		} else {
+			info.Error = "مقدرتش أوصل لمصدر التحديث: " + err.Error()
+		}
+		return info
+	}
+	var rels []struct {
+		Tag    string `json:"tag_name"`
+		Body   string `json:"body"`
+		Assets []struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(b, &rels); err != nil {
+		info.Error = "رد مصدر التحديث مش مفهوم"
+		return info
+	}
+	for _, rel := range rels {
+		var zipURL, sumURL string
+		for _, a := range rel.Assets {
+			for _, n := range assetNames() {
+				switch a.Name {
+				case n:
+					zipURL = a.URL
+				case n + ".sha256":
+					sumURL = a.URL
+				}
+			}
+		}
+		if zipURL == "" {
+			continue
+		}
+		info.Latest, info.Notes = strings.TrimPrefix(rel.Tag, "v"), rel.Body
+		if rel.Tag != "v"+Version && rel.Tag != Version {
+			info.Available = true
+			info.zipURL, info.sumURL = zipURL, sumURL
+		}
+		return info
+	}
+	return info
+}
+
 func (g *Gateway) checkUpdateNet() (info UpdateInfo) {
 	defer func() {
 		line := fmt.Sprintf("check: current=%s latest=%s available=%v error=%q",
@@ -344,6 +400,9 @@ func (g *Gateway) checkUpdateNet() (info UpdateInfo) {
 	if !repoRe.MatchString(cfg.Repo) {
 		info.Error = "مصدر التحديث لسه مش متحدد (اسم الـ repo على GitHub)"
 		return info
+	}
+	if NativeUI == "1" {
+		return g.checkUpdateNetNative(cfg, info)
 	}
 	// Fast path: one redirect-free hit to the web site (no API rate limit). The API is only
 	// touched when this reports a newer tag, about once per release.
@@ -425,6 +484,11 @@ func (g *Gateway) autoUpdatePass(lastApplyFail time.Time) (UpdateInfo, time.Time
 		return info, lastApplyFail
 	}
 	switch {
+	case NativeUI == "1":
+		// the native shell shows the available release in Settings; installs are manual
+		if info.Available {
+			g.updateLog("native update available " + info.Latest + " (manual install)")
+		}
 	case !g.loadUpdateCfg().Auto:
 		g.updateLog("apply skipped " + info.Latest + ": auto off")
 	case g.isBadVersion(info.Latest):
