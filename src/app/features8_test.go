@@ -71,3 +71,42 @@ func TestBackupConfig(t *testing.T) {
 		t.Fatal("backup zip missing")
 	}
 }
+
+func TestPaidModelExcluded(t *testing.T) {
+	g, err := newGateway(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup(g, []Provider{{ID: "p1", Name: "p1", BaseURL: "http://x/v1", Enabled: true, LimitScope: "account", CooldownSec: 60}},
+		[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
+		map[string][]string{"p1": {"free-m", "paid-m"}})
+	g.blockPaid(g.Providers[0], "paid-m", "test")
+	cs := g.candidates("free-m")
+	csAll := g.candidates("paid-m")
+	if len(csAll) != 0 {
+		t.Fatal("explicit request for a paid model must return nothing")
+	}
+	for _, c := range cs {
+		if c.Model == "paid-m" {
+			t.Fatal("paid model must never be a candidate")
+		}
+	}
+	found := false
+	for _, c := range cs {
+		if c.Model == "free-m" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("free model must stay")
+	}
+	// persisted
+	g.saveState()
+	g2, err := newGateway(g.P.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g2.paidBlocked["p1/paid-m"] {
+		t.Fatal("paid block must persist")
+	}
+}

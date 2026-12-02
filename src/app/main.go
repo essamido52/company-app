@@ -28,7 +28,7 @@ var chat2HTML []byte
 var iconPNG []byte
 
 func newGateway(root string) (*Gateway, error) {
-	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}}
+	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}}
 	g.loadSettings()
 	g.loadSemCache()
 	g.client = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
@@ -101,11 +101,12 @@ type persisted struct {
 	LastApply    string               `json:"last_apply,omitempty"`
 	LastApplyAt  time.Time            `json:"last_apply_at,omitempty"`
 	Usage        map[string]int       `json:"usage,omitempty"`
+	PaidBlocked  map[string]bool     `json:"paid_blocked,omitempty"`
 }
 
 func (g *Gateway) saveState() {
 	g.mu.Lock()
-	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage}
+	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage, PaidBlocked: g.paidBlocked}
 	err := writeJSON(g.P.State(), p)
 	g.mu.Unlock()
 	_ = err
@@ -117,6 +118,9 @@ func (g *Gateway) loadState() {
 		return
 	}
 	now := g.now()
+	if p.PaidBlocked != nil {
+		g.paidBlocked = p.PaidBlocked
+	}
 	for k, t := range p.Cool {
 		if t.After(now) {
 			g.cool[k] = t

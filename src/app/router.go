@@ -136,6 +136,12 @@ func (g *Gateway) candidates(req string) []candidate {
 				if avoid != "" && m == avoid {
 					continue
 				}
+				g.mu.Lock()
+				blocked := g.paidBlocked[p.ID+"/"+m]
+				g.mu.Unlock()
+				if blocked { // paid models are treated as nonexistent (billing error seen before)
+					continue
+				}
 				switch {
 				case auto:
 					if t < 1 || t > 3 || (req == "auto-strong" && t != 1) {
@@ -471,6 +477,7 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
 		return "model_gone"
 	case status == 402:
+		g.blockPaid(c.Prov, c.Model, "الرصيد خلص (402)")
 		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, false)
 		g.markFail(c.Acc, "الرصيد خلص", false)
 		return "credits"

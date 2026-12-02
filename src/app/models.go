@@ -43,6 +43,17 @@ func keepModel(p Provider, id string, pr *struct {
 	return true
 }
 
+// blockPaid permanently excludes a model whose provider billed it (402 or
+// billing keywords in the body). Mo's rule: paid models are treated as
+// nonexistent — never listed, never probed, never routed to.
+func (g *Gateway) blockPaid(p Provider, model, reason string) {
+	g.mu.Lock()
+	g.paidBlocked[p.ID+"/"+model] = true
+	g.mu.Unlock()
+	g.updateLog("model excluded as paid: " + p.ID + "/" + model + " (" + reason + ")")
+	go g.saveState()
+}
+
 // mergeModels unions the known models with a fresh list: discovery is strictly
 // additive, existing entries are never dropped or reordered.
 func mergeModels(old, fresh []string) []string {

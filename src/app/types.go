@@ -111,6 +111,7 @@ type Gateway struct {
 	cool           map[string]time.Time
 	strikes        map[string]int
 	usage          map[string]int
+	paidBlocked    map[string]bool // provider/model permanently excluded (billing error seen)
 	settings       appSettings
 	lastHousekeep  string
 	semMu          sync.Mutex
