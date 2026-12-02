@@ -283,3 +283,56 @@ func TestUpdateLogEndpointServesBothLogs(t *testing.T) {
 		t.Fatal("restart log must always answer, even when missing")
 	}
 }
+
+// handoff15: the live feed has ONLY winbuild-N entries; the fallback must read them
+// from entry links, treat winbuild-N as a hint for native-win-N, then HEAD-probe the
+// real download URLs and offer only a version whose zip AND .sha256 exist.
+func TestAtomFallbackHintsAndProbe(t *testing.T) {
+	feed := `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <title>winbuild-14</title>
+    <link rel="alternate" type="text/html" href="https://github.com/essamido52/company-app/releases/tag/winbuild-14"/>
+  </entry>
+  <entry>
+    <title>winbuild-13</title>
+    <link rel="alternate" type="text/html" href="https://github.com/essamido52/company-app/releases/tag/winbuild-13"/>
+  </entry>
+  <entry>
+    <title>winbuild-7</title>
+    <link rel="alternate" type="text/html" href="https://github.com/essamido52/company-app/releases/tag/winbuild-7"/>
+  </entry>
+</feed>`
+	nums := atomWinbuildHints([]byte(feed))
+	if len(nums) != 3 || nums[0] != 14 || nums[1] != 13 || nums[2] != 7 {
+		t.Fatalf("hints wrong: %v", nums)
+	}
+	// fake GitHub: only native-win-14 assets exist (200 on HEAD); everything else 404
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/releases.atom") {
+			w.Write([]byte(feed))
+			return
+		}
+		if strings.Contains(r.URL.Path, "/releases/download/native-win-14/") {
+			w.WriteHeader(302)
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+	g, err := newGateway(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := UpdateConfig{Repo: "essamido52/company-app", WebBase: srv.URL}
+	rels, err := g.fetchReleasesAtom(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rels) != 1 || rels[0].Tag != "native-win-14" {
+		t.Fatalf("expected native-win-14 only, got %+v", rels)
+	}
+	if len(rels[0].Assets) == 0 || !strings.Contains(rels[0].Assets[0].URL, "/releases/download/native-win-14/") {
+		t.Fatalf("asset URL not built from the tag: %+v", rels[0].Assets)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -356,39 +357,102 @@ type ghRelease struct {
 	Assets []ghAsset `json:"assets"`
 }
 
-// fetchReleasesAtom reads the public atom feed (github.com/<owner>/<repo>/releases.atom):
-// it is served by the web CDN, NOT the API, so it is not rate-limited and often works
-// when api.github.com is blocked or its DNS fails. Best-effort: bodies are not in the feed.
-func (g *Gateway) fetchReleasesAtom(cfg UpdateConfig) ([]ghRelease, error) {
-	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
-	b, err := httpGetTimeout(url, 4<<20, updCheckTimeout)
-	if err != nil {
-		return nil, err
-	}
+// atomWinbuildHints reads the public atom feed (github.com/<owner>/<repo>/releases.atom,
+// served by the web CDN, NOT the rate-limited API) and returns the winbuild-N numbers in
+// it, taken from the entry links (.../releases/tag/<tag>), highest first. winbuild-N is a
+// HINT that native-win-N may exist (1:1 pairing, except winbuild-6 which has no release).
+func atomWinbuildHints(b []byte) []int {
 	var feed struct {
 		Entries []struct {
-			Title string `xml:"title"`
 			Links []struct {
-				Rel  string `xml:"rel,attr"`
 				Href string `xml:"href,attr"`
 			} `xml:"link"`
 		} `xml:"entry"`
 	}
 	if err := xml.Unmarshal(b, &feed); err != nil {
-		return nil, err
+		return nil
 	}
-	var rels []ghRelease
+	seen := map[int]bool{}
+	var nums []int
 	for _, e := range feed.Entries {
-		tag := strings.TrimSpace(e.Title)
-		if tag == "" {
-			continue
+		for _, l := range e.Links {
+			i := strings.LastIndex(l.Href, "/releases/tag/winbuild-")
+			if i < 0 {
+				continue
+			}
+			n, err := strconv.Atoi(l.Href[i+len("/releases/tag/winbuild-"):])
+			if err == nil && !seen[n] {
+				seen[n] = true
+				nums = append(nums, n)
+			}
 		}
-		rels = append(rels, ghRelease{Tag: tag, Assets: []ghAsset{{Name: "Zaynox-windows-amd64-native.zip", URL: strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases/download/" + tag + "/Zaynox-windows-amd64-native.zip"}}})
 	}
-	if len(rels) == 0 {
-		return nil, errors.New("الـatom feed مفيهوش releases")
+	sort.Sort(sort.Reverse(sort.IntSlice(nums)))
+	return nums
+}
+
+// fetchReleasesAtom: hint candidates from the atom feed plus current+1..current+6, then
+// PROBE each candidate's real download URL (HEAD, no API, not rate-limited) highest
+// first, and keep only a release whose zip AND .sha256 really exist (200/302). Never
+// offers a 404 link.
+func (g *Gateway) fetchReleasesAtom(cfg UpdateConfig) ([]ghRelease, error) {
+	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
+	cands := map[int]bool{}
+	if b, err := httpGetTimeout(url, 4<<20, updCheckTimeout); err == nil {
+		for _, n := range atomWinbuildHints(b) {
+			cands[n] = true
+		}
 	}
-	return rels, nil
+	if cur, ok := nativeTagNum(Version); ok {
+		for m := cur + 1; m <= cur+6; m++ {
+			cands[m] = true
+		}
+	}
+	if len(cands) == 0 {
+		return nil, errors.New("مفيش مرشحين للتحقق منهم")
+	}
+	nums := make([]int, 0, len(cands))
+	for n := range cands {
+		nums = append(nums, n)
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(nums)))
+	base := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases/download/"
+	for _, n := range nums {
+		tag := "native-win-" + strconv.Itoa(n)
+		var rel ghRelease
+		okAll := true
+		for _, name := range assetNames() {
+			zipURL := base + tag + "/" + name
+			sumURL := zipURL + ".sha256"
+			if !assetExists(zipURL) || !assetExists(sumURL) {
+				okAll = false
+				break
+			}
+			rel.Tag = tag
+			rel.Assets = append(rel.Assets, ghAsset{Name: name, URL: zipURL}, ghAsset{Name: name + ".sha256", URL: sumURL})
+		}
+		if okAll {
+			return []ghRelease{rel}, nil
+		}
+	}
+	return nil, errors.New("مفيش native release جاهز للتنزيل (كل المرشحين 404)")
+}
+
+// assetExists reports whether a release download URL really serves a file: HEAD without
+// following redirects; 200 or any redirect to the asset counts, 404 does not.
+func assetExists(u string) bool {
+	c := &http.Client{Timeout: updCheckTimeout, Transport: updTransport, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequest("HEAD", u, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", "CompanyApp-updater")
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == 200 || resp.StatusCode == 301 || resp.StatusCode == 302 || resp.StatusCode == 303 || resp.StatusCode == 307 || resp.StatusCode == 308
 }
 
 type cand struct {
