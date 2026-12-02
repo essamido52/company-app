@@ -77,8 +77,11 @@ type UpdateInfo struct {
 	Repo      string `json:"repo"`
 	Error     string `json:"error,omitempty"`
 	CheckedAt string `json:"checked_at"`
-	zipURL    string
-	sumURL    string
+	// State is the live apply step ("downloading / staging / restarting / why it
+	// failed") so the install is visible instead of silent.
+	State  string `json:"state,omitempty"`
+	zipURL string
+	sumURL string
 }
 
 func (g *Gateway) updateCfgPath() string { return filepath.Join(g.P.Config(), "update.json") }
@@ -681,22 +684,26 @@ func (g *Gateway) autoUpdatePass(lastApplyFail time.Time) (UpdateInfo, time.Time
 	case NativeUI == "1" && time.Since(lastApplyFail) <= applyFailRetry:
 		// quiet retry soon
 	case NativeUI == "1":
-		if exe, err := exePathFn(); err == nil {
-			g.updateLog("native apply start " + info.Latest)
-			g.saveState()
-			if err := g.ApplyUpdateNative(info, exe); err != nil {
-				lastApplyFail = time.Now()
-				restartLogDir = g.P.Logs()
-				restartLog("native update to " + info.Latest + " failed: " + err.Error())
-				g.updateLog("apply failed " + info.Latest + ": " + err.Error())
-				g.mu.Lock()
-				g.lastUpdate.Error = "التحديث التلقائي فشل: " + err.Error()
-				g.lastApply, g.lastApplyAt = "فشل التثبيت: "+err.Error(), time.Now()
-				g.mu.Unlock()
-				g.saveState()
-			}
-			// on success ApplyUpdateNative already spawned the swapper and exited the process
+		exe, err := exePathFn()
+		if err != nil { // was a fully silent skip: detect-and-never-install with no trace
+			g.updateLog("apply skipped " + info.Latest + ": exe path error: " + err.Error())
+			g.setUpdateState("التحديث واقف: مقدرتش أحدد مسار البرنامج (" + err.Error() + ")")
+			break
 		}
+		g.updateLog("native apply start " + info.Latest)
+		g.saveState()
+		if err := g.ApplyUpdateNative(info, exe); err != nil {
+			lastApplyFail = time.Now()
+			restartLogDir = g.P.Logs()
+			restartLog("native update to " + info.Latest + " failed: " + err.Error())
+			g.updateLog("apply failed " + info.Latest + ": " + err.Error())
+			g.mu.Lock()
+			g.lastUpdate.Error = "التحديث التلقائي فشل: " + err.Error()
+			g.lastApply, g.lastApplyAt = "فشل التثبيت: "+err.Error(), time.Now()
+			g.mu.Unlock()
+			g.saveState()
+		}
+		// on success ApplyUpdateNative already spawned the swapper and exited the process
 	case !g.loadUpdateCfg().Auto:
 		g.updateLog("apply skipped " + info.Latest + ": auto off")
 	case g.isBadVersion(info.Latest):
@@ -812,29 +819,56 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 // returns: the process exits. exePath is the running backend exe
 // (<install>/_internal/zaynox-backend.exe in the PyInstaller bundle).
 func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
+	g.setUpdateState("بينزّل النسخة الجديدة " + info.Latest + "…")
 	zb, err := downloadVerifiedZip(info)
 	if err != nil {
+		g.setUpdateState("فشل التنزيل: " + err.Error())
 		return err
 	}
 	g.updateLog(fmt.Sprintf("native apply: zip ok (%d bytes, sha256 verified)", len(zb)))
+	g.setUpdateState("النسخة اتحققت (sha256)، بيتم تجهيز التثبيت…")
 	script, err := stageNativeUpdate(zb, exePath, info.Latest)
 	if err != nil {
+		g.setUpdateState("فشل تجهيز التثبيت: " + err.Error())
 		return err
 	}
 	g.updateLog("native apply: staged, swapping and restarting")
 	restartLogDir = g.P.Logs()
 	restartLog("native update to " + info.Latest + " staged, swapping")
-	spawnDetachedFn(script)
+	if err := spawnDetachedFn(script); err != nil {
+		// do NOT exit: the staged bundle stays for the next attempt and the app
+		// keeps running, with the reason visible in settings and update.log
+		g.updateLog("native apply: swap helper failed to start: " + err.Error())
+		g.setUpdateState("فشل تشغيل مساعد التبديل: " + err.Error())
+		return errors.New("مقدرتش أشغّل مساعد التبديل: " + err.Error())
+	}
+	g.setUpdateState("اتثبت — البرنامج هيقفل لحظة ويرجع يفتح على النسخة الجديدة")
+	g.mu.Lock()
+	g.lastApply, g.lastApplyAt = "اتثبت "+info.Latest+" وبيتعمل restart", time.Now()
+	g.mu.Unlock()
 	exitFn(0)
 	return nil
 }
 
+// setUpdateState makes every apply step visible: the settings page reads it from
+// /api/update/check (apply.state) and it lands in update.log, so a silent
+// "detected but nothing happened" update cannot happen again.
+func (g *Gateway) setUpdateState(s string) {
+	g.mu.Lock()
+	g.updState, g.updStateAt = s, time.Now()
+	g.mu.Unlock()
+	g.updateLog("state: " + s)
+}
+
 // spawnDetachedFn / exitFn are vars so tests can observe without a real swap.
-var spawnDetachedFn = func(script string) {
-	c := exec.Command(script)
+// The swap helper MUST go through cmd.exe: a .bat is not a Win32 image, so
+// exec.Command(script) cannot start it on Windows — that failure used to be
+// swallowed and the process exited anyway, stranding the staged update.
+var spawnDetachedFn = func(script string) error {
+	c := exec.Command("cmd", "/c", `"`+script+`"`)
 	hideWindow(c)
 	c.Dir = filepath.Dir(script)
-	_ = c.Start()
+	return c.Start()
 }
 var exitFn = os.Exit
 
@@ -1033,10 +1067,14 @@ func (g *Gateway) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	cfg := g.loadUpdateCfg()
 	g.mu.Lock()
 	la, laAt := g.lastApply, g.lastApplyAt
+	st, stAt := g.updState, g.updStateAt
 	g.mu.Unlock()
-	apply := map[string]string{"msg": la}
+	apply := map[string]string{"msg": la, "state": st}
 	if !laAt.IsZero() {
 		apply["at"] = laAt.Format("15:04:05")
+	}
+	if !stAt.IsZero() {
+		apply["state_at"] = stAt.Format("15:04:05")
 	}
 	jsonOut(w, map[string]any{"info": info, "auto": cfg.Auto, "apply": apply})
 }
@@ -1056,6 +1094,28 @@ func (g *Gateway) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	g.mu.Unlock()
 	if !info.Available {
 		info = g.checkUpdate(true)
+	}
+	if !info.Available {
+		writeErr(w, 404, "مفيش نسخة جديدة متاحة دلوقتي")
+		return
+	}
+	if NativeUI == "1" {
+		// native bundle: download + verify + stage + swap in the background; the
+		// settings page follows apply.state from /api/update/check.
+		go func() {
+			g.updateLog("manual native apply start " + info.Latest)
+			g.saveState()
+			if err := g.ApplyUpdateNative(info, exe); err != nil {
+				restartLogDir = g.P.Logs()
+				restartLog("manual native update to " + info.Latest + " failed: " + err.Error())
+				g.mu.Lock()
+				g.lastApply, g.lastApplyAt = "فشل التثبيت: "+err.Error(), time.Now()
+				g.mu.Unlock()
+				g.saveState()
+			}
+		}()
+		jsonOut(w, map[string]string{"ok": "بدأ تنزيل وتثبيت " + info.Latest + " — الحالة بتظهر هنا أول بأول"})
+		return
 	}
 	g.saveState()
 	if err := g.ApplyUpdate(info, exe); err != nil {

@@ -65,7 +65,7 @@ func TestAutoUpdatePassNativeApplies(t *testing.T) {
 	}
 	called := false
 	oldSpawn, oldExit := spawnDetachedFn, exitFn
-	spawnDetachedFn = func(string) { called = true }
+	spawnDetachedFn = func(string) error { called = true; return nil }
 	exitFn = func(int) {}
 	defer func() { spawnDetachedFn, exitFn = oldSpawn, oldExit }()
 	// stageNativeUpdate runs inside ApplyUpdateNative; point exePath at a temp bundle

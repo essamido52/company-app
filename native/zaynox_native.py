@@ -473,7 +473,8 @@ class Sidebar(QWidget):
                            ("rules", "القواعد"), ("mkt", "التسويق"),
                            ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
                            ("ops", "التشغيل"), ("friends", "الأصدقاء"),
-                           ("owner", "المالك"), ("sett", "الإعدادات")):
+                           ("owner", "المالك"), ("status", "الحالة"),
+                           ("sett", "الإعدادات")):
             b = QPushButton(label)
             b.setObjectName("navBtn")
             b.setCheckable(True)
@@ -1984,12 +1985,20 @@ class SettingsPage(QWidget):
         self.diagBtn = QPushButton("نزّل تقرير التشخيص")
         self.diagBtn.setObjectName("ghostBtn")
         brow.addWidget(self.diagBtn)
+        self.applyBtn = QPushButton("نزّل وثبّت النسخة الجديدة دلوقتي")
+        self.applyBtn.setObjectName("primaryBtn")
+        self.applyBtn.hide()
+        brow.addWidget(self.applyBtn)
         brow.addStretch(1)
         l2.addLayout(brow)
         self.updMsg = QLabel("")
         self.updMsg.setObjectName("projMeta")
         self.updMsg.setWordWrap(True)
         l2.addWidget(self.updMsg)
+        self.updState = QLabel("")
+        self.updState.setObjectName("projMeta")
+        self.updState.setWordWrap(True)
+        l2.addWidget(self.updState)
         n2 = QLabel("بيتأكد من البصمة (sha256) وإن النسخة الجديدة بتشتغل قبل ما يبدّل، وبياناتك مش بتتلمس. تقرير التشخيص ملف واحد فيه النسخة واللوجات والحالة، من غير أي مفاتيح أو أسرار.")
         n2.setObjectName("projMeta")
         n2.setWordWrap(True)
@@ -2051,6 +2060,7 @@ class SettingsPage(QWidget):
         bl.addStretch(1)
 
         self.on_save_upd = None
+        self.on_apply = None
         self.on_rollback = None
         self.on_diag = None
         self.on_linux_install = None
@@ -2060,6 +2070,7 @@ class SettingsPage(QWidget):
         self.saveBtn.clicked.connect(lambda: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip() or DEFAULT_REPO, self.autoChk.isChecked()))
         self.autoChk.toggled.connect(lambda c: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip() or DEFAULT_REPO, c))
         self.rbBtn.clicked.connect(lambda: self.on_rollback and self.on_rollback())
+        self.applyBtn.clicked.connect(lambda: self.on_apply and self.on_apply())
         self.diagBtn.clicked.connect(lambda: self.on_diag and self.on_diag())
         self.linuxCard = c4
         if getattr(sys, "frozen", False):
@@ -2094,6 +2105,20 @@ class SettingsPage(QWidget):
             else:
                 txt = "إنت على آخر نسخة (" + str(cur) + "). اتفحص الساعة " + str(chk)
             self.updMsg.setText(txt)
+        self.applyBtn.setVisible(bool(info.get("available")))
+        ap = (upd or {}).get("apply") or {}
+        lines = []
+        if ap.get("state"):
+            ln = "حالة التثبيت: " + str(ap["state"])
+            if ap.get("state_at"):
+                ln += " (الساعة " + str(ap["state_at"]) + ")"
+            lines.append(ln)
+        if ap.get("msg"):
+            ln = "آخر تثبيت: " + str(ap["msg"])
+            if ap.get("at"):
+                ln += " (الساعة " + str(ap["at"]) + ")"
+            lines.append(ln)
+        self.updState.setText("\n".join(lines))
         st = (linux or {}).get("state", "")
         if st == "native-linux":
             self.lxState.setText("البرنامج شغال على لينكس أصلي.")
@@ -2635,6 +2660,84 @@ class OwnerPage(QWidget):
         self.unCard.setVisible(reg)
 
 
+class StatusPage(QWidget):
+    """الحالة: every feature with its REAL state from the backend self-check
+    (verified / failed / not tested). No fixed list: the report grows as
+    features register their own checks."""
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(14)
+        head = QHBoxLayout()
+        t = QLabel("الحالة")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        head.addStretch(1)
+        self.runBtn = QPushButton("اعمل فحص شامل دلوقتي")
+        self.runBtn.setObjectName("primaryBtn")
+        head.addWidget(self.runBtn)
+        lay.addLayout(head)
+        self.summary = QLabel("بيقرأ آخر تقرير…")
+        self.summary.setObjectName("projMeta")
+        self.summary.setWordWrap(True)
+        lay.addWidget(self.summary)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        self.rows = QVBoxLayout(body)
+        self.rows.setContentsMargins(0, 0, 0, 0)
+        self.rows.setSpacing(6)
+        self.scroll.setWidget(body)
+        lay.addWidget(self.scroll, 1)
+        self.on_run = None
+        self.runBtn.clicked.connect(lambda: self.on_run and self.on_run())
+
+    def render(self, rep, running=False):
+        self.runBtn.setEnabled(not running)
+        if running:
+            self.summary.setText("الفحص شغال… بيختبر كل ميزة فعلا، ممكن ياخد دقيقة.")
+            return
+        if not rep or not rep.get("items"):
+            self.summary.setText("مفيش تقرير لسه — دوس «اعمل فحص شامل دلوقتي» عشان البرنامج يختبر كل ميزة فعلا.")
+            return
+        self.summary.setText(
+            "آخر فحص: " + str(rep.get("generated_at", ""))[:19].replace("T", " ") +
+            " | نسخة " + str(rep.get("version", "")) + " على " + str(rep.get("os", "")) +
+            " — شغال: " + str(rep.get("pass", 0)) +
+            "، فيه مشكلة: " + str(rep.get("fail", 0)) +
+            "، مش متختبرش: " + str(rep.get("not_tested", 0)))
+        while self.rows.count():
+            it = self.rows.takeAt(0)
+            w = it.widget()
+            if w:
+                w.deleteLater()
+        for it in rep.get("items"):
+            row = QFrame()
+            row.setObjectName("card")
+            h = QHBoxLayout(row)
+            h.setContentsMargins(14, 10, 14, 10)
+            h.setSpacing(10)
+            name = QLabel(str(it.get("name") or it.get("id") or ""))
+            name.setObjectName("cellText")
+            name.setWordWrap(True)
+            h.addWidget(name, 2)
+            detail = QLabel(str(it.get("detail") or ""))
+            detail.setObjectName("projMeta")
+            detail.setWordWrap(True)
+            h.addWidget(detail, 3)
+            status = str(it.get("status") or "not_tested")
+            label = {"pass": "شغال", "fail": "فيه مشكلة"}.get(status, "مش متختبرش")
+            kind = {"pass": "ok", "fail": "err"}.get(status, "warn")
+            h.addWidget(Pill(label, kind))
+            if it.get("verified_on_windows"):
+                h.addWidget(Pill("متأكد على ويندوز", "ok"))
+            self.rows.addWidget(row)
+        self.rows.addStretch(1)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -2668,13 +2771,15 @@ class MainWindow(QMainWindow):
         self.err = ErrorsPage()
         self.res = ResultsPage()
         self.sett = SettingsPage()
+        self.status = StatusPage()
         self.friends = FriendsPage()
         self.pages = {"home": self.home, "chat": self.chat, "spec": self.spec,
                       "plan": self.plan, "models": self.models,
                       "gates": self.gates, "rules": self.rules,
                       "mkt": self.mkt, "err": self.err, "res": self.res,
                       "ops": self.ops, "friends": self.friends,
-                      "owner": self.owner, "sett": self.sett}
+                      "owner": self.owner, "status": self.status,
+                      "sett": self.sett}
         for pg in self.pages.values():
             self.stack.addWidget(pg)
         self.plan.on_project = self.pick_project
@@ -2699,7 +2804,10 @@ class MainWindow(QMainWindow):
         self.res.on_view = self.store_view
         self.res.on_pack = self.store_pack
         self.res.on_export = self.store_export
+        self._status_report = None
+        self.status.on_run = self.status_run
         self.sett.on_save_upd = self.upd_save
+        self.sett.on_apply = self.upd_apply
         self.sett.on_save_settings = self.settings_save
         self.sett.on_rollback = self.upd_rollback
         self.sett.on_diag = self.diag_download
@@ -2918,6 +3026,28 @@ class MainWindow(QMainWindow):
         self.sett.updMsg.setText(m)
         self.refresh()
 
+    def upd_apply(self):
+        self.sett.updState.setText("بيبدأ التنزيل والتثبيت…")
+        QApplication.processEvents()
+        r = api("/api/update/apply", {}, timeout=15)
+        if r is None or r.get("error"):
+            self.sett.updState.setText("خطأ: " + str((r or {}).get("error", "مفيش رد")))
+        else:
+            self.sett.updState.setText(str(r.get("ok", "بدأ")))
+        self._last_refresh_sig = None
+        self.refresh()
+
+    def status_run(self):
+        self.status.render(self._status_report, running=True)
+        QApplication.processEvents()
+        rep = api("/api/selfcheck", {}, timeout=300)
+        if rep and not rep.get("error"):
+            self._status_report = rep
+            self.status.render(rep)
+        else:
+            self.status.render(self._status_report)
+            self.status.summary.setText("الفحص فشل: " + str((rep or {}).get("error", "مفيش رد")))
+
     def upd_rollback(self):
         r = api("/api/update/rollback", {}, timeout=30)
         self.sett.updMsg.setText(str((r or {}).get("ok") or (r or {}).get("error") or "تم"))
@@ -3025,6 +3155,7 @@ class MainWindow(QMainWindow):
         data["store_stats"] = api("/api/store/stats") or {}
         data["store_list"] = api("/api/store/list") or []
         data["upd"] = api("/api/update/check") or {}
+        data["selfcheck"] = api("/api/selfcheck") or {}
         data["linux"] = api("/api/linux/status") or {}
         data["owner"] = api("/api/owner/status") or {}
         data["friends"] = api("/api/friends/list") or {}
@@ -3103,6 +3234,10 @@ class MainWindow(QMainWindow):
         self.err.render(errs, api("/api/lessons") or [])
         self.res.render(api("/api/store/stats") or {}, api("/api/store/list") or [])
         self.sett.render(api("/api/update/check") or {}, api("/api/linux/status") or {}, api("/api/settings") or {})
+        sc = data.get("selfcheck") or {}
+        if sc.get("items"):
+            self._status_report = sc
+        self.status.render(self._status_report)
         owner_status = api("/api/owner/status") or {}
         self.friends.render(owner_status, (api("/api/friends/list") or {}).get("friends") or [])
         ops_data = api("/api/ops") or {}
