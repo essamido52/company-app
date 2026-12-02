@@ -19,7 +19,8 @@ pyinstaller --noconfirm --clean --windowed --name Zaynox \
   --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia \
   zaynox_native.py
 cd dist/Zaynox/_internal
-rm -f PySide6/Qt/lib/libQt6Quick* PySide6/Qt/lib/libQt6Qml* PySide6/Qt/lib/libQt6Pdf* PySide6/Qt/lib/libQt6WebEngine* 2>/dev/null || true
+rm -f PySide6/Qt/lib/libQt6Quick* PySide6/Qt/lib/libQt6Qml* PySide6/Qt/lib/libQt6Pdf* PySide6/Qt/lib/libQt6WebEngine* PySide6/Qt/lib/libQt6VirtualKeyboard* 2>/dev/null || true
+rm -f libQt6Quick* libQt6Qml* libQt6Pdf* libQt6WebEngine* libQt6VirtualKeyboard* 2>/dev/null || true
 rm -rf PySide6/Qt/translations PySide6/Qt/qml 2>/dev/null || true
 cd /tmp/n4build/dist
 mkdir -p "$OLDPWD/dist"

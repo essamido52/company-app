@@ -45,7 +45,8 @@ jobs:
             --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia ^
             zaynox_native.py
           cd dist\Zaynox\_internal
-          del /q PySide6\Qt\lib\libQt6Quick* PySide6\Qt\lib\libQt6Qml* PySide6\Qt\lib\libQt6Pdf* PySide6\Qt\lib\libQt6WebEngine* 2>nul
+          del /q PySide6\Qt\lib\libQt6Quick* PySide6\Qt\lib\libQt6Qml* PySide6\Qt\lib\libQt6Pdf* PySide6\Qt\lib\libQt6WebEngine* PySide6\Qt\lib\libQt6VirtualKeyboard* 2>nul
+          del /q libQt6Quick* libQt6Qml* libQt6Pdf* libQt6WebEngine* libQt6VirtualKeyboard* 2>nul
           rmdir /s /q PySide6\Qt\translations PySide6\Qt\qml 2>nul
           cd ..\..
           powershell Compress-Archive -Path Zaynox -DestinationPath Zaynox-windows-amd64-native.zip
