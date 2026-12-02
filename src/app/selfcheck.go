@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -172,9 +173,25 @@ func init() {
 			return item("protocol_adapters", "fail", "مفيش adapters مسجلة")
 		}
 		body := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":1}`)
+		// each adapter is asked through a path its own match() would accept in
+		// production: parse() is allowed to assume the wire shape match() saw
+		paths := []string{"/v1/messages", "/v1beta/models/m:generateContent", "/api/chat",
+			"/v1/responses", "/openai/deployments/d/chat/completions",
+			"/v1/projects/p/locations/l/models/m:generateContent",
+			"/v1/chat", "/v2/chat", "/generate", "/completion", "/v1/chat/completions"}
 		bad := 0
 		for _, ad := range inboundAdapters {
-			r, _ := http.NewRequest("POST", "/x", nil)
+			var r *http.Request
+			for _, p := range paths {
+				req, _ := http.NewRequest("POST", p, nil)
+				if ad.match(req) {
+					r = req
+					break
+				}
+			}
+			if r == nil { // no known path: parse must still never panic
+				r, _ = http.NewRequest("POST", "/x", nil)
+			}
 			if _, err := ad.parse(body, r); err != nil {
 				bad++
 			}
@@ -317,6 +334,11 @@ func init() {
 			return item("update_swap_dryrun", "fail", "مجلد التحديث مش بيتعمل: "+err.Error())
 		}
 		_ = os.RemoveAll(dir)
-		return item("update_swap_dryrun", "pass", "استبدال التحديث (dry-run): الملف والمجلد تمام")
+		if runtime.GOOS == "windows" { // the swap helper runs through cmd.exe; no cmd = no update
+			if _, err := exec.LookPath("cmd"); err != nil {
+				return item("update_swap_dryrun", "fail", "cmd.exe مش متاح — مساعد التبديل مش هيشتغل")
+			}
+		}
+		return item("update_swap_dryrun", "pass", "استبدال التحديث (dry-run): الملف والمجلد ومساعد التشغيل تمام")
 	})
 }

@@ -6,6 +6,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 )
@@ -44,8 +45,13 @@ var vertexAdapter = wireAdapter{
 		if err := json.Unmarshal(body, &in); err != nil {
 			return nil, err
 		}
-		model := r.URL.Path[strings.LastIndex(r.URL.Path, "/models/")+len("/models/"):]
-		model = strings.TrimSuffix(model, ":generateContent")
+		// LastIndex is -1 when the path has no /models/: slicing with it used to
+		// panic (slice bounds out of range), so reject the shape instead
+		i := strings.LastIndex(r.URL.Path, "/models/")
+		if i < 0 {
+			return nil, errors.New("مسار vertex ناقصه /models/")
+		}
+		model := strings.TrimSuffix(r.URL.Path[i+len("/models/"):], ":generateContent")
 		var msgs []map[string]string
 		for _, c := range in.Contents {
 			role := "user"

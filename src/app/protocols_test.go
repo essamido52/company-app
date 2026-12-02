@@ -192,3 +192,34 @@ func TestNoteRateLimitPreemptive(t *testing.T) {
 		t.Fatal("healthy remaining must not cool")
 	}
 }
+
+// Regression: vertexAdapter.parse used to panic (slice bounds [7:2]) on any
+// path without "/models/" — caught by the protocol_adapters self-check.
+func TestVertexParseRejectsPathWithoutModels(t *testing.T) {
+	r, _ := http.NewRequest("POST", "/x", nil)
+	if _, err := vertexAdapter.parse([]byte(`{"contents":[]}`), r); err == nil {
+		t.Fatal("path without /models/ must return an error, not panic or succeed")
+	}
+	r2, _ := http.NewRequest("POST", "/v1/projects/p/locations/l/models/gemini-2.0-flash:generateContent", nil)
+	out, err := vertexAdapter.parse([]byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`), r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["model"] != "gemini-2.0-flash" {
+		t.Fatalf("model extraction broke: %v", out["model"])
+	}
+}
+
+// The self-check must exercise every adapter through a path its match accepts.
+func TestProtocolAdaptersSelfCheckPasses(t *testing.T) {
+	g, err := newGateway(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := g.RunSelfCheck()
+	for _, it := range rep.Items {
+		if it.ID == "protocol_adapters" && it.Status != "pass" {
+			t.Fatalf("protocol_adapters = %s: %s", it.Status, it.Detail)
+		}
+	}
+}
