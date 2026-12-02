@@ -113,7 +113,8 @@ def qss(p):
     #appName {{ font-size: 21px; font-weight: 700; color: {p['text']}; }}
     #appSub {{ font-size: 15.5px; font-weight: 600; letter-spacing: 1.5px; color: {p['muted']}; }}
     #navBtn {{
-        text-align: right; padding: 11px 10px; border: none; border-radius: 10px;
+        text-align: right; padding: 9px 10px 13px; border: none; border-radius: 10px;
+        min-height: 22px;
         color: {p['muted']}; font-size: 14px; font-weight: 600; background: transparent;
     }}
     #navBtn:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
@@ -233,6 +234,7 @@ def _log_path():
 
 
 LOGPATH = _log_path()
+DEFAULT_REPO = "essamido52/company-app"  # fallback when the engine has no saved source yet
 
 
 def win_toast(title, msg):
@@ -309,7 +311,12 @@ def backend_start_sync(bp, preferred):
             return {"ok": True, "port": p, "attached": True}
         try:
             logf = open(LOGPATH, "a", encoding="utf-8")
-            env = dict(os.environ, COMPANYAPP_NOBROWSER="1", COMPANYAPP_PORT=p)
+            home = os.environ.get("COMPANYAPP_HOME") or os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "Zaynox")
+            try:
+                os.makedirs(home, exist_ok=True)
+            except OSError:
+                pass
+            env = dict(os.environ, COMPANYAPP_NOBROWSER="1", COMPANYAPP_PORT=p, COMPANYAPP_HOME=home)
             proc = subprocess.Popen([bp], env=env, stdout=logf, stderr=subprocess.STDOUT)
         except OSError as e:
             logline("launch failed on " + p + ": " + str(e))
@@ -333,7 +340,13 @@ def backend_start_sync(bp, preferred):
         except OSError:
             pass
     logline("engine did not start on any port")
-    return {"ok": False, "error": "engine did not start"}
+    tail = ""
+    try:
+        with open(LOGPATH, "r", encoding="utf-8", errors="replace") as f:
+            tail = " | ".join(f.read().strip().splitlines()[-2:])[:180]
+    except OSError:
+        pass
+    return {"ok": False, "error": "engine did not start" + (" — " + tail if tail else "")}
 
 
 class BackendStarter(QObject):
@@ -2007,8 +2020,8 @@ class SettingsPage(QWidget):
         self.on_save_settings = None
         self.piiChk.toggled.connect(lambda c: self.on_save_settings and self.on_save_settings())
         self.cacheChk.toggled.connect(lambda c: self.on_save_settings and self.on_save_settings())
-        self.saveBtn.clicked.connect(lambda: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip(), self.autoChk.isChecked()))
-        self.autoChk.toggled.connect(lambda c: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip(), c))
+        self.saveBtn.clicked.connect(lambda: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip() or DEFAULT_REPO, self.autoChk.isChecked()))
+        self.autoChk.toggled.connect(lambda c: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip() or DEFAULT_REPO, c))
         self.rbBtn.clicked.connect(lambda: self.on_rollback and self.on_rollback())
         self.diagBtn.clicked.connect(lambda: self.on_diag and self.on_diag())
         self.linuxCard = c4
@@ -2027,7 +2040,7 @@ class SettingsPage(QWidget):
             self.cacheChk.blockSignals(False)
         info = (upd or {}).get("info") or {}
         if not self.repoIn.hasFocus() and not self.repoIn.text():
-            self.repoIn.setText(str(info.get("repo", "")))
+            self.repoIn.setText(str(info.get("repo") or DEFAULT_REPO))
         self.autoChk.blockSignals(True)
         self.autoChk.setChecked(bool(info.get("auto", True)))
         self.autoChk.blockSignals(False)
@@ -2668,7 +2681,7 @@ class MainWindow(QMainWindow):
         self.goto("home")
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
-        self._window_busy = False
+        self._last_winevent = 0.0
         self.backend_state = "starting"
         self._refresh_busy = False
         self._refresh_done.connect(self._apply_refresh)
@@ -2695,8 +2708,9 @@ class MainWindow(QMainWindow):
             self.refresh()
         else:
             self.backend_state = "offline"
+            err = str(res.get("error") or res)[:220]
             self.sidebar.verLbl.setText("Zaynox — المحرك مش شغال")
-            self.home.render([], False, "", note="المحرك مش شغال — بنحاول تاني…")
+            self.home.render([], False, "", note="المحرك مش شغال (%s) — السجل: %s — بنحاول تاني…" % (err, LOGPATH))
             logline("backend failed: " + str(res))
             QTimer.singleShot(10000, self._retry_backend)
 
@@ -2933,20 +2947,19 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def moveEvent(self, e):
-        self._window_busy = True
+        self._last_winevent = time.monotonic()
         super().moveEvent(e)
 
     def resizeEvent(self, e):
-        self._window_busy = True
+        self._last_winevent = time.monotonic()
         super().resizeEvent(e)
 
     def refresh(self, sync=False):
-        if self._window_busy:  # a modal drag is in progress: repaint nothing, retry shortly
+        if not sync and time.monotonic() - getattr(self, "_last_winevent", 0) < 0.4:  # a modal drag just happened: repaint nothing, retry shortly
             QTimer.singleShot(600, self.refresh)
             return
         if self._refresh_busy:
             return
-        self._window_busy = False
         self._refresh_busy = True
         proj = self.current_project
         if sync:

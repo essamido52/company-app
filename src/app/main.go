@@ -804,10 +804,13 @@ func Main() {
 	}
 	if err != nil {
 		fmt.Println("خطأ في التشغيل:", err)
+		fmt.Println("مجلد البيانات:", root)
+		if g != nil {
+			restartLogDir = g.P.Logs()
+			launchLogDir = g.P.Logs()
+			restartLog("startup failed: " + err.Error())
+		}
 		fmt.Println("اضغط Enter للخروج")
-		restartLogDir = g.P.Logs()
-		launchLogDir = g.P.Logs()
-		restartLog("port busy " + port)
 		time.Sleep(10 * time.Second)
 		os.Exit(1)
 	}

@@ -95,8 +95,10 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 			ETagNative string `json:"etag_native"`
 		}
 		if json.Unmarshal(b, &f) == nil {
-			if f.Repo != "" {
-				c.Repo = f.Repo
+			if r := strings.TrimSpace(f.Repo); r != "" {
+				if parts := strings.Split(r, "/"); len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+					c.Repo = r
+				} // a malformed saved repo (old UI, typo) must not break updates: keep the build default
 			}
 			if f.APIBase != "" {
 				c.APIBase = f.APIBase
@@ -537,7 +539,7 @@ func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) Update
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil || resp.StatusCode != 200 {
-		info.Error = "مقدرتش أوصل لمصدر التحديث (HTTP " + resp.Status + ")"
+		info.Error = "مصدر التحديث رد " + resp.Status + " من " + cfg.APIBase + "/repos/" + cfg.Repo + "/releases"
 		return info
 	}
 	if et := resp.Header.Get("ETag"); et != "" && et != cfg.ETagNative {
