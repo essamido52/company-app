@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -97,5 +98,87 @@ func TestAutoUpdatePassNativeApplies(t *testing.T) {
 	}
 	if !called {
 		t.Fatal("swapper was not spawned")
+	}
+}
+
+// Regression for win-16's dead updater: the workflow's Compress-Archive writes
+// BACKSLASH separators plus a backslash-terminated dir entry (PySide6\plugins\).
+// That dir entry was written as an empty FILE, the next file under it failed
+// ENOTDIR, and staging died halfway — no swap script, broken half-bundle.
+func TestStageNativeUpdateBackslashZip(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	mk := func(name, content string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(content))
+	}
+	mk("Zaynox\\Zaynox.exe", "shell")
+	mk("Zaynox\\_internal\\base_library.zip", "lib")
+	mk("Zaynox\\_internal\\PySide6\\plugins\\", "") // the killer entry: dir with trailing backslash
+	mk("Zaynox\\_internal\\PySide6\\plugins\\generic\\qtuiotouchplugin.dll", "dll")
+	mk("Zaynox\\_internal\\shiboken6\\shiboken6.abi3.dll", "dll2")
+	mk("Zaynox\\_internal\\zaynox-backend.exe", "backend")
+	zw.Close()
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "Zaynox", "_internal")
+	os.MkdirAll(binDir, 0o755)
+	exe := filepath.Join(binDir, "zaynox-backend.exe")
+	os.WriteFile(exe, []byte("old"), 0o755)
+
+	if _, err := stageNativeUpdate(buf.Bytes(), exe, "native-win-17"); err != nil {
+		t.Fatal("backslash zip must stage cleanly:", err)
+	}
+	st := filepath.Join(dir, "Zaynox.new")
+	for _, k := range []string{"Zaynox.exe", "_internal/base_library.zip", "_internal/PySide6/plugins/generic/qtuiotouchplugin.dll", "_internal/shiboken6/shiboken6.abi3.dll", "_internal/zaynox-backend.exe"} {
+		if _, err := os.Stat(filepath.Join(st, filepath.FromSlash(k))); err != nil {
+			t.Fatal("staged file missing:", k, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(st, "_internal", "PySide6", "plugins")); err != nil || !fi.IsDir() {
+		t.Fatal("plugins must be a directory, not the old empty-file bug")
+	}
+}
+
+// Real-artifact verification: stage the actual published win-17 zip when it is
+// present locally (downloaded during development); skipped otherwise.
+func TestStageRealWin17Zip(t *testing.T) {
+	zb, err := os.ReadFile("/tmp/win17.zip")
+	if err != nil {
+		t.Skip("real win-17 zip not present")
+	}
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "Zaynox", "_internal")
+	os.MkdirAll(binDir, 0o755)
+	exe := filepath.Join(binDir, "zaynox-backend.exe")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	if _, err := stageNativeUpdate(zb, exe, "native-win-17"); err != nil {
+		t.Fatal("real win-17 zip must stage cleanly:", err)
+	}
+	st := filepath.Join(dir, "Zaynox.new")
+	n := 0
+	filepath.Walk(st, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			n++
+		}
+		return nil
+	})
+	zr, zerr := zip.OpenReader("/tmp/win17.zip")
+	if zerr != nil {
+		t.Skip("real win-17 zip not readable")
+	}
+	defer zr.Close()
+	want := 0
+	for _, f := range zr.File {
+		name := strings.ReplaceAll(f.Name, `\`, "/")
+		if !f.FileInfo().IsDir() && !strings.HasSuffix(name, "/") {
+			want++
+		}
+	}
+	if n != want {
+		t.Fatalf("expected %d staged files from the real zip, got %d", want, n)
 	}
 }

@@ -829,7 +829,15 @@ func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 	g.setUpdateState("النسخة اتحققت (sha256)، بيتم تجهيز التثبيت…")
 	script, err := stageNativeUpdate(zb, exePath, info.Latest)
 	if err != nil {
-		g.setUpdateState("فشل تجهيز التثبيت: " + err.Error())
+		// keep the verified zip next to the install: a manual finish (extract +
+		// rename the folder) then needs no re-download
+		dir := filepath.Dir(exePath)
+		if strings.EqualFold(filepath.Base(dir), "_internal") {
+			dir = filepath.Dir(dir)
+		}
+		zp := dir + "-update.zip"
+		_ = os.WriteFile(zp, zb, 0o644)
+		g.setUpdateState("فشل تجهيز التثبيت: " + err.Error() + " — النسخة متنزلة ومتأكد منها في " + zp)
 		return err
 	}
 	g.updateLog("native apply: staged, swapping and restarting")
@@ -885,18 +893,33 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		installDir = filepath.Dir(binDir)
 	}
 	staging := installDir + ".new"
-	os.RemoveAll(staging)
+	if err := os.RemoveAll(staging); err != nil { // a leftover partial stage must not mix into the new one
+		return "", errors.New("مقدرتش أنضّف مجلد التجهيز القديم: " + err.Error())
+	}
+	// Zip entries use "/" by spec, but the workflow's Compress-Archive (Windows
+	// PowerShell 5.1) writes backslashes — INCLUDING a dir entry ending in a
+	// backslash (PySide6\plugins\). Go's IsDir only sees a trailing "/", so that dir used
+	// to be written as an empty FILE named plugins; the next real file under it
+	// then failed ENOTDIR and staging died halfway: no swap script, a broken
+	// half-bundle, invisible retries forever (win-16's dead updater). Normalize
+	// both separators to "/" so this behaves identically everywhere.
+	norm := func(s string) string { return strings.ReplaceAll(s, `\`, "/") }
 	// the zip ships one top folder (Zaynox/...); strip it so staging == bundle root
 	strip := ""
 	for _, f := range zr.File {
-		parts := strings.SplitN(filepath.ToSlash(f.Name), "/", 2)
+		parts := strings.SplitN(norm(f.Name), "/", 2)
 		if len(parts) == 2 && parts[1] != "" {
 			strip = parts[0] + "/"
 			break
 		}
 	}
+	type writtenFile struct {
+		dst  string
+		size int64
+	}
+	var written []writtenFile
 	for _, f := range zr.File {
-		name := strings.TrimPrefix(filepath.ToSlash(f.Name), strip)
+		name := strings.TrimPrefix(norm(f.Name), strip)
 		if name == "" {
 			continue
 		}
@@ -904,11 +927,15 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		if !strings.HasPrefix(dst, staging) {
 			return "", errors.New("ملف التحديث فيه مسار مش أمن")
 		}
-		if f.FileInfo().IsDir() {
-			os.MkdirAll(dst, 0o755)
+		if f.FileInfo().IsDir() || strings.HasSuffix(name, "/") { // dir entry, either separator style
+			if err := os.MkdirAll(dst, 0o755); err != nil {
+				return "", err
+			}
 			continue
 		}
-		os.MkdirAll(filepath.Dir(dst), 0o755)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return "", err
+		}
 		rc, err := f.Open()
 		if err != nil {
 			return "", err
@@ -918,9 +945,31 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(dst, data, 0o755); err != nil {
-			return "", err
+		// a fresh DLL can lose a brief race with a virus scanner: retry before
+		// giving up, and name the entry when it really fails
+		var werr error
+		for try := 0; try < 4; try++ {
+			if werr = os.WriteFile(dst, data, 0o755); werr == nil {
+				break
+			}
+			time.Sleep(300 * time.Millisecond)
 		}
+		if werr != nil {
+			return "", errors.New("فشل استخراج " + name + ": " + werr.Error())
+		}
+		written = append(written, writtenFile{dst, int64(len(data))})
+	}
+	// completeness check: every file entry must be on disk with its real size —
+	// a partial bundle must never reach the swap step
+	missing := 0
+	for _, w := range written {
+		if st, err := os.Stat(w.dst); err != nil || st.Size() != w.size {
+			missing++
+		}
+	}
+	if missing > 0 {
+		os.RemoveAll(staging)
+		return "", errors.New("الاستخراج طلع ناقص (" + fmt.Sprint(missing) + " ملف) — التحديث اتلغى والنسخة الحالية سليمة")
 	}
 	// smoke check: the staged bundle must contain the backend exe we are replacing
 	if _, err := os.Stat(filepath.Join(staging, filepath.Base(binDir), filepath.Base(exePath))); err != nil {
@@ -928,26 +977,49 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		return "", errors.New("النسخة الجديدة ناقصها ملف التشغيل، التحديث اتلغى")
 	}
 	prev := installDir + ".prev"
-	self := exePath
 	shell := filepath.Join(installDir, "Zaynox.exe")
 	bat := installDir + "-swap.bat"
+	// the moves retry (a virus scanner or indexer can hold a file briefly), a
+	// failed swap restores the old bundle and relaunches it, and the script only
+	// deletes itself after a SUCCESSFUL swap so a failure stays diagnosable
 	lines := []string{
 		"@echo off",
-		"rem waits for the app to exit, swaps the bundle, relaunches",
+		"rem waits for the app to exit, swaps the bundle, relaunches; logs on failure",
 		"ping -n 4 127.0.0.1 >nul",
 		"taskkill /PID " + fmt.Sprint(os.Getpid()) + " /F >nul 2>&1",
 		"taskkill /PID " + fmt.Sprint(os.Getppid()) + " /F >nul 2>&1",
 		"ping -n 2 127.0.0.1 >nul",
 		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\"",
-		"move \"" + installDir + "\" \"" + prev + "\" >nul",
-		"move \"" + staging + "\" \"" + installDir + "\" >nul",
+		"set TRIES=0",
+		":swap",
+		"if not exist \"" + installDir + "\" goto stage2",
+		"move \"" + installDir + "\" \"" + prev + "\" >nul 2>&1",
+		"if errorlevel 1 goto again",
+		":stage2",
+		"move \"" + staging + "\" \"" + installDir + "\" >nul 2>&1",
+		"if errorlevel 1 goto again",
 		"start \"\" \"" + shell + "\"",
 		"del \"%~f0\"",
+		"exit /b 0",
+		":again",
+		"set /a TRIES+=1",
+		"if %TRIES% GEQ 10 goto failed",
+		"ping -n 3 127.0.0.1 >nul",
+		"goto swap",
+		":failed",
+		"echo %DATE% %TIME% swap failed after %TRIES% tries>>\"" + installDir + "-swap.log\"",
+		"if not exist \"" + installDir + "\" if exist \"" + prev + "\" move \"" + prev + "\" \"" + installDir + "\" >nul 2>&1",
+		"if exist \"" + shell + "\" start \"\" \"" + shell + "\"",
 	}
-	if err := os.WriteFile(bat, []byte(strings.Join(lines, "\r\n")), 0o755); err != nil {
-		return "", err
+	content := []byte(strings.Join(lines, "\r\n"))
+	if err := os.WriteFile(bat, content, 0o755); err != nil {
+		// some machines block .bat creation next to the install; TEMP usually works
+		alt := filepath.Join(os.TempDir(), "Zaynox-swap.bat")
+		if err2 := os.WriteFile(alt, content, 0o755); err2 != nil {
+			return "", errors.New("مقدرتش أكتب مساعد التبديل: " + err.Error())
+		}
+		bat = alt
 	}
-	_ = self
 	return bat, nil
 }
 
