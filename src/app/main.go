@@ -174,12 +174,12 @@ func (g *Gateway) Handler() http.Handler {
 		return g.rafeeqHandler()
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/icon.png", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/icon.png", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "max-age=86400")
 		w.Write(iconPNG)
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
@@ -188,21 +188,21 @@ func (g *Gateway) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(indexHTML)
 	})
-	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			writeErr(w, 405, "POST only")
 			return
 		}
 		g.Proxy(w, r)
 	})
-	mux.HandleFunc("/v1/models", g.handleV1Models)
-	mux.HandleFunc("/api/status", g.handleStatus)
-	mux.HandleFunc("/api/store/stats", g.handleStoreStats)
-	mux.HandleFunc("/api/store/pack", g.handleStorePack)
-	mux.HandleFunc("/api/store/list", g.handleStoreList)
-	mux.HandleFunc("/api/store/view", g.handleStoreView)
-	mux.HandleFunc("/api/store/export", g.handleStoreExport)
-	mux.HandleFunc("/api/update/log", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/v1/models", g.handleV1Models)
+	g.regAPI(mux, "/api/status", g.handleStatus)
+	g.regAPI(mux, "/api/store/stats", g.handleStoreStats)
+	g.regAPI(mux, "/api/store/pack", g.handleStorePack)
+	g.regAPI(mux, "/api/store/list", g.handleStoreList)
+	g.regAPI(mux, "/api/store/view", g.handleStoreView)
+	g.regAPI(mux, "/api/store/export", g.handleStoreExport)
+	g.regAPI(mux, "/api/update/log", func(w http.ResponseWriter, r *http.Request) {
 		tail := func(name string) []string {
 			b, err := os.ReadFile(filepath.Join(g.P.Logs(), name))
 			if err != nil {
@@ -216,11 +216,14 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		jsonOut(w, map[string]any{"update": tail("update.log"), "restart": tail("restart.log")})
 	})
-	mux.HandleFunc("/api/update/check", g.handleUpdateCheck)
-	mux.HandleFunc("/api/update/apply", g.handleUpdateApply)
-	mux.HandleFunc("/api/update/rollback", g.handleUpdateRollback)
-	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })
-	mux.HandleFunc("/api/diag", g.handleDiag)
+	g.regAPI(mux, "/api/update/check", g.handleUpdateCheck)
+	g.regAPI(mux, "/api/update/apply", g.handleUpdateApply)
+	g.regAPI(mux, "/api/update/rollback", g.handleUpdateRollback)
+	g.regAPI(mux, "/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })
+	g.regAPI(mux, "/api/diag", g.handleDiag)
+	g.regAPI(mux, "/api/selfcheck", g.handleSelfCheck)
+	g.regAPI(mux, "/api/diagnostics/config", g.handleDiagConfig)
+	g.regAPI(mux, "/api/diagnostics/send", g.handleDiagSend)
 	g.registerCompany(mux)
 	g.registerProbe(mux)
 	g.registerSelftest(mux)
@@ -234,9 +237,9 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerOwnerAPI(mux)
 	g.registerFriendsAPI(mux)
 	g.registerChat2(mux)
-	mux.HandleFunc("/api/gates", g.handleGates)
-	mux.HandleFunc("/api/ledger", g.handleLedger)
-	mux.HandleFunc("/api/env", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/api/gates", g.handleGates)
+	g.regAPI(mux, "/api/ledger", g.handleLedger)
+	g.regAPI(mux, "/api/env", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		items, at := g.envCache, g.envAt
 		g.mu.Unlock()
@@ -248,7 +251,7 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		jsonOut(w, items)
 	})
-	mux.HandleFunc("/api/env/action", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/api/env/action", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			writeErr(w, 405, "POST only")
 			return
@@ -270,22 +273,22 @@ func (g *Gateway) Handler() http.Handler {
 		g.mu.Unlock()
 		jsonOut(w, map[string]string{"message": msg})
 	})
-	mux.HandleFunc("/api/account/add", g.handleAdd)
+	g.regAPI(mux, "/api/account/add", g.handleAdd)
 	g.registerProtocols(mux)
 	g.registerDiscovery(mux)
 	g.registerSettings(mux)
 	g.registerProviderTerms(mux)
-	mux.HandleFunc("/api/account/delete", g.handleDelete)
-	mux.HandleFunc("/api/account/toggle", g.handleToggle)
-	mux.HandleFunc("/api/provider/rotate", g.handleRotate)
-	mux.HandleFunc("/api/models/refresh", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/api/account/delete", g.handleDelete)
+	g.regAPI(mux, "/api/account/toggle", g.handleToggle)
+	g.regAPI(mux, "/api/provider/rotate", g.handleRotate)
+	g.regAPI(mux, "/api/models/refresh", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			writeErr(w, 405, "POST only")
 			return
 		}
 		jsonOut(w, g.RefreshModels())
 	})
-	mux.HandleFunc("/api/cooldown/clear", func(w http.ResponseWriter, r *http.Request) {
+	g.regAPI(mux, "/api/cooldown/clear", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		g.cool = map[string]time.Time{}
 		g.strikes = map[string]int{}
@@ -789,6 +792,16 @@ func Main() {
 		port = v
 	}
 	g, err := newGateway(root)
+	if len(os.Args) > 1 && os.Args[1] == "-selfcheck" && err == nil { // CLI self-test for support
+		rep := g.RunSelfCheck()
+		fmt.Printf("self-test: ناجح %d | فاشل %d | مش متختبرش %d — التقرير في %s\n", rep.Pass, rep.Fail, rep.NotTested, filepath.Join(g.P.Data(), "diagnostics", "latest.txt"))
+		for _, it := range rep.Items {
+			if it.Status != "pass" {
+				fmt.Printf("[%s] %s: %s\n", it.Status, it.ID, it.Detail)
+			}
+		}
+		return
+	}
 	if err != nil {
 		fmt.Println("خطأ في التشغيل:", err)
 		fmt.Println("اضغط Enter للخروج")
@@ -868,4 +881,11 @@ func Main() {
 	if err := srv.Serve(ln); err != nil {
 		fmt.Println(err)
 	}
+}
+
+// regAPI registers an API route and records it, so the self-test sweep covers every
+// endpoint automatically as the program grows (Mo's rule: no fixed test lists).
+func (g *Gateway) regAPI(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
+	g.apiRoutes = append(g.apiRoutes, pattern)
+	mux.HandleFunc(pattern, h)
 }

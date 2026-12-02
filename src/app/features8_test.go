@@ -168,6 +168,7 @@ func TestClassifyPerProviderBilling(t *testing.T) {
 	if !g.paidBlocked["openrouter/m1"] {
 		t.Fatal("openrouter 402 must block the model")
 	}
+	time.Sleep(100 * time.Millisecond) // let the async state save finish before TempDir cleanup
 }
 
 // handoff11b: unusable models (not found / no access for this key) are dropped from
@@ -216,4 +217,5 @@ func TestClassifyDropsUnusableModels(t *testing.T) {
 	if cs := g.candidates("m1"); len(cs) != 0 {
 		t.Fatal("dropped model must not be a candidate")
 	}
+	time.Sleep(100 * time.Millisecond) // let the async state save finish before TempDir cleanup
 }

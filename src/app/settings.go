@@ -10,15 +10,18 @@ import (
 )
 
 type appSettings struct {
-	RedactPII   bool   `json:"redact_pii"`
-	SemCache    bool   `json:"semantic_cache"`
-	UsageCount  bool   `json:"usage_count"`
-	NightMode   bool   `json:"night_mode"`
-	NightStart  string `json:"night_start"` // "HH:MM" local; empty = always
-	NightEnd    string `json:"night_end"`
-	DebateMode  bool   `json:"debate_mode"`
-	DailyReport bool   `json:"daily_report"`
-	AutoBackup  bool   `json:"auto_backup"`
+	RedactPII    bool   `json:"redact_pii"`
+	SemCache     bool   `json:"semantic_cache"`
+	UsageCount   bool   `json:"usage_count"`
+	NightMode    bool   `json:"night_mode"`
+	NightStart   string `json:"night_start"` // "HH:MM" local; empty = always
+	NightEnd     string `json:"night_end"`
+	DebateMode   bool   `json:"debate_mode"`
+	DailyReport  bool   `json:"daily_report"`
+	AutoBackup   bool   `json:"auto_backup"`
+	DiagRepo     string `json:"diag_repo,omitempty"`      // owner/repo للتشخيص (private بس)
+	DiagAutoSend bool   `json:"diag_auto_send,omitempty"` // opt-in بس
+	DiagTokenEnc string `json:"diag_token_enc,omitempty"` // مشفر بمفتاح الجهاز، مش plaintext أبدا
 }
 
 func defaultSettings() appSettings {

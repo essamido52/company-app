@@ -1108,6 +1108,57 @@ class ModelsPage(QWidget):
         pl.addWidget(pbtn)
         self.bodyLay.addWidget(pcard)
 
+        dcard = QFrame()
+        dcard.setObjectName("card")
+        dl = QVBoxLayout(dcard)
+        dl.setContentsMargins(18, 14, 18, 14)
+        dl.setSpacing(8)
+        dt = QLabel("الفحص الذاتي الشامل")
+        dt.setObjectName("section")
+        dl.addWidget(dt)
+        dd = QLabel("فحص حقيقي لكل ميزة (مش قائمة ثابتة — كل ميزة بتسجل فحصها لوحدها). التقرير بيتكتب في مجلد diagnostics وبيتخفي منه أي مفاتيح أو بيانات شخصية. ابعت ملف latest.txt على واتساب لو حبيت.")
+        dd.setObjectName("projMeta")
+        dd.setWordWrap(True)
+        dl.addWidget(dd)
+        dbtn = QPushButton("شغّل الفحص الذاتي")
+        dbtn.setObjectName("ghostBtn")
+        dl.addWidget(dbtn)
+        drep = QLabel("")
+        drep.setObjectName("projMeta")
+        drep.setWordWrap(True)
+        dl.addWidget(drep)
+        dsbtn = QPushButton("أرسل التشخيص لجيتهاب (repo خاص، اختياري)")
+        dsbtn.setObjectName("ghostBtn")
+        dl.addWidget(dsbtn)
+        dauto = QCheckBox("أرسل تلقائيا بعد كل فحص (مقفول افتراضيا)")
+        dl.addWidget(dauto)
+        def run_selfcheck():
+            drep.setText("الفحص شغال — بياخد حتى دقيقة…")
+            def work():
+                rep = api("/api/selfcheck", payload={}, timeout=180)
+                if not rep:
+                    drep.setText("الفحص مكملش — شوف ملف التقرير في مجلد diagnostics")
+                    return
+                lines = ["ناجح %d | فاشل %d | مش متختبرش %d" % (rep.get("pass", 0), rep.get("fail", 0), rep.get("not_tested", 0))]
+                for it in rep.get("items", []):
+                    if it.get("status") != "pass":
+                        lines.append("[%s] %s: %s" % (it.get("status"), it.get("id"), it.get("detail", "")))
+                drep.setText("\n".join(lines[:14]))
+            threading.Thread(target=work, daemon=True).start()
+        def send_diag():
+            drep.setText("بيتم الرفع…")
+            def work():
+                rep = api("/api/diagnostics/send", payload={}, timeout=60) or {}
+                drep.setText(rep.get("result") or rep.get("error") or "الرفع فشل — راجع الإعدادات")
+            threading.Thread(target=work, daemon=True).start()
+        def toggle_auto():
+            cfg = api("/api/diagnostics/config") or {}
+            api("/api/diagnostics/config", payload={"repo": cfg.get("repo", ""), "token": "", "auto_send": dauto.isChecked()})
+        dbtn.clicked.connect(run_selfcheck)
+        dsbtn.clicked.connect(send_diag)
+        dauto.clicked.connect(toggle_auto)
+        self.bodyLay.addWidget(dcard)
+
         usage = data.get("usage") or {}
         if any(v > 0 for v in usage.values()):
             secU = QLabel("الاستخدام لكل موديل")

@@ -104,6 +104,7 @@ type Gateway struct {
 	P              Paths
 	mu             sync.Mutex
 	Providers      []Provider
+	apiRoutes      []string
 	Accounts       []Account
 	Tiers          []TierRule
 	Models         map[string][]string // provider id -> model ids
