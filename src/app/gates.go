@@ -329,7 +329,7 @@ func gateTests(dir string, files []srcFile) GateResult {
 	return g
 }
 
-// RunGates runs every one of the 20 gates on the project directory.
+// RunGates runs every registered gate on the project directory.
 // allGates is the single registry of every gate, in display/run order. GateCount and
 // RunGates both read it, so the number the UI shows can never drift from reality.
 var allGates = []func(dir string, files, nonTest []srcFile) GateResult{

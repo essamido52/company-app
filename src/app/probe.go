@@ -40,10 +40,19 @@ func (g *Gateway) probeOne(c candidate) (status int, reason string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	b, _ := json.Marshal(map[string]any{"model": c.Model, "max_tokens": 16, "messages": []map[string]string{{"role": "user", "content": "قول كلمة واحدة: تمام"}}})
-	rq, _ := http.NewRequestWithContext(ctx, "POST", baseURL(c.Prov, c.Acc)+"/chat/completions", bytes.NewReader(b))
-	rq.Header.Set("Content-Type", "application/json")
-	rq.Header.Set("Authorization", "Bearer "+c.Acc.Key)
-	resp, err := g.client.Do(rq)
+	var resp *http.Response
+	var err error
+	if isPuterProvider(c.Prov) {
+		var req map[string]any
+		_ = json.Unmarshal(b, &req)
+		resp, err = g.puterChat(ctx, c.Acc.Key, req)
+	} else {
+		var rq *http.Request
+		rq, _ = http.NewRequestWithContext(ctx, "POST", baseURL(c.Prov, c.Acc)+"/chat/completions", bytes.NewReader(b))
+		rq.Header.Set("Content-Type", "application/json")
+		rq.Header.Set("Authorization", "Bearer "+c.Acc.Key)
+		resp, err = g.client.Do(rq)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, "timeout"

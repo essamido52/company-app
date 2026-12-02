@@ -112,6 +112,9 @@ func (g *Gateway) RefreshModels() map[string]string {
 }
 
 func (g *Gateway) fetchModels(p Provider, a Account) ([]string, error) {
+	if isPuterProvider(p) {
+		return g.puterModels(a.Key)
+	}
 	req, _ := http.NewRequest("GET", baseURL(p, a)+"/models", nil)
 	req.Header.Set("Authorization", "Bearer "+a.Key)
 	cl := g.client

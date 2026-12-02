@@ -317,10 +317,16 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel = context.WithTimeout(ctx, 240*time.Second)
 			defer cancel()
 		}
-		up, _ := http.NewRequestWithContext(ctx, "POST", baseURL(c.Prov, c.Acc)+"/chat/completions", bytes.NewReader(nb))
-		up.Header.Set("Content-Type", "application/json")
-		up.Header.Set("Authorization", "Bearer "+c.Acc.Key)
-		resp, err := g.client.Do(up)
+		var resp *http.Response
+		if isPuterProvider(c.Prov) {
+			resp, err = g.puterChat(ctx, c.Acc.Key, req)
+		} else {
+			var up *http.Request
+			up, _ = http.NewRequestWithContext(ctx, "POST", baseURL(c.Prov, c.Acc)+"/chat/completions", bytes.NewReader(nb))
+			up.Header.Set("Content-Type", "application/json")
+			up.Header.Set("Authorization", "Bearer "+c.Acc.Key)
+			resp, err = g.client.Do(up)
+		}
 		if err != nil {
 			if r.Context().Err() != nil {
 				return

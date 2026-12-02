@@ -343,6 +343,7 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	type provOut struct {
 		Provider
 		ModelCount, StrongCount int
+		Bridge                  string `json:"bridge,omitempty"`
 	}
 	// only count models that actually answered the last probe (when a probe has run)
 	working := map[string]bool{}
@@ -358,6 +359,12 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	var ps []provOut
 	for _, p := range g.Providers {
 		po := provOut{Provider: p}
+		switch {
+		case isPuterProvider(p):
+			po.Bridge = "جسر التوافق مدمج: بيشتغل تلقائي بالمسار المجاني الرسمي أول ما تضيف التوكن"
+		case p.ID == "custom":
+			po.Bridge = "بوابة محلية: البرنامج بيكتشفها وبيضيفها تلقائي من جهازك"
+		}
 		for _, id := range g.Models[p.ID] {
 			if probed && !working[id] {
 				continue
