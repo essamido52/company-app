@@ -23,11 +23,14 @@ jobs:
         run: pip install pyinstaller PySide6-Essentials==6.12.1
 
       - name: Build Go backend (windows gui)
-        run: go build -C src -trimpath -ldflags "-s -w -H windowsgui" -o build\zaynox-backend.exe .\cmd\zaynox
-
-      - name: Build native bundle with PyInstaller
+        shell: cmd
         run: |
           mkdir build
+          go build -C src -trimpath -ldflags "-s -w -H windowsgui" -o ..\build\zaynox-backend.exe .\cmd\zaynox
+
+      - name: Build native bundle with PyInstaller
+        shell: cmd
+        run: |
           copy native\zaynox_native.py build\
           cd build
           pyinstaller --noconfirm --clean --windowed --name Zaynox ^
