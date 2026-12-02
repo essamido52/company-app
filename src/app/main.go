@@ -811,8 +811,11 @@ func Main() {
 		}
 		// a second double-click while the app is already running: just open the
 		// window on the live instance and leave quietly. Zero clicks, no errors.
-		fmt.Println("البرنامج شغال بالفعل، بفتح النافذة.")
-		openDesktop("http://" + addr)
+		// headless launches (COMPANYAPP_NOBROWSER, e.g. the native shell) never open a window.
+		if os.Getenv("COMPANYAPP_NOBROWSER") == "" {
+			fmt.Println("البرنامج شغال بالفعل، بفتح النافذة.")
+			openDesktop("http://" + addr)
+		}
 		return
 	}
 	restartLogDir = g.P.Logs()

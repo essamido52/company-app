@@ -13,10 +13,12 @@ import os
 import subprocess
 import sys
 import time
+import tempfile
+import threading
 import urllib.request
 import urllib.error
 
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import Qt, QTimer, QSize, QObject, Signal
 from PySide6.QtGui import (
     QFont, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
     QPainterPath, QPixmap, QBrush, QPen,
@@ -219,8 +221,30 @@ def qss(p):
 
 
 # ------------------------------------------------------------------- api ---
-def api(path, payload=None, timeout=5):
-    url = BASE + path
+def _log_path():
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    p = os.path.join(base, "zaynox-native.log")
+    try:
+        with open(p, "a", encoding="utf-8"):
+            pass
+        return p
+    except OSError:
+        return os.path.join(tempfile.gettempdir(), "zaynox-native.log")
+
+
+LOGPATH = _log_path()
+
+
+def logline(msg):
+    try:
+        with open(LOGPATH, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " " + msg + "\n")
+    except OSError:
+        pass
+
+
+def api(path, payload=None, timeout=5, port=None):
+    url = ("http://127.0.0.1:" + (port or PORT)) + path
     try:
         if payload is None:
             with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -231,6 +255,76 @@ def api(path, payload=None, timeout=5):
             return json.loads(r.read().decode("utf-8"))
     except (urllib.error.URLError, ValueError, OSError):
         return None
+
+
+def api_text(path, timeout=10):
+    try:
+        with urllib.request.urlopen(BASE + path, timeout=timeout) as r:
+            return r.read().decode("utf-8"), None
+    except urllib.error.HTTPError as e:
+        try:
+            return None, e.read().decode("utf-8")
+        except Exception:
+            return None, str(e)
+    except (urllib.error.URLError, ValueError, OSError) as e:
+        return None, str(e)
+
+
+BACKEND_PROC = None
+
+
+def backend_start_sync(bp, preferred):
+    """Attach to a running engine or launch the bundled one. Returns result dict."""
+    global PORT, BASE, BACKEND_PROC
+    logline("backend start: bp=%s preferred=%s" % (bp, preferred))
+    if api("/api/version", timeout=2) is not None:
+        logline("attach: engine already answering on " + str(preferred))
+        return {"ok": True, "port": str(preferred), "attached": True}
+    if not bp or not os.path.exists(bp):
+        logline("no backend binary found")
+        return {"ok": False, "error": "backend binary not found"}
+    for port in range(int(preferred), int(preferred) + 10):
+        p = str(port)
+        if api("/api/version", timeout=1, port=p) is not None:
+            PORT, BASE = p, "http://127.0.0.1:" + p
+            logline("attach: engine answering on " + p)
+            return {"ok": True, "port": p, "attached": True}
+        try:
+            logf = open(LOGPATH, "a", encoding="utf-8")
+            env = dict(os.environ, COMPANYAPP_NOBROWSER="1", COMPANYAPP_PORT=p)
+            proc = subprocess.Popen([bp], env=env, stdout=logf, stderr=subprocess.STDOUT)
+        except OSError as e:
+            logline("launch failed on " + p + ": " + str(e))
+            continue
+        PORT, BASE = p, "http://127.0.0.1:" + p
+        started = False
+        for _ in range(150):
+            if api("/api/version", timeout=1) is not None:
+                started = True
+                break
+            if proc.poll() is not None:
+                logline("engine exited early on " + p + " rc=" + str(proc.returncode))
+                break
+            time.sleep(0.2)
+        if started:
+            BACKEND_PROC = proc
+            logline("engine started on " + p)
+            return {"ok": True, "port": p, "attached": False}
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    logline("engine did not start on any port")
+    return {"ok": False, "error": "engine did not start"}
+
+
+class BackendStarter(QObject):
+    done = Signal(object)
+
+    def start(self, bp, preferred):
+        def work():
+            self.done.emit(backend_start_sync(bp, preferred))
+        threading.Thread(target=work, daemon=True).start()
 
 
 def api_text(path, timeout=10):
@@ -436,8 +530,9 @@ class HomePage(QWidget):
         if self.on_create:
             self.on_create()
 
-    def render(self, projects, online, version):
-        self.chips["status"].setText("شغال running" if online else "متوقف offline")
+    def render(self, projects, online, version, note=""):
+        status = note if note else ("شغال running" if online else "متوقف offline")
+        self.chips["status"].setText(status)
         self.chips["version"].setText(version or "—")
         self.chips["projects"].setText(str(len(projects)))
         acc = sum(p.get("accepted", 0) for p in projects)
@@ -2352,8 +2447,40 @@ class MainWindow(QMainWindow):
         self.goto("home")
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
-        self.timer.start(4000)
-        self.refresh()
+        self.backend_state = "starting"
+        self._refresh_busy = False
+        self._refresh_done.connect(self._apply_refresh)
+        self.sidebar.verLbl.setText("Zaynox — بيجهز المحرك…")
+        self.home.render([], False, "", note="بيجهز المحرك…")
+        self.starter = BackendStarter()
+        self.starter.done.connect(self._backend_ready)
+
+    _refresh_done = Signal(object)
+
+    def start_backend_async(self, bp):
+        self._backend_path = bp
+        self.starter.start(bp, PORT)
+
+    def _backend_ready(self, res):
+        global PORT, BASE
+        if res.get("ok"):
+            PORT, BASE = res["port"], "http://127.0.0.1:" + res["port"]
+            self.backend_state = "online"
+            note = "متصل بمحرك شغال بالفعل" if res.get("attached") else ""
+            self.home.render([], True, "", note=note)
+            logline("backend ready: " + str(res))
+            self.timer.start(4000)
+            self.refresh()
+        else:
+            self.backend_state = "offline"
+            self.sidebar.verLbl.setText("Zaynox — المحرك مش شغال")
+            self.home.render([], False, "", note="المحرك مش شغال — بنحاول تاني…")
+            logline("backend failed: " + str(res))
+            QTimer.singleShot(10000, self._retry_backend)
+
+    def _retry_backend(self):
+        if self.backend_state != "online":
+            self.starter.start(self._backend_path, PORT)
 
     def goto(self, key):
         self.sidebar.set_active(key)
@@ -2551,11 +2678,54 @@ class MainWindow(QMainWindow):
             self.friends.show_result(True, str(r.get("ok", "اتلغت")))
         self.refresh()
 
-    def refresh(self):
-        v = api("/api/version")
-        projects = api("/api/projects") or []
+    def refresh(self, sync=False):
+        if self._refresh_busy:
+            return
+        self._refresh_busy = True
+        proj = self.current_project
+        if sync:
+            self._apply_refresh(self._fetch(proj))
+            self._refresh_busy = False
+        else:
+            def work():
+                data = self._fetch(proj)
+                self._refresh_done.emit(data)
+            threading.Thread(target=work, daemon=True).start()
+
+    def _fetch(self, proj):
+        data = {}
+        data["v"] = api("/api/version")
+        data["projects"] = api("/api/projects") or []
+        data["msgs"] = api("/api/chat/history?project=" + proj) if proj else []
+        data["spec"] = api("/api/spec/get?project=" + proj) if proj else {}
+        data["ledger"] = api("/api/ledger?project=" + proj) if proj else []
+        data["status"] = api("/api/status") or {}
+        data["core_rules"] = api("/api/rules/get") or {}
+        data["proj_rules"] = api("/api/rules/get?scope=project&project=" + proj) if proj else {}
+        data["mkt_stats"] = api("/api/marketing/stats?project=" + proj) if proj else None
+        data["mkt_seo"] = api("/api/marketing/seo?project=" + proj) if proj else None
+        data["errs"] = api("/api/errors?project=" + proj) if proj else None
+        data["lessons"] = api("/api/lessons") or []
+        data["store_stats"] = api("/api/store/stats") or {}
+        data["store_list"] = api("/api/store/list") or []
+        data["upd"] = api("/api/update/check") or {}
+        data["linux"] = api("/api/linux/status") or {}
+        data["owner"] = api("/api/owner/status") or {}
+        data["friends"] = api("/api/friends/list") or {}
+        data["ops"] = api("/api/ops") or {}
+        data["run_state"] = api("/api/run/state?project=" + proj) if proj else {}
+        data["run_events"] = api("/api/run/events?project=" + proj + "&after=0") if proj else []
+        data["run_files"] = api("/api/run/files?project=" + proj) if proj else []
+        data["project"] = proj
+        return data
+
+    def _apply_refresh(self, data):
+        self._refresh_busy = False
+        v = data["v"]
+        projects = data["projects"]
         online = v is not None
         version = (v or {}).get("version", "")
+        self.backend_state = "online" if online else "offline"
         self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
         self.home.render(projects, online, version)
         names = [p.get("name", "") for p in projects]
@@ -2639,19 +2809,19 @@ def main():
                     break
             if bp:
                 break
-    backend = ensure_backend(bp)
-
     app = QApplication(sys.argv)
     app.setFont(QFont(FONT, 10))
     w = MainWindow()
     w.apply_theme("نهار Day")
-    w.show()
     if "--shot" in args:
+        res = backend_start_sync(bp, PORT)
+        w.backend_state = "online" if res.get("ok") else "offline"
         out = args[args.index("--shot") + 1]
         if "--theme" in args:
             w.apply_theme(args[args.index("--theme") + 1])
+        w.show()
         def grab():
-            w.refresh()
+            w.refresh(sync=True)
             if "--page" in args and args[args.index("--page") + 1] == "gates" and w.current_project:
                 w.run_gates()
             if "--page" in args:
@@ -2661,9 +2831,11 @@ def main():
             app.quit()
         grab()
         sys.exit(0)
+    w.show()
+    w.start_backend_async(bp)
     code = app.exec()
-    if backend is not None:
-        backend.terminate()
+    if BACKEND_PROC is not None:
+        BACKEND_PROC.terminate()
     sys.exit(code)
 
 

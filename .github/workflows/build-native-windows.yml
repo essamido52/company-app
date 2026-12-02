@@ -64,4 +64,4 @@ jobs:
           $h = (Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
           Set-Content -NoNewline -Path "$z.sha256" -Value $h
           $tag = "native-win-$env:GITHUB_RUN_NUMBER"
-          gh release create $tag $z "$z.sha256" --repo $env:GITHUB_REPOSITORY --title "Zaynox native Windows build $env:GITHUB_RUN_NUMBER" --notes "SHA-256: $h" --latest=false
+          gh release create $tag $z "$z.sha256" --repo $env:GITHUB_REPOSITORY --title "Zaynox native Windows build $env:GITHUB_RUN_NUMBER" --notes "SHA-256: $h" --latest=false --prerelease
