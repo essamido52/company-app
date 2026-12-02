@@ -1,0 +1,2671 @@
+#!/usr/bin/env python3
+"""Zaynox native shell (program 1, N1 redesign).
+
+Fully native Qt/PySide6 window for the Zaynox company app. No browser, no
+web engine. Talks to the existing Go backend over localhost HTTP, same
+endpoints the frozen web UI uses. The web UI stays untouched.
+
+Run:  python3 zaynox_native.py [--port 8787] [--backend /path/to/zaynox]
+      [--shot out.png --theme 'نهار Day' --page home|chat]   (dev screenshot)
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+import urllib.error
+
+from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtGui import (
+    QFont, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
+    QPainterPath, QPixmap, QBrush, QPen,
+)
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout,
+    QWidget, QAbstractItemView, QProgressBar, QSizePolicy,
+)
+
+PORT = "8787"
+BASE = "http://127.0.0.1:" + PORT
+
+# ---------------------------------------------------------------- palette ---
+# Hand-tuned, three calm palettes. Warm neutrals, one restrained blue accent,
+# high text/background contrast in every theme (WCAG-conscious choices).
+
+THEMES = {
+    "نهار Day": dict(
+        window="#F5F3EE", sidebar="#FDFCFA", sidebarBorder="#E7E3D9",
+        card="#FFFFFF", cardBorder="#E7E3D9",
+        text="#202634", muted="#828A96", faint="#C9CDD6",
+        accent="#2563EB", accentHi="#4C8DF6", accentSoft="#E7EEFD",
+        onAccent="#FFFFFF",
+        userBubble0="#2E6BE6", userBubble1="#4C8DF6", userText="#FFFFFF",
+        botBubble="#FFFFFF", botBorder="#E7E3D9", botText="#202634",
+        ok="#15803D", okSoft="#E3F3E9", warn="#B45309", warnSoft="#FBF0DD",
+        err="#C23934", errSoft="#FBE7E5",
+        inputBg="#FFFFFF", inputBorder="#D9D5CB",
+        chipBg="#F0EDE4", shadow="#00000000",
+    ),
+    "ليل Night": dict(
+        window="#14161B", sidebar="#1A1D24", sidebarBorder="#2A2E38",
+        card="#1F232C", cardBorder="#2E333E",
+        text="#ECEDF2", muted="#9BA1AD", faint="#4A4F5B",
+        accent="#5B8EF4", accentHi="#7FA8F7", accentSoft="#26324A",
+        onAccent="#0E1526",
+        userBubble0="#3B7BF2", userBubble1="#5E9BF6", userText="#FFFFFF",
+        botBubble="#262B35", botBorder="#363D49", botText="#ECEDF2",
+        ok="#3ED37A", okSoft="#1E3328", warn="#E8B33E", warnSoft="#3A3018",
+        err="#E25D5D", errSoft="#3B2424",
+        inputBg="#1A1D24", inputBorder="#343A46",
+        chipBg="#262B35", shadow="#00000000",
+    ),
+    "تباين عالي HC": dict(
+        window="#000000", sidebar="#000000", sidebarBorder="#FFD400",
+        card="#000000", cardBorder="#FFD400",
+        text="#FFFFFF", muted="#FFE97A", faint="#9C9C9C",
+        accent="#FFD400", accentHi="#FFE97A", accentSoft="#332A00",
+        onAccent="#000000",
+        userBubble0="#FFD400", userBubble1="#FFE97A", userText="#000000",
+        botBubble="#000000", botBorder="#FFFFFF", botText="#FFFFFF",
+        ok="#00E676", okSoft="#062A16", warn="#FFD400", warnSoft="#332A00",
+        err="#FF5252", errSoft="#330B0B",
+        inputBg="#000000", inputBorder="#FFFFFF",
+        chipBg="#141400", shadow="#00000000",
+    ),
+}
+
+FONT = "Noto Sans Arabic"
+
+
+def _chevron(p):
+    pm = QPixmap(24, 24)
+    pm.fill(Qt.transparent)
+    qp = QPainter(pm)
+    qp.setRenderHint(QPainter.Antialiasing)
+    qp.setPen(Qt.NoPen)
+    qp.setBrush(QColor(p['muted']))
+    path = QPainterPath()
+    path.moveTo(5, 9)
+    path.lineTo(19, 9)
+    path.lineTo(12, 17)
+    path.closeSubpath()
+    qp.drawPath(path)
+    qp.end()
+    out = "/tmp/zaynox-chev.png"
+    pm.save(out)
+    return out
+
+
+def qss(p):
+    p = dict(p)
+    p['chev'] = _chevron(p)
+    return f"""
+    * {{ font-family: "{FONT}", "Segoe UI", "Noto Sans"; }}
+    QWidget {{ background: {p['window']}; color: {p['text']}; font-size: 14px; }}
+    QLabel {{ background: transparent; }}
+    QMainWindow, QStackedWidget {{ background: {p['window']}; }}
+
+    #sidebar {{ background: {p['sidebar']}; border-left: 1px solid {p['sidebarBorder']}; }}
+    #appName {{ font-size: 21px; font-weight: 700; color: {p['text']}; }}
+    #appSub {{ font-size: 15.5px; font-weight: 600; letter-spacing: 1.5px; color: {p['muted']}; }}
+    #navBtn {{
+        text-align: right; padding: 11px 16px; border: none; border-radius: 10px;
+        color: {p['muted']}; font-size: 15px; font-weight: 600; background: transparent;
+    }}
+    #navBtn:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
+    #navBtn:checked {{ background: {p['accentSoft']}; color: {p['accent']}; }}
+    #sideCaption {{ color: {p['muted']}; font-size: 12.5px; padding: 4px 6px; }}
+
+    #pageTitle {{ font-size: 22px; font-weight: 700; color: {p['text']}; }}
+    #pageSub {{ font-size: 13px; color: {p['muted']}; }}
+    #section {{ font-size: 15px; font-weight: 700; color: {p['text']}; }}
+    #sectionSub {{ font-size: 12px; color: {p['muted']}; }}
+
+    #card {{ background: {p['card']}; border: 1px solid {p['cardBorder']}; border-radius: 14px; }}
+    #chip {{ background: {p['chipBg']}; border: 1px solid {p['cardBorder']}; border-radius: 12px; }}
+    #chipVal {{ font-size: 16px; font-weight: 700; color: {p['text']}; }}
+    #chipLbl {{ font-size: 11.5px; color: {p['muted']}; }}
+
+    #pill {{ border-radius: 13px; padding: 4px 12px; font-size: 12px; font-weight: 700; }}
+    #pillOk {{ background: {p['okSoft']}; color: {p['ok']}; border-radius: 13px; padding: 4px 12px; }}
+    #pillWarn {{ background: {p['warnSoft']}; color: {p['warn']}; border-radius: 13px; padding: 4px 12px; }}
+    #pillErr {{ background: {p['errSoft']}; color: {p['err']}; border-radius: 13px; padding: 4px 12px; }}
+
+    #projName {{ font-size: 15.5px; font-weight: 700; color: {p['text']}; }}
+    #projMeta {{ font-size: 12px; color: {p['muted']}; }}
+    QProgressBar {{
+        background: {p['chipBg']}; border: none; border-radius: 6px;
+        height: 12px; text-align: center; font-size: 10.5px; color: {p['muted']};
+    }}
+    QProgressBar::chunk {{
+        border-radius: 6px;
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {p['accent']}, stop:1 {p['accentHi']});
+    }}
+
+    #bubbleUser {{
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {p['userBubble0']}, stop:1 {p['userBubble1']});
+        color: {p['userText']}; border-radius: 16px; padding: 10px 14px; font-size: 14px;
+    }}
+    #bubbleBot {{
+        background: {p['botBubble']}; border: 1px solid {p['botBorder']};
+        color: {p['botText']}; border-radius: 16px; padding: 10px 14px; font-size: 14px;
+    }}
+    #bubbleMeta {{ color: {p['muted']}; font-size: 11px; padding: 0 6px; }}
+
+    #composer {{ background: {p['card']}; border: 1px solid {p['cardBorder']}; border-radius: 18px; }}
+    #composerInput {{
+        background: transparent; border: none; padding: 10px 14px; font-size: 14.5px; color: {p['text']};
+    }}
+    #sendBtn {{
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {p['accent']}, stop:1 {p['accentHi']});
+        color: {p['onAccent']}; border: none; border-radius: 18px;
+        font-size: 17px; font-weight: 700; min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px;
+    }}
+    #sendBtn:hover {{ background: {p['accentHi']}; }}
+
+    #primaryBtn {{
+        background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {p['accent']}, stop:1 {p['accentHi']});
+        color: {p['onAccent']}; border: none; border-radius: 10px;
+        padding: 10px 20px; font-size: 14px; font-weight: 700;
+    }}
+    #ghostBtn {{
+        background: transparent; border: 1px solid {p['cardBorder']}; border-radius: 10px;
+        padding: 9px 16px; font-size: 13px; color: {p['text']};
+    }}
+    QComboBox {{
+        background: {p['inputBg']}; border: 1px solid {p['inputBorder']}; border-radius: 12px;
+        padding: 8px 30px 8px 10px; font-size: 13.5px; color: {p['text']}; min-height: 24px;
+    }}
+    QComboBox:hover {{ border: 1px solid {p['accent']}; }}
+    QComboBox::drop-down {{ border: none; width: 32px; }}
+    QComboBox::down-arrow {{ image: url({p['chev']}); width: 12px; height: 12px; }}
+    QComboBox QAbstractItemView {{
+        background: {p['card']}; border: 1px solid {p['cardBorder']}; border-radius: 10px;
+        selection-background-color: {p['accentSoft']}; selection-color: {p['accent']};
+        color: {p['text']}; padding: 4px; outline: none;
+    }}
+    QComboBox QAbstractItemView::item {{ min-height: 30px; padding: 4px 10px; border-radius: 8px; }}
+    #emptyTitle {{ font-size: 15px; font-weight: 600; color: {p['text']}; }}
+    #emptySub {{ font-size: 12.5px; color: {p['faint']}; }}
+    #cardTitle {{ font-size: 15px; font-weight: 700; color: {p['text']}; }}
+    #bigStat {{ font-size: 24px; font-weight: 700; color: {p['text']}; }}
+    #tableHead {{ font-size: 12px; font-weight: 700; color: {p['faint']}; }}
+    #cellMono {{ font-size: 13px; color: {p['text']}; font-family: "JetBrains Mono", "Noto Sans Mono", monospace; }}
+    #cellText {{ font-size: 13px; color: {p['text']}; }}
+    #okText {{ font-size: 13px; font-weight: 700; color: {p['ok']}; }}
+    #errText {{ font-size: 13px; color: {p['err']}; }}
+    #sep {{ background: {p['cardBorder']}; }}
+    QScrollArea {{ border: none; background: transparent; }}
+    #specInner {{ background: transparent; }}
+    QLineEdit {{
+        background: {p['inputBg']}; border: 1px solid {p['inputBorder']}; border-radius: 10px;
+        padding: 9px 12px; font-size: 14px; color: {p['text']};
+    }}
+    QLineEdit:focus {{ border: 1px solid {p['accent']}; }}
+    QTextEdit {{
+        background: {p['inputBg']}; border: 1px solid {p['inputBorder']}; border-radius: 10px;
+        padding: 8px 10px; font-size: 14px; color: {p['text']};
+    }}
+    QTextEdit:focus {{ border: 1px solid {p['accent']}; }}
+    QCheckBox {{ color: {p['text']}; font-size: 13.5px; spacing: 6px; background: transparent; }}
+    QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {p['inputBorder']}; background: {p['inputBg']}; }}
+    QCheckBox::indicator:checked {{ background: {p['accent']}; border: 1px solid {p['accent']}; }}
+    QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+    QScrollBar::handle:vertical {{ background: {p['faint']}; border-radius: 4px; min-height: 30px; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+    """
+
+
+# ------------------------------------------------------------------- api ---
+def api(path, payload=None, timeout=5):
+    url = BASE + path
+    try:
+        if payload is None:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, ValueError, OSError):
+        return None
+
+
+def api_text(path, timeout=10):
+    try:
+        with urllib.request.urlopen(BASE + path, timeout=timeout) as r:
+            return r.read().decode("utf-8"), None
+    except urllib.error.HTTPError as e:
+        try:
+            return None, e.read().decode("utf-8")
+        except Exception:
+            return None, str(e)
+    except (urllib.error.URLError, ValueError, OSError) as e:
+        return None, str(e)
+
+
+def ensure_backend(backend_path):
+    if api("/api/version") is not None:
+        return None
+    if not backend_path or not os.path.exists(backend_path):
+        return None
+    env = dict(os.environ, COMPANYAPP_NOBROWSER="1", COMPANYAPP_PORT=PORT)
+    proc = subprocess.Popen([backend_path], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        if api("/api/version", timeout=1) is not None:
+            break
+        time.sleep(0.2)
+    return proc
+
+
+# ------------------------------------------------------------- components ---
+def logo_pixmap(size=40, p=None):
+    """Gate mark: nothing ships until it passes the gate (check through an arch)."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    qp = QPainter(pm)
+    qp.setRenderHint(QPainter.Antialiasing)
+    c0 = QColor(p["accent"] if p else "#2563EB")
+    c1 = QColor(p["accentHi"] if p else "#4C8DF6")
+    if p and p["accent"] == "#FFD400":  # HC theme: yellow arch, white check
+        gold0, gold1 = QColor("#FFFFFF"), QColor("#FFE97A")
+    else:
+        gold0, gold1 = QColor("#F5A623"), QColor("#D97706")
+    s = size / 96.0
+    qp.scale(s, s)
+    g = QLinearGradient(16, 12, 80, 84)
+    g.setColorAt(0, c0)
+    g.setColorAt(1, c1)
+    arch = QPainterPath()
+    arch.moveTo(18, 84)
+    arch.lineTo(18, 25)
+    arch.quadTo(18, 13, 30, 13)
+    arch.lineTo(66, 13)
+    arch.quadTo(78, 13, 78, 25)
+    arch.lineTo(78, 84)
+    qp.setPen(QPen(g, 13, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin))
+    qp.setBrush(Qt.NoBrush)
+    qp.drawPath(arch)
+    chk = QPainterPath()
+    chk.moveTo(31, 57)
+    chk.lineTo(44, 70)
+    chk.lineTo(69, 37)
+    g2 = QLinearGradient(28, 34, 72, 74)
+    g2.setColorAt(0, gold0)
+    g2.setColorAt(1, gold1)
+    qp.setPen(QPen(g2, 9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    qp.setBrush(Qt.NoBrush)
+    qp.drawPath(chk)
+    qp.end()
+    return pm
+
+
+class Pill(QLabel):
+    def __init__(self, text, kind="ok"):
+        super().__init__(text)
+        self.setObjectName("pill" + {"ok": "Ok", "warn": "Warn", "err": "Err"}[kind])
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+
+
+class Sidebar(QWidget):
+    def __init__(self, on_nav, on_theme):
+        super().__init__()
+        self.setObjectName("sidebar")
+        self.setFixedWidth(236)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 22, 18, 16)
+        lay.setSpacing(8)
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(logo_pixmap(40, THEMES["نهار Day"]))
+        self.logoLabel = logo
+        head.addWidget(logo)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        name = QLabel("زاينوكس")
+        name.setObjectName("appName")
+        sub = QLabel("Zaynox")
+        sub.setObjectName("appSub")
+        col.addWidget(name)
+        col.addWidget(sub)
+        head.addLayout(col)
+        head.addStretch(1)
+        lay.addLayout(head)
+        lay.addSpacing(18)
+
+        self.nav = {}
+        for key, label in (("home", "الرئيسية  Home"), ("chat", "الشات  Chat"),
+                           ("spec", "المواصفات  SPEC"), ("plan", "الخطة  Plan"),
+                           ("models", "الموديلات  Models"), ("gates", "الفحوصات  Gates"),
+                           ("rules", "القواعد  Rules"), ("mkt", "التسويق  Marketing"),
+                           ("err", "الأخطاء والدروس  Errors"), ("res", "النتائج والنسخ  Results"),
+                           ("ops", "التشغيل  Ops"), ("friends", "الأصدقاء  Friends"),
+                           ("owner", "المالك  Owner"), ("sett", "الإعدادات  Settings")):
+            b = QPushButton(label)
+            b.setObjectName("navBtn")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: on_nav(k))
+            lay.addWidget(b)
+            self.nav[key] = b
+        lay.addStretch(1)
+
+        cap = QLabel("الثيم Theme")
+        cap.setObjectName("sideCaption")
+        lay.addWidget(cap)
+        lay.addSpacing(2)
+        self.themeBox = QComboBox()
+        self.themeBox.addItems(list(THEMES.keys()))
+        self.themeBox.currentTextChanged.connect(on_theme)
+        lay.addWidget(self.themeBox)
+        lay.addSpacing(6)
+        self.verLbl = QLabel("Zaynox")
+        self.verLbl.setObjectName("sideCaption")
+        lay.addWidget(self.verLbl)
+
+    def set_active(self, key):
+        for k, b in self.nav.items():
+            b.setChecked(k == key)
+
+
+class HomePage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(14)
+
+        t = QLabel("أهلاً بيك")
+        t.setObjectName("pageTitle")
+        s = QLabel("دي لوحة المتابعة بتاعتك — overview of your company")
+        s.setObjectName("pageSub")
+        lay.addWidget(t)
+        lay.addWidget(s)
+        lay.addSpacing(6)
+
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.chips = {}
+        for key, lbl in (("status", "الحالة Status"), ("version", "الإصدار Version"),
+                         ("projects", "المشاريع Projects"), ("done", "المهام المنجزة Done")):
+            chip = QFrame()
+            chip.setObjectName("chip")
+            cl = QVBoxLayout(chip)
+            cl.setContentsMargins(16, 12, 16, 12)
+            cl.setSpacing(6)
+            v = QLabel("—")
+            v.setObjectName("chipVal")
+            l = QLabel(lbl)
+            l.setObjectName("chipLbl")
+            cl.addWidget(v)
+            cl.addWidget(l)
+            row.addWidget(chip)
+            self.chips[key] = v
+        lay.addLayout(row)
+        lay.addSpacing(8)
+
+        head = QHBoxLayout()
+        sec = QLabel("المشاريع")
+        sec.setObjectName("section")
+        head.addWidget(sec)
+        head.addStretch(1)
+        self.newBtn = QPushButton("مشروع جديد +")
+        self.newBtn.setObjectName("primaryBtn")
+        head.addWidget(self.newBtn)
+        lay.addLayout(head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(10)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_open = None
+        self.on_create = None
+        self.newBtn.clicked.connect(self._create)
+
+    def _create(self):
+        if self.on_create:
+            self.on_create()
+
+    def render(self, projects, online, version):
+        self.chips["status"].setText("شغال running" if online else "متوقف offline")
+        self.chips["version"].setText(version or "—")
+        self.chips["projects"].setText(str(len(projects)))
+        acc = sum(p.get("accepted", 0) for p in projects)
+        tot = sum(p.get("total", 0) for p in projects)
+        self.chips["done"].setText(f"{acc}/{tot}")
+
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+
+        if not projects:
+            box = QVBoxLayout()
+            box.setSpacing(6)
+            a = QLabel("لسه مفيش مشاريع")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            b = QLabel("دوس «مشروع جديد» أو ابعت رسالة في الشات، وأول مشروع هيظهر هنا")
+            b.setObjectName("emptySub")
+            b.setAlignment(Qt.AlignCenter)
+            box.addStretch(1)
+            box.addWidget(a)
+            box.addWidget(b)
+            box.addStretch(1)
+            holder = QWidget()
+            holder.setLayout(box)
+            self.listLay.insertWidget(0, holder)
+            return
+
+        for i, p in enumerate(projects):
+            card = QFrame()
+            card.setObjectName("card")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(18, 14, 18, 14)
+            cl.setSpacing(8)
+            top = QHBoxLayout()
+            name = QLabel(p.get("name", ""))
+            name.setObjectName("projName")
+            top.addWidget(name)
+            top.addStretch(1)
+            st = p.get("status", "idle")
+            kind = "ok" if st in ("running", "working", "done") else ("warn" if st in ("idle", "pending", "waiting") else "err")
+            ar = {"running": "شغال", "working": "شغال", "done": "خلص", "idle": "مستني", "pending": "مستني", "waiting": "مستني"}.get(st, st)
+            top.addWidget(Pill(f"{ar} {st}", kind))
+            if p.get("spec"):
+                top.addWidget(Pill("SPEC جاهزة" if p.get("approved") else "SPEC مستنية موافقتك", "ok" if p.get("approved") else "warn"))
+            cl.addLayout(top)
+            barRow = QHBoxLayout()
+            barRow.setSpacing(10)
+            tot = p.get("total", 0)
+            pct = QLabel(f"{p.get('accepted', 0)}/{tot}")
+            pct.setObjectName("projMeta")
+            pct.setFixedWidth(44)
+            bar = QProgressBar()
+            bar.setRange(0, max(tot, 1))
+            bar.setValue(p.get("accepted", 0))
+            bar.setTextVisible(False)
+            barRow.addWidget(pct)
+            barRow.addWidget(bar, 1)
+            cl.addLayout(barRow)
+            meta = QLabel("دوس عشان تفتح الشات بتاع المشروع")
+            meta.setObjectName("projMeta")
+            cl.addWidget(meta)
+            card.mouseReleaseEvent = lambda _e, n=p.get("name", ""): self.on_open and self.on_open(n)
+            self.listLay.insertWidget(i, card)
+
+
+class ChatPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("الشات")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("كلم الشركة مباشرة — talk to your company")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.msgBox = QWidget()
+        self.msgLay = QVBoxLayout(self.msgBox)
+        self.msgLay.setContentsMargins(2, 6, 2, 6)
+        self.msgLay.setSpacing(10)
+        self.msgLay.addStretch(1)
+        self.scroll.setWidget(self.msgBox)
+        lay.addWidget(self.scroll, 1)
+
+        comp = QFrame()
+        comp.setObjectName("composer")
+        cl = QHBoxLayout(comp)
+        cl.setContentsMargins(8, 8, 8, 8)
+        cl.setSpacing(8)
+        self.input = QLineEdit()
+        self.input.setObjectName("composerInput")
+        self.input.setPlaceholderText("اكتب رسالتك هنا… type your message")
+        self.input.returnPressed.connect(self._send)
+        send = QPushButton("←")
+        send.setObjectName("sendBtn")
+        send.clicked.connect(self._send)
+        cl.addWidget(self.input, 1)
+        cl.addWidget(send)
+        lay.addWidget(comp)
+
+        self.on_send = None
+        self.on_project = None
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def _send(self):
+        text = self.input.text().strip()
+        if text and self.on_send:
+            self.input.clear()
+            self.on_send(text)
+
+    def render(self, msgs, online):
+        while self.msgLay.count() > 1:
+            it = self.msgLay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+            elif it.layout():
+                sub = it.layout()
+                while sub.count():
+                    sit = sub.takeAt(0)
+                    if sit.widget():
+                        sit.widget().deleteLater()
+
+        if not msgs:
+            box = QVBoxLayout()
+            a = QLabel("ابدأ الكلام مع شركتك")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            b = QLabel("اكتب أول رسالة تحت، والشركة هترد عليك هنا")
+            b.setObjectName("emptySub")
+            b.setAlignment(Qt.AlignCenter)
+            box.addStretch(1)
+            box.addWidget(a)
+            box.addWidget(b)
+            box.addStretch(1)
+            holder = QWidget()
+            holder.setLayout(box)
+            self.msgLay.insertWidget(0, holder)
+            return
+
+        for idx, m in enumerate(msgs[-60:]):
+            who, text, ts = m.get("who", ""), m.get("text", ""), m.get("ts", "")[11:16]
+            user = who in ("user", "owner")
+            wrap = QVBoxLayout()
+            wrap.setSpacing(2)
+            meta = QLabel(("أنت" if user else "الشركة") + ("  ·  " + ts if ts else ""))
+            meta.setObjectName("bubbleMeta")
+            bub = QLabel(text)
+            bub.setWordWrap(True)
+            bub.setMaximumWidth(560)
+            bub.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+            bub.setObjectName("bubbleUser" if user else "bubbleBot")
+            row = QHBoxLayout()
+            if user:
+                row.addStretch(1)
+                row.addWidget(meta)
+            else:
+                row.addWidget(meta)
+                row.addStretch(1)
+            wrap.addLayout(row)
+            row2 = QHBoxLayout()
+            if user:
+                row2.addStretch(1)
+                row2.addWidget(bub)
+            else:
+                row2.addWidget(bub)
+                row2.addStretch(1)
+            wrap.addLayout(row2)
+            holder = QWidget()
+            holder.setLayout(wrap)
+            self.msgLay.insertWidget(idx, holder)
+        sb = self.scroll.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+
+class SpecsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("المواصفات")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("راجع ووافق على مواصفات المشروع — review and approve the SPEC")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        self.statusRow = QHBoxLayout()
+        self.statusRow.addStretch(1)
+        lay.addLayout(self.statusRow)
+
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(20, 16, 20, 16)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        inner = QWidget()
+        inner.setObjectName("specInner")
+        self.linesLay = QVBoxLayout(inner)
+        self.linesLay.setContentsMargins(0, 0, 0, 0)
+        self.linesLay.setSpacing(4)
+        self.linesLay.addStretch(1)
+        sc.setWidget(inner)
+        cl.addWidget(sc)
+        lay.addWidget(card, 1)
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self.genBtn = QPushButton("توليد SPEC")
+        self.genBtn.setObjectName("primaryBtn")
+        self.approveBtn = QPushButton("موافقة على المواصفات ✓")
+        self.approveBtn.setObjectName("ghostBtn")
+        self.planBtn = QPushButton("توليد الخطة Plan")
+        self.planBtn.setObjectName("ghostBtn")
+        row.addWidget(self.genBtn)
+        row.addWidget(self.approveBtn)
+        row.addWidget(self.planBtn)
+        row.addStretch(1)
+        lay.addLayout(row)
+
+        self.on_generate = None
+        self.on_approve = None
+        self.on_plan = None
+        self.on_project = None
+        self.genBtn.clicked.connect(lambda: self.on_generate and self.on_generate())
+        self.approveBtn.clicked.connect(lambda: self.on_approve and self.on_approve())
+        self.planBtn.clicked.connect(lambda: self.on_plan and self.on_plan())
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def render(self, data, project):
+        while self.statusRow.count() > 1:
+            it = self.statusRow.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        if not project:
+            self._fill_lines(["لسه مفيش مشاريع — اعمل مشروع من الرئيسية الأول"])
+            self.approveBtn.setEnabled(False)
+            self.planBtn.setEnabled(False)
+            return
+        exists = data.get("exists")
+        approved = data.get("approved")
+        pill = Pill("SPEC متوافق عليها ✓" if approved else ("مستنية موافقتك" if exists else "لسه مفيش SPEC"),
+                    "ok" if approved else "warn")
+        self.statusRow.insertWidget(0, pill)
+        spec_txt = data.get("spec") or ""
+        if spec_txt:
+            pretty = []
+            for ln in spec_txt.splitlines():
+                stripped = ln.lstrip("#").strip() if ln.lstrip().startswith("#") else ln
+                pretty.append(stripped)
+        else:
+            pretty = ["لسه مفيش مواصفات للمشروع ده.", "", "دوس «توليد SPEC» والشركة هتكتبها من كلامكم في الشات."]
+        self._fill_lines(pretty)
+        self.approveBtn.setEnabled(bool(exists) and not approved)
+        self.planBtn.setEnabled(bool(approved))
+
+    def _fill_lines(self, lines):
+        while self.linesLay.count() > 1:
+            it = self.linesLay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        import re as _re
+        for i, ln in enumerate(lines):
+            m = _re.match(r'^\s*-\s+(.*)$', ln)
+            if m:
+                ln = "• " + m.group(1)
+            has_ar = any('\u0600' <= c <= '\u06ff' for c in ln)
+            has_lat = any(c.isascii() and c.isalpha() for c in ln)
+            r = ln.rstrip()
+            if (has_ar and has_lat and r and r[-1] in ".,;:!?"
+                    and len(r) > 1 and r[-2].isascii() and r[-2].isalpha()):
+                ln = r + "\u200e"  # LRM: keep trailing punctuation with the Latin run
+            lbl = QLabel(ln if ln.strip() else " ")
+            lbl.setWordWrap(True)
+            lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            first = next((c for c in ln if c.isalpha()), "")
+            rtl = bool(first) and _re.match(r"[\u0600-\u06FF]", first) is not None
+            lbl.setAlignment(Qt.AlignRight if rtl else Qt.AlignLeft)
+            self.linesLay.insertWidget(i, lbl)
+
+
+class PlanPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("الخطة")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("مهام المشروع وحالة كل واحدة — plan items and their status")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        barRow = QHBoxLayout()
+        barRow.setSpacing(10)
+        self.pct = QLabel("0/0")
+        self.pct.setObjectName("projMeta")
+        self.pct.setFixedWidth(50)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setRange(0, 1)
+        self.bar.setValue(0)
+        barRow.addWidget(self.pct)
+        barRow.addWidget(self.bar, 1)
+        lay.addLayout(barRow)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listBox.setObjectName("specInner")
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(8)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_project = None
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def render(self, items):
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+            elif it.layout():
+                sub = it.layout()
+                while sub.count():
+                    sit = sub.takeAt(0)
+                    if sit.widget():
+                        sit.widget().deleteLater()
+        acc = sum(1 for p in items if p.get("status") == "accepted")
+        tot = len(items)
+        self.pct.setText(f"{acc}/{tot}")
+        self.bar.setRange(0, max(tot, 1))
+        self.bar.setValue(acc)
+        if not items:
+            a = QLabel("لسه مفيش خطة — وافق على الـ SPEC وبعدين دوس «توليد الخطة»")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            self.listLay.insertWidget(0, a)
+            return
+        kind = {"accepted": "ok", "done": "ok", "pending": "warn", "skipped": "err", "failed": "err", "running": "ok"}
+        ar = {"accepted": "متقبلة", "done": "خلصت", "pending": "مستنية", "skipped": "اتخطّت", "failed": "فشلت", "running": "شغالة"}
+        for i, p in enumerate(items):
+            card = QFrame()
+            card.setObjectName("card")
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(16, 10, 16, 10)
+            cl.setSpacing(12)
+            num = QLabel(str(p.get("num", "")))
+            num.setObjectName("chipLbl")
+            num.setFixedWidth(30)
+            num.setAlignment(Qt.AlignCenter)
+            cl.addWidget(num)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            txt = QLabel(p.get("text", ""))
+            txt.setObjectName("projName")
+            txt.setWordWrap(True)
+            col.addWidget(txt)
+            if p.get("phase") or p.get("step"):
+                meta = QLabel(" — ".join(x for x in (p.get("phase", ""), p.get("step", "")) if x))
+                meta.setObjectName("projMeta")
+                col.addWidget(meta)
+            cl.addLayout(col, 1)
+            st = p.get("status", "pending")
+            cl.addWidget(Pill(f"{ar.get(st, st)} {st}", kind.get(st, "warn")))
+            self.listLay.insertWidget(i, card)
+
+
+class ModelsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        t = QLabel("الموديلات والحسابات")
+        t.setObjectName("pageTitle")
+        s = QLabel("المزودين المتاحين ومفاتيح الـ API — providers and API keys")
+        s.setObjectName("pageSub")
+        lay.addWidget(t)
+        lay.addWidget(s)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        body = QWidget()
+        body.setObjectName("specInner")
+        self.bodyLay = QVBoxLayout(body)
+        self.bodyLay.setContentsMargins(0, 0, 0, 0)
+        self.bodyLay.setSpacing(12)
+        self.scroll.setWidget(body)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_add = None
+        self.on_delete = None
+
+    def render(self, data):
+        while self.bodyLay.count():
+            it = self.bodyLay.takeAt(0)
+            w = it.widget()
+            if w:
+                w.deleteLater()
+            elif it.layout():
+                sub = it.layout()
+                while sub.count():
+                    sit = sub.takeAt(0)
+                    if sit.widget():
+                        sit.widget().deleteLater()
+
+        provs = data.get("providers", [])
+        accs = data.get("accounts", [])
+
+        sec1 = QLabel("المزودين Providers")
+        sec1.setObjectName("section")
+        self.bodyLay.addWidget(sec1)
+        for p in provs:
+            card = QFrame()
+            card.setObjectName("card")
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(18, 12, 18, 12)
+            name = QLabel(p.get("name") or p.get("id", ""))
+            name.setObjectName("projName")
+            cl.addWidget(name)
+            meta = QLabel(f"{p.get('model_count', p.get('ModelCount', 0))} موديل · {p.get('strong_count', p.get('StrongCount', 0))} قوي")
+            meta.setObjectName("projMeta")
+            cl.addWidget(meta)
+            cl.addStretch(1)
+            cl.addWidget(Pill("فيه حساب ✓" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "مفيش حساب", "ok" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "warn"))
+            self.bodyLay.addWidget(card)
+
+        sec2 = QLabel("الحسابات Accounts")
+        sec2.setObjectName("section")
+        self.bodyLay.addWidget(sec2)
+        if not accs:
+            a = QLabel("لسه مفيش حسابات — ضيف مفتاح API تحت")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            self.bodyLay.addWidget(a)
+        for a in accs:
+            card = QFrame()
+            card.setObjectName("card")
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(18, 12, 18, 12)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            lab = QLabel(a.get("Label", a.get("label", "")) or a.get("ID", a.get("id", "")))
+            lab.setObjectName("projName")
+            col.addWidget(lab)
+            meta = QLabel(f"{a.get('Provider', a.get('provider', ''))} · {a.get('KeyMask', a.get('key_mask', ''))} · {a.get('Requests', a.get('requests', 0))} طلب")
+            meta.setObjectName("projMeta")
+            col.addWidget(meta)
+            if a.get("LastError"):
+                err = QLabel(a["LastError"])
+                err.setObjectName("projMeta")
+                col.addWidget(err)
+            cl.addLayout(col, 1)
+            if a.get("Invalid"):
+                cl.addWidget(Pill("مفتاح بايظ", "err"))
+            elif not a.get("Enabled", True):
+                cl.addWidget(Pill("متوقف", "warn"))
+            else:
+                cl.addWidget(Pill("شغال ✓", "ok"))
+            delBtn = QPushButton("مسح")
+            delBtn.setObjectName("ghostBtn")
+            aid = a.get("ID", a.get("id", ""))
+            delBtn.clicked.connect(lambda _=False, i=aid: self.on_delete and self.on_delete(i))
+            cl.addWidget(delBtn)
+            self.bodyLay.addWidget(card)
+
+        addCard = QFrame()
+        addCard.setObjectName("card")
+        al = QVBoxLayout(addCard)
+        al.setContentsMargins(18, 14, 18, 14)
+        al.setSpacing(8)
+        at = QLabel("ضيف حساب جديد")
+        at.setObjectName("section")
+        al.addWidget(at)
+        self.provBox = QComboBox()
+        self.provBox.addItems([p.get("id", "") for p in provs])
+        al.addWidget(self.provBox)
+        self.labelIn = QLineEdit()
+        self.labelIn.setPlaceholderText("اسم الحساب (اختياري)")
+        al.addWidget(self.labelIn)
+        self.keyIn = QLineEdit()
+        self.keyIn.setEchoMode(QLineEdit.Password)
+        self.keyIn.setPlaceholderText("مفتاح الـ API — API key")
+        al.addWidget(self.keyIn)
+        addBtn = QPushButton("ضيف الحساب +")
+        addBtn.setObjectName("primaryBtn")
+        addBtn.clicked.connect(self._add)
+        al.addWidget(addBtn)
+        self.addMsg = QLabel("")
+        self.addMsg.setObjectName("projMeta")
+        al.addWidget(self.addMsg)
+        self.bodyLay.addWidget(addCard)
+        self.bodyLay.addStretch(1)
+
+    def _add(self):
+        if self.on_add:
+            self.on_add(self.provBox.currentText(), self.labelIn.text().strip(), self.keyIn.text().strip())
+
+
+class GatesPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("الفحوصات")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("فحوصات حقيقية بدون AI — real quality gates")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QHBoxLayout(card)
+        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setSpacing(12)
+        self.runBtn = QPushButton("شغّل الفحوصات")
+        self.runBtn.setObjectName("primaryBtn")
+        cl.addWidget(self.runBtn)
+        note = QLabel("«مش مطبّق» مش بيتحسب نجاح — كل نقطة في الخطة لازم يقابلها كود وفحوصاتها تعدّي")
+        note.setObjectName("projMeta")
+        note.setWordWrap(True)
+        cl.addWidget(note, 1)
+        lay.addWidget(card)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listBox.setObjectName("specInner")
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(8)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_run = None
+        self.on_project = None
+        self.runBtn.clicked.connect(lambda: self.on_run and self.on_run())
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def render(self, gates, ran, running=False):
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+        self.runBtn.setEnabled(not running)
+        if running:
+            a = QLabel("شغال بيفحص… الفحص الحقيقي بياخد وقت")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            self.listLay.insertWidget(0, a)
+            return
+        if not ran:
+            a = QLabel("دوس «شغّل الفحوصات» عشان يبدأ الفحص الحقيقي")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            self.listLay.insertWidget(0, a)
+            return
+        if not gates:
+            a = QLabel("مفيش نتايج رجعت")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            self.listLay.insertWidget(0, a)
+            return
+        for i, g in enumerate(gates):
+            card = QFrame()
+            card.setObjectName("card")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(18, 12, 18, 12)
+            cl.setSpacing(4)
+            top = QHBoxLayout()
+            name = QLabel(g.get("name", ""))
+            name.setObjectName("projName")
+            top.addWidget(name, 1)
+            if not g.get("applicable", True):
+                top.addWidget(Pill("مش مطبّق", "warn"))
+            elif g.get("passed"):
+                top.addWidget(Pill("عدّى ✓", "ok"))
+            else:
+                top.addWidget(Pill("فشل", "err"))
+            cl.addLayout(top)
+            for f in (g.get("findings") or [])[:5]:
+                d = QLabel(str(f))
+                d.setObjectName("projMeta")
+                d.setWordWrap(True)
+                cl.addWidget(d)
+            self.listLay.insertWidget(i, card)
+
+
+class RulesPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("القواعد")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("بتتحقن في كل طلب للموديل — rules injected into every model request")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        body.setObjectName("specInner")
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(12)
+
+        core = QFrame()
+        core.setObjectName("card")
+        c = QVBoxLayout(core)
+        c.setContentsMargins(18, 14, 18, 14)
+        c.setSpacing(8)
+        h1 = QLabel("القواعد الأساسية (لكل المشاريع)")
+        h1.setObjectName("projName")
+        c.addWidget(h1)
+        self.coreText = QTextEdit()
+        self.coreText.setAcceptRichText(False)
+        self.coreText.setMinimumHeight(150)
+        c.addWidget(self.coreText)
+        self.coreBtn = QPushButton("احفظ القواعد الأساسية")
+        self.coreBtn.setObjectName("primaryBtn")
+        c.addWidget(self.coreBtn, 0, Qt.AlignLeft)
+        bl.addWidget(core)
+
+        proj = QFrame()
+        proj.setObjectName("card")
+        pl = QVBoxLayout(proj)
+        pl.setContentsMargins(18, 14, 18, 14)
+        pl.setSpacing(8)
+        h2 = QLabel("قواعد المشروع الحالي")
+        h2.setObjectName("projName")
+        pl.addWidget(h2)
+        self.projText = QTextEdit()
+        self.projText.setAcceptRichText(False)
+        self.projText.setMinimumHeight(120)
+        pl.addWidget(self.projText)
+        self.projBtn = QPushButton("احفظ قواعد المشروع")
+        self.projBtn.setObjectName("primaryBtn")
+        pl.addWidget(self.projBtn, 0, Qt.AlignLeft)
+        note = QLabel("القواعد دي بتتحقن في كل طلب للموديل")
+        note.setObjectName("projMeta")
+        pl.addWidget(note)
+        bl.addWidget(proj)
+
+        self.msg = QLabel("")
+        self.msg.setObjectName("projMeta")
+        bl.addWidget(self.msg)
+        bl.addStretch(1)
+        scroll.setWidget(body)
+        lay.addWidget(scroll, 1)
+
+        self.on_save = None
+        self.on_project = None
+        self.coreBtn.clicked.connect(lambda: self.on_save and self.on_save("core"))
+        self.projBtn.clicked.connect(lambda: self.on_save and self.on_save("project"))
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def render(self, core_text, proj_text):
+        if not self.coreText.hasFocus():
+            self.coreText.setPlainText(core_text or "")
+        if not self.projText.hasFocus():
+            self.projText.setPlainText(proj_text or "")
+
+
+class MarketingPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("التسويق")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("تحليلات حقيقية من سيرفر المعاينة على جهازك + فحص SEO — real analytics & SEO")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listBox.setObjectName("specInner")
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(10)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_project = None
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def _stat(self, parent_lay, num, label):
+        box = QVBoxLayout()
+        box.setSpacing(2)
+        n = QLabel(str(num))
+        n.setObjectName("bigStat")
+        box.addWidget(n)
+        l = QLabel(label)
+        l.setObjectName("projMeta")
+        box.addWidget(l)
+        parent_lay.addLayout(box)
+
+    def render(self, stats, seo):
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+        if stats is None and seo is None:
+            a = QLabel("اعمل مشروع الأول وبعدين ارجع هنا")
+            a.setObjectName("emptyTitle")
+            a.setAlignment(Qt.AlignCenter)
+            self.listLay.insertWidget(0, a)
+            return
+
+        ac = QFrame()
+        ac.setObjectName("card")
+        al = QVBoxLayout(ac)
+        al.setContentsMargins(18, 14, 18, 14)
+        al.setSpacing(8)
+        at = QLabel("التحليلات (من سيرفر المعاينة المحلي)")
+        at.setObjectName("cardTitle")
+        al.addWidget(at)
+        if stats and not stats.get("error"):
+            row = QHBoxLayout()
+            row.setSpacing(40)
+            self._stat(row, stats.get("total_views", 0), "مشاهدة")
+            self._stat(row, stats.get("downloads", 0), "تحميل ملفات")
+            self._stat(row, len(stats.get("pages") or []), "صفحة اتشافت")
+            row.addStretch(1)
+            al.addLayout(row)
+            pages = stats.get("pages") or []
+            if pages:
+                hdr = QHBoxLayout()
+                for txt, w in (("الصفحة", 2), ("المشاهدات", 0), ("آخر مشاهدة", 1)):
+                    l = QLabel(txt)
+                    l.setObjectName("tableHead")
+                    hdr.addWidget(l, w)
+                al.addLayout(hdr)
+                for pg in pages:
+                    r = QHBoxLayout()
+                    pth = QLabel(str(pg.get("path", "")))
+                    pth.setObjectName("cellMono")
+                    pth.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                    r.addWidget(pth, 2)
+                    vw = QLabel(str(pg.get("views", 0)))
+                    vw.setObjectName("cellText")
+                    r.addWidget(vw, 0)
+                    lst = QLabel(str(pg.get("last", "")))
+                    lst.setObjectName("cellMono")
+                    lst.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                    r.addWidget(lst, 1)
+                    al.addLayout(r)
+            nv = stats.get("never_viewed") or []
+            if nv:
+                nvl = QLabel("صفحات موجودة محدش شافها لسه:")
+                nvl.setObjectName("projName")
+                al.addWidget(nvl)
+                pills = QHBoxLayout()
+                pills.setSpacing(6)
+                for p in nv:
+                    pills.addWidget(Pill(str(p), "warn"))
+                pills.addStretch(1)
+                al.addLayout(pills)
+            note = QLabel("الأرقام دي حقيقية من سيرفر المعاينة على جهازك، مش تجريبية — تحليلات المواقع الخارجية محتاجة حساباتك (مرحلة 3-4)")
+            note.setObjectName("projMeta")
+            note.setWordWrap(True)
+            al.addWidget(note)
+        else:
+            e = QLabel(str((stats or {}).get("error", {}).get("message", "لسه مفيش بيانات")) if isinstance((stats or {}).get("error"), dict) else "لسه مفيش بيانات — شغّل المعاينة الأول")
+            e.setObjectName("emptyTitle")
+            al.addWidget(e)
+        self.listLay.insertWidget(0, ac)
+
+        sc = QFrame()
+        sc.setObjectName("card")
+        sl = QVBoxLayout(sc)
+        sl.setContentsMargins(18, 14, 18, 14)
+        sl.setSpacing(8)
+        st = QLabel("فحص SEO للصفحات")
+        st.setObjectName("cardTitle")
+        sl.addWidget(st)
+        files = (seo or {}).get("files") or []
+        if seo and seo.get("error"):
+            em = seo["error"]
+            e = QLabel(str(em.get("message", "خطأ")) if isinstance(em, dict) else str(em))
+            e.setObjectName("emptyTitle")
+            sl.addWidget(e)
+        elif not files:
+            e = QLabel("مفيش صفحات HTML في المشروع لسه")
+            e.setObjectName("emptyTitle")
+            sl.addWidget(e)
+        else:
+            for f in files:
+                fr = QHBoxLayout()
+                fn = QLabel(str(f.get("file", "")))
+                fn.setObjectName("cellMono")
+                fn.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                fr.addWidget(fn, 1)
+                score = f.get("score", 0)
+                kind = "ok" if score >= 80 else ("warn" if score >= 50 else "err")
+                fr.addWidget(Pill(str(score) + "/100", kind))
+                sl.addLayout(fr)
+                issues = f.get("issues") or []
+                if issues:
+                    for i in issues:
+                        il = QLabel("• " + str(i))
+                        il.setObjectName("projMeta")
+                        il.setWordWrap(True)
+                        sl.addWidget(il)
+                else:
+                    okl = QLabel("كله تمام ✓")
+                    okl.setObjectName("okText")
+                    sl.addWidget(okl)
+            note2 = QLabel("فحص حقيقي بيقرأ ملفات HTML نفسها: العنوان، الوصف، الـH1، نصوص الصور البديلة، اللغة والموبايل")
+            note2.setObjectName("projMeta")
+            note2.setWordWrap(True)
+            sl.addWidget(note2)
+        self.listLay.insertWidget(1, sc)
+
+
+class ErrorsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("الأخطاء والدروس")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("كل غلطة بتتسجل وبتتحول لقاعدة — errors become rules")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listBox.setObjectName("specInner")
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(10)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_project = None
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def render(self, errors, lessons):
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+
+        import datetime as _dt
+        ec = QFrame()
+        ec.setObjectName("card")
+        el = QVBoxLayout(ec)
+        el.setContentsMargins(18, 14, 18, 14)
+        el.setSpacing(6)
+        et = QLabel("الأخطاء")
+        et.setObjectName("cardTitle")
+        el.addWidget(et)
+        errors = errors or []
+        now = _dt.datetime.now(_dt.timezone.utc).timestamp()
+        fresh = 0
+        rows = []
+        for x in errors:
+            ts = x.get("ts", "")
+            old = False
+            try:
+                t = _dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+                old = (now - t) > 86400
+            except Exception:
+                pass
+            lim = x.get("kind") == "limit"
+            if not old and not lim:
+                fresh += 1
+            rows.append((x, old, lim))
+        summ_text = (str(fresh) + " خطأ حديث (آخر يوم)") if fresh else "مفيش أخطاء حديثة ✓ (اللي تحت قديم أو حدود استخدام عادية)"
+        if not rows:
+            e = QLabel("مفيش أخطاء مسجلة")
+            e.setObjectName("emptyTitle")
+            el.addWidget(e)
+        else:
+            summ = QLabel(summ_text)
+            summ.setObjectName("errText" if fresh else "okText")
+            el.addWidget(summ)
+        for x, old, lim in rows:
+            tag = " (حد استخدام مؤقت، مش عطل)" if lim else (" (قديم)" if old else "")
+            ts = str(x.get("ts", ""))[5:16].replace("T", " ")
+            line = QLabel(ts + "  " + str(x.get("role", "")) + ": " + str(x.get("text", "")) + tag)
+            line.setObjectName("projMeta" if (old or lim) else "errText")
+            line.setWordWrap(True)
+            el.addWidget(line)
+        self.listLay.insertWidget(0, ec)
+
+        lc = QFrame()
+        lc.setObjectName("card")
+        ll = QVBoxLayout(lc)
+        ll.setContentsMargins(18, 14, 18, 14)
+        ll.setSpacing(6)
+        lt = QLabel("الدروس المتعلمة")
+        lt.setObjectName("cardTitle")
+        ll.addWidget(lt)
+        lessons = lessons or []
+        if not lessons:
+            e = QLabel("لسه مفيش دروس — أول غلطة حقيقية بتتحول لقاعدة تمنع تكرارها")
+            e.setObjectName("emptyTitle")
+            e.setWordWrap(True)
+            ll.addWidget(e)
+        for x in lessons:
+            head = QLabel(str(x.get("category", "")) + ": " + str(x.get("cause", "")))
+            head.setObjectName("projName")
+            head.setWordWrap(True)
+            ll.addWidget(head)
+            fix = QLabel("الحل: " + str(x.get("fix", "")))
+            fix.setObjectName("okText")
+            fix.setWordWrap(True)
+            ll.addWidget(fix)
+            rule = QLabel("القاعدة: " + str(x.get("rule", "")) + " · اتستخدم " + str(x.get("uses", 0)))
+            rule.setObjectName("projMeta")
+            rule.setWordWrap(True)
+            ll.addWidget(rule)
+            sep = QFrame()
+            sep.setObjectName("sep")
+            sep.setFixedHeight(1)
+            ll.addWidget(sep)
+        self.listLay.insertWidget(1, lc)
+
+
+def fmt_bytes(n):
+    try:
+        n = float(n or 0)
+    except Exception:
+        n = 0
+    if n >= 1048576:
+        return ("%.1f" % (n / 1048576)).rstrip("0").rstrip(".") + " MB"
+    if n >= 1024:
+        return str(int(n / 1024)) + " KB"
+    return str(int(n)) + " B"
+
+
+class ResultsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("النتائج والنسخ")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("التخزين المضغوط وكل ملف شغل بترجع تشوفه نص مقروء — real storage")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        lay.addLayout(head)
+
+        top = QFrame()
+        top.setObjectName("card")
+        tl = QVBoxLayout(top)
+        tl.setContentsMargins(18, 14, 18, 14)
+        tl.setSpacing(8)
+        tt = QLabel("التخزين المضغوط")
+        tt.setObjectName("cardTitle")
+        tl.addWidget(tt)
+        self.stFiles = QLabel()
+        self.stFiles.setObjectName("cellText")
+        tl.addWidget(self.stFiles)
+        self.stSize = QLabel()
+        self.stSize.setObjectName("cellText")
+        tl.addWidget(self.stSize)
+        self.stSaved = QLabel()
+        self.stSaved.setObjectName("okText")
+        tl.addWidget(self.stSaved)
+        self.stNote = QLabel()
+        self.stNote.setObjectName("projMeta")
+        self.stNote.setWordWrap(True)
+        tl.addWidget(self.stNote)
+        btns = QHBoxLayout()
+        btns.setSpacing(10)
+        self.packBtn = QPushButton("اضغط القديم دلوقتي")
+        self.packBtn.setObjectName("primaryBtn")
+        btns.addWidget(self.packBtn)
+        self.expBtn = QPushButton("اطلع نسخة مقروءة من كل المضغوط")
+        self.expBtn.setObjectName("ghostBtn")
+        btns.addWidget(self.expBtn)
+        btns.addStretch(1)
+        tl.addLayout(btns)
+        self.msg = QLabel("")
+        self.msg.setObjectName("projMeta")
+        self.msg.setWordWrap(True)
+        tl.addWidget(self.msg)
+        lay.addWidget(top)
+
+        self.viewCard = QFrame()
+        self.viewCard.setObjectName("card")
+        vl = QVBoxLayout(self.viewCard)
+        vl.setContentsMargins(18, 14, 18, 14)
+        vl.setSpacing(6)
+        self.viewTitle = QLabel("")
+        self.viewTitle.setObjectName("cardTitle")
+        vl.addWidget(self.viewTitle)
+        self.viewText = QTextEdit()
+        self.viewText.setReadOnly(True)
+        self.viewText.setMinimumHeight(160)
+        vl.addWidget(self.viewText)
+        self.viewCard.hide()
+        lay.addWidget(self.viewCard)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listBox.setObjectName("specInner")
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(6)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_view = None
+        self.on_pack = None
+        self.on_export = None
+        self.packBtn.clicked.connect(lambda: self.on_pack and self.on_pack())
+        self.expBtn.clicked.connect(lambda: self.on_export and self.on_export())
+
+    def render(self, stats, files):
+        stats = stats or {}
+        self.stFiles.setText("ملفات: " + str(stats.get("files", 0)) + " (مضغوط " + str(stats.get("packed_files", 0)) + ")")
+        self.stSize.setText("الحجم دلوقتي: " + fmt_bytes((stats.get("plain_bytes") or 0) + (stats.get("packed_bytes") or 0)))
+        self.stSaved.setText("اتوفر بالضغط: " + fmt_bytes(max(0, stats.get("saved_bytes") or 0)))
+        self.stNote.setText(str(stats.get("note", "")))
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+        files = files or []
+        if not files:
+            e = QLabel("لسه مفيش ملفات — أول ما الشركة تشتغل هتلاقي كل حاجة هنا")
+            e.setObjectName("emptyTitle")
+            e.setAlignment(Qt.AlignCenter)
+            self.listLay.insertWidget(0, e)
+            return
+        for i, f in enumerate(files[:60]):
+            r = QFrame()
+            r.setObjectName("card")
+            rl = QHBoxLayout(r)
+            rl.setContentsMargins(16, 8, 16, 8)
+            rl.setSpacing(10)
+            pth = QLabel(str(f.get("path", "")))
+            pth.setObjectName("cellMono")
+            pth.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            rl.addWidget(pth, 1)
+            sz = QLabel(fmt_bytes(f.get("size")))
+            sz.setObjectName("projMeta")
+            rl.addWidget(sz)
+            if f.get("packed"):
+                rl.addWidget(Pill("مضغوط", "warn"))
+            vb = QPushButton("اعرض")
+            vb.setObjectName("ghostBtn")
+            path = str(f.get("path", ""))
+            vb.clicked.connect(lambda _=False, p=path: self.on_view and self.on_view(p))
+            rl.addWidget(vb)
+            self.listLay.insertWidget(i, r)
+
+    def show_file(self, path, text, ok=True):
+        self.viewTitle.setText(path if ok else "خطأ")
+        self.viewText.setPlainText(text)
+        self.viewCard.show()
+
+
+class SettingsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("الإعدادات")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("التخزين، التحديث الذاتي، الوصول، ونظام لينكس")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        lay.addLayout(head)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        body.setObjectName("specInner")
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(10)
+        scroll.setWidget(body)
+        lay.addWidget(scroll, 1)
+
+        c1 = QFrame()
+        c1.setObjectName("card")
+        l1 = QVBoxLayout(c1)
+        l1.setContentsMargins(18, 14, 18, 14)
+        l1.setSpacing(6)
+        h1 = QLabel("التخزين")
+        h1.setObjectName("cardTitle")
+        l1.addWidget(h1)
+        d1 = QLabel("البرنامج بيضغط اللوجات والنسخ الاحتياطية القديمة (أكبر من يوم) تلقائي كل ٦ ساعات، بدون فقد، وبيتأكد إن الملف بيرجع زي الأصل قبل ما يمسح الأصلي. من «النتائج والنسخ» تقدر تشوف أي ملف مضغوط كنص مقروء.")
+        d1.setObjectName("cellText")
+        d1.setWordWrap(True)
+        l1.addWidget(d1)
+        bl.addWidget(c1)
+
+        c2 = QFrame()
+        c2.setObjectName("card")
+        l2 = QVBoxLayout(c2)
+        l2.setContentsMargins(18, 14, 18, 14)
+        l2.setSpacing(8)
+        h2 = QLabel("التحديث الذاتي")
+        h2.setObjectName("cardTitle")
+        l2.addWidget(h2)
+        rrow = QHBoxLayout()
+        rlbl = QLabel("مصدر التحديث (GitHub):")
+        rlbl.setObjectName("cellText")
+        rrow.addWidget(rlbl)
+        self.repoIn = QLineEdit()
+        self.repoIn.setPlaceholderText("owner/repo")
+        self.repoIn.setLayoutDirection(Qt.LeftToRight)
+        self.repoIn.setMinimumWidth(320)
+        self.repoIn.setMaximumWidth(420)
+        rrow.addWidget(self.repoIn)
+        rrow.addStretch(1)
+        l2.addLayout(rrow)
+        self.autoChk = QCheckBox("حدّث تلقائي (بيفحص كل دقيقة وبيثبّت فورا لو مفيش مشروع شغال)")
+        l2.addWidget(self.autoChk)
+        brow = QHBoxLayout()
+        brow.setSpacing(10)
+        self.saveBtn = QPushButton("احفظ وافحص دلوقتي")
+        self.saveBtn.setObjectName("primaryBtn")
+        brow.addWidget(self.saveBtn)
+        self.rbBtn = QPushButton("ارجع للنسخة القديمة")
+        self.rbBtn.setObjectName("ghostBtn")
+        brow.addWidget(self.rbBtn)
+        self.diagBtn = QPushButton("نزّل تقرير التشخيص")
+        self.diagBtn.setObjectName("ghostBtn")
+        brow.addWidget(self.diagBtn)
+        brow.addStretch(1)
+        l2.addLayout(brow)
+        self.updMsg = QLabel("")
+        self.updMsg.setObjectName("projMeta")
+        self.updMsg.setWordWrap(True)
+        l2.addWidget(self.updMsg)
+        n2 = QLabel("بيتأكد من البصمة (sha256) وإن النسخة الجديدة بتشتغل قبل ما يبدّل، وبياناتك مش بتتلمس. تقرير التشخيص ملف واحد فيه النسخة واللوجات والحالة، من غير أي مفاتيح أو أسرار.")
+        n2.setObjectName("projMeta")
+        n2.setWordWrap(True)
+        l2.addWidget(n2)
+        bl.addWidget(c2)
+
+        c3 = QFrame()
+        c3.setObjectName("card")
+        l3 = QVBoxLayout(c3)
+        l3.setContentsMargins(18, 14, 18, 14)
+        l3.setSpacing(6)
+        h3 = QLabel("الوصول والأمان")
+        h3.setObjectName("cardTitle")
+        l3.addWidget(h3)
+        d3 = QLabel("البرنامج بيسمع على جهازك بس (127.0.0.1). وضع «الجهاز كله» وتفضيلات الإشعارات لسه متبنوش.")
+        d3.setObjectName("projMeta")
+        d3.setWordWrap(True)
+        l3.addWidget(d3)
+        bl.addWidget(c3)
+
+        c4 = QFrame()
+        c4.setObjectName("card")
+        l4 = QVBoxLayout(c4)
+        l4.setContentsMargins(18, 14, 18, 14)
+        l4.setSpacing(6)
+        h4 = QLabel("نظام لينكس")
+        h4.setObjectName("cardTitle")
+        l4.addWidget(h4)
+        self.lxState = QLabel("بيفحص…")
+        self.lxState.setObjectName("cellText")
+        self.lxState.setWordWrap(True)
+        l4.addWidget(self.lxState)
+        self.lxBtn = QPushButton("ثبّت لينكس (WSL مع Ubuntu)")
+        self.lxBtn.setObjectName("ghostBtn")
+        self.lxBtn.hide()
+        l4.addWidget(self.lxBtn)
+        bl.addWidget(c4)
+        bl.addStretch(1)
+
+        self.on_save_upd = None
+        self.on_rollback = None
+        self.on_diag = None
+        self.on_linux_install = None
+        self.saveBtn.clicked.connect(lambda: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip(), self.autoChk.isChecked()))
+        self.autoChk.toggled.connect(lambda c: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip(), c))
+        self.rbBtn.clicked.connect(lambda: self.on_rollback and self.on_rollback())
+        self.diagBtn.clicked.connect(lambda: self.on_diag and self.on_diag())
+        self.lxBtn.clicked.connect(lambda: self.on_linux_install and self.on_linux_install())
+
+    def render(self, upd, linux):
+        info = (upd or {}).get("info") or {}
+        if not self.repoIn.hasFocus() and not self.repoIn.text():
+            self.repoIn.setText(str(info.get("repo", "")))
+        self.autoChk.blockSignals(True)
+        self.autoChk.setChecked(bool(info.get("auto", True)))
+        self.autoChk.blockSignals(False)
+        if info:
+            cur = info.get("current", "")
+            chk = info.get("checked_at", "")
+            avail = info.get("available")
+            if info.get("error") and not info.get("repo"):
+                txt = "مصدر التحديث لسه مش محدد — اكتب owner/repo فوق واحفظ عشان الفحص يشتغل"
+            elif info.get("error"):
+                txt = "خطأ في الفحص: " + str(info["error"])
+            elif avail:
+                txt = "في نسخة جديدة " + str(info.get("latest", "")) + " (عندك " + str(cur) + ")"
+            else:
+                txt = "إنت على آخر نسخة (" + str(cur) + "). اتفحص الساعة " + str(chk)
+            self.updMsg.setText(txt)
+        st = (linux or {}).get("state", "")
+        if st == "native-linux":
+            self.lxState.setText("البرنامج شغال على لينكس أصلي.")
+            self.lxState.setObjectName("okText")
+            self.lxBtn.hide()
+        elif st == "installed":
+            ds = "، ".join((linux or {}).get("distros") or [])
+            self.lxState.setText("WSL شغال على ويندوز." + (" التوزيعات: " + ds if ds else ""))
+            self.lxState.setObjectName("okText")
+            self.lxBtn.hide()
+        elif st == "missing":
+            self.lxState.setText(str((linux or {}).get("note", "WSL مش متثبت")) + " — ويندوز هيطلب صلاحيات المدير، وبعد التثبيت لازم إعادة تشغيل مرة واحدة")
+            self.lxState.setObjectName("projMeta")
+            self.lxBtn.show()
+        else:
+            self.lxState.setText(str((linux or {}).get("note", "")))
+            self.lxState.setObjectName("projMeta")
+            self.lxBtn.hide()
+        self.lxState.style().unpolish(self.lxState)
+        self.lxState.style().polish(self.lxState)
+
+
+class OpsPage(QWidget):
+    ST = {"running": ("شغال", "ok"), "paused": ("واقف مؤقت", "warn"), "waiting": ("مستني موديلات", "warn"),
+          "blocked": ("معلّق محتاج قرار", "err"), "done": ("خلص", "ok"), "stopped": ("اتوقف", "warn"),
+          "idle": ("مستني", "warn")}
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("التشغيل")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("ابدأ وتابع شغل الشركة الحقيقي — live run")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        self.projBox = QComboBox()
+        self.projBox.setMinimumWidth(220)
+        head.addWidget(self.projBox)
+        lay.addLayout(head)
+
+        ctrl = QFrame()
+        ctrl.setObjectName("card")
+        cl = QVBoxLayout(ctrl)
+        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setSpacing(8)
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        self.startBtn = QPushButton("ابدأ")
+        self.startBtn.setObjectName("primaryBtn")
+        brow.addWidget(self.startBtn)
+        self.pauseBtn = QPushButton("وقف مؤقت")
+        self.pauseBtn.setObjectName("ghostBtn")
+        brow.addWidget(self.pauseBtn)
+        self.resumeBtn = QPushButton("كمّل")
+        self.resumeBtn.setObjectName("ghostBtn")
+        brow.addWidget(self.resumeBtn)
+        self.stopBtn = QPushButton("وقف المشروع")
+        self.stopBtn.setObjectName("ghostBtn")
+        brow.addWidget(self.stopBtn)
+        self.stopAllBtn = QPushButton("وقف كل حاجة")
+        self.stopAllBtn.setObjectName("ghostBtn")
+        brow.addWidget(self.stopAllBtn)
+        brow.addStretch(1)
+        cl.addLayout(brow)
+        state_row = QHBoxLayout()
+        self.statePill = None
+        self.stateLbl = QLabel("")
+        self.stateLbl.setObjectName("cellText")
+        self.stateLbl.setWordWrap(True)
+        state_row.addWidget(self.stateLbl, 1)
+        cl.addLayout(state_row)
+        self.statePillHost = state_row
+        self.prog = QProgressBar()
+        self.prog.setRange(0, 100)
+        self.prog.setValue(0)
+        self.prog.setTextVisible(False)
+        cl.addWidget(self.prog)
+        lay.addWidget(ctrl)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listBox.setObjectName("specInner")
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(10)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+        lay.addWidget(self.scroll, 1)
+
+        self.viewCard = QFrame()
+        self.viewCard.setObjectName("card")
+        vl = QVBoxLayout(self.viewCard)
+        vl.setContentsMargins(18, 14, 18, 14)
+        vl.setSpacing(6)
+        self.viewTitle = QLabel("")
+        self.viewTitle.setObjectName("cardTitle")
+        vl.addWidget(self.viewTitle)
+        self.viewText = QTextEdit()
+        self.viewText.setReadOnly(True)
+        self.viewText.setMinimumHeight(160)
+        self.viewText.setLayoutDirection(Qt.LeftToRight)
+        vl.addWidget(self.viewText)
+        self.viewCard.hide()
+        lay.addWidget(self.viewCard)
+
+        self.on_run = None
+        self.on_project = None
+        self.on_file = None
+        self.startBtn.clicked.connect(lambda: self.on_run and self.on_run("start"))
+        self.pauseBtn.clicked.connect(lambda: self.on_run and self.on_run("pause"))
+        self.resumeBtn.clicked.connect(lambda: self.on_run and self.on_run("resume"))
+        self.stopBtn.clicked.connect(lambda: self.on_run and self.on_run("stop"))
+        self.stopAllBtn.clicked.connect(lambda: self.on_run and self.on_run("stopall"))
+        self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def render(self, ops, now, run_state, events, files):
+        st = (run_state or {}).get("state") or {}
+        acc = (run_state or {}).get("accepted", 0)
+        tot = (run_state or {}).get("total", 0)
+        status = st.get("status", "idle")
+        ar, kind = self.ST.get(status, (status, "warn"))
+        if self.statePill is not None:
+            self.statePill.hide()
+            self.statePill.deleteLater()
+            self.statePill = None
+        self.statePill = Pill(ar, kind)
+        self.statePillHost.addWidget(self.statePill)
+        parts = ["تقدم " + str(acc) + "/" + str(tot)]
+        if st.get("text"):
+            parts.append(str(st["text"]))
+        if st.get("model"):
+            parts.append(str(st["model"]))
+        if st.get("attempt"):
+            parts.append("محاولة " + str(st["attempt"]))
+        if st.get("updated"):
+            parts.append("آخر تحديث " + str(st["updated"]))
+        if status == "idle":
+            parts.append("مفيش تشغيل شغال دلوقتي — أي أحداث تحت من تشغيل سابق")
+        self.stateLbl.setText(" · ".join(parts))
+        self.prog.setValue(int(100 * acc / tot) if tot else 0)
+
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+
+        ec = QFrame()
+        ec.setObjectName("card")
+        el = QVBoxLayout(ec)
+        el.setContentsMargins(18, 14, 18, 14)
+        el.setSpacing(4)
+        et = QLabel("اللي بيحصل")
+        et.setObjectName("cardTitle")
+        el.addWidget(et)
+        events = events or []
+        if not events:
+            e = QLabel("مفيش أحداث لسه")
+            e.setObjectName("emptyTitle")
+            el.addWidget(e)
+        start_id = None
+        for e0 in events:
+            if e0.get("kind") == "start":
+                start_id = e0.get("id")
+        for e0 in events[-80:]:
+            stale = bool(start_id and e0.get("id") and e0["id"] < start_id)
+            kind2 = e0.get("kind", "")
+            txt = ("(تشغيل سابق) " if stale else "") + str(e0.get("ts", ""))[5:10] + " " + str(e0.get("ts", ""))[11:19] + " " + str(e0.get("role", "")) + (" [" + str(e0["model"]) + "]" if e0.get("model") else "") + ": " + str(e0.get("text", ""))
+            l = QLabel(txt)
+            l.setObjectName("okText" if kind2 in ("start", "done", "gate") and not stale else ("errText" if kind2 in ("error", "blocked", "limit") and not stale else "projMeta"))
+            l.setWordWrap(True)
+            el.addWidget(l)
+        self.listLay.insertWidget(0, ec)
+
+        fc = QFrame()
+        fc.setObjectName("card")
+        fl = QVBoxLayout(fc)
+        fl.setContentsMargins(18, 14, 18, 14)
+        fl.setSpacing(6)
+        ft = QLabel("الملفات")
+        ft.setObjectName("cardTitle")
+        fl.addWidget(ft)
+        files = files or []
+        if not files:
+            e = QLabel("لسه مفيش ملفات")
+            e.setObjectName("emptyTitle")
+            fl.addWidget(e)
+        for name in files[:60]:
+            r = QHBoxLayout()
+            pth = QLabel(str(name))
+            pth.setObjectName("cellMono")
+            pth.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            r.addWidget(pth, 1)
+            vb = QPushButton("اعرض")
+            vb.setObjectName("ghostBtn")
+            nm = str(name)
+            vb.clicked.connect(lambda _=False, p=nm: self.on_file and self.on_file(p))
+            r.addWidget(vb)
+            fl.addLayout(r)
+        self.listLay.insertWidget(1, fc)
+
+        oc = QFrame()
+        oc.setObjectName("card")
+        ol = QVBoxLayout(oc)
+        ol.setContentsMargins(18, 14, 18, 14)
+        ol.setSpacing(4)
+        ot = QLabel("عمليات النظام · آخر تحديث " + (now or "—"))
+        ot.setObjectName("cardTitle")
+        ol.addWidget(ot)
+        ops = ops or []
+        if not ops:
+            e = QLabel("مفيش عمليات ظاهرة دلوقتي")
+            e.setObjectName("emptyTitle")
+            ol.addWidget(e)
+        for op in ops:
+            top = QHBoxLayout()
+            name = QLabel(op.get("title", ""))
+            name.setObjectName("projName")
+            top.addWidget(name)
+            if op.get("progress"):
+                pr = QLabel(op["progress"])
+                pr.setObjectName("projMeta")
+                top.addWidget(pr)
+            top.addStretch(1)
+            st2 = op.get("state", "idle")
+            det2 = str(op.get("detail", ""))
+            if st2 in ("failed", "error") and ("متحدد" in det2 or "مش محدد" in det2):
+                kind3, ar2 = "warn", "لسه مش مظبوط"
+            else:
+                kind3 = {"running": "ok", "done": "ok", "idle": "warn", "blocked": "err", "error": "err", "failed": "err", "paused": "warn", "stopped": "warn"}.get(st2, "warn")
+                ar2 = {"running": "شغال", "done": "خلص", "idle": "مستني", "blocked": "متوقف", "error": "خطأ", "failed": "فشل", "paused": "متوقف مؤقتًا", "stopped": "متوقف"}.get(st2, st2)
+            top.addWidget(Pill(ar2 + " " + st2, kind3))
+            ol.addLayout(top)
+            if op.get("detail"):
+                d = QLabel(op["detail"])
+                d.setObjectName("projMeta")
+                d.setWordWrap(True)
+                ol.addWidget(d)
+            if op.get("when"):
+                w = QLabel(op["when"])
+                w.setObjectName("projMeta")
+                ol.addWidget(w)
+        self.listLay.insertWidget(2, oc)
+
+    def show_file(self, path, text, ok=True):
+        self.viewTitle.setText(path if ok else "خطأ")
+        self.viewText.setPlainText(text)
+        self.viewCard.show()
+
+
+class FriendsPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("الأصدقاء")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("وافق على أجهزة أصحابك بعبارة الملكية — signed friend approvals")
+        s.setObjectName("pageSub")
+        head.addWidget(s)
+        head.addStretch(1)
+        lay.addLayout(head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.listBox = QWidget()
+        self.listBox.setObjectName("specInner")
+        self.listLay = QVBoxLayout(self.listBox)
+        self.listLay.setContentsMargins(0, 0, 0, 0)
+        self.listLay.setSpacing(10)
+        self.listLay.addStretch(1)
+        self.scroll.setWidget(self.listBox)
+
+        self.form = QFrame()
+        self.form.setObjectName("card")
+        fl = QVBoxLayout(self.form)
+        fl.setContentsMargins(18, 14, 18, 14)
+        fl.setSpacing(8)
+        ft = QLabel("الموافقة على جهاز جديد")
+        ft.setObjectName("cardTitle")
+        fl.addWidget(ft)
+        note = QLabel("صاحبك يبعتلك الـ Device ID وبصمة جهازه من شاشة رفيق، وانت توقع موافقة بعبارة الملكية. الكود الناتج يتبعتله مرة واحدة.")
+        note.setObjectName("projMeta")
+        note.setWordWrap(True)
+        fl.addWidget(note)
+        self.nameIn = QLineEdit()
+        self.nameIn.setPlaceholderText("اسم الصاحب")
+        fl.addWidget(self.nameIn)
+        self.devIn = QLineEdit()
+        self.devIn.setPlaceholderText("Device ID")
+        self.devIn.setLayoutDirection(Qt.LeftToRight)
+        fl.addWidget(self.devIn)
+        self.machIn = QLineEdit()
+        self.machIn.setPlaceholderText("بصمة الجهاز (machine)")
+        self.machIn.setLayoutDirection(Qt.LeftToRight)
+        fl.addWidget(self.machIn)
+        self.phraseIn = QLineEdit()
+        self.phraseIn.setPlaceholderText("عبارة الملكية (16 كلمة بالمسافات)")
+        fl.addWidget(self.phraseIn)
+        self.signBtn = QPushButton("وقّع الموافقة")
+        self.signBtn.setObjectName("primaryBtn")
+        fl.addWidget(self.signBtn, 0, Qt.AlignLeft)
+        self.outMsg = QLabel("")
+        self.outMsg.setObjectName("projMeta")
+        self.outMsg.setWordWrap(True)
+        fl.addWidget(self.outMsg)
+        self.codeBox = QTextEdit()
+        self.codeBox.setReadOnly(True)
+        self.codeBox.setFixedHeight(70)
+        self.codeBox.setLayoutDirection(Qt.LeftToRight)
+        self.codeBox.hide()
+        fl.addWidget(self.codeBox)
+        lay.addWidget(self.form)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_approve = None
+        self.on_revoke = None
+        self.signBtn.clicked.connect(lambda: self.on_approve and self.on_approve(
+            self.nameIn.text().strip(), self.devIn.text().strip(),
+            self.machIn.text().strip(), self.phraseIn.text().strip()))
+
+    def render(self, owner, friends):
+        while self.listLay.count() > 1:
+            it = self.listLay.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+        if not (owner or {}).get("registered"):
+            self.form.hide()
+            e = QLabel("لازم تسجل ملكيتك الأول من صفحة المالك عشان تقدر توافق على أجهزة أصحابك")
+            e.setObjectName("emptyTitle")
+            e.setWordWrap(True)
+            c = QFrame()
+            c.setObjectName("card")
+            cl = QVBoxLayout(c)
+            cl.setContentsMargins(18, 14, 18, 14)
+            cl.addWidget(e)
+            self.listLay.insertWidget(0, c)
+            return
+        self.form.show()
+        friends = friends or []
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setSpacing(6)
+        t = QLabel("الموافقات (" + str(len(friends)) + ")")
+        t.setObjectName("cardTitle")
+        cl.addWidget(t)
+        if not friends:
+            e = QLabel("مفيش أجهزة متوافق عليها لسه")
+            e.setObjectName("emptyTitle")
+            cl.addWidget(e)
+        for a in friends:
+            r = QHBoxLayout()
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            nm = QLabel(str(a.get("name", "")) + "  ·  " + str(a.get("date", "")))
+            nm.setObjectName("projName")
+            col.addWidget(nm)
+            dev = QLabel(str(a.get("device", ""))[:20] + "…")
+            dev.setObjectName("cellMono")
+            dev.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            col.addWidget(dev)
+            r.addLayout(col, 1)
+            if a.get("revoked"):
+                r.addWidget(Pill("ملغي", "err"))
+            else:
+                rb = QPushButton("إلغاء")
+                rb.setObjectName("ghostBtn")
+                dv = str(a.get("device", ""))
+                rb.clicked.connect(lambda _=False, d=dv: self.on_revoke and self.on_revoke(d))
+                r.addWidget(rb)
+            cl.addLayout(r)
+        self.listLay.insertWidget(0, card)
+
+    def show_result(self, ok, msg, code=""):
+        self.outMsg.setText(msg)
+        self.outMsg.setObjectName("okText" if ok else "errText")
+        self.outMsg.style().unpolish(self.outMsg)
+        self.outMsg.style().polish(self.outMsg)
+        if code:
+            self.codeBox.setPlainText(code)
+            self.codeBox.show()
+        else:
+            self.codeBox.hide()
+
+
+class OwnerPage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        t = QLabel("المالك")
+        t.setObjectName("pageTitle")
+        s = QLabel("تسجيل وفتح ملكية البرنامج — owner registration and unlock")
+        s.setObjectName("pageSub")
+        lay.addWidget(t)
+        lay.addWidget(s)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        body = QWidget()
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(12)
+
+        self.statusCard = QFrame()
+        self.statusCard.setObjectName("card")
+        sl = QHBoxLayout(self.statusCard)
+        sl.setContentsMargins(20, 16, 20, 16)
+        sl.setSpacing(14)
+        self.statusIcon = QLabel()
+        self.statusIcon.setFixedSize(44, 44)
+        sl.addWidget(self.statusIcon)
+        scol = QVBoxLayout()
+        scol.setSpacing(2)
+        self.statusLbl = QLabel("—")
+        self.statusLbl.setObjectName("projName")
+        self.statusSub = QLabel("حساب المالك بيحمي البرنامج كله")
+        self.statusSub.setObjectName("projMeta")
+        scol.addWidget(self.statusLbl)
+        scol.addWidget(self.statusSub)
+        sl.addLayout(scol, 1)
+        self.statusPillHolder = QVBoxLayout()
+        self.statusPillHolder.addStretch(1)
+        sl.addLayout(self.statusPillHolder)
+        bl.addWidget(self.statusCard)
+
+        self.regCard = QFrame()
+        self.regCard.setObjectName("card")
+        rl = QVBoxLayout(self.regCard)
+        rl.setContentsMargins(20, 16, 20, 16)
+        rl.setSpacing(6)
+        rTitle = QLabel("تسجيل الملكية (أول مرة)")
+        rTitle.setObjectName("section")
+        rl.addWidget(rTitle)
+        rCap = QLabel("اختار اسم مستخدم وباسورد قوي — ١٢ حرف على الأقل")
+        rCap.setObjectName("sectionSub")
+        rl.addWidget(rCap)
+        rl.addSpacing(6)
+        rl.addWidget(self._cap("اسم المستخدم"))
+        self.userIn = QLineEdit()
+        self.userIn.setPlaceholderText("username")
+        rl.addWidget(self.userIn)
+        rl.addWidget(self._cap("الباسورد"))
+        self.passIn = QLineEdit()
+        self.passIn.setEchoMode(QLineEdit.Password)
+        self.passIn.setPlaceholderText("password")
+        rl.addWidget(self.passIn)
+        rl.addSpacing(6)
+        regBtn = QPushButton("سجّل الملكية")
+        regBtn.setObjectName("primaryBtn")
+        regBtn.clicked.connect(self._register)
+        rl.addWidget(regBtn)
+        self.phraseLbl = QLabel("")
+        self.phraseLbl.setWordWrap(True)
+        self.phraseLbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.phraseLbl.setObjectName("projMeta")
+        rl.addWidget(self.phraseLbl)
+        bl.addWidget(self.regCard)
+
+        self.unCard = QFrame()
+        self.unCard.setObjectName("card")
+        ul = QVBoxLayout(self.unCard)
+        ul.setContentsMargins(20, 16, 20, 16)
+        ul.setSpacing(6)
+        uTitle = QLabel("فتح الملكية")
+        uTitle.setObjectName("section")
+        ul.addWidget(uTitle)
+        uCap = QLabel("اكتب الباسورد عشان تفتح صلاحيات المالك")
+        uCap.setObjectName("sectionSub")
+        ul.addWidget(uCap)
+        ul.addSpacing(6)
+        ul.addWidget(self._cap("الباسورد"))
+        self.unPassIn = QLineEdit()
+        self.unPassIn.setEchoMode(QLineEdit.Password)
+        self.unPassIn.setPlaceholderText("password")
+        self.unPassIn.returnPressed.connect(self._unlock)
+        ul.addWidget(self.unPassIn)
+        ul.addSpacing(6)
+        unBtn = QPushButton("افتح")
+        unBtn.setObjectName("primaryBtn")
+        unBtn.clicked.connect(self._unlock)
+        ul.addWidget(unBtn)
+        self.unMsg = QLabel("")
+        self.unMsg.setObjectName("projMeta")
+        ul.addWidget(self.unMsg)
+        bl.addWidget(self.unCard)
+        bl.addStretch(1)
+
+        self.scroll.setWidget(body)
+        lay.addWidget(self.scroll, 1)
+
+        self.on_register = None
+        self.on_unlock = None
+
+    def _register(self):
+        if self.on_register:
+            self.on_register(self.userIn.text().strip(), self.passIn.text())
+
+    def _unlock(self):
+        if self.on_unlock:
+            self.on_unlock(self.unPassIn.text())
+
+    def _cap(self, text):
+        l = QLabel(text)
+        l.setObjectName("chipLbl")
+        return l
+
+    def render(self, status):
+        reg = bool(status.get("registered"))
+        user = status.get("username", "")
+        self.statusLbl.setText(("مسجّل باسم " + user) if reg else "الملكية لسه مش متسجّلة")
+        self.statusIcon.setPixmap(logo_pixmap(44, THEMES.get(self._theme_name, THEMES["نهار Day"])) if hasattr(self, "_theme_name") else logo_pixmap(44, THEMES["نهار Day"]))
+        while self.statusPillHolder.count():
+            it = self.statusPillHolder.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        self.statusPillHolder.addStretch(1)
+        self.statusPillHolder.addWidget(Pill("مسجّل ✓" if reg else "غير مسجّل", "ok" if reg else "warn"))
+        self.statusPillHolder.addStretch(1)
+        self.regCard.setVisible(not reg)
+        self.unCard.setVisible(reg)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("زاينوكس — Zaynox")
+        self.setWindowIcon(QIcon(logo_pixmap(64, THEMES["نهار Day"])))
+        self.setLayoutDirection(Qt.RightToLeft)
+        self.resize(1100, 760)
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        lay = QHBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        self.stack = QStackedWidget()
+        self.sidebar = Sidebar(self.goto, self.apply_theme)
+        lay.addWidget(self.sidebar)
+        lay.addWidget(self.stack, 1)
+
+        self.home = HomePage()
+        self.chat = ChatPage()
+        self.spec = SpecsPage()
+        self.ops = OpsPage()
+        self.owner = OwnerPage()
+        self.plan = PlanPage()
+        self.models = ModelsPage()
+        self.gates = GatesPage()
+        self.rules = RulesPage()
+        self.mkt = MarketingPage()
+        self.err = ErrorsPage()
+        self.res = ResultsPage()
+        self.sett = SettingsPage()
+        self.friends = FriendsPage()
+        self.pages = {"home": self.home, "chat": self.chat, "spec": self.spec,
+                      "plan": self.plan, "models": self.models,
+                      "gates": self.gates, "rules": self.rules,
+                      "mkt": self.mkt, "err": self.err, "res": self.res,
+                      "ops": self.ops, "friends": self.friends,
+                      "owner": self.owner, "sett": self.sett}
+        for pg in self.pages.values():
+            self.stack.addWidget(pg)
+        self.plan.on_project = self.pick_project
+        self.models.on_add = self.account_add
+        self.models.on_delete = self.account_delete
+
+        self.current_project = None
+        self.home.on_open = self.open_project
+        self.home.on_create = self.create_project
+        self.chat.on_send = self.send_msg
+        self.chat.on_project = self.pick_project
+        self.spec.on_generate = self.spec_generate
+        self.spec.on_approve = self.spec_approve
+        self.spec.on_plan = self.spec_plan
+        self.spec.on_project = self.pick_project
+        self.gates.on_project = self.pick_project
+        self.gates.on_run = self.run_gates
+        self.rules.on_project = self.pick_project
+        self.rules.on_save = self.save_rules
+        self.mkt.on_project = self.pick_project
+        self.err.on_project = self.pick_project
+        self.res.on_view = self.store_view
+        self.res.on_pack = self.store_pack
+        self.res.on_export = self.store_export
+        self.sett.on_save_upd = self.upd_save
+        self.sett.on_rollback = self.upd_rollback
+        self.sett.on_diag = self.diag_download
+        self.sett.on_linux_install = self.linux_install
+        self.ops.on_run = self.run_action
+        self.ops.on_project = self.pick_project
+        self.ops.on_file = self.run_file_view
+        self.friends.on_approve = self.friend_approve
+        self.friends.on_revoke = self.friend_revoke
+        self.gates_result = None
+        self.gates_running = False
+        self.owner.on_register = self.owner_register
+        self.owner.on_unlock = self.owner_unlock
+
+        self.goto("home")
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(4000)
+        self.refresh()
+
+    def goto(self, key):
+        self.sidebar.set_active(key)
+        self.stack.setCurrentWidget(self.pages.get(key, self.home))
+
+    def apply_theme(self, name):
+        self.sidebar.themeBox.blockSignals(True)
+        self.sidebar.themeBox.setCurrentText(name)
+        self.sidebar.themeBox.blockSignals(False)
+        self.setStyleSheet(qss(THEMES[name]))
+        self.sidebar.logoLabel.setPixmap(logo_pixmap(40, THEMES[name]))
+
+    def open_project(self, name):
+        self.current_project = name
+        self.goto("chat")
+        self.refresh()
+
+    def create_project(self):
+        name = "مشروع-جديد"
+        v = api("/api/projects/create", {"Name": "demoapp"})
+        self.refresh()
+
+    def pick_project(self, name):
+        if name:
+            self.current_project = name
+            self.gates_result = None
+            self.refresh()
+
+    def spec_generate(self):
+        if self.current_project:
+            api("/api/spec/generate", {"Project": self.current_project}, timeout=280)
+            self.refresh()
+
+    def spec_approve(self):
+        if self.current_project:
+            api("/api/spec/approve", {"Project": self.current_project}, timeout=10)
+            self.refresh()
+
+    def spec_plan(self):
+        if self.current_project:
+            api("/api/plan/generate", {"Project": self.current_project}, timeout=280)
+            self.refresh()
+
+    def account_add(self, provider, label, key):
+        if not provider or not key:
+            return
+        r = api("/api/account/add", {"Provider": provider, "Label": label, "Key": key}, timeout=15)
+        ok = bool(r and not r.get("error"))
+        if hasattr(self.models, "addMsg") and self.models.addMsg is not None:
+            self.models.addMsg.setText("اتضاف ✓" if ok else "فشل: " + str((r or {}).get("error", "")))
+        self.refresh()
+
+    def account_delete(self, acc_id):
+        api("/api/account/delete?id=" + acc_id, timeout=10)
+        self.refresh()
+
+    def owner_register(self, username, password):
+        if not username or not password:
+            return
+        r = api("/api/owner/register", {"Username": username, "Password": password}, timeout=10)
+        if r and r.get("phrase"):
+            warn = r.get("warning", "احفظ العبارة دي — مش هتظهر تاني")
+            self.owner.phraseLbl.setText(" ".join(r["phrase"]) + "\n\n" + warn)
+        self.refresh()
+
+    def owner_unlock(self, password):
+        if not password:
+            return
+        r = api("/api/owner/unlock", {"Password": password}, timeout=10)
+        ok = bool(r and r.get("ok"))
+        self.owner.unMsg.setText("اتفتح ✓" if ok else "الباسورد غلط")
+        if ok:
+            self.owner.unPassIn.clear()
+        self.refresh()
+
+    def run_gates(self):
+        if not self.current_project:
+            return
+        self.gates_running = True
+        self.gates.render([], ran=False, running=True)
+        QApplication.processEvents()
+        r = api("/api/gates?project=" + self.current_project, timeout=280)
+        self.gates_running = False
+        self.gates_result = (r or {}).get("gates", []) if r else []
+        self.gates.render(self.gates_result, ran=True)
+
+    def save_rules(self, scope):
+        text = self.rules.coreText.toPlainText() if scope == "core" else self.rules.projText.toPlainText()
+        r = api("/api/rules/set", {"Scope": scope, "Project": self.current_project or "", "Text": text}, timeout=15)
+        ok = bool(r and not r.get("error"))
+        self.rules.msg.setText("اتحفظت ✓" if ok else "فشل الحفظ: " + str((r or {}).get("error", "")))
+        self.refresh()
+
+    def send_msg(self, text):
+        if not self.current_project:
+            v = api("/api/projects/create", {"Name": "demoapp"})
+            self.current_project = "demoapp"
+        api("/api/chat/send", {"Project": self.current_project, "Text": text}, timeout=30)
+        self.refresh()
+
+    def store_view(self, path):
+        from urllib.parse import quote
+        text, err = api_text("/api/store/view?path=" + quote(path), timeout=15)
+        self.res.show_file(path, text if err is None else ("خطأ: " + str(err)), ok=err is None)
+
+    def store_pack(self):
+        r = api("/api/store/pack", {}, timeout=60)
+        if r and not r.get("error"):
+            self.res.msg.setText("اتضغط " + str(r.get("packed_files", 0)) + " ملف: من " + fmt_bytes(r.get("original_bytes")) + " لـ " + fmt_bytes(r.get("packed_bytes")))
+        else:
+            self.res.msg.setText("فشل الضغط: " + str((r or {}).get("error", "")))
+        self.refresh()
+
+    def store_export(self):
+        r = api("/api/store/export", {}, timeout=60)
+        if r and not r.get("error"):
+            self.res.msg.setText("اتطلع " + str(r.get("exported", 0)) + " ملف مقروء في " + str(r.get("folder", "")))
+        else:
+            self.res.msg.setText("فشل التصدير: " + str((r or {}).get("error", "")))
+        self.refresh()
+
+    def upd_save(self, repo, auto):
+        self.sett.updMsg.setText("بفحص دلوقتي…")
+        QApplication.processEvents()
+        r = api("/api/update/check", {"repo": repo, "auto": auto}, timeout=60)
+        info = (r or {}).get("info") or {}
+        if r is None or r.get("error"):
+            m = "خطأ: " + str((r or {}).get("error", "مفيش رد"))
+        elif info.get("error"):
+            m = "خطأ في الفحص: " + str(info["error"])
+        elif info.get("available"):
+            m = "لقيت نسخة جديدة " + str(info.get("latest", "")) + " (عندك " + str(info.get("current", "")) + ")"
+        else:
+            m = "إنت على آخر نسخة (" + str(info.get("current", "")) + ")"
+        self.sett.updMsg.setText(m)
+        self.refresh()
+
+    def upd_rollback(self):
+        r = api("/api/update/rollback", {}, timeout=30)
+        self.sett.updMsg.setText(str((r or {}).get("ok") or (r or {}).get("error") or "تم"))
+        self.refresh()
+
+    def diag_download(self):
+        text, err = api_text("/api/diag", timeout=15)
+        if err is not None:
+            self.sett.updMsg.setText("فشل تنزيل التقرير: " + str(err))
+            return
+        try:
+            path = os.path.expanduser("~/zaynox-diag.txt")
+            with open(path, "w") as f:
+                f.write(text)
+            self.sett.updMsg.setText("التقرير اتحفظ في " + path)
+        except Exception as e:
+            self.sett.updMsg.setText("فشل حفظ التقرير: " + str(e))
+
+    def linux_install(self):
+        r = api("/api/linux/install", {}, timeout=30)
+        self.sett.lxState.setText(str((r or {}).get("message") or (r or {}).get("error") or ""))
+
+    def run_action(self, action):
+        if not self.current_project and action != "stopall":
+            return
+        r = api("/api/run/" + action, {"Project": self.current_project}, timeout=30)
+        self.refresh()
+
+    def run_file_view(self, path):
+        from urllib.parse import quote
+        text, err = api_text("/api/run/file?project=" + (self.current_project or "") + "&path=" + quote(path), timeout=15)
+        self.ops.show_file(path, text if err is None else ("خطأ: " + str(err)), ok=err is None)
+
+    def friend_approve(self, name, device, machine, phrase):
+        if not (name and device and machine and phrase):
+            self.friends.show_result(False, "كمّل الاسم والـ Device ID وبصمة الجهاز وعبارة الملكية")
+            return
+        r = api("/api/friends/approve", {"name": name, "device": device, "machine": machine, "phrase": phrase.split()}, timeout=15)
+        r = r or {}
+        if r.get("error") or r.get("message"):
+            err = r.get("error")
+            self.friends.show_result(False, str(err.get("message", err)) if isinstance(err, dict) else str(r.get("message", err)))
+        else:
+            self.friends.show_result(True, "اتوقعت. " + str(r.get("note", "")), str(r.get("code", "")))
+        self.refresh()
+
+    def friend_revoke(self, device):
+        from PySide6.QtWidgets import QInputDialog
+        phrase, ok = QInputDialog.getText(self, "إلغاء موافقة", "اكتب عبارة الملكية (16 كلمة) للتأكيد:")
+        if not ok or not phrase.strip():
+            return
+        r = api("/api/friends/revoke", {"device": device, "phrase": phrase.strip().split()}, timeout=15)
+        r = r or {}
+        if r.get("error") or r.get("message"):
+            err = r.get("error")
+            self.friends.show_result(False, str(err.get("message", err)) if isinstance(err, dict) else str(r.get("message", err)))
+        else:
+            self.friends.show_result(True, str(r.get("ok", "اتلغت")))
+        self.refresh()
+
+    def refresh(self):
+        v = api("/api/version")
+        projects = api("/api/projects") or []
+        online = v is not None
+        version = (v or {}).get("version", "")
+        self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
+        self.home.render(projects, online, version)
+        names = [p.get("name", "") for p in projects]
+        self.chat.projBox.blockSignals(True)
+        cur = self.chat.projBox.currentText()
+        self.chat.projBox.clear()
+        self.chat.projBox.addItems(names)
+        want = self.current_project if self.current_project in names else (names[0] if names else "")
+        if want:
+            self.chat.projBox.setCurrentText(want)
+            self.current_project = want
+        self.chat.projBox.blockSignals(False)
+        self.spec.projBox.blockSignals(True)
+        self.spec.projBox.clear()
+        self.spec.projBox.addItems(names)
+        if want:
+            self.spec.projBox.setCurrentText(want)
+        self.spec.projBox.blockSignals(False)
+        msgs = api("/api/chat/history?project=" + self.current_project) if self.current_project else []
+        self.chat.render(msgs or [], online)
+        spec_data = api("/api/spec/get?project=" + self.current_project) if self.current_project else {}
+        self.spec.render(spec_data or {}, self.current_project)
+        self.plan.projBox.blockSignals(True)
+        self.plan.projBox.clear()
+        self.plan.projBox.addItems(names)
+        if want:
+            self.plan.projBox.setCurrentText(want)
+        self.plan.projBox.blockSignals(False)
+        ledger = api("/api/ledger?project=" + self.current_project) if self.current_project else []
+        self.plan.render(ledger or [])
+        self.models.render(api("/api/status") or {})
+        for pg in (self.gates, self.rules, self.mkt, self.err, self.ops):
+            pg.projBox.blockSignals(True)
+            pg.projBox.clear()
+            pg.projBox.addItems(names)
+            if want:
+                pg.projBox.setCurrentText(want)
+            pg.projBox.blockSignals(False)
+        self.gates.render(self.gates_result or [], ran=self.gates_result is not None, running=self.gates_running)
+        core_rules = api("/api/rules/get") or {}
+        proj_rules = api("/api/rules/get?scope=project&project=" + self.current_project) if self.current_project else {}
+        self.rules.render(core_rules.get("text", ""), (proj_rules or {}).get("text", ""))
+        if self.current_project:
+            mkt_stats = api("/api/marketing/stats?project=" + self.current_project)
+            mkt_seo = api("/api/marketing/seo?project=" + self.current_project)
+            errs = api("/api/errors?project=" + self.current_project)
+        else:
+            mkt_stats, mkt_seo, errs = None, None, None
+        self.mkt.render(mkt_stats, mkt_seo)
+        self.err.render(errs, api("/api/lessons") or [])
+        self.res.render(api("/api/store/stats") or {}, api("/api/store/list") or [])
+        self.sett.render(api("/api/update/check") or {}, api("/api/linux/status") or {})
+        owner_status = api("/api/owner/status") or {}
+        self.friends.render(owner_status, (api("/api/friends/list") or {}).get("friends") or [])
+        ops_data = api("/api/ops") or {}
+        run_state = api("/api/run/state?project=" + self.current_project) if self.current_project else {}
+        run_events = api("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
+        run_files = api("/api/run/files?project=" + self.current_project) if self.current_project else []
+        self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [])
+        self.owner.render(api("/api/owner/status") or {})
+
+
+def main():
+    global PORT, BASE
+    backend = None
+    bp = None
+    args = sys.argv[1:]
+    if "--port" in args:
+        PORT = args[args.index("--port") + 1]
+        BASE = "http://127.0.0.1:" + PORT
+    if "--backend" in args:
+        bp = args[args.index("--backend") + 1]
+    if not bp and getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable)
+        search_dirs = [exe_dir, getattr(sys, "_MEIPASS", exe_dir)]
+        for d in search_dirs:
+            for cand in ("zaynox-backend.exe", "zaynox-backend"):
+                p = os.path.join(d, cand)
+                if os.path.exists(p):
+                    bp = p
+                    break
+            if bp:
+                break
+    backend = ensure_backend(bp)
+
+    app = QApplication(sys.argv)
+    app.setFont(QFont(FONT, 10))
+    w = MainWindow()
+    w.apply_theme("نهار Day")
+    w.show()
+    if "--shot" in args:
+        out = args[args.index("--shot") + 1]
+        if "--theme" in args:
+            w.apply_theme(args[args.index("--theme") + 1])
+        def grab():
+            w.refresh()
+            if "--page" in args and args[args.index("--page") + 1] == "gates" and w.current_project:
+                w.run_gates()
+            if "--page" in args:
+                w.goto(args[args.index("--page") + 1])
+            QApplication.processEvents()
+            w.grab().save(out)
+            app.quit()
+        grab()
+        sys.exit(0)
+    code = app.exec()
+    if backend is not None:
+        backend.terminate()
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

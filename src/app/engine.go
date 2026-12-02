@@ -1,0 +1,736 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Msg is one chat message sent to a model.
+type Msg struct{ Role, Content string }
+
+// LLM calls a model through the gateway (failover, limits, rules) and returns text and the model used.
+type LLM func(ctx context.Context, model, project string, msgs []Msg) (text, usedModel string, err error)
+
+var errNoModels = errors.New("مفيش موديل متاح دلوقتي (limits خلصت أو مفيش حسابات)")
+
+// chatLLM is the real LLM: it goes through the gateway's own proxy in-process.
+func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
+	var ms []map[string]string
+	for _, m := range msgs {
+		ms = append(ms, map[string]string{"role": m.Role, "content": m.Content})
+	}
+	b, _ := json.Marshal(map[string]any{"model": model, "messages": ms})
+	req := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b)).WithContext(ctx)
+	if project != "" {
+		req.Header.Set("X-Project", project)
+	}
+	rec := httptest.NewRecorder()
+	g.Proxy(rec, req)
+	if rec.Code == 503 {
+		return "", "", errNoModels
+	}
+	if rec.Code != 200 {
+		return "", "", fmt.Errorf("الموديلات رجّعت خطأ %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+	var out struct {
+		Model   string `json:"model"`
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Choices) == 0 {
+		return "", "", errors.New("رد الموديل مش مفهوم")
+	}
+	return out.Choices[0].Message.Content, out.Model, nil
+}
+
+type Event struct {
+	ID    int64  `json:"id"`
+	TS    string `json:"ts"`
+	Kind  string `json:"kind"` // info step write gate review error limit done blocked
+	Role  string `json:"role"`
+	Model string `json:"model"`
+	Item  int    `json:"item"`
+	Text  string `json:"text"`
+}
+
+// Snapshot returns the current state of every run, for the dashboard.
+func (e *Engine) Snapshot() []RunState {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []RunState
+	for _, r := range e.runs {
+		r.mu.Lock()
+		out = append(out, r.st)
+		r.mu.Unlock()
+	}
+	return out
+}
+
+type RunState struct {
+	Project string `json:"project"`
+	Status  string `json:"status"` // running paused waiting blocked done stopped idle
+	Item    int    `json:"item"`
+	Text    string `json:"text"`
+	Attempt int    `json:"attempt"`
+	Role    string `json:"role"`
+	Model   string `json:"model"`
+	Updated string `json:"updated"`
+}
+
+type Run struct {
+	mu       sync.Mutex
+	st       RunState
+	cancel   context.CancelFunc
+	pause    bool
+	lastMove time.Time // last set() call, for the stuck-run guard in BusyForUpdate
+}
+
+type Engine struct {
+	g       *Gateway
+	llm     LLM
+	mu      sync.Mutex
+	runs    map[string]*Run
+	Retry   time.Duration // wait when no model is available
+	MaxTry  int
+	Gates   func(dir string) ([]GateResult, error)
+	MinPass int
+}
+
+func (g *Gateway) engine() *Engine {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.Eng == nil {
+		g.Eng = &Engine{g: g, llm: g.chatLLM, runs: map[string]*Run{}, Retry: 60 * time.Second, MaxTry: 5, Gates: RunGates, MinPass: 3}
+	}
+	return g.Eng
+}
+
+func (e *Engine) projDir(p string) string { return filepath.Join(e.g.P.Root, "projects", p) }
+
+func (e *Engine) emit(project, kind, role, model string, item int, text string) {
+	if e.g.Mem == nil {
+		return
+	}
+	e.g.Mem.DB.Exec(`INSERT INTO events(project,ts,kind,role,model,item,text) VALUES(?,?,?,?,?,?,?)`, project, time.Now().Format(time.RFC3339), kind, role, model, item, text)
+}
+
+func (e *Engine) Events(project string, after int64, limit int) ([]Event, error) {
+	rows, err := e.g.Mem.DB.Query(`SELECT id,ts,kind,role,model,item,text FROM events WHERE project=? AND id>? ORDER BY id LIMIT ?`, project, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Event{}
+	for rows.Next() {
+		var ev Event
+		var kind, role, model, text *string
+		var item *int
+		if err := rows.Scan(&ev.ID, &ev.TS, &kind, &role, &model, &item, &text); err != nil {
+			return nil, err
+		}
+		ev.Kind, ev.Role, ev.Model, ev.Text = deref(kind), deref(role), deref(model), deref(text)
+		if item != nil {
+			ev.Item = *item
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func (e *Engine) State(project string) RunState {
+	e.mu.Lock()
+	r := e.runs[project]
+	e.mu.Unlock()
+	if r == nil {
+		return RunState{Project: project, Status: "idle"}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.st
+}
+
+// Busy reports whether any project is running right now (an update restart would interrupt it).
+// BusyForUpdate reports whether a run is actively writing files right now. It is the
+// only state that must hold back an update restart: a run waiting for models, paused,
+// blocked or done is idle and must never block updates forever.
+func (e *Engine) BusyForUpdate() bool {
+	e.mu.Lock()
+	rs := make([]*Run, 0, len(e.runs))
+	for _, r := range e.runs {
+		rs = append(rs, r)
+	}
+	e.mu.Unlock()
+	for _, r := range rs {
+		r.mu.Lock()
+		s, moved := r.st.Status, r.lastMove
+		r.mu.Unlock()
+		if s != "running" {
+			continue
+		}
+		// self-heal: a run that has not moved for 6 hours is stuck, not working;
+		// it must not hold back updates forever (the zero-click rule wins).
+		if !moved.IsZero() && time.Since(moved) > 6*time.Hour {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (e *Engine) Busy() bool {
+	e.mu.Lock()
+	rs := make([]*Run, 0, len(e.runs))
+	for _, r := range e.runs {
+		rs = append(rs, r)
+	}
+	e.mu.Unlock()
+	for _, r := range rs {
+		r.mu.Lock()
+		s := r.st.Status
+		r.mu.Unlock()
+		if s == "running" || s == "waiting" {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Run) set(f func(s *RunState)) {
+	r.mu.Lock()
+	f(&r.st)
+	r.st.Updated = time.Now().Format("15:04:05")
+	r.lastMove = time.Now()
+	r.mu.Unlock()
+}
+
+// ---------------------------------------------------------------- files from model output
+
+var fileBlockRe = regexp.MustCompile(`(?s)=== FILE: *(.+?) *===\r?\n(.*?)\r?\n=== END ===`)
+
+type fileOut struct{ Path, Content string }
+
+func parseFiles(s string) []fileOut {
+	var out []fileOut
+	for _, m := range fileBlockRe.FindAllStringSubmatch(s, -1) {
+		c := m[2]
+		lines := strings.Split(c, "\n")
+		if len(lines) >= 2 && strings.HasPrefix(strings.TrimSpace(lines[0]), "```") && strings.HasPrefix(strings.TrimSpace(lines[len(lines)-1]), "```") {
+			c = strings.Join(lines[1:len(lines)-1], "\n")
+		}
+		out = append(out, fileOut{strings.TrimSpace(strings.Trim(m[1], "`")), c + "\n"})
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- the run loop
+
+const builderSystem = `أنت مهندس بناء في شركة برمجيات. بتاخد نقطة واحدة من الخطة وبتنفذها كاملة بكود حقيقي.
+رد بملفات كاملة بالشكل ده بالظبط (ملف كامل، مش جزء)، ومفيش كلام برا الملفات:
+=== FILE: مسار/الملف.ext ===
+المحتوى الكامل
+=== END ===
+اكتب اختبارات حقيقية للميزة لو النقطة ليها منطق. المسارات نسبية جوه المشروع.`
+
+const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكود فعلا بينفذ النقطة ومعيار القبول من المواصفات، من غير TODO ولا محاكاة ولا قيم وهمية، والمنطق صح.
+أول سطر في ردك لازم يكون VERDICT: PASS أو VERDICT: FAIL. لو FAIL اكتب بعده الأخطاء بالتحديد (ملف وسبب).`
+
+func (e *Engine) readProjectContext(dir string, max int) string {
+	var files []string
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if n := d.Name(); n == ".git" || n == "node_modules" || n == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, p)
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	})
+	sort.Strings(files)
+	var b strings.Builder
+	b.WriteString("ملفات المشروع الحالية:\n")
+	for _, f := range files {
+		b.WriteString("- " + f + "\n")
+	}
+	used := 0
+	for _, f := range files {
+		if f == "SPEC.md" || f == "rules.md" || strings.HasSuffix(f, ".zst") {
+			continue
+		}
+		bs, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+		if err != nil || len(bs) > 30000 || bytes.IndexByte(bs, 0) >= 0 {
+			continue
+		}
+		if used+len(bs) > max {
+			// The file does not fit whole: still give the model its skeleton
+			// (top-level lines and signatures) so it knows the file exists and what it exports.
+			if sk := skeleton(f, string(bs)); sk != "" && used+len(sk) <= max {
+				used += len(sk)
+				b.WriteString(sk)
+			}
+			continue
+		}
+		used += len(bs)
+		b.WriteString("\n=== FILE: " + f + " ===\n" + string(bs) + "\n=== END ===\n")
+	}
+	return b.String()
+}
+
+var sigRe = regexp.MustCompile(`^(?:export\s+)?(?:async\s+)?(?:func|def|class|function|const|let|var|type|interface|struct|impl|fn|pub|module\.exports|import|from|require|package)\b`)
+
+// skeleton renders a code file as its file header, top-level lines and function signatures only.
+func skeleton(name, src string) string {
+	ls := strings.Split(src, "\n")
+	var out []string
+	depth := 0
+	for i, l := range ls {
+		trim := strings.TrimSpace(l)
+		indent := len(l) - len(strings.TrimLeft(l, " \t"))
+		keep := trim != "" && (indent == 0 || sigRe.MatchString(trim) || strings.HasPrefix(trim, "//") && indent == 0)
+		if strings.HasSuffix(name, ".py") {
+			keep = trim != "" && indent <= 4 && (indent == 0 || sigRe.MatchString(trim))
+		}
+		if keep {
+			out = append(out, l)
+		}
+		depth += strings.Count(l, "{") - strings.Count(l, "}")
+		_ = i
+	}
+	s := strings.Join(out, "\n")
+	if len(s) > 2500 {
+		s = s[:2500]
+	}
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	return "\n=== FILE: " + name + " (هيكل بس، الملف كبير) ===\n" + s + "\n=== END ===\n"
+}
+
+func (e *Engine) Start(project string) error {
+	if e.g.Mem == nil {
+		return errors.New("الذاكرة مش شغالة")
+	}
+	dir := e.projDir(project)
+	spec, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
+	if err != nil {
+		return errors.New("مفيش مواصفات للمشروع ده لسه")
+	}
+	if !specApproved(dir, spec) {
+		return errors.New("المواصفات لازم تتوافق عليها الأول (قبل أي تنفيذ)")
+	}
+	next, err := e.g.Mem.NextItems(project, 1)
+	if err != nil {
+		return err
+	}
+	if len(next) == 0 {
+		return errors.New("مفيش نقاط في الخطة، أو كلها اتقبلت")
+	}
+	e.mu.Lock()
+	if r := e.runs[project]; r != nil && (r.st.Status == "running" || r.st.Status == "waiting" || r.st.Status == "paused") {
+		e.mu.Unlock()
+		return errors.New("المشروع ده شغال بالفعل")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &Run{cancel: cancel, st: RunState{Project: project, Status: "running"}}
+	e.runs[project] = r
+	e.mu.Unlock()
+	GitInit(dir)
+	// a "start" event marks where a real run begins, so the UI can tell old
+	// persisted events (which looked like live state) from the current run
+	e.emit(project, "start", "النظام", "", 0, "بدأ تشغيل حقيقي جديد")
+	go e.loop(ctx, r, project, string(spec))
+	return nil
+}
+
+func (e *Engine) Pause(project string, on bool) {
+	e.mu.Lock()
+	r := e.runs[project]
+	e.mu.Unlock()
+	if r != nil {
+		r.mu.Lock()
+		r.pause = on
+		r.mu.Unlock()
+		e.emit(project, "info", "النظام", "", 0, map[bool]string{true: "وقف مؤقت بطلبك", false: "كمّلنا"}[on])
+	}
+}
+
+func (e *Engine) Stop(project string) {
+	e.mu.Lock()
+	r := e.runs[project]
+	e.mu.Unlock()
+	if r != nil {
+		r.cancel()
+	}
+}
+
+func (e *Engine) StopAll() {
+	e.mu.Lock()
+	var rs []*Run
+	for _, r := range e.runs {
+		rs = append(rs, r)
+	}
+	e.mu.Unlock()
+	for _, r := range rs {
+		r.cancel()
+	}
+}
+
+func (r *Run) waitIfPaused(ctx context.Context) bool {
+	for {
+		r.mu.Lock()
+		p := r.pause
+		r.mu.Unlock()
+		if !p {
+			return ctx.Err() == nil
+		}
+		r.set(func(s *RunState) { s.Status = "paused" })
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// call asks a model; when no model is available the run waits (never drops to weak ones: the gateway decides).
+func (e *Engine) call(ctx context.Context, r *Run, project, role, hint string, item int, msgs []Msg) (string, error) {
+	for {
+		if !r.waitIfPaused(ctx) {
+			return "", ctx.Err()
+		}
+		r.set(func(s *RunState) {
+			if s.Status != "paused" {
+				s.Status = "running"
+			}
+			s.Role = role
+		})
+		txt, model, err := e.llm(ctx, hint, project, msgs)
+		if err == nil {
+			r.set(func(s *RunState) { s.Model = model })
+			return txt, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if errors.Is(err, errNoModels) {
+			r.set(func(s *RunState) { s.Status = "waiting" })
+			e.emit(project, "limit", role, "", item, "كل الموديلات القوية خلصت الـ limit. الشغل واقف ومحفوظ، وهكمّل لوحدي لما يتجدد (بحاول كل "+e.Retry.String()+").")
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(e.Retry):
+			}
+			continue
+		}
+		return "", err
+	}
+}
+
+func summarize(rs []GateResult) (failed []string, text string) {
+	var b strings.Builder
+	for _, g := range rs {
+		if g.Applicable && !g.Passed {
+			failed = append(failed, g.ID)
+			b.WriteString("فحص فشل: " + g.Name + "\n")
+			for i, f := range g.Findings {
+				if i >= 8 {
+					break
+				}
+				b.WriteString(fmt.Sprintf("  - %v\n", f))
+			}
+			if g.Note != "" {
+				b.WriteString("  " + g.Note + "\n")
+			}
+		}
+	}
+	return failed, b.String()
+}
+
+func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
+	dir := e.projDir(project)
+	defer func() {
+		if ctx.Err() != nil {
+			r.set(func(s *RunState) { s.Status = "stopped" })
+			e.emit(project, "info", "النظام", "", 0, "الشغل وقف. كل حاجة محفوظة وتقدر تكمّل من نفس النقطة.")
+		}
+	}()
+	for {
+		if !r.waitIfPaused(ctx) {
+			return
+		}
+		items, err := e.g.Mem.NextItems(project, 1)
+		if err != nil {
+			r.set(func(s *RunState) { s.Status = "blocked" })
+			e.emit(project, "error", "النظام", "", 0, "خطأ في الذاكرة: "+err.Error())
+			return
+		}
+		if len(items) == 0 {
+			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
+			e.emit(project, "done", "النظام", "", 0, "كل نقاط الخطة اتقبلت بعد نجاح الفحوصات.")
+			return
+		}
+		it := items[0]
+		r.set(func(s *RunState) { s.Item, s.Text, s.Attempt = it.Num, it.Text, 0 })
+		e.emit(project, "step", "المدير", "", it.Num, "بدأنا النقطة "+fmt.Sprint(it.Num)+": "+it.Text)
+		ok := e.workItem(ctx, r, project, dir, spec, it)
+		if ctx.Err() != nil {
+			return
+		}
+		if !ok {
+			r.set(func(s *RunState) { s.Status = "blocked" })
+			e.emit(project, "blocked", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" معدّتش بعد "+fmt.Sprint(e.MaxTry)+" محاولات. وقفت وبستنى قرارك (عدّل النقطة أو اكتب ملحوظة وكمّل).")
+			return
+		}
+	}
+}
+
+func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string, it PlanItem) bool {
+	var feedback, lastSig string
+	same := 0
+	var firstFail []GateResult
+	for attempt := 1; attempt <= e.MaxTry; attempt++ {
+		r.set(func(s *RunState) { s.Attempt = attempt })
+		// company ladder: build team (medium models) -> supervisor (strong) -> general supervisor/manager (strongest, benchmark-ranked)
+		role, hint := "فريق البناء", "auto-build"
+		switch {
+		case attempt == 3 || attempt == 4:
+			role, hint = "المشرف", "auto-strong"
+		case attempt >= 5:
+			role, hint = "المدير", "auto-strong"
+		}
+		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text
+		if tp := e.g.mcpToolsPrompt(); tp != "" {
+			prompt += "\n\n" + tp
+		}
+		if feedback != "" {
+			sig := trunc(feedback, 80)
+			if sig == lastSig {
+				same++
+			} else {
+				same, lastSig = 0, sig
+			}
+			if same >= 1 {
+				prompt += "\n\nتنبيه: نفس الخطأ اتكرر " + fmt.Sprint(same+1) + " مرات. الطريقة اللي بتجربها مش شغالة. غيّر الأسلوب بالكامل وماتكررش نفس الحل."
+				e.emit(project, "info", "الشركة", "", it.Num, "نفس الخطأ اتكرر، بطلب من الموديل يغيّر الأسلوب")
+			}
+			prompt += "\n\nمحاولتك السابقة اترفضت للأسباب دي، صلّحها كلها:\n" + feedback
+			if attempt > 3 {
+				prompt += "\n(إنت المشرف دلوقتي: الفريق فشل ٣ مرات. صلّح بنفسك.)"
+			}
+		}
+		out, err := e.call(ctx, r, project, role, hint, it.Num, []Msg{{"system", builderSystem}, {"user", prompt}})
+		if err != nil {
+			if ctx.Err() == nil {
+				e.emit(project, "error", role, "", it.Num, "فشل استدعاء الموديل: "+err.Error())
+			}
+			return false
+		}
+		if _, reqs := parseToolRequests(out); len(reqs) > 0 { // the model asked for outside info first
+			if len(reqs) > mcpMaxCallsPerRound {
+				reqs = reqs[:mcpMaxCallsPerRound]
+			}
+			var results strings.Builder
+			for _, q := range reqs {
+				ref, okRef := e.g.findTool(q.Server, q.Tool)
+				if !okRef {
+					results.WriteString("=== TOOL RESULT: " + q.Server + "/" + q.Tool + " ===\nخطأ: أداة غير متاحة\n=== END ===\n")
+					e.emit(project, "tool", role, "", it.Num, "طلب أداة غير متاحة: "+q.Server+"/"+q.Tool)
+					continue
+				}
+				e.emit(project, "tool", role, "", it.Num, "بيستخدم الأداة "+ref.Server+"/"+ref.Tool)
+				res, callErr := e.g.mcpCallTool(ctx, ref, q.Args)
+				if callErr != nil {
+					results.WriteString("=== TOOL RESULT: " + ref.Server + "/" + ref.Tool + " ===\nخطأ: " + callErr.Error() + "\n=== END ===\n")
+					e.emit(project, "tool", role, "", it.Num, "الأداة "+ref.Server+"/"+ref.Tool+" فشلت: "+callErr.Error())
+					continue
+				}
+				results.WriteString("=== TOOL RESULT: " + ref.Server + "/" + ref.Tool + " ===\n" + res + "\n=== END ===\n")
+				e.emit(project, "tool", role, "", it.Num, "الأداة "+ref.Server+"/"+ref.Tool+" ردت ("+fmt.Sprint(len(res))+" حرف)")
+			}
+			out, err = e.call(ctx, r, project, role, hint, it.Num, []Msg{{"system", builderSystem}, {"user", prompt + "\n\nطلبت أدوات معلومات ودي نتايجها:\n" + results.String() + "\nدلوقتي كمّل ورد بالملفات النهائية كاملة بالشكل المطلوب."}})
+			if err != nil {
+				if ctx.Err() == nil {
+					e.emit(project, "error", role, "", it.Num, "فشل استدعاء الموديل: "+err.Error())
+				}
+				return false
+			}
+		}
+		if why := badOutput(out); why != "" {
+			feedback = why
+			e.emit(project, "error", role, e.State(project).Model, it.Num, "رد مرفوض: "+why)
+			continue
+		}
+		builderModel := e.State(project).Model
+		files := parseFiles(out)
+		if len(files) == 0 {
+			feedback = "ردك مفيهوش ولا ملف بالشكل المطلوب (=== FILE: path === ... === END ===)."
+			e.emit(project, "error", role, e.State(project).Model, it.Num, "رد الموديل مش بالشكل المطلوب، بعيد الطلب.")
+			continue
+		}
+		var wrote []string
+		bad := ""
+		for _, f := range files {
+			full, err := safeJoin(dir, f.Path)
+			if err != nil || strings.HasPrefix(filepath.ToSlash(f.Path), ".git/") || f.Path == "SPEC.md" {
+				bad += "مسار مرفوض: " + f.Path + "\n"
+				continue
+			}
+			e.g.Mem.BackupBeforeWrite(project, dir, f.Path)
+			os.MkdirAll(filepath.Dir(full), 0o755)
+			if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
+				bad += "كتابة فشلت: " + f.Path + "\n"
+				continue
+			}
+			wrote = append(wrote, f.Path)
+		}
+		e.emit(project, "write", role, e.State(project).Model, it.Num, "كتب: "+strings.Join(wrote, ", "))
+		if bad != "" {
+			feedback = bad
+			continue
+		}
+		rs, err := e.Gates(dir)
+		if err != nil {
+			e.emit(project, "error", "الفحوصات", "", it.Num, err.Error())
+			return false
+		}
+		failed, ftxt := summarize(rs)
+		passed := PassedIDs(rs)
+		e.emit(project, "gate", "الفحوصات", "", it.Num, fmt.Sprintf("عدّى %d فحص، فشل %d", len(passed), len(failed)))
+		if len(failed) > 0 || len(passed) < e.MinPass {
+			if firstFail == nil {
+				firstFail = rs
+			}
+			feedback = ftxt
+			if len(passed) < e.MinPass && len(failed) == 0 {
+				feedback = "عدد الفحوصات اللي اتطبقت قليل (" + fmt.Sprint(len(passed)) + "). لازم يبقى فيه كود وبناء واختبارات حقيقية."
+			}
+			e.emit(project, "error", "الفحوصات", "", it.Num, strings.TrimSpace(feedback))
+			continue
+		}
+		// independent review by a separate call
+		changed := ""
+		for _, f := range files {
+			changed += "=== FILE: " + f.Path + " ===\n" + f.Content + "=== END ===\n"
+		}
+		rv, err := e.call(ctx, r, project, "المراجع", "auto-strong!avoid="+builderModel, it.Num, []Msg{{"system", reviewerSystem}, {"user", "المواصفات:\n" + spec + "\n\nالنقطة " + fmt.Sprint(it.Num) + ":\n" + it.Text + "\n\nالكود:\n" + changed}})
+		if err != nil {
+			if ctx.Err() == nil {
+				e.emit(project, "error", "المراجع", "", it.Num, err.Error())
+			}
+			return false
+		}
+		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(rv), "\n", 2)[0])
+		if !strings.HasPrefix(strings.ToUpper(first), "VERDICT: PASS") {
+			feedback = "المراجع رفض:\n" + rv
+			e.emit(project, "review", "المراجع", e.State(project).Model, it.Num, "رفض: "+strings.TrimSpace(rv))
+			continue
+		}
+		e.emit(project, "review", "المراجع", e.State(project).Model, it.Num, "وافق")
+		if err := e.g.Mem.Accept(project, it.Num, passed, e.MinPass); err != nil {
+			e.emit(project, "error", "النظام", "", it.Num, err.Error())
+			return false
+		}
+		e.g.Mem.SaveCheckpoint(project, it.Num, "اتقبلت النقطة", "")
+		if h, err := GitCommit(dir, fmt.Sprintf("النقطة %d: %s", it.Num, trunc(it.Text, 60))); err == nil && h != "" {
+			e.emit(project, "info", "النظام", "", it.Num, "حفظنا نسخة (git "+h+")")
+		}
+		if attempt > 1 && firstFail != nil { // a fixed mistake becomes a general lesson
+			_, ftxt := summarize(firstFail)
+			sig := "gate"
+			for _, g := range firstFail {
+				if g.Applicable && !g.Passed {
+					sig = g.ID
+					break
+				}
+			}
+			e.g.Mem.AddLesson(Lesson{Category: "gate", Cause: trunc(strings.ReplaceAll(ftxt, "\n", " "), 220), Signature: sig, Rule: "اتأكد إن الفحص ده يعدّي قبل ما تسلّم"})
+		}
+		e.emit(project, "done", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" اتقبلت ✓")
+		return true
+	}
+	return false
+}
+
+func trunc(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n]) + "..."
+	}
+	return s
+}
+
+// ---------------------------------------------------------------- spec approval
+
+func specHash(spec []byte) string { return sha(spec) }
+
+func specApproved(dir string, spec []byte) bool {
+	b, err := os.ReadFile(filepath.Join(dir, ".spec-approved"))
+	return err == nil && strings.TrimSpace(string(b)) == specHash(spec)
+}
+
+var _ = http.StatusOK
+
+var refusalRe = regexp.MustCompile(`(?i)^\s*(i apologize|i cannot|i can't|i'm sorry|sorry, but|as an ai)`)
+
+// badOutput rejects empty or refusal replies and replies cut in the middle of a code block (idea from Sovereign).
+func badOutput(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return "الرد فاضي."
+	}
+	if len(t) < 300 && refusalRe.MatchString(t) {
+		return "الموديل رفض أو اعتذر بدل ما ينفذ. نفّذ المطلوب."
+	}
+	if strings.Count(t, "```")%2 == 1 {
+		return "الرد اتقطع في نص كتلة كود. ابعت الملفات كاملة."
+	}
+	return ""
+}
+
+// toolsLine tells the builder what is really installed, so it picks a stack whose tests can run on this PC.
+func toolsLine() string {
+	var have []string
+	for _, t := range []string{"node", "npm", "go", "python3", "python", "git", "docker"} {
+		if _, err := exec.LookPath(t); err == nil {
+			have = append(have, t)
+		}
+	}
+	s := "الأدوات المنصبة على الجهاز: " + strings.Join(have, ", ") + ". استخدم تقنية اختباراتها تشتغل بالأدوات دي بس."
+	hasNode := false
+	for _, t := range have {
+		if t == "node" {
+			hasNode = true
+		}
+	}
+	if hasNode {
+		s += " لو المواصفات ما حددتش تقنية: استخدم JavaScript على Node.js بدون مكتبات خارجية، وملف package.json فيه \"scripts\": {\"test\": \"node --test\"}، والاختبارات بـ node:test و node:assert في ملفات *.test.js."
+	}
+	return s
+}

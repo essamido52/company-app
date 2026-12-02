@@ -1,0 +1,503 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type httpDoer interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+type candidate struct {
+	Prov  Provider
+	Acc   Account
+	Model string
+	Tier  int
+}
+
+func (g *Gateway) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
+}
+
+func (g *Gateway) tierOf(model string) int {
+	base := 0
+	for _, r := range g.Tiers {
+		re := compileCached(r.Match)
+		if re != nil && re.MatchString(model) {
+			base = r.Tier
+			break
+		}
+	}
+	if base == -1 {
+		return -1
+	}
+	g.benchMu.RLock()
+	b, ok := g.bench[model]
+	g.benchMu.RUnlock()
+	if ok && b.Total > 0 { // a real coding test result beats the name guess
+		return g.tierOfLocked(model, b)
+	}
+	return base
+}
+
+func (g *Gateway) provByID(id string) (Provider, bool) {
+	for _, p := range g.Providers {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Provider{}, false
+}
+
+// usableAccounts returns the accounts of a provider that may be used, honouring the
+// "rotate_accounts" setting (opt-in providers such as Groq only use the first account).
+func (g *Gateway) usableAccounts(p Provider) []Account {
+	var out []Account
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, a := range g.Accounts {
+		if a.Provider != p.ID || !a.Enabled {
+			continue
+		}
+		out = append(out, a)
+		if !p.RotateAccounts {
+			break
+		}
+	}
+	return out
+}
+
+func coolKey(p Provider, a Account, model string) string {
+	if p.LimitScope == "model" {
+		return "acct:" + a.ID + "|" + model
+	}
+	return "acct:" + a.ID
+}
+
+func (g *Gateway) coolUntil(p Provider, a Account, model string) time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if st := g.acc[a.ID]; st != nil && st.Invalid {
+		return g.now().Add(time.Hour)
+	}
+	t := g.cool[coolKey(p, a, model)]
+	if t2 := g.cool["model:"+a.ID+"|"+model]; t2.After(t) {
+		t = t2
+	}
+	return t
+}
+
+// candidates builds the ordered attempt list for the requested model name.
+//
+//	""/"auto"       strong models (tier 1..3), strongest first, across all accounts
+//	"auto-light"    weak models only (light tasks, never code)
+//	"prov|model"    that exact model on that provider
+//	anything else   that exact model id on any provider
+func (g *Gateway) candidates(req string) []candidate {
+	g.mu.Lock()
+	provs := append([]Provider(nil), g.Providers...)
+	g.mu.Unlock()
+	var out []candidate
+	avoid := ""
+	if i := strings.Index(req, "!avoid="); i >= 0 { // never pick this model (an independent reviewer must differ from the builder)
+		avoid, req = req[i+7:], req[:i]
+	}
+	want, wantProv := req, ""
+	if i := strings.Index(req, "|"); i > 0 {
+		wantProv, want = req[:i], req[i+1:]
+	}
+	auto := req == "" || req == "auto" || req == "auto-build" || req == "auto-strong"
+	light := req == "auto-light"
+	for pi, p := range provs {
+		if !p.Enabled || (wantProv != "" && p.ID != wantProv) {
+			continue
+		}
+		for ai, a := range g.usableAccounts(p) {
+			g.mu.Lock()
+			models := g.Models[p.ID]
+			g.mu.Unlock()
+			for _, m := range models {
+				t := g.tierOf(m)
+				if avoid != "" && m == avoid {
+					continue
+				}
+				switch {
+				case auto:
+					if t < 1 || t > 3 || (req == "auto-strong" && t != 1) {
+						continue
+					}
+				case light:
+					if t != 9 {
+						continue
+					}
+				default:
+					if m != want {
+						continue
+					}
+				}
+				rank := t // build team prefers medium models, keeping the strongest for supervisors
+				if req == "auto-build" {
+					rank = map[int]int{2: 1, 3: 2, 1: 3}[t]
+				}
+				g.benchMu.RLock()
+				b, has := g.bench[m]
+				g.benchMu.RUnlock()
+				sc := 0
+				sp := 0
+				if has && b.Total > 0 {
+					sc = 6 - int(benchRate(b)*6) // better benchmark score first inside the same tier
+					sp = b.MS / 30000            // then faster models first
+					if sp > 9 {
+						sp = 9
+					}
+				}
+				out = append(out, candidate{Prov: p, Acc: a, Model: m, Tier: rank*1000000 + sc*100000 + sp*10000 + pi*100 + ai})
+			}
+		}
+	}
+	if len(out) == 0 && req == "auto-strong" { // no ranked-strong model exists: use any usable ranked model
+		fb := "auto"
+		if avoid != "" {
+			fb += "!avoid=" + avoid
+		}
+		return g.candidates(fb)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Tier < out[j].Tier })
+	return out
+}
+
+type attemptLog struct {
+	Provider string `json:"provider"`
+	Account  string `json:"account"`
+	Model    string `json:"model"`
+	Status   int    `json:"status"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+func baseURL(p Provider, a Account) string {
+	u := p.BaseURL
+	for k, v := range a.Extra {
+		u = strings.ReplaceAll(u, "{"+k+"}", v)
+	}
+	return strings.TrimRight(u, "/")
+}
+
+func (g *Gateway) setCooldown(p Provider, a Account, model string, d time.Duration, scopeModel bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	key := coolKey(p, a, model)
+	if scopeModel {
+		key = "model:" + a.ID + "|" + model
+	}
+	n := g.strikes[key]
+	g.strikes[key] = n + 1
+	if n > 0 { // repeated limit hits back off exponentially, max 6h
+		for i := 0; i < n && d < 6*time.Hour; i++ {
+			d *= 2
+		}
+		if d > 6*time.Hour {
+			d = 6 * time.Hour
+		}
+	}
+	g.cool[key] = g.now().Add(d)
+}
+
+func (g *Gateway) markOK(a Account, p Provider, model string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.acc[a.ID]
+	if st == nil {
+		st = &accState{}
+		g.acc[a.ID] = st
+	}
+	st.Requests++
+	st.LastOK = g.now()
+	st.LastError = ""
+	g.lastUsed, g.lastUsedProv = model, p.ID
+	delete(g.strikes, coolKey(p, a, model))
+}
+
+func (g *Gateway) markFail(a Account, msg string, invalid bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.acc[a.ID]
+	if st == nil {
+		st = &accState{}
+		g.acc[a.ID] = st
+	}
+	st.Failures++
+	st.LastError = msg
+	if invalid {
+		st.Invalid = true
+	}
+}
+
+func retryAfter(h http.Header, def time.Duration) time.Duration {
+	if v := h.Get("Retry-After"); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
+		if t, err := http.ParseTime(v); err == nil {
+			if d := time.Until(t); d > 0 {
+				return d
+			}
+		}
+	}
+	return def
+}
+
+var keyLike = regexp.MustCompile(`(?i)(sk-[A-Za-z0-9_\-]{8,}|nvapi-[A-Za-z0-9_\-]{8,}|gsk_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_\-]{20,}|Bearer\s+[A-Za-z0-9._\-]{12,})`)
+
+func redact(s string) string { return keyLike.ReplaceAllString(s, "[محجوب]") }
+
+func (g *Gateway) earliestReady(cs []candidate) time.Time {
+	var best time.Time
+	for _, c := range cs {
+		t := g.coolUntil(c.Prov, c.Acc, c.Model)
+		if best.IsZero() || t.Before(best) {
+			best = t
+		}
+	}
+	return best
+}
+
+// Proxy forwards one OpenAI chat-completions request with failover.
+func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	if err != nil {
+		http.Error(w, "قراءة الطلب فشلت", 400)
+		return
+	}
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeErr(w, 400, "الطلب مش JSON سليم")
+		return
+	}
+	reqModel, _ := req["model"].(string)
+	stream, _ := req["stream"].(bool)
+	if proj := r.Header.Get("X-Project"); proj != "" {
+		if !projectNameRe.MatchString(proj) {
+			writeErr(w, 400, "اسم المشروع غير سليم")
+			return
+		}
+		g.injectRules(req, proj)
+	}
+	cs := g.candidates(reqModel)
+	if len(cs) == 0 {
+		writeErr(w, 503, "مفيش أي موديل متاح لطلبك. ضيف حساب أو مفتاح من الواجهة، أو حدّث قائمة الموديلات.")
+		return
+	}
+	var tried []attemptLog
+	clientErrs := 0
+	start := g.now()
+	for _, c := range cs {
+		if g.now().Before(g.coolUntil(c.Prov, c.Acc, c.Model)) {
+			continue
+		}
+		req["model"] = c.Model
+		nb, _ := json.Marshal(req)
+		ctx := r.Context()
+		if !stream {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 240*time.Second)
+			defer cancel()
+		}
+		up, _ := http.NewRequestWithContext(ctx, "POST", baseURL(c.Prov, c.Acc)+"/chat/completions", bytes.NewReader(nb))
+		up.Header.Set("Content-Type", "application/json")
+		up.Header.Set("Authorization", "Bearer "+c.Acc.Key)
+		resp, err := g.client.Do(up)
+		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			g.setCooldown(c.Prov, c.Acc, c.Model, 30*time.Second, true)
+			g.markFail(c.Acc, "اتصال: "+redact(err.Error()), false)
+			tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 0, "network"})
+			continue
+		}
+		if resp.StatusCode == 200 {
+			g.markOK(c.Acc, c.Prov, c.Model)
+			for k, vs := range resp.Header {
+				lk := strings.ToLower(k)
+				if lk == "content-type" || lk == "cache-control" || strings.HasPrefix(lk, "x-ratelimit") {
+					for _, v := range vs {
+						w.Header().Add(k, v)
+					}
+				}
+			}
+			w.Header().Set("X-Gateway-Provider", c.Prov.ID)
+			w.Header().Set("X-Gateway-Account", c.Acc.Label)
+			w.Header().Set("X-Gateway-Model", c.Model)
+			w.WriteHeader(200)
+			copyFlush(w, resp.Body)
+			resp.Body.Close()
+			tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, ""})
+			g.logRequest(reqModel, tried, g.now().Sub(start), "ok")
+			return
+		}
+		eb, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		reason := g.classify(c, resp.StatusCode, resp.Header, string(eb))
+		tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, resp.StatusCode, reason})
+		if reason == "client_error" {
+			clientErrs++
+		}
+		// our request is probably wrong, but a gateway can answer 400 for one broken model: only stop after 3 models agree
+		if reason == "client_error" && (clientErrs >= 3 || c.Prov.ID != "custom") {
+			g.logRequest(reqModel, tried, g.now().Sub(start), "client_error")
+			for k, vs := range resp.Header {
+				if strings.ToLower(k) == "content-type" {
+					w.Header().Set(k, vs[0])
+				}
+			}
+			w.WriteHeader(resp.StatusCode)
+			w.Write([]byte(redact(string(eb))))
+			return
+		}
+	}
+	// everything exhausted
+	g.logRequest(reqModel, tried, g.now().Sub(start), "paused")
+	ready := g.earliestReady(cs)
+	wait := time.Until(ready)
+	if wait < 0 {
+		wait = 5 * time.Second
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+	msg := "كل الموديلات المناسبة خلصت الـ limit دلوقتي. الشغل واقف ومتحفوظ، وهيكمل لما أقرب limit يتجدد"
+	if ready.After(g.now()) {
+		msg += " (حوالي " + ready.Format("15:04") + ")"
+	}
+	writeJSON503(w, msg+".", tried)
+}
+
+// classify turns an upstream error into cooldowns. It returns a short reason.
+func (g *Gateway) classify(c candidate, status int, h http.Header, body string) string {
+	def := time.Duration(c.Prov.CooldownSec) * time.Second
+	if def <= 0 {
+		def = 60 * time.Second
+	}
+	switch {
+	case status == 429:
+		d := retryAfter(h, def)
+		g.setCooldown(c.Prov, c.Acc, c.Model, d, c.Prov.LimitScope == "model")
+		g.markFail(c.Acc, "limit", false)
+		return "limit"
+	case status == 403 && c.Prov.ID == "custom": // a gateway answers 403 per model (no license), the key itself is fine
+		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
+		return "model_gone"
+	case status == 401 || status == 403:
+		g.markFail(c.Acc, "المفتاح مرفوض ("+strconv.Itoa(status)+")", true)
+		return "auth"
+	case status == 402 && c.Prov.ID == "custom":
+		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
+		return "model_gone"
+	case status == 402:
+		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, false)
+		g.markFail(c.Acc, "الرصيد خلص", false)
+		return "credits"
+	case status == 400 && c.Prov.ID == "custom": // gateway models that are unavailable often answer 400
+		g.setCooldown(c.Prov, c.Acc, c.Model, time.Hour, true)
+		return "client_error"
+	case status == 404 || status == 410:
+		g.setCooldown(c.Prov, c.Acc, c.Model, time.Hour, true)
+		return "model_gone"
+	case status >= 500 || status == 408 || status == 409:
+		g.setCooldown(c.Prov, c.Acc, c.Model, 30*time.Second, true)
+		g.markFail(c.Acc, fmt.Sprintf("خطأ من المزود %d", status), false)
+		return "server"
+	}
+	g.markFail(c.Acc, fmt.Sprintf("رفض الطلب %d: %s", status, redact(truncate(body, 160))), false)
+	return "client_error"
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func copyFlush(w http.ResponseWriter, r io.Reader) {
+	fl, _ := w.(http.Flusher)
+	buf := make([]byte, 8192)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			w.Write(buf[:n])
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": msg, "type": "gateway_error"}})
+}
+
+func writeJSON503(w http.ResponseWriter, msg string, tried []attemptLog) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(503)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": msg, "type": "all_limits_exhausted", "attempts": tried}})
+}
+
+var reCache = map[string]*regexp.Regexp{}
+var reMu sync.Mutex
+
+func compileCached(s string) *regexp.Regexp {
+	reMu.Lock()
+	defer reMu.Unlock()
+	if r, ok := reCache[s]; ok {
+		return r
+	}
+	r, err := regexp.Compile(s)
+	if err != nil {
+		r = nil
+	}
+	reCache[s] = r
+	return r
+}
+
+var projectNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// injectRules adds core + project rules and the lessons relevant to the last user message.
+func (g *Gateway) injectRules(req map[string]any, project string) {
+	rules, err := LoadRules(g.P.Root, filepath.Join(g.P.Root, "projects", project))
+	if err != nil {
+		return
+	}
+	var lessons []Lesson
+	if g.Mem != nil {
+		task := ""
+		if msgs, ok := req["messages"].([]any); ok {
+			for i := len(msgs) - 1; i >= 0; i-- {
+				if m, ok := msgs[i].(map[string]any); ok && m["role"] == "user" {
+					task, _ = m["content"].(string)
+					break
+				}
+			}
+		}
+		lessons, _ = g.Mem.RelevantLessons(task, 5)
+	}
+	injectSystem(req, BuildSystemPrompt(rules, lessons))
+}

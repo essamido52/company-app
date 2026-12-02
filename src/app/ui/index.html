@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="google" content="notranslate"><title>Zaynox</title>
+<link rel="icon" href="/icon.png">
+<script>document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'</script>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#0f1419;--p:#151c24;--c:#18212b;--card:#18212b;--b:#2a3440;--g:#4ade80;--t:#e6edf3;--txt:#e6edf3;--m:#a8b4c2;--mut:#a8b4c2;--y:#fbbf24;--r:#f87171;--ubbg:#fbbf24;--ubfg:#14100a}
+html[data-theme="light"]{--bg:#eef1f4;--p:#ffffff;--c:#ffffff;--card:#ffffff;--b:#c3ccd6;--g:#14833b;--t:#161d25;--txt:#161d25;--m:#4d5a68;--mut:#4d5a68;--y:#8a5b00;--r:#b91c1c;--ubbg:#ffe08a;--ubfg:#241a00}
+html[data-theme="hc"]{--bg:#000000;--p:#000000;--c:#0a0a0a;--card:#0a0a0a;--b:#ffffff;--g:#00ff7f;--t:#ffffff;--txt:#ffffff;--m:#e6e6e6;--mut:#e6e6e6;--y:#ffd700;--r:#ff6b6b;--ubbg:#ffd700;--ubfg:#000000}
+body{margin:0;font-family:Tahoma,"Segoe UI",sans-serif;background:var(--bg);color:var(--t);font-size:16px;display:flex;min-height:100vh}
+.side{width:220px;background:var(--p);border-left:1px solid var(--b);padding:14px 10px;flex:none;position:sticky;top:0;height:100vh;overflow:auto}
+.logo{font-weight:700;font-size:20px;color:var(--g);margin:4px 8px 16px}
+.ni{padding:10px 12px;border-radius:8px;margin:2px 0;color:var(--m);font-size:15px;cursor:pointer;transition:background .15s,transform .15s}
+.ni:hover{background:var(--b);transform:translateX(-3px)}.ni.on{background:var(--g);color:#000;font-weight:700}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:14px;padding:10px 20px;border-bottom:1px solid var(--b);background:var(--p);position:sticky;top:0;z-index:3}
+.live{color:var(--g);animation:blink 1.4s infinite}@keyframes blink{50%{opacity:.35}}
+.sp{margin-right:auto}
+.cnt{padding:18px 22px;max-width:1150px;width:100%}
+h2{margin:0 0 12px;font-size:22px}h3{margin:0 0 8px;font-size:16px;color:var(--m);font-weight:600}
+.row{display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.card{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:14px;flex:1;min-width:240px;transition:box-shadow .2s;animation:in .3s}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.card:hover{box-shadow:0 0 0 1px var(--g)}
+.btn,button{background:var(--g);color:#0f1419;padding:9px 18px;border:0;border-radius:8px;font-weight:700;cursor:pointer;font-size:15px;margin:2px;transition:transform .15s}
+.btn:hover,button:hover{transform:translateY(-2px)}button:active{transform:scale(.96)}
+button.g{background:none;color:var(--g);border:1px solid var(--g)}html[data-theme="light"] .ni.on,html[data-theme="light"] button{color:#fff}html[data-theme="light"] button.g{color:var(--g)}button.r{background:#ef4444;color:#fff}
+.big{font-size:19px;padding:13px 26px}.pulse{animation:pulse 1.8s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 #4ade8099}70%{box-shadow:0 0 0 14px #4ade8000}100%{box-shadow:0 0 0 0 #4ade8000}}
+.ok{color:var(--g)}.bad{color:var(--r)}.wait{color:var(--y)}.mut{color:var(--m)}
+table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid var(--b);text-align:right;font-size:15px}th{color:var(--m)}
+input,select,textarea{background:var(--bg);color:var(--t);border:1px solid var(--b);border-radius:8px;padding:8px;font-size:15px;margin:2px}
+pre{background:var(--bg);border-radius:8px;padding:10px;direction:ltr;text-align:left;white-space:pre-wrap;max-height:420px;overflow:auto;font-size:13px}
+.pb{background:var(--b);border-radius:6px;height:10px;margin:6px 0}.pb i{display:block;height:10px;border-radius:6px;background:linear-gradient(90deg,#4ade80,#86efac,#4ade80);background-size:200% 100%;animation:sh 1.5s linear infinite}@keyframes sh{to{background-position:-200% 0}}
+.soon{border:1px dashed var(--b);border-radius:10px;padding:18px;color:var(--m)}
+.tag{display:inline-block;padding:2px 9px;border-radius:10px;background:var(--b);margin:2px;font-size:13px}
+code{direction:ltr;unicode-bidi:embed;background:var(--b);padding:1px 6px;border-radius:4px}
+@media(max-width:800px){.side{width:150px}}
+
+.chatwrap{display:flex;gap:14px;height:calc(100vh - 130px)}
+.cside{width:220px;flex-shrink:0;background:var(--card);border:1px solid var(--b);border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
+.cside .nt{padding:10px;border-bottom:1px solid var(--b)}
+.cside .nt button{width:100%}
+.cside .pl{flex:1;overflow-y:auto;padding:6px}
+.cside .pi{padding:9px 10px;border-radius:8px;cursor:pointer;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cside .pi:hover{background:var(--bg)}
+.cside .pi.on{background:var(--bg);border:1px solid var(--b)}
+.cmain{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--card);border:1px solid var(--b);border-radius:10px;overflow:hidden}
+.chead{padding:10px 16px;border-bottom:1px solid var(--b);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.chead b{color:var(--g)}
+.chead .sp{flex:1}
+.cmsgs{flex:1;overflow-y:auto;padding:16px}
+.cmsg{display:flex;gap:10px;max-width:820px;margin:0 auto 14px}
+.cmsg .av{width:30px;height:30px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:#fff}
+.cmsg.u .av{background:var(--b)}
+.cmsg.b .av{background:var(--g)}
+.cmsg .bb{background:var(--bg);border:1px solid var(--b);border-radius:12px;padding:10px 14px;min-width:0;flex:1;line-height:1.75;font-size:15px}
+.cmsg.u .bb{background:var(--p)}
+.cmsg .bb pre{background:var(--p);border:1px solid var(--b);border-radius:8px;padding:8px;overflow-x:auto;direction:ltr;text-align:left;margin:6px 0;font-size:13px}
+.cmsg .bb code{font-family:Consolas,monospace;background:var(--p);padding:1px 5px;border-radius:4px;font-size:13px;direction:ltr;unicode-bidi:embed}
+.cmsg .bb pre code{background:none;padding:0}
+.cmsg .bb h1,.cmsg .bb h2,.cmsg .bb h3{margin:8px 0 4px;font-size:16px}
+.cmsg .bb ul{margin:4px 18px 4px 0}
+.cmsg .bb a{color:var(--b)}
+.cmsg .att{display:inline-block;background:var(--p);border:1px dashed var(--b);border-radius:8px;padding:3px 9px;font-size:13px;color:var(--mut);margin:4px 4px 0 0;direction:ltr}
+.cmsg .att img{max-width:260px;max-height:180px;border-radius:8px;display:block;margin-top:4px}
+.cmsg .att video{max-width:300px;border-radius:8px;display:block;margin-top:4px}
+.cinput{border-top:1px solid var(--b);padding:10px 16px}
+.cinput textarea{width:100%;background:var(--bg);border:1px solid var(--b);color:var(--txt);border-radius:10px;padding:9px;resize:none;font-size:15px;font-family:inherit;outline:none;max-height:140px}
+.cinput .bar{display:flex;align-items:center;gap:8px;margin-top:6px}
+.chip{display:inline-block;background:var(--p);border:1px solid var(--b);border-radius:8px;padding:2px 9px;font-size:13px;direction:ltr;margin:0 0 6px 6px}
+.chip .x{cursor:pointer;color:#f85149;margin-left:6px}
+#cprog{height:3px;background:var(--b);border-radius:2px;overflow:hidden;display:none;margin-bottom:6px}
+#cprog div{height:100%;background:var(--g);width:0;transition:width .2s}
+@media(max-width:760px){.cside{display:none}}
+</style></head><body>
+<div class="side"><div class="logo">الشركة البرمجية</div><div id="nav"></div><div class="mut" id="ver" style="margin:18px 8px;font-size:12px"></div></div>
+<div class="main"><div class="bar"><b style="color:var(--g)">Zaynox</b> <b id="ttl"></b><span class="sp"></span><select id="thsel" title="شكل البرنامج" onchange="setTheme(this.value)" style="font-size:13px;padding:4px 6px"><option value="dark">داكن</option><option value="light">فاتح</option><option value="hc">تباين عالي</option></select><span class="live">● شغال</span><span class="mut" id="clock"></span></div><div class="cnt"><div id="ub"></div><div id="v"></div></div></div>
+<script>
+const $=id=>document.getElementById(id);
+function setTheme(t){document.documentElement.dataset.theme=t;localStorage.setItem('theme',t)}
+try{const q=new URLSearchParams(location.search).get('theme');if(q)setTheme(q)}catch(e){}
+addEventListener('DOMContentLoaded',()=>{const e=$('thsel');if(e)e.value=document.documentElement.dataset.theme||'dark'});
+const esc=s=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(p,o){const r=await fetch(p,o);const t=await r.text();try{return JSON.parse(t)}catch(e){return {error:{message:t}}}}
+const MB=b=>b>1048576?(b/1048576).toFixed(1)+' MB':b>1024?(b/1024).toFixed(1)+' KB':b+' B';
+const NAV=[['dash','الرئيسية'],['chat','المحادثة مع الشركة'],['run','التشغيل المباشر'],['plan','الخطة والمراحل'],['team','الشركة والموديلات'],['prov','الحسابات والمزودين'],['gates','الفحوصات'],['mkt','التسويق'],['kit','العدة والقدرات'],['err','الأخطاء والدروس'],['rules','القواعد'],['friends','الأصدقاء'],['res','النتائج والنسخ'],['set','الإعدادات']];
+let cur='dash',S=null,lastH=null;
+const VV={set innerHTML(h){if(h===lastH)return;const y=window.scrollY;lastH=h;document.getElementById('v').innerHTML=h;window.scrollTo(0,y)}};
+function busy(){const a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)}
+function toast(t,bad){const d=document.createElement('div');d.className='card '+(bad?'bad':'ok');d.style.cssText='position:fixed;bottom:18px;left:18px;z-index:99;max-width:420px';d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),9000)}
+function nav(){$('nav').innerHTML=NAV.map(([k,t])=>`<div class="ni ${k==cur?'on':''}" onclick="go('${k}')">${t}</div>`).join('');$('ttl').textContent=NAV.find(x=>x[0]==cur)[1]}
+function go(k){cur=k;lastH=null;nav();draw()}
+function soon(what,phase){return `<div class="soon"><b>${what}</b><br>الشاشة دي لسه متبنتش. هتتبني في ${phase}. مش هنعرض بيانات تجريبية هنا عشان متتلخبطش.</div>`}
+function envHTML(env){return (Array.isArray(env)?env:[]).map(e=>`<div class="${e.found?'ok':'wait'}">${e.found?'✓':'!'} ${esc(e.name)} <span class="mut">${esc(e.found?e.version:e.note)}</span>${e.action?` <button class="g" onclick="envAct('${e.action}',this)">${e.action=='python-install'?'نزّله':'شغّله'}</button>`:''}</div>`).join('')}
+function mcpHTML(tl){return `<div class="mut" style="margin-bottom:6px">البرنامج بيفتش كل ملفات إعدادات الأدوات على جهازك (${tl.scanned_configs||0} ملف اتفحص)، مش أدوات بعينها.</div>${(tl.servers||[]).length?tl.servers.map(x=>`<div class="${x.error?'wait':'ok'}">${x.error?'!':'✓'} <b>${esc(x.name)}</b> <span class="mut">${x.error?esc(x.error):(x.tools||[]).length+' أداة'+(x.tools&&x.tools.length?' — '+x.tools.slice(0,8).map(t=>esc(t.name)).join('، '):'')}</span></div>`).join(''):'<div class="mut">مفيش إضافات اتلقت لسه. أي سيرفر MCP يتسطب على جهازك (في أي أداة) هيظهر هنا لوحده.</div>'}<div style="margin-top:8px"><b>خدمات محلية:</b> ${(tl.local_services||[]).map(s=>`<span class="${s.up?'ok':'mut'}">${s.up?'●':'○'} ${esc(s.name)}</span>`).join(' · ')}</div><div class="mut" style="margin-top:4px">● شغال ومتكشف · ○ مش موجود على الجهاز</div>${(tl.extensions||[]).length?`<div style="margin-top:8px"><b>إضافات المحرر المتسطبة:</b> <span class="mut">${tl.extensions.map(e=>esc(e)).join('، ')}</span></div>`:''}`}
+async function ownerCard(){
+ const st=await api('/api/owner/status');
+ if(!st.registered)return `<div class="row"><div class="card" style="border-color:var(--g)"><h3>تسجيل المالك (مرة واحدة)</h3><div class="mut">دي خطوة الأمان الأساسية: هتاخد عبارة ملكية من 16 كلمة و10 رموز استرجاع. اكتبهم على ورق. العبارة هي اللي بتثبت إنك انت صاحب البرنامج ومش بتتخزن في أي حتة.</div>
+ <input id="ow_user" placeholder="اسم المستخدم" style="margin-top:8px"><input id="ow_pass" type="password" placeholder="باسورد قوي (12 حرف على الأقل، حروف كبيرة وصغيرة وأرقام أو رموز)" style="margin-top:6px">
+ <button onclick="ownerReg()" style="margin-top:8px">سجّل ملكيتك</button><div id="ow_out"></div></div></div>`;
+ return `<div class="row"><div class="card"><h3>المالك</h3><div class="ok">✓ ${esc(st.username)} مسجل</div><div class="mut">مفتاح التحقق العام (بيتحط في نسخ رفيق):</div><code style="user-select:all;cursor:copy;font-size:11px;word-break:break-all" onclick="navigator.clipboard.writeText(this.textContent);toast('اتنسخ')">${esc(st.pub_key)}</code></div></div>`}
+async function ownerReg(){
+ const r=await api('/api/owner/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('ow_user').value.trim(),password:$('ow_pass').value})});
+ if(r.error||r.message)return $('ow_out').innerHTML=`<div class="bad" style="margin-top:8px">${esc((r.error&&r.error.message)||r.message||r.error)}</div>`;
+ $('ow_out').innerHTML=`<div class="card" style="border-color:var(--b);margin-top:10px"><b class="bad">${esc(r.warning)}</b>
+ <div class="mut" style="margin-top:6px">عبارة الملكية (16 كلمة):</div><code style="user-select:all;display:block;background:#000;padding:8px;border-radius:6px;margin:4px 0">${esc(r.phrase.join(' '))}</code>
+ <div class="mut">رموز الاسترجاع (10، كل واحد بينفع مرة واحدة):</div><code style="user-select:all;display:block;background:#000;padding:8px;border-radius:6px;margin:4px 0">${esc(r.recovery.join('  ·  '))}</code>
+ <button onclick="navigator.clipboard.writeText('عبارة الملكية: '+${JSON.stringify('')}+document.querySelectorAll('#ow_out code')[0].textContent+'\nرموز الاسترجاع: '+document.querySelectorAll('#ow_out code')[1].textContent);toast('اتنسخ، الصقه في ملف آمن وامسحه بعد ما تكتبه على ورق')">انسخ الكل</button></div>`}
+async function friends(){
+ const v=VV;v.innerHTML='<h2>الأصدقاء</h2><div class="mut">...</div>';
+ const st=await api('/api/owner/status');
+ if(!st.registered){v.innerHTML='<h2>الأصدقاء</h2><div class="card"><div class="mut">لازم تسجل ملكيتك الأول من الصفحة الرئيسية عشان تقدر توافق على أجهزة أصحابك.</div></div>';return}
+ const d=await api('/api/friends/list');const f=d.friends||[];
+ v.innerHTML=`<h2>الأصدقاء</h2>
+ <div class="card"><h3>الموافقة على جهاز جديد</h3><div class="mut">صاحبك يبعتلك الـ Device ID وبصمة جهازه من شاشة رفيق، وانت توقع موافقة بعبارة الملكية. الكود الناتج يتبعتله مرة واحدة.</div>
+ <input id="fr_name" placeholder="اسم الصاحب" style="margin-top:8px">
+ <input id="fr_dev" placeholder="Device ID" style="margin-top:6px;direction:ltr;text-align:left">
+ <input id="fr_mach" placeholder="بصمة الجهاز (machine)" style="margin-top:6px;direction:ltr;text-align:left">
+ <input id="fr_phrase" placeholder="عبارة الملكية (16 كلمة بالمسافات)" style="margin-top:6px">
+ <button onclick="friendApprove()" style="margin-top:8px">وقّع الموافقة</button><div id="fr_out"></div></div>
+ <div class="card" style="margin-top:12px"><h3>الموافقات (${f.length})</h3>${f.length?f.map(a=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)"><div><b>${esc(a.name)}</b> <span class="mut">${esc(a.date)}</span><br><code style="font-size:11px">${esc(a.device.slice(0,16))}…</code></div>${a.revoked?'<span class="bad">ملغي</span>':`<button class="g" onclick="friendRevoke('${esc(a.device)}')">إلغاء</button>`}</div>`).join(''):'<div class="mut">مفيش أجهزة متوافق عليها لسه.</div>'}</div>`}
+async function friendApprove(){
+ const r=await api('/api/friends/approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('fr_name').value.trim(),device:$('fr_dev').value.trim(),machine:$('fr_mach').value.trim(),phrase:$('fr_phrase').value.trim().split(/\s+/)})});
+ if(r.error||r.message)return $('fr_out').innerHTML=`<div class="bad" style="margin-top:8px">${esc((r.error&&r.error.message)||r.message||r.error)}</div>`;
+ $('fr_out').innerHTML=`<div class="ok" style="margin-top:8px">اتوقعت. ${esc(r.note)}</div><code style="user-select:all;display:block;background:#000;padding:8px;border-radius:6px;margin:4px 0;direction:ltr;text-align:left;word-break:break-all">${esc(r.code)}</code><button onclick="navigator.clipboard.writeText(document.querySelector('#fr_out code').textContent);toast('الكود اتنسخ')">انسخ الكود</button>`;
+ friends()}
+async function friendRevoke(dev){
+ const ph=prompt('اكتب عبارة الملكية (16 كلمة) للتأكيد:');if(!ph)return;
+ const r=await api('/api/friends/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:dev,phrase:ph.trim().split(/\s+/)})});
+ if(r.error||r.message)return toast((r.error&&r.error.message)||r.message||'خطأ',true);
+ toast(r.ok);friends()}
+async function draw(){
+ window.fullRenders=(window.fullRenders||0)+1;
+ const v=VV;
+ if(cur=='dash'){v.innerHTML=`<h2>أهلا يا Mo</h2><div class="card" id="ops" style="margin-bottom:12px"></div><div class="row">${'<div class="card"><h3>&nbsp;</h3><div class="mut" style="font-size:22px">...</div></div>'.repeat(4)}</div><div class="row">${'<div class="card"><h3>&nbsp;</h3><div class="mut">...</div></div>'.repeat(2)}</div>`;opsShow();const[S,env,st,tl]=await Promise.all([api("/api/status"),api('/api/env'),api('/api/store/stats'),api('/api/tools')]);S.accounts=S.accounts||[];S.providers=S.providers||[];
+  const live=S.accounts.filter(a=>a.Enabled&&!a.Invalid&&!a.CooldownUntil).length,rest=S.accounts.filter(a=>a.CooldownUntil).length;
+  v.innerHTML=`<h2>أهلا يا Mo</h2><div class="card" id="ops" style="margin-bottom:12px"></div><div class="row"><div class="card"><h3>الحسابات</h3><div style="font-size:22px" id="d_live">${live} شغال</div><div id="d_rest" class="${rest?'wait':'mut'}">${rest} في استراحة · ${S.accounts.length} إجمالي</div></div>
+  <div class="card"><h3>الموديلات المجانية</h3><div style="font-size:22px" id="d_models">${S.providers.reduce((a,p)=>a+p.ModelCount,0)}</div><div class="mut" id="d_strong">منها قوية: ${S.providers.reduce((a,p)=>a+p.StrongCount,0)}</div></div><div class="card"><h3>الموديل النشط</h3><div style="font-size:18px" dir="ltr" id="d_active">${esc(S.active||'لسه ماشتغلش')}</div><div class="mut" id="d_activemut">البرنامج بيختار أقوى موديل شغال لوحده، مش محتاج تعمل أي حاجة.${(S.working_strong||[]).length?' الشغالين دلوقتي: '+S.working_strong.slice(0,6).join('، '):''}</div></div>
+  <div class="card"><h3>التخزين</h3><div style="font-size:22px" id="d_store">${MB(st.plain_bytes+st.packed_bytes)}</div><div class="mut" id="d_saved">وفّرنا ${MB(Math.max(0,st.saved_bytes))} بالضغط</div></div></div>
+  <div class="row"><div class="card"><h3>جهازك</h3><div id="d_env">${envHTML(env)}</div></div>
+  <div class="card"><h3>عنوان البوابة للأدوات</h3><p><code>${esc(S.gateway||'http://127.0.0.1:8787/v1')}</code></p><div class="mut">أي مفتاح، واسم الموديل <code>auto</code> أو <code>auto-light</code> أو <code>auto-build</code> (فريق البناء) أو <code>auto-strong</code> (أقوى موديل بس)</div></div></div><div class="row"><div class="card"><h3>الإضافات والبروتوكولات (MCP)</h3><div id="d_mcp">${mcpHTML(tl)}</div></div></div>${await ownerCard()}
+  ${S.accounts.length==0?`<div class="row" id="startcard"><div class="card" style="border-color:var(--g)"><h3>ابدأ من هنا</h3><div class="mut">${S.need_router_key?'لقينا 9Router شغال على جهازك، بس محتاجين مفتاحه مرة واحدة بس:':'بندور على 9Router على جهازك تلقائي كل دقيقة. لو مش شغال، افتحه وهنضيفه ونفحص موديلاته لوحدنا من غير ولا كليك.'}</div><button class="pulse" onclick="quick9Router()">${S.need_router_key?'حط مفتاح 9Router':'أضف 9Router يدوي (http://localhost:20128)'}</button></div></div>`:''}
+
+  <div class="row"><div class="card"><h3>اللي لسه متبنيش</h3><div class="mut">المعاينة التفاعلية، إشعارات سطح المكتب، وتشغيل الفحوصات جوه Docker. بنبنيهم خطوة خطوة.</div></div></div>
+  <button class="big pulse" onclick="go('prov')">ضيف حساب أو مفتاح</button>`}
+ else if(cur=='friends')return friends();
+ else if(cur=='prov')return prov();
+ else if(cur=='gates')return gates();
+ else if(cur=='plan')return plan();
+ else if(cur=='mkt')return mktS();
+ else if(cur=='kit')return kitS();
+ else if(cur=='res')return res();
+ else if(cur=='set')return sett();
+ else if(cur=='chat')return chatS();
+ else if(cur=='run')return runS();
+ else if(cur=='team')return teamS();
+ else if(cur=='err')return errS();
+ else if(cur=='rules')return rulesS();
+}
+async function prov(){S=await api("/api/status");S.accounts=S.accounts||[];S.providers=S.providers||[];
+ $('v').innerHTML=`<h2>الحسابات والمزودين</h2><div class="card" style="margin-bottom:12px"><h3>إضافة حساب أو مفتاح</h3><select id="prov" onchange="provChange()"></select><input id="label" placeholder="اسم للحساب (اختياري)"><input id="key" placeholder="المفتاح (API key)" size="38" type="password" autocomplete="off"><span id="extra"></span><button onclick="addAcc()">إضافة وفحص</button><div class="mut">المفتاح بيتخزن مشفر ومش بيظهر تاني ومش بيتبعت لأي موديل. البرنامج مش بيعمل حسابات ومش بيستخدم VPN.</div><div id="msg" class="wait"></div></div>
+ <div class="card" id="routes" style="margin-bottom:12px;display:none"></div><div class="card" style="margin-bottom:12px"><h3>الحسابات</h3><table id="accs"></table></div><div class="card" style="margin-bottom:12px"><h3>اختبار جودة الكود</h3><div class="mut">بيدّي كل موديل شغال ٥ مهام حقيقية متعددة الملفات (تصليح bugs، تنفيذ ميزات، refactor، خوارزميات) وبيشغّل كودها على اختبارات مخفية (node --test)، وليه محاولة تانية لو فشل، والترتيب بنسبة النجاح وعدد المحاولات والسرعة. بياخد وقت (دقايق لكذا ساعة حسب عدد الموديلات)، وتقدر توقفه.</div><button onclick="benchStart()">ابدأ اختبار الجودة</button><button class="g" onclick="benchStop()">وقّف</button><div id="bn"></div></div><div class="card" style="margin-bottom:12px"><h3>فحص الموديلات</h3><div class="mut">بيعرف مين شغال ومين واقع (من غير ترخيص، من غير رصيد، اتشال) وبيتخطى الواقع لوحده.</div><div id="pr"></div></div><div class="card"><h3>المزودين</h3><table id="provs"></table><br><button class="g" onclick="probeStart()">افحص الموديلات (بيبعت طلب صغير لكل موديل)</button><button onclick="refreshModels()">حدّث قايمة الموديلات المجانية</button><button class="g" onclick="clearCool()">صفّر الانتظار</button></div>`;
+ const sel=$('prov');S.providers.forEach(p=>sel.add(new Option(p.name,p.id)));provChange();routesShow();benchShow();probeShow();
+ $('accs').innerHTML='<tr><th>الاسم</th><th>المزود</th><th>الحالة</th><th>طلبات</th><th>فشل</th><th></th></tr>'+S.accounts.map(a=>{
+  let st=!a.Enabled?'<span class=wait>متوقف</span>':a.Invalid?'<span class=bad>المفتاح مرفوض</span>':a.CooldownUntil?'<span class=wait>استراحة لحد '+a.CooldownUntil+'</span>':'<span class=ok>شغال</span>';
+  return `<tr><td>${esc(a.Label)} <span class="mut">${a.KeyMask}</span></td><td>${esc(a.Provider)}</td><td>${st}<br><small class="mut">${esc(a.LastError)}</small></td><td>${a.Requests}</td><td>${a.Failures}</td><td><button class="g" onclick="act('toggle','${a.ID}')">تشغيل/إيقاف</button><button class="r" onclick="del('${a.ID}')">مسح</button></td></tr>`}).join('')||'<tr><td colspan=6 class=mut>مفيش حسابات لسه</td></tr>';
+ const accsBy={};S.accounts.forEach(a=>{(accsBy[a.Provider]=accsBy[a.Provider]||[]).push(a)});
+ $('provs').innerHTML='<tr><th>المزود</th><th>الحالة</th><th>الحد على</th><th>موديلات مجانية</th><th>قوية</th><th>تبديل بين الحسابات</th><th>ملحوظة</th></tr>'+S.providers.map(p=>{
+  const ac=accsBy[p.id]||[];let state;
+  if(!ac.length){
+   state=p.signup?`<span class=wait>مفيش مفتاح لسه (الحساب ده مش شغال)</span> <a href="${p.signup}" target="_blank">سجّل من هنا</a>${p.steps?`<br><small class=mut>${esc(p.steps)}</small>`:''}`:'<span class=mut>مفيش مفتاح ومفيش رابط تسجيل معروف للمزود ده</span><br><small class=mut>لو عندك مفتاح منه ضيفه من فوق، غير كده مفيش حاجة تتعمل</small>';
+  }else{
+   const on=ac.filter(a=>a.Enabled&&!a.Invalid),bad=ac.find(a=>a.Invalid),cool=ac.find(a=>a.CooldownUntil);
+   if(!on.length&&bad)state=`<span class=bad>المفتاح مرفوض</span><br><small class=mut>${esc(bad.LastError||'')}</small><br><small class=mut>امسحه وضيف مفتاح جديد من فوق، والبرنامج هيفحصه لوحده</small>`;
+   else if(!on.length&&cool)state=`<span class=wait>استراحة مؤقتة لحد ${cool.CooldownUntil}</span><br><small class=mut>البرنامج بيرجع يستخدمه لوحده</small>`;
+   else if(p.ModelCount==0)state='<span class=wait>المفتاح اتضاف ✓</span><br><small class=mut>الفحص التلقائي شغال عليه، الموديلات هتظهر هنا لوحدها</small>';
+   else state='<span class=ok>فيه مفتاح وشغال ✓</span>';
+  }
+  return `<tr><td>${esc(p.name)}</td><td>${state}</td><td>${p.limit_scope=='model'?'كل موديل':'الحساب كله'}</td><td>${p.ModelCount}</td><td>${p.StrongCount}</td><td>${p.rotate_accounts?'<span class=ok>شغال (مفعّل)</span>':'<span class=wait>متقفل (مش مفعّل)</span>'} <button class="g" onclick="act('provider/rotate','${p.id}')">${p.rotate_accounts?'اقفله':'فعّله'}</button></td><td class="mut">${esc(p.note)}</td></tr>`}).join('')}
+async function probeStart(){const r=await api('/api/models/probe',{method:'POST'});if(r.error){toast(r.error.message,1);return}probeShow()}
+async function probeShow(){const r=await api('/api/models/probe');const el=$('pr');if(!el)return;if(!r.total&&!r.running){el.innerHTML='<div class="mut">مفيش موديلات جاهزة للفحص دلوقتي. السبب المحتمل: مفيش حساب شغال (كلهم متوقفين أو مفاتيحهم مرفوضة أو في استراحة)، أو لسه مفيش موديلات اتجابت. بص على عمود "الحالة" في جدول المزودين تحت.</div>';return}el.innerHTML=`<div class="${r.running?'wait':'ok'}">${r.running?'بفحص...':'خلص الفحص'} ${r.done}/${r.total} · شغال ${(r.working||[]).length||r.ok+r.limited} · واقع ${r.failed}</div>`+(r.failures||[]).slice(0,40).map(f=>`<div class="mut" dir="ltr" style="text-align:left">${esc(f.model)}: ${f.status||''} ${esc(f.reason)}</div>`).join('');if(r.running)setTimeout(probeShow,2000)}
+const OPST={idle:'لسه مابدأش',running:'شغال',done:'خلص',failed:'فشل',stopped:'متوقف',paused:'موقوف مؤقتا',blocked:'محتاج تدخل',waiting:'شغال'};
+const OPIC={running:'⏳',done:'✓',failed:'✗',stopped:'■',idle:'·',paused:'⏸',blocked:'!',waiting:'⏳'};
+const OPCL={running:'wait',done:'ok',failed:'bad',blocked:'bad',stopped:'wait',paused:'wait',waiting:'wait',idle:'mut'};
+async function envAct(a,btn){if(btn)btn.disabled=true;const r=await api('/api/env/action',{method:'POST',body:JSON.stringify({action:a})});toast(r.error?r.error.message:(r.message||'تم'));if(cur=='dash')setTimeout(draw,3000)}
+async function opsShow(){const el=$('ops');if(!el)return;const r=await api('/api/ops');el.innerHTML='<h3>حالة العمليات</h3>'+(r.ops||[]).map(o=>`<div><span class="${OPCL[o.state]||'mut'}">${OPIC[o.state]||'·'} ${OPST[o.state]||o.state}</span> <b>${esc(o.title)}</b>${o.progress?` <span class=mut>${esc(o.progress)}</span>`:''}${o.detail?` <span class=mut>${esc(o.detail)}</span>`:''}${o.when?` <span class=mut>${esc(o.when)}</span>`:''}</div>`).join('');
+if($('ops'))setTimeout(opsShow,3000)}
+async function benchStart(){const r=await api('/api/bench',{method:'POST'});if(r.error){toast(r.error.message,1);return}benchShow()}
+async function benchStop(){await api('/api/bench',{method:'DELETE'});benchShow()}
+const TN={0:'مستبعد',1:'قوي (مشرف/مدير)',2:'متوسط (فريق بناء)',3:'فريق بناء',9:'مهام جانبية خفيفة بس'};
+const pc=x=>Math.round((x||0)*100)+'%';
+async function benchShow(){const r=await api('/api/bench');const el=$('bn');if(!el)return;const rows=r.rows||[];const dimL=[['first_try','من أول محاولة'],['speed','السرعة'],['output','صحة النتايج'],['code','صحة الكود'],['design','التصميم'],['format','التنسيق'],['security','الأمان'],['req_match','تسليم المطلوب']];
+const dimsRow=d=>d?`<div class="mut" style="font-size:12px;margin-top:3px">${dimL.map(([k,n])=>n+' '+pc(d[k])).join(' · ')}</div>`:'';
+el.innerHTML=`<div class="mut">${r.running?`<span class="wait">الفحص شغال دلوقتي: ${r.done}/${r.total}</span> · `:''}آخر فحص حقيقي: ${esc(r.last_run||'لسه')} · مستوى الصعوبة: ${r.level||1} · السلم: 10 رنجات تصعّد لحد متوسط-عالي، واللي بيقع في القمة بياخد اختبارين احتياطيين (متوسط ومنخفض-عالي) عشان نقيس قوته الحقيقية. الفحص بيشتغل لوحده بدون أي كليك.</div>`+(rows.length?`<table><tr><th>الموديل</th><th>القوة</th><th>وصل لحد رنجة</th><th>الدور</th></tr>${rows.map(x=>`<tr><td dir="ltr" style="text-align:left">${esc(x.model)}${dimsRow(x.dims)}<div class="mut" dir="ltr" style="text-align:left;font-size:11px">${esc(x.tasks||'')}</div></td><td>${Math.round(x.score*100)}%</td><td>${x.top_rung?x.top_rung+'/10':'لسه'}</td><td>${TN[x.tier]||x.tier}</td></tr>`).join('')}</table>`:'<div class="mut">لسه ماحصلش اختبار. أول ما فيه موديلات شغالة الفحص بيشتغل لوحده.</div>');if(r.running)setTimeout(benchShow,3000)}
+function routesShow(){const el=$('routes');if(!el)return;const used=new Set(S.accounts.map(a=>a.Provider));const miss=S.providers.filter(p=>!used.has(p.id)&&p.steps);if(!miss.length){el.style.display='none';return}el.style.display='';el.innerHTML='<h3>مصادر مجانية لسه مش مضافة</h3><div class="mut" style="margin-bottom:6px">دي أماكن فيها موديلات قوية ببلاش. اعمل الحساب والصق المفتاح فوق، والباقي علينا.</div>'+miss.map(p=>`<div style="margin-bottom:8px"><b>${esc(p.name)}</b> <a href="${p.signup}" target="_blank">سجّل من هنا</a><div class="mut">${esc(p.unlocks)}</div><div class="mut">${esc(p.steps)}</div></div>`).join('')}
+function provChange(){const p=S.providers.find(x=>x.id==$('prov').value);$('extra').innerHTML=(p.extra_fields||[]).map(f=>`<input id="x_${f}" placeholder="${f}">`).join('')}
+async function addAcc(){const p=S.providers.find(x=>x.id==$('prov').value);const extra={};(p.extra_fields||[]).forEach(f=>extra[f]=$('x_'+f).value);
+ $('msg').textContent='بفحص المفتاح...';const r=await api('/api/account/add',{method:'POST',body:JSON.stringify({provider:p.id,label:$('label').value,key:$('key').value,extra})});
+ const m=r.error?r.error.message:(r.message+(r.free_models?' · '+r.free_models+' موديل مجاني':'')+' '+(r.note||''));await prov();$('msg').textContent=m;if(!r.error)probeStart()}
+function quick9Router(){go('prov');setTimeout(()=>{if(!$('prov'))return;$('prov').value='custom';provChange();$('label').value='9Router';if($('x_base_url'))$('x_base_url').value='http://localhost:20128/v1';$('key').focus();toast('حط مفتاح 9Router واضغط إضافة وفحص، والبرنامج هيفحص الموديلات لوحده')},60)}
+async function act(a,id){await api('/api/'+(a.includes('/')?a:'account/'+a)+'?id='+encodeURIComponent(id),{method:'POST'});prov()}
+async function del(id){if(confirm('تمسح الحساب ده؟')){await api('/api/account/delete?id='+encodeURIComponent(id),{method:'POST'});prov()}}
+async function refreshModels(){$('msg').textContent='بحدّث...';const r=await api('/api/models/refresh',{method:'POST'});await prov();$('msg').textContent=Object.entries(r).map(([k,v])=>k+': '+v).join(' | ')||'ضيف حساب الأول'}
+async function clearCool(){await api('/api/cooldown/clear',{method:'POST'});prov()}
+async function mktS(){await loadPL();if(!PRJ&&PL.length)PRJ=PL[0].name;$('v').innerHTML=`<h2>التسويق</h2><div class="card"><h3>المشروع</h3>${pSel('mktS')}</div><div id="mktBody"><div class="mut">بتحمّل...</div></div>`;
+ if(!PRJ){$('mktBody').innerHTML='<div class="mut">لسه مفيش مشروع. اعمل مشروع الأول وبعدين ارجع هنا.</div>';return}
+ const[st,seo]=await Promise.all([api('/api/marketing/stats?project='+encodeURIComponent(PRJ)),api('/api/marketing/seo?project='+encodeURIComponent(PRJ))]);
+ let h='';
+ if(st.error){h+=`<div class="card bad">${esc(st.error.message||'خطأ')}</div>`}
+ else{
+  h+=`<div class="card"><h3>التحليلات (من سيرفر المعاينة المحلي)</h3><div class="row"><div><div style="font-size:22px">${st.total_views||0}</div><div class="mut">مشاهدة</div></div><div><div style="font-size:22px">${st.downloads||0}</div><div class="mut">تحميل ملفات</div></div><div><div style="font-size:22px">${(st.pages||[]).length}</div><div class="mut">صفحة اتشافت</div></div></div>`;
+  if(st.pages&&st.pages.length){h+=`<table><tr><th>الصفحة</th><th>المشاهدات</th><th>آخر مشاهدة</th></tr>${st.pages.map(p=>`<tr><td dir="ltr">${esc(p.path)}</td><td>${p.views}</td><td dir="ltr">${esc(p.last||'')}</td></tr>`).join('')}</table>`}
+  if(st.never_viewed&&st.never_viewed.length){h+=`<div style="margin-top:10px"><b>صفحات موجودة محدش شافها لسه:</b><br>${st.never_viewed.map(p=>`<span class="tag warn" dir="ltr">${esc(p)}</span>`).join(' ')}</div>`}
+  h+=`<div class="mut" style="margin-top:8px">الأرقام دي حقيقية من سيرفر المعاينة على جهازك، مش تجريبية. تحليلات المواقع الخارجية ونقاط توقف الزوار محتاجة حساباتك (مرحلة 3-4).</div></div>`;
+ }
+ if(seo.error){h+=`<div class="card bad">${esc(seo.error.message||'خطأ')}</div>`}
+ else{
+  h+=`<div class="card"><h3>فحص SEO للصفحات</h3>`;
+  if(!seo.files||!seo.files.length){h+=`<div class="mut">مفيش صفحات HTML في المشروع لسه.</div>`}
+  else{h+=seo.files.map(f=>`<div style="border-top:1px solid var(--b);padding:8px 0"><b dir="ltr">${esc(f.file)}</b> <span class="${f.score>=80?'ok':f.score>=50?'wait':'bad'}">${f.score}/100</span>${f.issues&&f.issues.length?`<ul style="margin:6px 0 0 16px">${f.issues.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`:'<div class="ok">كله تمام</div>'}</div>`).join('')}
+  h+=`<div class="mut" style="margin-top:8px">فحص حقيقي بيقرأ ملفات HTML نفسها: العنوان، الوصف، الـH1، نصوص الصور البديلة، اللغة والموبايل. رفع الترتيب في Google والنشر على السوشيال (فيسبوك ويوتيوب) محتاجين حساباتك وموافقتك.</div></div>`;
+ }
+ $('mktBody').innerHTML=h}
+
+let KIT_TOOLS=null;
+async function kitS(){
+ if(!KIT_TOOLS){const r=await api('/api/tools/list');KIT_TOOLS=r.tools||[]}
+ $('v').innerHTML=`<h2>العدة والقدرات</h2>
+ <div class="card" style="margin-bottom:12px"><h3>قدرات البرنامج المدمجة</h3><div id="skl"><div class="mut">بتحمّل...</div></div><div class="mut">دي مهارات جوه قلب البرنامج: لما تسأل الشركة عن أمن أو شبكات أو ثغرات أو برمجة أو AI أو حل مسائل، بتجاوب وتشرح من جواها مش بتدور في ملفات.</div></div>
+ <div class="row"><div class="card"><h3>العدة المدمجة (بتشتغل offline، مكتوبة جوه البرنامج نفسه)</h3>
+ <select id="kt" onchange="kitHint()">${KIT_TOOLS.map((t,i)=>`<option value="${i}">${esc(t.Name)}${t.Online?' (online)':''}</option>`).join('')}</select>
+ <textarea id="kin" rows="5" dir="auto" style="width:100%;margin-top:8px"></textarea>
+ <div id="kextra"></div>
+ <button onclick="kitRun()">شغّل</button> <button class="g" onclick="kitExplain()">اشرحلي الأداة</button>
+ <pre id="kout" dir="ltr" style="text-align:left;white-space:pre-wrap"></pre>
+ <div class="mut">الأدوات الأمنية معادة لجهازك ومعملك وCTFs بس، ده استخدام دفاعي وتعليمي.</div></div>
+ <div class="card"><h3>قاعدة المعرفة الداخلية (البرنامج بيستخدمها لوحده لما تسأله)</h3>
+ <input id="lq" placeholder="ابحث: XSS، subnetting، T1059، brute force..." style="width:100%" dir="auto" onkeydown="if(event.key=='Enter')libFind()">
+ <button onclick="libFind()" style="margin-top:6px">استعرض</button>
+ <div id="lout" class="mut">CWE Top 25 وفهرس ATT&CK ومراجع شبكات وبرمجة وخصوصية. البحث هنا للاستعراض بس، الشركة بتستخدمها تلقائيا.</div></div></div>
+ <div class="card" style="margin-top:12px"><h3>أدوات ولغات تقيلة (بتتثبت بضغطة واحدة عند الحاجة)</h3><div id="inst"><div class="mut">بتحمّل...</div></div>
+ <div class="mut">مفيش حاجة بتتثبت لوحدها: الضغطة على الزرار هي الموافقة، والنظام ممكن يطلب صلاحيات المدير بنفسه. رخصة كل أداة مكتوبة جنبها.</div></div>`;
+ kitHint();loadInstallers();loadSkills()}
+function kitHint(){const t=KIT_TOOLS[+$('kt').value];$('kin').placeholder=t.Placeholder||'';$('kextra').innerHTML=t.ExtraLabel?`<input id="kex" placeholder="${esc(t.ExtraLabel)}" style="width:100%;margin-top:6px" dir="ltr">`:''}
+async function kitRun(){const t=KIT_TOOLS[+$('kt').value];$('kout').textContent='بيشتغل...';const r=await api('/api/tools/run',{method:'POST',body:JSON.stringify({tool:t.ID,input:$('kin').value,extra:$('kex')?$('kex').value:''})});$('kout').textContent=r.error||r.output||'(مفيش نتيجة)'}
+async function libFind(){const q=$('lq').value;const r=await api('/api/library/search?q='+encodeURIComponent(q));const el=$('lout');if(!r.results||!r.results.length){el.innerHTML=`<div class="mut">مفيش نتايج. المكتبة فيها ${r.packs} حزم و${r.entries} مدخلة.</div>`;return}
+ el.innerHTML=r.results.map(e=>`<div style="border-top:1px solid var(--b);padding:6px 0"><b dir="ltr">${esc(e.key)}</b> ${esc(e.title)} <span class="tag">${esc(e.domain)}</span><div class="mut">${esc(e.body)}</div></div>`).join('')}
+async function loadSkills(){const r=await api('/api/skills');const el=$('skl');if(!el)return;el.innerHTML=(r.skills||[]).map(s=>`<span class="tag" style="margin:2px">${esc(s.title)}</span>`).join('')+`<div class="mut" style="margin-top:6px">${r.tools} أداة مدمجة · ${r.packs} حزم معرفة (${r.entries} مدخلة) جوه البرنامج</div>`}
+async function kitExplain(){const t=KIT_TOOLS[+$('kt').value];const r=await api('/api/tools/explain?tool='+encodeURIComponent(t.ID));$('kout').textContent=r.error?r.error.message:r.explanation}
+async function loadInstallers(){const r=await api('/api/installers');const el=$('inst');if(!el)return;const rows=(r.installers||[]).map(i=>`<tr><td>${esc(i.name)}</td><td class="mut">${esc(i.category)}</td><td class="mut">${esc(i.license)}</td><td>${i.needs_admin?'<span class="tag warn">admin</span>':''}</td><td class="mut">${esc(i.note)}</td><td>${i.installed?'<span class="ok">متثبتة</span>':i.available?`<button class="g" onclick="installTool('${i.id}')">ثبّت</button>`:`<span class="mut">${esc(i.why||'مش متاحة')}</span>`}</td></tr>`).join('');
+ el.innerHTML=`<table><tr><th>الأداة</th><th>النوع</th><th>الرخصة</th><th></th><th>ليه</th><th></th></tr>${rows}</table>`}
+async function installTool(id){const r=await api('/api/installers/run?id='+encodeURIComponent(id),{method:'POST'});toast(r.error?r.error.message:r.message,r.error?1:0);setTimeout(loadInstallers,30000)}
+
+async function gates(){const [_p,st]=await Promise.all([loadPL(),api('/api/status')]);$('v').innerHTML=`<h2>الفحوصات</h2><div class="card"><h3>افحص مشروع</h3>${pSel('gates')}<button onclick="runGates()">شغّل الفحوصات</button><div class="mut">فحوصات حقيقية بدون AI. "مش مطبّق" مش بيتحسب نجاح. اللي متبني حاليا (${st.gate_count||''} بوابة، الـ٢٠ المطلوبة كاملة وزيادة): build/syntax والأنواع، TODO وstubs، الدوال الفاضية، placeholders، mock، الأخطاء الصامتة، الأسرار، وجود اختبارات وتشغيلها، accessibility، الـimports من غير إعلان في package.json، تغطية الاختبارات ٦٠٪، lint صارم، تشغيل البرنامج فعلا والتأكد إنه بيقوم، فحص الثغرات المعروفة في المكتبات، إن كل نقطة في الخطة ليها كود يقابلها، وقت وذاكرة الاختبارات، اختبارات تكامل على السيرفر، وإعادة تشغيل الاختبارات على نسخة نظيفة.</div></div><div id="gr"></div>`}
+async function runGates(){const p=PRJ;if(!p){$('gr').innerHTML='<div class="mut">اعمل مشروع الأول.</div>';return}$('gr').innerHTML='<div class="wait">شغال...</div>';const r=await api('/api/gates?project='+encodeURIComponent(p));
+ if(r.error){$('gr').innerHTML=`<div class="bad">${esc(r.error.message)}</div>`;return}
+ $('gr').innerHTML='<div class="card"><table><tr><th>الفحص</th><th>النتيجة</th><th>تفاصيل</th></tr>'+r.gates.map(g=>`<tr><td>${esc(g.name)}</td><td class="${!g.applicable?'mut':g.passed?'ok':'bad'}">${!g.applicable?'مش مطبّق':g.passed?'عدّى':'فشل'}</td><td class="mut">${(g.findings||[]).slice(0,5).map(esc).join('<br>')}</td></tr>`).join('')+'</table></div>'}
+async function plan(){await loadPL();$('v').innerHTML=`<h2>الخطة والمراحل</h2><div class="card"><h3>جدول المتابعة</h3>${pSel('plan')}<div class="mut">نقطة ما تتعلمش "اتقبلت" غير لما فحوصها تعدّي.</div><div id="lr"></div></div>${PL.length?`<div class="card" style="margin-top:12px"><h3>كل المشاريع</h3><table><tr><th>المشروع</th><th>المراحل المقبولة</th><th>الحالة</th><th>المواصفات</th></tr>${PL.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.accepted}/${p.total}</td><td>${esc(ST[p.status]||p.status||'')}</td><td>${p.spec?(p.approved?'متوافق عليها ✓':'مستنية موافقتك'):'لسه'}</td></tr>`).join('')}</table></div>`:''}`;ledger()} /* ledger نفسها بتعرض حالة فاضية واضحة لما مفيش مشروع */
+const PST={accepted:['اتقبلت','ok'],pending:['لسه مستنية','wait'],todo:['لسه مستنية','wait'],rejected:['اترفضت','bad'],failed:['فشلت','bad'],running:['شغالة دلوقتي','wait']};
+function planTable(r){return `<table><tr><th>#</th><th>المرحلة</th><th>النقطة</th><th>الحالة</th><th>الفحوصات اللي عدّت</th></tr>${r.slice(0,200).map(x=>{const st=x.status||x.Status||'pending',m=PST[st]||[st,'mut'];return `<tr><td>${x.num}</td><td dir="auto">${esc(x.phase||'')}${x.step?' / '+esc(x.step):''}</td><td dir="auto">${esc(x.text||'')}</td><td><span class="${m[1]}">${esc(m[0])}</span></td><td class="mut" dir="ltr" style="text-align:left">${esc(x.gates_passed||'-')}</td></tr>`}).join('')}</table>`}
+async function ledger(){if(!PRJ){$('lr').innerHTML='<div class="mut">اعمل مشروع الأول من المحادثة مع الشركة.</div>';return}const r=await api('/api/ledger?project='+encodeURIComponent(PRJ));if(r.error){$('lr').innerHTML=`<div class="bad">${esc(r.error.message)}</div>`;return}
+ const n=r.length,a=r.filter(x=>x.Status=='accepted'||x.status=='accepted').length;$('lr').innerHTML=n?`<div class="pb"><i style="width:${Math.round(100*a/n)}%"></i></div><b>${a} من ${n} اتقبلت</b>${a==0?'<div class="mut">ده طبيعي: نقطة مبتتعلمش "اتقبلت" غير لما كل فحوصاتها تعدّي في التشغيل. لسه مفيش تشغيل خلّص أي نقطة، فالشريط فاضي. ابدأ التشغيل من صفحة التشغيل المباشر.</div>':''}${planTable(r)}`:'<div class="mut">مفيش خطة للمشروع ده لسه</div>'}
+async function res(){const [st,ls]=await Promise.all([api('/api/store/stats'),api('/api/store/list')]);
+ $('v').innerHTML=`<h2>النتائج والنسخ</h2><div class="row"><div class="card"><h3>التخزين المضغوط</h3><div>ملفات: ${st.files} (مضغوط ${st.packed_files})</div><div>الحجم دلوقتي: ${MB(st.plain_bytes+st.packed_bytes)}</div><div class="ok">اتوفر بالضغط: ${MB(Math.max(0,st.saved_bytes))}</div><p class="mut">${esc(st.note)}</p><button onclick="packNow()">اضغط القديم دلوقتي</button><button class="g" onclick="exportAll()">اطلع نسخة مقروءة من كل المضغوط</button><div id="sm" class="wait"></div></div>
+ <div class="card w2"><h3>الملفات (دوس "اعرض" يرجّعه نص مقروء)</h3><table>${(Array.isArray(ls)?ls:[]).slice(0,60).map(f=>`<tr><td dir="ltr" style="text-align:left">${esc(f.path)}</td><td>${MB(f.size)}</td><td>${f.packed?'<span class="tag">مضغوط</span>':''}</td><td><button class="g" onclick="viewF('${encodeURIComponent(f.path)}')">اعرض</button></td></tr>`).join('')||'<tr><td class=mut>لسه مفيش ملفات</td></tr>'}</table></div></div><div id="fv"></div>`}
+async function viewF(p){const r=await fetch('/api/store/view?path='+p);const t=await r.text();let m=t;if(!r.ok){try{m=JSON.parse(t).error.message}catch(e){}}$('fv').innerHTML=`<div class="card"><h3>${esc(decodeURIComponent(p))}</h3><pre>${esc(m)}</pre></div>`}
+async function packNow(){const r=await api('/api/store/pack',{method:'POST'});await res();$('sm').textContent='اتضغط '+r.packed_files+' ملف: من '+MB(r.original_bytes)+' لـ '+MB(r.packed_bytes)+((r.errors||[]).length?' · أخطاء: '+r.errors.join(' | '):'')}
+async function exportAll(){const r=await api('/api/store/export',{method:'POST'});$('sm').textContent='اتطلع '+r.exported+' ملف مقروء في '+r.folder}
+async function sett(){const [u,lg]=await Promise.all([api('/api/update/check'),api('/api/update/log')]);const ap=u.apply||{};const i=u.info||{};$('v').innerHTML=`<h2>الإعدادات</h2><div class="row"><div class="card"><h3>التخزين</h3><div>البرنامج بيضغط اللوجات والنسخ الاحتياطية القديمة (أكبر من يوم) تلقائي كل ٦ ساعات، بدون فقد، وبيتأكد إن الملف بيرجع زي الأصل قبل ما يمسح الأصلي.</div><div class="mut">من النتائج والنسخ تقدر تشوف أي ملف مضغوط كنص مقروء.</div></div><div class="card"><h3>التحديث الذاتي</h3><div>مصدر التحديث (GitHub): <input id="ur" placeholder="owner/repo" dir="ltr" style="width:200px"></div><label><input type="checkbox" id="ua" onchange="updSettings(this.checked)"> حدّث تلقائي (شغال من الأول، بيفحص كل دقيقة وبيثبّت فورا لو مفيش مشروع شغال)</label><br><button onclick="updSettings($('ua').checked)">احفظ وافحص دلوقتي</button><button class="g" onclick="rollbackUpd()">ارجع للنسخة القديمة</button><button class="g" onclick="location='/api/diag'">نزّل تقرير التشخيص</button><div id="um" class="wait"></div><div class="mut">بيتأكد من البصمة (sha256) وإن النسخة الجديدة بتشتغل قبل ما يبدّل، وبياناتك مش بتتلمس.</div><div class="mut">تقرير التشخيص: ملف واحد فيه النسخة واللوجات والحالة والأدوات المكتشفة، من غير أي مفاتيح أو أسرار. ابعته للدعم وهو هيشوف كل حاجة.</div></div><div class="card"><h3>الوصول والأمان</h3><div class="mut">البرنامج بيسمع على جهازك بس (127.0.0.1). وضع "الجهاز كله" وتفضيلات الإشعارات لسه متبنوش.</div></div><div class="card"><h3>نظام لينكس</h3><div id="lx" class="mut">بيفحص...</div></div></div>
+ <div class="card"><h3>ليه التحديث حصل أو محصلش (من غير تخمين)</h3><div>النسخة الحالية: <b dir="ltr">${esc(i.current||'')}</b> · آخر فحص: <b>${esc(i.checked_at||'لسه')}</b> · النتيجة: <b class="${i.error?'bad':i.available?'wait':'ok'}">${i.error?esc(i.error):i.available?'في نسخة جديدة '+esc(i.latest)+' وبيثبّتها':'أنت على آخر نسخة'}</b></div>${ap.msg?`<div>آخر محاولة تثبيت (${esc(ap.at||'')}): <b class="${/فشل/.test(ap.msg)?'bad':'ok'}">${esc(ap.msg)}</b></div>`:''}<h3 style="margin-top:10px">سجل التحديث (آخر ٤٠ سطر)</h3><pre dir="ltr" style="text-align:left">${esc((lg.update||[]).join('\n'))}</pre><h3>سجل إعادة التشغيل</h3><pre dir="ltr" style="text-align:left">${esc((lg.restart||[]).join('\n'))}</pre></div>`;$('ur').value=(u.info||{}).repo||'';$('ua').checked=!!u.auto;loadLinux()}
+function cleanNotes(s){if(!s)return'';return s.split('\n').map(l=>l.replace(/^[#>\-*+\s]+/,'').replace(/\*\*([^*]*)\*\*/g,'$1').replace(/`([^`]*)`/g,'$1').replace(/\[([^\]]*)\]\([^)]*\)/g,'$1').trim()).filter(l=>l&&!/^[0-9a-f]{7,40}$/i.test(l.replace(/\s/g,''))&&!/^https?:\/\//.test(l)&&!/companyapp-|\.(zip|sha256|exe)|sha-?256|checksum|unzip|فك الضغط|حمل|download/i.test(l)).slice(0,2).join(' · ').slice(0,220)}
+async function loadLinux(){const st=await api('/api/linux/status');const el=$('lx');if(!el)return;let h='';
+ if(st.state=='native-linux'){h=`<div class="ok">البرنامج شغال على لينكس أصلي.</div>`}
+ else if(st.state=='installed'){h=`<div class="ok">WSL شغال على ويندوز.</div>${(st.distros||[]).length?`<div class="mut">التوزيعات: ${st.distros.map(esc).join('، ')}</div>`:''}`}
+ else if(st.state=='missing'){h=`<div class="wait">${esc(st.note||'WSL مش متثبت')}</div><button onclick="installLinux()">ثبّت لينكس (WSL مع Ubuntu)</button><div class="mut">ويندوز هيطلب صلاحيات المدير، وبعد التثبيت لازم إعادة تشغيل مرة واحدة. ده قرار مايكروسوفت، مينفعش يتعمل من غير علمك.</div>`}
+ else{h=`<div class="mut">${esc(st.note||'')}</div>`}
+ el.innerHTML=h}
+async function installLinux(){if(!confirm('هنثبّت لينكس جوه ويندوز (WSL مع Ubuntu). هيطلب صلاحيات المدير وإعادة تشغيل بعدها. نكمل؟'))return;const r=await api('/api/linux/install',{method:'POST'});$('lx').innerHTML=`<div class="${r.error?'bad':'wait'}">${esc(r.error?r.error.message:r.message)}</div>`}
+async function chkUpd(){const r=await api('/api/update/check');const i=r.info||{};
+ $('ub').innerHTML=i.available?`<div class="card" style="background:var(--ubbg);color:var(--ubfg);border-color:var(--ubbg);margin-bottom:12px"><b style="color:var(--ubfg)">في نسخة جديدة ${esc(i.latest)}</b> <span style="color:var(--ubfg)">(عندك ${esc(i.current)})</span><div style="color:var(--ubfg)">${esc(cleanNotes(i.notes))}</div>${i.error?`<div style="color:var(--ubfg)">${esc(i.error)}</div>`:''}<button class="pulse" onclick="applyUpd()">حدّث دلوقتي (بياناتك محفوظة)</button></div>`:(i.error?`<div class="card" style="margin-bottom:12px"><span class="wait">فحص التحديث: ${esc(i.error)}</span></div>`:'');return r}
+async function applyUpd(){if(!confirm('البرنامج هيحدّث نفسه ويعيد التشغيل. بياناتك وحساباتك مش هتتلمس. نكمل؟'))return;const r=await api('/api/update/apply',{method:'POST'});$('ub').innerHTML=`<div class="card ${r.error?'bad':'ok'}">${esc(r.error?r.error.message:r.ok)}</div>`;if(!r.error)waitBack()}
+async function waitBack(){for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,2000));try{const x=await fetch('/api/update/check');if(x.ok&&i>1){location.reload();return}}catch(e){}}$('ub').innerHTML='<div class="card bad">البرنامج مارجعش يشتغل لوحده. افتحه من الأيقونة تاني. لو فضل كده ابعتلي ملف logs/restart.log.</div>'}
+async function rollbackUpd(){if(!confirm('نرجع للنسخة القديمة؟'))return;const r=await api('/api/update/rollback',{method:'POST'});alert(r.error?r.error.message:r.ok);if(!r.error)waitBack()}
+function apiT(p,o,ms){return Promise.race([api(p,o),new Promise(res=>setTimeout(()=>res({error:{message:'الفحص خد أكتر من '+Math.round(ms/1000)+' ثانية من غير رد. غالبا النت أو الـDNS واقع دلوقتي، والبرنامج بيفضل يحاول لوحده في الخلفية وبيعرض السبب هنا تحت.'}}),ms))])}
+async function updSettings(auto){const um=$('um');um.className='wait';um.textContent='بفحص دلوقتي...';const r=await apiT('/api/update/check',{method:'POST',body:JSON.stringify({repo:$('ur').value.trim(),auto:auto})},45000);let m,bad=false;if(r.error){m='خطأ: '+r.error.message;bad=true}else if(r.info.error){m='خطأ في الفحص: '+r.info.error;bad=true}else if(r.info.available){m='لقيت نسخة جديدة '+r.info.latest+' (عندك '+r.info.current+'). '+(r.auto?'هتتحدّث لوحدها دلوقتي.':'اضغط "حدّث دلوقتي" فوق.')}else m='إنت على آخر نسخة ('+r.info.current+'). اتفحص الساعة '+r.info.checked_at;um.className=bad?'bad':'ok';um.textContent=m;toast(m,bad);chkUpd()}
+setInterval(()=>{$('clock').textContent=new Date().toLocaleTimeString('ar-EG')},1000);
+let knownVer=null;
+async function verWatch(){try{const r=await api('/api/version');if(knownVer&&r.version&&r.version!==knownVer){knownVer=r.version;toast('البرنامج اتحدث للنسخة '+r.version+' لوحده، بحدّث الصفحة...');setTimeout(()=>location.reload(),1800);return}knownVer=r.version||knownVer;$('ver').innerHTML='<span class=ok>●</span> نسخة '+esc(r.version||'')}catch(e){/* السيرفر بيعيد التشغيل بعد تحديث: مستنيين بهدوء */}}
+verWatch();setInterval(verWatch,10000);// ===== company screens (0.3.0) =====
+let PRJ=localStorage.getItem('prj')||'',PL=[],evLast=0,evStart=0,evAll=[],pickOn=false,pickSel=null,curFile='';
+async function loadPL(){PL=await api('/api/projects');if(!Array.isArray(PL))PL=[];if(PRJ&&!PL.some(p=>p.name==PRJ)){PRJ='';localStorage.removeItem('prj')}/* a remembered project that no longer exists (old test, archived) must never keep showing */if(!PRJ&&PL.length)PRJ=PL[0].name}
+function pSel(fn){return `<select id="ps" onchange="PRJ=this.value;localStorage.setItem('prj',PRJ);${fn}()">${PL.map(p=>`<option ${p.name==PRJ?'selected':''}>${esc(p.name)}</option>`).join('')||'<option value="">(مفيش مشاريع)</option>'}</select> <input id="np" placeholder="اسم مشروع جديد (إنجليزي)" dir="ltr" style="width:180px"><button class="g" onclick="newP('${fn}')">مشروع جديد</button>`}
+async function newP(fn){const n=$('np').value.trim();const r=await api('/api/projects/create',{method:'POST',body:JSON.stringify({Name:n})});if(r.error){toast(r.error.message,1);return}PRJ=n;localStorage.setItem('prj',n);window[fn]()}
+const WHO={user:'إنت',company:'الشركة'};
+let chatAtts=[];
+const SVG_PAPERCLIP='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>';
+const SVG_USER='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+const SVG_BOLT='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+const SVG_MIC='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>';
+function md2(s){
+ s=esc(s);
+ s=s.replace(/```(\w*)\n([\s\S]*?)```/g,(m,l,c)=>`<pre><code>${c.replace(/^\n+|\n+$/g,'')}</code></pre>`);
+ s=s.replace(/`([^`\n]+)`/g,'<code>$1</code>');
+ s=s.replace(/^### (.*)$/gm,'<h3>$1</h3>').replace(/^## (.*)$/gm,'<h2>$1</h2>').replace(/^# (.*)$/gm,'<h1>$1</h1>');
+ s=s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\*([^*\n]+)\*/g,'<i>$1</i>');
+ s=s.replace(/(https?:\/\/[^\s<)]+)/g,'<a href="$1" target="_blank">$1</a>');
+ s=s.replace(/^\s*[-*] (.*)$/gm,'<li>$1</li>').replace(/(<li>[\s\S]*?<\/li>)(?!\s*<li>)/g,'<ul>$1</ul>');
+ s=s.replace(/^\s*(\d+)\. (.*)$/gm,'<li>$2</li>');
+ return s.split(/\n{2,}/).map(p=>/^<(h\d|pre|ul)/.test(p.trim())?p:'<p>'+p.replace(/\n/g,'<br>')+'</p>').join('');
+}
+function attH(a){
+ const u='/api/chat2/file?id='+a.id,n=esc(a.name);
+ if(/\.(png|jpe?g|gif|webp|bmp)$/i.test(a.name))return `<span class="att"><a href="${u}" target="_blank">${n}</a><img src="${u}"></span>`;
+ if(/\.(mp4|webm|mov|mkv)$/i.test(a.name))return `<span class="att">${n}<video src="${u}" controls></video></span>`;
+ return `<a class="att" href="${u}" target="_blank">${n}</a>`;
+}
+async function chatS(){await loadPL();lastH=null;
+ $('v').innerHTML=`<h2>المحادثة مع الشركة</h2><div class="chatwrap">
+ <div class="cside"><div class="nt"><button onclick="newP('chatS')">+ مشروع جديد</button><input id="np" placeholder="اسم المشروع (إنجليزي)" dir="ltr" style="width:100%;margin-top:6px;padding:6px;background:var(--bg);border:1px solid var(--b);border-radius:6px;color:var(--txt)"></div>
+ <div class="pl">${PL.map(p=>`<div class="pi ${p.name==PRJ?'on':''}" onclick="PRJ='${esc(p.name)}';localStorage.setItem('prj',PRJ);chatS()">${esc(p.name)}</div>`).join('')||'<div class="mut" style="padding:8px">مفيش مشاريع لسه</div>'}</div></div>
+ <div class="cmain"><div class="chead"><b>Zaynox</b><span class="mut">${esc(PRJ||'')}</span><span id="sm2" class="mut"></span><span class="sp"></span>
+ <button class="g" onclick="specGen()">اكتب المواصفات</button><button class="g" onclick="specOk()">أوافق على المواصفات</button><button class="g" onclick="planGen()">اعمل الخطة</button><button class="pulse" onclick="runStart()">ابدأ التشغيل</button></div>
+ ${PRJ?`<div id="cm" class="cmsgs"></div>
+ <div class="cinput"><div id="cprog"><div></div></div><div id="chips"></div>
+ <textarea id="ct" rows="1" placeholder="احكيلي فكرة المشروع بالعامية... (Enter للإرسال، Shift+Enter لسطر جديد)"></textarea>
+ <div class="bar"><button class="g" id="catt" title="رفع ملف أو فيديو (حد 500MB)">${SVG_PAPERCLIP}</button><input type="file" id="cfile" style="display:none" multiple>
+ <span class="mut" id="cst"></span><span class="sp"></span><button class="g" id="mic" title="كلام صوتي">${SVG_MIC}</button><button id="cs" onclick="chatSend()">إرسال</button></div></div>`:'<div class="soon" style="margin:16px">اعمل مشروع جديد من القايمة عشان تبدأ تحكي للشركة.</div>'}
+ </div></div>`;
+ if(!PRJ)return;
+ chatLoad();specLoad();
+ $('catt').onclick=()=>$('cfile').click();
+ $('cfile').onchange=async()=>{
+  for(const f of $('cfile').files){
+   $('cprog').style.display='block';
+   const fd=new FormData();fd.append('file',f);
+   try{
+    const xhr=new XMLHttpRequest();
+    const p=new Promise((res,rej)=>{
+     xhr.upload.onprogress=e=>{if(e.lengthComputable)$('cprog').firstElementChild.style.width=(100*e.loaded/e.total)+'%'};
+     xhr.onload=()=>{try{const d=JSON.parse(xhr.responseText||'{}');xhr.status<300?res(d):rej(new Error((d.error&&d.error.message)||'فشل الرفع'))}catch(e){rej(new Error('فشل الرفع'))}};
+     xhr.onerror=()=>rej(new Error('فشل الرفع'));
+    });
+    xhr.open('POST','/api/chat2/upload');xhr.send(fd);
+    const a=await p;chatAtts.push(a);drawChips();
+   }catch(e){toast(e.message,1)}
+   $('cprog').style.display='none';$('cprog').firstElementChild.style.width='0';
+  }
+  $('cfile').value='';
+ };
+ $('ct').addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();chatSend()}});
+ $('ct').addEventListener('input',()=>{$('ct').style.height='auto';$('ct').style.height=Math.min(140,$('ct').scrollHeight)+'px'});
+}
+function drawChips(){$('chips').innerHTML=chatAtts.map((a,i)=>`<span class="chip">${esc(a.name)}<span class="x" onclick="chatAtts.splice(${i},1);drawChips()">✕</span></span>`).join('')}
+async function chatLoad(){const h=await api('/api/chat/history?project='+PRJ);const el=$('cm');if(!el)return;
+ el.innerHTML=(Array.isArray(h)?h:[]).map(m=>{const u=m.who=='user';
+  return `<div class="cmsg ${u?'u':'b'}"><div class="av">${u?SVG_USER:SVG_BOLT}</div><div class="bb">${u?esc(m.text).replace(/\n/g,'<br>'):md2(m.text)}</div></div>`}).join('')||'<div class="mut" style="text-align:center;padding:30px">احكيلي فكرة المشروع بالعامية، والشركة هتبدأ تخطط معاك.</div>';
+ el.scrollTop=el.scrollHeight}
+function specHTML(s){return String(s||'').split('\n').map(l=>{const h=/^#+\s*(.*)$/.exec(l);if(h)return `<div dir="auto" style="margin-top:10px"><b>${esc(h[1])}</b></div>`;const b=/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(l);if(b)return `<div dir="auto" style="padding-right:14px">• ${esc(b[1].replace(/\*\*/g,''))}</div>`;if(!l.trim())return '';return `<div dir="auto">${esc(l.replace(/\*\*/g,''))}</div>`}).join('')}
+async function specLoad(){const s=await api('/api/spec/get?project='+PRJ);if($('sm2'))$('sm2').textContent=s.exists?(s.approved?'المواصفات متوافق عليها ✓':'المواصفات جاهزة ومستنية موافقتك'):''}
+async function chatSend(){const t=$('ct').value.trim();if(!t&&!chatAtts.length)return;
+ $('cs').disabled=true;$('cst').textContent=' الشركة بتفكر...';
+ const h=await api('/api/chat/history?project='+PRJ);h.push({who:'user',text:t});
+ const el=$('cm');el.innerHTML=h.map(m=>{const u=m.who=='user';return `<div class="cmsg ${u?'u':'b'}"><div class="av">${u?SVG_USER:SVG_BOLT}</div><div class="bb">${u?esc(m.text).replace(/\n/g,'<br>'):md2(m.text)}${u&&m===h[h.length-1]?chatAtts.map(attH).join(''):''}</div></div>`}).join('');el.scrollTop=el.scrollHeight;
+ const atts=chatAtts;chatAtts=[];drawChips();$('ct').value='';$('ct').style.height='auto';
+ const r=await api('/api/chat/send',{method:'POST',body:JSON.stringify({Project:PRJ,Text:t,Atts:atts})});
+ $('cs').disabled=false;$('cst').textContent=r.error?' '+r.error.message:'';
+ chatLoad();specLoad()}
+let rec=null;function mic(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){toast('المتصفح ده مش بيدعم الصوت. افتح البرنامج من Chrome.',1);return}if(rec){rec.stop();return}rec=new SR();rec.lang='ar-EG';rec.interimResults=false;rec.continuous=true;rec.onresult=e=>{let t='';for(let i=e.resultIndex;i<e.results.length;i++)t+=e.results[i][0].transcript+' ';$('ct').value+=t};rec.onerror=e=>toast('الصوت: '+e.error,1);rec.onend=()=>{rec=null;if($('mic'))$('mic').textContent='🎤 صوت'};rec.start();$('mic').textContent='⏹ وقف'}
+async function specGen(){$('sm2').textContent='بكتب المواصفات...';const r=await api('/api/spec/generate',{method:'POST',body:JSON.stringify({Project:PRJ})});if(r.error){$('sm2').textContent=r.error.message;return}specLoad()}
+async function specOk(){const r=await api('/api/spec/approve',{method:'POST',body:JSON.stringify({Project:PRJ})});toast(r.error?r.error.message:r.ok,!!r.error);specLoad()}
+async function planGen(){$('sm2').textContent='بعمل الخطة...';const r=await api('/api/plan/generate',{method:'POST',body:JSON.stringify({Project:PRJ})});$('sm2').textContent=r.error?r.error.message:'الخطة اتعملت: '+r.added+' نقطة جديدة'}
+async function runStart(){const r=await api('/api/run/start',{method:'POST',body:JSON.stringify({Project:PRJ})});toast(r.error?r.error.message:'بدأنا',!!r.error);if(!r.error)go('run')}
+const ST={running:'شغال',paused:'واقف مؤقت',waiting:'مستني موديلات',blocked:'معلّق محتاج قرار',done:'خلص',stopped:'اتوقف',idle:'مستني'};
+async function runS(){await loadPL();evLast=0;evStart=0;evAll=[];lastH=null;$('v').innerHTML=`<h2>التشغيل المباشر</h2><div class="card" style="margin-bottom:12px">${pSel('runS')} <button onclick="rc('start')">ابدأ</button><button class="g" onclick="rc('pause')">وقف مؤقت</button><button class="g" onclick="rc('resume')">كمّل</button><button class="r" onclick="rc('stop')">وقف المشروع</button><button class="r" onclick="stopAll()">وقف كل حاجة</button><button class="g" onclick="selfTest()">تجربة كاملة بمشروع صغير</button><div id="rs" style="margin-top:8px"></div><div style="background:var(--bg);border-radius:6px;height:10px;margin-top:8px"><div id="rb" style="height:10px;border-radius:6px;background:var(--g);width:0;transition:width .6s"></div></div></div>
+<div class="row"><div class="card" style="flex:2"><h3>المعاينة <button class="g" id="pk" onclick="pickT()">اختار عنصر</button> <button class="g" onclick="$('pf').src=$('pf').src">حدّث</button></h3><iframe id="pf" src="${PRJ?'/preview/'+PRJ+'/':'about:blank'}" style="width:100%;height:360px;border:1px solid var(--b);border-radius:8px;background:#fff"></iframe><div id="ps2" class="mut"></div><input id="et" style="width:70%" placeholder="التعديل المطلوب بالعربي"><button onclick="editSend()">ابعت التعديل</button></div>
+<div class="card"><h3>اللي بيحصل</h3><div id="ev" style="max-height:380px;overflow:auto;font-size:13px"></div></div></div>
+<div class="row"><div class="card"><h3>الملفات</h3><div id="fl" style="max-height:260px;overflow:auto"></div></div><div class="card" style="flex:2"><h3 id="fn">الكود</h3><pre id="fc" style="max-height:260px;overflow:auto;direction:ltr;text-align:left"></pre></div></div>`;window.onmessage=m=>{if(m.data&&m.data.picked){pickSel=m.data.picked;pickOn=false;$('pk').textContent='اختار عنصر';$('ps2').textContent='العنصر المختار: '+pickSel.selector+(pickSel.text?' ("'+pickSel.text+'")':'')}};if(PRJ){runPoll();files()}else if($('rs'))$('rs').innerHTML='<div class="mut">لسه مفيش مشروع. اعمل مشروع من صفحة المحادثة مع الشركة، وهنا هتشوف تشغيله الحقيقي بالتوقيت والحالة.</div>'}
+function pickT(){pickOn=!pickOn;$('pk').textContent=pickOn?'إلغاء الاختيار':'اختار عنصر';try{$('pf').contentWindow.postMessage({pick:pickOn},'*')}catch(e){}}
+async function rc(a){const r=await api('/api/run/'+a,{method:'POST',body:JSON.stringify({Project:PRJ})});toast(r.error?r.error.message:r.ok,!!r.error);runPoll()}
+async function selfTest(){const r=await api('/api/selftest',{method:'POST'});if(r.error){toast(r.error.message,1);return}PRJ=r.project;localStorage.setItem('prj',PRJ);toast('التجربة بدأت: '+r.project);runS()}
+async function stopAll(){if(!confirm('نوقف كل المشاريع؟'))return;const r=await api('/api/run/stopall',{method:'POST'});toast(r.error?r.error.message:r.ok,!!r.error);runPoll()}
+async function editSend(){const t=$('et').value.trim();if(!t)return;const r=await api('/api/edit',{method:'POST',body:JSON.stringify({Project:PRJ,Text:t,Target:pickSel?JSON.stringify(pickSel):''})});toast(r.error?r.error.message:'التعديل اتضاف للخطة',!!r.error);if(!r.error){$('et').value='';pickSel=null;$('ps2').textContent=''}}
+function evLine(e,evStart){const stale=evStart&&e.id<evStart;const cls=e.kind=='start'?'ok':stale?'mut':e.kind=='error'||e.kind=='blocked'||e.kind=='limit'?'bad':e.kind=='done'||e.kind=='gate'?'ok':'mut';return [cls,(stale?'(تشغيل سابق) ':'')+(e.ts||'').slice(5,10)+' '+(e.ts||'').slice(11,19)+' '+(e.role||'')+(e.model?' ['+e.model+']':'')+': '+e.text]}
+async function runPoll(){if(cur!='run'||!PRJ||!$('rs'))return;const s=await api('/api/run/state?project='+PRJ);if(s.state&&$('rs')){const x=s.state;$('rs').innerHTML=`<b class="${x.status=='blocked'?'bad':x.status=='running'?'ok':'wait'}">${ST[x.status]||x.status}</b> · تقدم ${s.accepted}/${s.total}${x.text?' · '+esc(x.text):''}${x.model?' · '+esc(x.model):''}${x.attempt?' · محاولة '+x.attempt:''}${x.updated?' · آخر تحديث '+esc(x.updated):''}${x.status=='idle'?'<div class="mut">مفيش تشغيل شغال دلوقتي. أي أحداث ظاهرة تحت من تشغيل سابق (تاريخها باين في كل سطر).</div>':''}`;$('rb').style.width=(s.total?100*s.accepted/s.total:0)+'%'}
+ const ev=await api('/api/run/events?project='+PRJ+'&after='+evLast);if(Array.isArray(ev)&&ev.length&&$('ev')){const el=$('ev'),atBot=el.scrollTop+el.clientHeight>=el.scrollHeight-30;ev.forEach(e=>{if(e.kind=='start')evStart=e.id});ev.forEach(e=>{evLast=Math.max(evLast,e.id);const d=document.createElement('div');const l=evLine(e,evStart);d.className=l[0];d.textContent=l[1];el.appendChild(d)});if(atBot)el.scrollTop=el.scrollHeight;files();try{if(ev.some(e=>e.kind=='write'||e.kind=='done'))$('pf').src=$('pf').src}catch(e){}}}
+async function files(){const f=await api('/api/run/files?project='+PRJ);if(!Array.isArray(f)||!$('fl'))return;const h=f.map(n=>`<div class="mut" style="cursor:pointer;direction:ltr;text-align:left" onclick="openF('${encodeURIComponent(n)}')">${esc(n)}</div>`).join('')||'<div class="mut">لسه مفيش ملفات</div>';if($('fl').dataset.h!==h){$('fl').dataset.h=h;$('fl').innerHTML=h}}
+async function openF(p){const r=await fetch('/api/run/file?project='+PRJ+'&path='+p);const t=await r.text();$('fn').textContent=decodeURIComponent(p);$('fc').textContent=r.ok?t:'خطأ: '+t}
+async function teamS(){await loadPL();lastH=null;const st=await api('/api/status');const ev=PRJ?await api('/api/run/events?project='+PRJ+'&after=0'):[];const m={};(Array.isArray(ev)?ev:[]).forEach(e=>{if(e.role&&e.model){const k=e.role+'|'+e.model;m[k]=(m[k]||0)+1}});const rows=Object.entries(m).map(([k,n])=>{const[a,b]=k.split('|');return `<tr><td>${esc(a)}</td><td dir="ltr">${esc(b)}</td><td>${n}</td></tr>`}).join('')||'<tr><td colspan=3 class="mut">لسه ماحدش اشتغل</td></tr>';
+$('v').innerHTML=`<h2>الشركة والموديلات</h2><div class="row"><div class="card"><h3>الأدوار اللي شغالة فعلا</h3><div>١) <b>builder</b> بيكتب الكود. ٢) فحوصات حقيقية (من غير AI). ٣) <b>reviewer</b> مستقل بيراجع. ٤) البرنامج بيقبل النقطة بس لو كله عدّى، وبعدها checkpoint وgit commit.</div><div class="mut">المايسترو والمديرين والمشرفين وفرق الأقسام لسه مش متبنيين كأدوار منفصلة، بنستخدم builder وreviewer بس دلوقتي.</div></div><div class="card"><h3>الموديلات المتاحة</h3><div>${(st.accounts||[]).filter(a=>a.Enabled&&!a.Invalid).length} حساب شغال من ${(st.accounts||[]).length}</div><div class="mut">بيبدأ بالأقوى، ولو خلصت الأقوى الشغل بيوقف ومابينزلش لموديل ضعيف.</div></div></div><div class="card"><h3>مين عمل إيه (آخر الأحداث)</h3>${pSel('teamS')}<table><tr><th>الدور</th><th>الموديل</th><th>مرات</th></tr>${rows}</table></div>`}
+function errRows(e){e=Array.isArray(e)?e:[];if(!e.length)return '<div class="mut">مفيش أخطاء مسجلة.</div>';const now=Date.now();let fresh=0;const rows=e.map(x=>{const t=Date.parse(x.ts||'');const old=!isNaN(t)&&now-t>864e5;const lim=x.kind=='limit';if(!old&&!lim)fresh++;const cls=old||lim?'mut':'bad';const tag=lim?' (حد استخدام مؤقت، مش عطل)':old?' (قديم، من أكتر من يوم)':'';return `<div class="${cls}" style="margin:4px 0">${esc((x.ts||'').slice(5,16).replace('T',' '))} ${esc(x.role)}: ${esc(x.text)}${tag}</div>`}).join('');return `<div class="${fresh?'bad':'ok'}" style="margin-bottom:6px">${fresh?fresh+' خطأ حديث (آخر يوم)':'مفيش أخطاء حديثة ✓ (اللي تحت قديم أو حدود استخدام عادية)'}</div>`+rows}
+async function errS(){await loadPL();lastH=null;const e=PRJ?await api('/api/errors?project='+PRJ):[];const l=await api('/api/lessons');$('v').innerHTML=`<h2>الأخطاء والدروس</h2><div class="card" style="margin-bottom:12px">${pSel('errS')}</div><div class="row"><div class="card"><h3>الأخطاء</h3>${errRows(e)}</div><div class="card"><h3>الدروس المتعلمة</h3>${(Array.isArray(l)?l:[]).map(x=>`<div style="margin:6px 0"><b>${esc(x.category)}</b>: ${esc(x.cause)}<div class="ok">الحل: ${esc(x.fix)}</div><div class="mut">القاعدة: ${esc(x.rule)} · اتستخدم ${x.uses}</div></div>`).join('')||'<div class="mut">لسه مفيش دروس.</div>'}</div></div>`}
+async function rulesS(){await loadPL();lastH=null;const c=await api('/api/rules/get');const p=PRJ?await api('/api/rules/get?scope=project&project='+PRJ):{text:''};$('v').innerHTML=`<h2>القواعد</h2><div class="card" style="margin-bottom:12px"><h3>القواعد الأساسية (لكل المشاريع)</h3><textarea id="rc" rows="10" style="width:100%">${esc(c.text||'')}</textarea><button onclick="rsave('core')">احفظ</button></div><div class="card"><h3>قواعد المشروع</h3>${pSel('rulesS')}<textarea id="rp" rows="8" style="width:100%">${esc(p.text||'')}</textarea><button onclick="rsave('project')">احفظ</button><div class="mut">القواعد دي بتتحقن في كل طلب للموديل.</div></div>`}
+async function rsave(sc){const r=await api('/api/rules/set',{method:'POST',body:JSON.stringify({Scope:sc,Project:PRJ,Text:$(sc=='core'?'rc':'rp').value})});toast(r.error?r.error.message:r.ok,!!r.error)}
+setInterval(runPoll,2500);
+{const h=location.hash.slice(1);if(NAV.some(x=>x[0]==h))cur=h}
+// dashTick refreshes only the values that changed, in place: no full re-render, no
+// skeleton flash, no jump. A full draw() happens only on navigation or a shape change.
+async function dashTick(){if(cur!='dash'||busy()||!$('d_live'))return;const[S,env,st,tl]=await Promise.all([api("/api/status"),api('/api/env'),api('/api/store/stats'),api('/api/tools')]);if(!S||!st)return;S.accounts=S.accounts||[];S.providers=S.providers||[];
+ if((S.accounts.length==0)!==!!$('startcard'))return draw(); // the start card must appear/disappear: one full render
+ const setT=(id,t)=>{const e=$(id);if(e&&e.textContent!==t)e.textContent=t};
+ const live=S.accounts.filter(a=>a.Enabled&&!a.Invalid&&!a.CooldownUntil).length,rest=S.accounts.filter(a=>a.CooldownUntil).length;
+ setT('d_live',live+' شغال');
+ const dr=$('d_rest');if(dr){const t=rest+' في استراحة · '+S.accounts.length+' إجمالي';if(dr.textContent!==t)dr.textContent=t;const c=rest?'wait':'mut';if(dr.className!==c)dr.className=c}
+ setT('d_models',''+S.providers.reduce((a,p)=>a+p.ModelCount,0));
+ setT('d_strong','منها قوية: '+S.providers.reduce((a,p)=>a+p.StrongCount,0));
+ setT('d_active',S.active||'لسه ماشتغلش');
+ setT('d_activemut','البرنامج بيختار أقوى موديل شغال لوحده، مش محتاج تعمل أي حاجة.'+((S.working_strong||[]).length?' الشغالين دلوقتي: '+S.working_strong.slice(0,6).join('، '):''));
+ setT('d_store',MB(st.plain_bytes+st.packed_bytes));
+ setT('d_saved','وفّرنا '+MB(Math.max(0,st.saved_bytes))+' بالضغط');
+ const eh=envHTML(env),de=$('d_env');if(de&&de.dataset.h!==eh){de.dataset.h=eh;de.innerHTML=eh}
+ const mh=mcpHTML(tl),dm=$('d_mcp');if(dm&&dm.dataset.h!==mh){dm.dataset.h=mh;dm.innerHTML=mh}
+ opsShow()}
+nav();draw();chkUpd();setInterval(chkUpd,60000);setInterval(dashTick,8000);
+</script></body></html>

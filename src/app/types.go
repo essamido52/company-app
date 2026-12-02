@@ -1,0 +1,137 @@
+package app
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Provider describes one free-tier API provider (OpenAI-compatible chat endpoint).
+type Provider struct {
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	BaseURL        string   `json:"base_url"` // may contain {account_id}
+	Enabled        bool     `json:"enabled"`
+	LimitScope     string   `json:"limit_scope"`     // "account" = one limit for the whole account, "model" = limit per model
+	RotateAccounts bool     `json:"rotate_accounts"` // false = only the first account is used (opt-in, e.g. Groq)
+	FreeFilter     string   `json:"free_filter"`     // "openrouter_free", "pricing", "all"
+	StaticModels   []string `json:"static_models,omitempty"`
+	ExtraFields    []string `json:"extra_fields,omitempty"`
+	CooldownSec    int      `json:"cooldown_sec"`
+	Note           string   `json:"note"`
+	Signup         string   `json:"signup,omitempty"`  // where the user creates the account/key
+	Steps          string   `json:"steps,omitempty"`   // short signup how-to shown when there is no account yet
+	Unlocks        string   `json:"unlocks,omitempty"` // the strong free models this source unlocks
+}
+
+// Account is one API key of one provider, created by the user.
+type Account struct {
+	ID       string            `json:"id"`
+	Provider string            `json:"provider"`
+	Label    string            `json:"label"`
+	Key      string            `json:"key"`
+	Extra    map[string]string `json:"extra,omitempty"`
+	Enabled  bool              `json:"enabled"`
+}
+
+// TierRule maps a model id pattern to a tier. 1..3 strong (1 = top), 9 weak.
+type TierRule struct {
+	Match string `json:"match"`
+	Tier  int    `json:"tier"`
+}
+
+type TierFile struct {
+	Version int        `json:"version,omitempty"`
+	Comment string     `json:"comment"`
+	Rules   []TierRule `json:"rules"`
+}
+
+type Paths struct {
+	Root string
+}
+
+func (p Paths) Config() string     { return filepath.Join(p.Root, "config") }
+func (p Paths) Data() string       { return filepath.Join(p.Root, "data") }
+func (p Paths) Providers() string  { return filepath.Join(p.Config(), "providers.json") }
+func (p Paths) Tiers() string      { return filepath.Join(p.Config(), "models.json") }
+func (p Paths) Accounts() string   { return filepath.Join(p.Config(), "accounts.enc") }
+func (p Paths) MasterKey() string  { return filepath.Join(p.Data(), "master.key") }
+func (p Paths) Logs() string       { return filepath.Join(p.Data(), "logs") }
+func (p Paths) ModelCache() string { return filepath.Join(p.Data(), "models-cache.json") }
+func (p Paths) State() string      { return filepath.Join(p.Data(), "state.json") }
+
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// runtime state
+
+type accState struct {
+	LastError string    `json:"last_error,omitempty"`
+	LastOK    time.Time `json:"last_ok,omitempty"`
+	Invalid   bool      `json:"invalid,omitempty"`
+	Requests  int       `json:"requests"`
+	Failures  int       `json:"failures"`
+}
+
+type Gateway struct {
+	P              Paths
+	mu             sync.Mutex
+	Providers      []Provider
+	Accounts       []Account
+	Tiers          []TierRule
+	Models         map[string][]string // provider id -> model ids
+	DesignModels   map[string][]string // provider id -> image models, design phase only (never chat/code)
+	cool           map[string]time.Time
+	strikes        map[string]int
+	acc            map[string]*accState
+	Now            func() time.Time
+	client         httpDoer
+	logMu          sync.Mutex
+	Mem            *Memory
+	lastUpdate     UpdateInfo
+	lastCheckAt    time.Time
+	lastApply      string // what the last auto-install attempt did (ok or the failure reason)
+	lastApplyAt    time.Time
+	probe          *probeState
+	benchSt        *benchState
+	lastProbe      time.Time
+	lastUsed       string // the model that last answered a real request (the active model)
+	lastUsedProv   string
+	needRouterKey  bool
+	envCache       []EnvItem
+	envAt          time.Time
+	lastCleanup    cleanupResult
+	lastCheckLine  string
+	lastCheckLogAt time.Time
+	Eng            *Engine
+	bench          map[string]BenchRes
+	benchMu        sync.RWMutex
+	capDropped     capCounts
+	capMu          sync.Mutex
+	lastImport     importResult
+	importSig      string
+	mcp            *mcpState
+	scout          *scoutState
+}

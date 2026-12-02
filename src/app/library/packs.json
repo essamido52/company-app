@@ -1,0 +1,123 @@
+{
+  "packs": [
+    {
+      "id": "cwe-top25",
+      "title": "CWE Top 25 أخطر نقاط ضعف في السوفتوير (قائمة MITRE 2023، بإذن الاستخدام مع النسب)",
+      "domain": "vulnerabilities",
+      "entries": [
+        {"key": "CWE-787", "title": "Out-of-bounds Write", "body": "كتابة برا حدود الذاكرة. السبب الأول لثغرات تنفيذ كود في C/C++. دفاع: لغات آمنة للذاكرة، bounds checking، فحص بـASan."},
+        {"key": "CWE-79", "title": "Cross-site Scripting (XSS)", "body": "حقن سكريبت في صفحة ويب. دفاع: escaping للـoutput، CSP headers، sanitization للمدخلات."},
+        {"key": "CWE-89", "title": "SQL Injection", "body": "حقن أوامر SQL من مدخلات المستخدم. دفاع: prepared statements، ممنوع تجميع استعلامات بدمج نصوص."},
+        {"key": "CWE-416", "title": "Use After Free", "body": "استخدام ذاكرة بعد تحريرها. دفاع: ownership واضح، ASan، لغات بإدارة ذاكرة آمنة."},
+        {"key": "CWE-78", "title": "OS Command Injection", "body": "تمرير مدخلات لـshell. دفاع: exec بدون shell، allowlist للوسائط."},
+        {"key": "CWE-20", "title": "Improper Input Validation", "body": "عدم التحقق من المدخلات. دفاع: validation على الحدود، allowlist مش blocklist."},
+        {"key": "CWE-125", "title": "Out-of-bounds Read", "body": "قراءة برا الحدود (زي Heartbleed). دفاع: فحص الأطوال، ASan."},
+        {"key": "CWE-22", "title": "Path Traversal", "body": "../ للوصول لملفات برا المسموح. دفاع: safeJoin وتطبيع المسارات، ممنوع ثقة في مدخلات المستخدم للمسارات."},
+        {"key": "CWE-352", "title": "CSRF", "body": "طلبات مزورة باسم المستخدم. دفاع: CSRF tokens، SameSite cookies."},
+        {"key": "CWE-434", "title": "Unrestricted Upload", "body": "رفع ملفات خطيرة. دفاع: فحص النوع والمحتوى، تخزين برا webroot، أسماء عشوائية."},
+        {"key": "CWE-862", "title": "Missing Authorization", "body": "وظيفة بدون فحص صلاحيات. دفاع: authorization check على كل endpoint."},
+        {"key": "CWE-476", "title": "NULL Pointer Dereference", "body": "استخدام مؤشر فاضي. دفاع: فحص القيم، لغات بأنواع optional."},
+        {"key": "CWE-287", "title": "Improper Authentication", "body": "مصادقة ناقصة. دفاع: MFA، معدل محدود للمحاولات، جلسات آمنة."},
+        {"key": "CWE-190", "title": "Integer Overflow", "body": "تجاوز الأعداد لحدودها. دفاع: فحص قبل العمليات الحسابية على الأحجام."},
+        {"key": "CWE-502", "title": "Deserialization of Untrusted Data", "body": "فك تسلسل بيانات غير موثوقة. دفاع: صيغ بيانات آمنة (JSON)، ممنوع pickle/pickle-like للبيانات الخارجية."},
+        {"key": "CWE-77", "title": "Command Injection", "body": "حقن أوامر في أي مفسر. دفاع: APIs مباشرة بدل shell."},
+        {"key": "CWE-119", "title": "Improper Restriction of Operations within Memory Buffer", "body": "الفئة الأم لثغرات الـbuffers. دفاع: دوال نسخ محدودة الطول."},
+        {"key": "CWE-798", "title": "Hard-coded Credentials", "body": "أسرار في الكود. دفاع: مدير أسرار، فحص المستودع، تدوير فوري عند التسريب."},
+        {"key": "CWE-918", "title": "SSRF", "body": "إجبار السيرفر على طلبات لأماكن داخلية. دفاع: allowlist للوجهات، حجب العناوين الداخلية."},
+        {"key": "CWE-306", "title": "Missing Authentication", "body": "وظيفة حساسة بدون مصادقة أصلا. دفاع: فحص على كل وظيفة حساسة."},
+        {"key": "CWE-362", "title": "Race Condition", "body": "تنفيذ متزامن غير آمن. دفاع: locks، عمليات ذرية، go test -race."},
+        {"key": "CWE-269", "title": "Improper Privilege Management", "body": "إدارة صلاحيات غلط. دفاع: least privilege، فصل الأدوار."},
+        {"key": "CWE-94", "title": "Code Injection", "body": "حقن كود يتنفذ. دفاع: ممنوع eval على مدخلات، sandboxing."},
+        {"key": "CWE-863", "title": "Incorrect Authorization", "body": "فحص صلاحيات موجود لكن غلط. دفاع: اختبارات صلاحيات سلبية."},
+        {"key": "CWE-276", "title": "Incorrect Default Permissions", "body": "أذونات افتراضية واسعة. دفاع: 0600 للملفات الحساسة، مراجعة الأذونات."}
+      ]
+    },
+    {
+      "id": "attack-index",
+      "title": "فهرس MITRE ATT&CK المختصر (Apache-2.0): التقنيات الأشهر للمحلل الدفاعي",
+      "domain": "cybersecurity",
+      "entries": [
+        {"key": "T1566", "title": "Phishing", "tactics": "initial-access", "body": "رسائل خداعية للدخول الأول. كشف: تحليل المرسل والروابط والمرفقات، SPF/DKIM/DMARC."},
+        {"key": "T1190", "title": "Exploit Public-Facing Application", "tactics": "initial-access", "body": "استغلال تطبيق متاح على النت. كشف: لوجات الويب، WAF، سلوك غير طبيعي للعمليات الوليدة."},
+        {"key": "T1078", "title": "Valid Accounts", "tactics": "initial-access, persistence, privilege-escalation, defense-evasion", "body": "حسابات مسروقة أو مسربة. كشف: تسجيلات دخول غير معتادة (مكان/وقت/جهاز)، مقارنة بسلوك المستخدم الطبيعي."},
+        {"key": "T1059", "title": "Command and Scripting Interpreter", "tactics": "execution", "body": "تنفيذ أوامر عبر shell أو PowerShell. كشف: مراقبة سطر الأوامر، PowerShell script block logging."},
+        {"key": "T1204", "title": "User Execution", "tactics": "execution", "body": "إقناع المستخدم بتشغيل ملف خبيث. كشف: تنبيهات على المرفقات المنفذة وملفات Office الماكرو."},
+        {"key": "T1053", "title": "Scheduled Task/Job", "tactics": "execution, persistence, privilege-escalation", "body": "مهام مجدولة للاستمرارية. كشف: مراجعة المهام الجديدة، مقارنة بالأساس المعروف."},
+        {"key": "T1547", "title": "Boot or Logon Autostart Execution", "tactics": "persistence, privilege-escalation", "body": "Run keys وStartup folders. كشف: مراقبة تعديلات الريجستري والمجلدات، Sysmon events."},
+        {"key": "T1543", "title": "Create or Modify System Process", "tactics": "persistence, privilege-escalation", "body": "خدمات ويندوز أو systemd units خبيثة. كشف: خدمات جديدة أو معدلة، مسارات تنفيذ غير معتادة."},
+        {"key": "T1136", "title": "Create Account", "tactics": "persistence", "body": "حساب جديد للاستمرارية. كشف: أحداث إنشاء الحسابات (4720 على ويندوز)، حسابات محلية غير متوقعة."},
+        {"key": "T1055", "title": "Process Injection", "tactics": "defense-evasion, privilege-escalation", "body": "حقن كود في عملية شرعية. كشف: ETW، سلوك الذاكرة، EDR."},
+        {"key": "T1027", "title": "Obfuscated Files or Information", "tactics": "defense-evasion", "body": "تشفير أو تعمية الكود الخبيث. كشف: entropy عالي، سكريبتات مكدسة base64."},
+        {"key": "T1070", "title": "Indicator Removal", "tactics": "defense-evasion", "body": "مسح اللوجات والآثار. كشف: أحداث مسح اللوج (1102)، إرسال اللوجات لسيرفر خارجي فورا."},
+        {"key": "T1562", "title": "Impair Defenses", "tactics": "defense-evasion", "body": "تعطيل مضاد الفيروسات أو اللوجات. كشف: تغير حالة أدوات الحماية، أحداث إيقاف الخدمات."},
+        {"key": "T1110", "title": "Brute Force", "tactics": "credential-access", "body": "تخمين كلمات السر. كشف: محاولات فاشلة متكررة من مصدر واحد، قفل الحسابات."},
+        {"key": "T1003", "title": "OS Credential Dumping", "tactics": "credential-access", "body": "سرقة الهاشات من LSASS أو SAM. كشف: وصول غير معتاد لـlsass.exe، Credential Guard."},
+        {"key": "T1552", "title": "Unsecured Credentials", "tactics": "credential-access", "body": "أسرار في ملفات أو ريجستري. كشف: فحص دوري للملفات بأذونات واسعة، أنماط أسرار في الكود."},
+        {"key": "T1087", "title": "Account Discovery", "tactics": "discovery", "body": "سرد الحسابات. كشف: أوامر net user وwhoami متكررة من حسابات غير إدارية."},
+        {"key": "T1082", "title": "System Information Discovery", "tactics": "discovery", "body": "جمع معلومات النظام. كشف: systeminfo وhostname في توقيتات مشبوهة."},
+        {"key": "T1046", "title": "Network Service Discovery", "tactics": "discovery", "body": "فحص الشبكة الداخلية. كشف: فحص بورتات متتابع من مضيف واحد."},
+        {"key": "T1018", "title": "Remote System Discovery", "tactics": "discovery", "body": "اكتشاف الأجهزة الأخرى. كشف: ping sweeps وnet view غير معتادة."},
+        {"key": "T1021", "title": "Remote Services", "tactics": "lateral-movement", "body": "RDP وSSH وSMB للانتقال الجانبي. كشف: جلسات RDP غير معتادة، وصول SMB بين محطات العمل."},
+        {"key": "T1105", "title": "Ingress Tool Transfer", "tactics": "command-and-control", "body": "تحميل أدوات من بره. كشف: تنزيلات من عناوين نادرة، certutil وbitsadmin للتحميل."},
+        {"key": "T1071", "title": "Application Layer Protocol", "tactics": "command-and-control", "body": "C2 عبر HTTP/DNS. كشف: beaconing منتظم، دومينات نادرة، DNS queries طويلة."},
+        {"key": "T1573", "title": "Encrypted Channel", "tactics": "command-and-control", "body": "قنوات مشفرة للتحكم. كشف: TLS لدومينات حديثة، شهادات ذاتية التوقيع."},
+        {"key": "T1090", "title": "Proxy", "tactics": "command-and-control", "body": "توجيه الاتصال عبر بروكسي للتخفي. كشف: اتصالات لشبكات proxy معروفة، حركة غير متوازنة."},
+        {"key": "T1041", "title": "Exfiltration Over C2 Channel", "tactics": "exfiltration", "body": "سرقة بيانات عبر قناة التحكم. كشف: حجم صادر غير طبيعي، أرشفة مفاجئة قبل الإرسال."},
+        {"key": "T1048", "title": "Exfiltration Over Alternative Protocol", "tactics": "exfiltration", "body": "سرقة عبر بروتوكول بديل (DNS/FTP). كشف: DNS payloads كبيرة، FTP صادر غير معتاد."},
+        {"key": "T1486", "title": "Data Encrypted for Impact", "tactics": "impact", "body": "رانسوموير يشفر البيانات. كشف: تعديلات ملفات سريعة وواسعة، امتدادات جديدة، مذكرات فدية."},
+        {"key": "T1498", "title": "Network Denial of Service", "tactics": "impact", "body": "إغراق الشبكة. كشف: حركة غير طبيعية، rate limiting، خطط DDoS mitigation."},
+        {"key": "T1057", "title": "Process Discovery", "tactics": "discovery", "body": "سرد العمليات. كشف: tasklist من حسابات غير إدارية."},
+        {"key": "T1083", "title": "File and Directory Discovery", "tactics": "discovery", "body": "استكشاف الملفات. كشف: قراءات واسعة النطاق لمجلدات حساسة."},
+        {"key": "T1033", "title": "System Owner/User Discovery", "tactics": "discovery", "body": "معرفة المستخدم الحالي. كشف: whoami متكرر في سلاسل مشبوهة."},
+        {"key": "T1049", "title": "System Network Connections Discovery", "tactics": "discovery", "body": "netstat لاكتشاف الاتصالات. كشف: netstat متكرر من عمليات غير معتادة."},
+        {"key": "T1069", "title": "Permission Groups Discovery", "tactics": "discovery", "body": "اكتشاف المجموعات والصلاحيات. كشف: net group وnet localgroup من حسابات عادية."},
+        {"key": "T1203", "title": "Exploitation for Client Execution", "tactics": "execution", "body": "استغلال تطبيقات المستخدم (متصفح، قارئ PDF). كشف: عمليات وليدة غير متوقعة من المتصفح أو Office."},
+        {"key": "T1218", "title": "Signed Binary Proxy Execution", "tactics": "defense-evasion", "body": "تنفيذ عبر أدوات ويندوز الموقعة (rundll32, regsvr32). كشف: وسائط غير معتادة لهذه الأدوات."},
+        {"key": "T1548", "title": "Abuse Elevation Control Mechanism", "tactics": "privilege-escalation, defense-evasion", "body": "تجاوز UAC وsudo. كشف: محاولات رفع صلاحيات، UAC bypass patterns."},
+        {"key": "T1557", "title": "Adversary-in-the-Middle", "tactics": "credential-access, collection", "body": "اعتراض الاتصالات. كشف: ARP spoofing، شهادات غير متوقعة، LLMNR/NBT-NS poisoning."},
+        {"key": "T1098", "title": "Account Manipulation", "tactics": "persistence, privilege-escalation", "body": "تعديل حسابات للاستمرارية. كشف: إضافات لمجموعات إدارية، تغييرات غير مخططة."},
+        {"key": "T1555", "title": "Credentials from Password Stores", "tactics": "credential-access", "body": "سرقة مخازن كلمات السر (متصفحات، مديري باسورد). كشف: وصول لملفات Login Data وkey4.db."}
+      ]
+    },
+    {
+      "id": "networking-basics",
+      "title": "أساسيات الشبكات للمحلل (مكتوبة لينا)",
+      "domain": "networking",
+      "entries": [
+        {"key": "osi", "title": "نموذج OSI السبع طبقات", "body": "1 فيزيائي 2 ربط البيانات (Ethernet/MAC) 3 شبكة (IP/توجيه) 4 نقل (TCP/UDP وبورتات) 5 جلسة 6 تقديم (TLS/ترميز) 7 تطبيق (HTTP/DNS). في التحليل: اللوجات غالبا طبقة 7، والـfirewall طبقة 3-4."},
+        {"key": "tcpudp", "title": "TCP مقابل UDP", "body": "TCP موصول وبضمان ترتيب ووصول (three-way handshake: SYN SYN-ACK ACK) وده بيخلي فحص البورتات connect واضح. UDP بدون اتصال (DNS، DHCP، NTP) وصعب التحقق منه، وسهل يتستخدم في amplification."},
+        {"key": "dns-flow", "title": "دورة DNS", "body": "stub resolver -> recursive -> root -> TLD -> authoritative. سجلات مهمة للمحلل: A/AAAA (عناوين)، MX (بريد)، TXT (SPF/DKIM وتحقق)، NS، CNAME. DNS tunneling بيبان كطلبات طويلة كتير لدومين واحد."},
+        {"key": "http-basics", "title": "HTTP للمحلل", "body": "methods (GET/POST/PUT/DELETE)، أكواد الحالة (2xx نجاح 3xx تحويل 4xx خطأ عميل 5xx خطأ سيرفر)، headers أمنية مهمة: HSTS وCSP وX-Frame-Options. في اللوجات: URI وstatus وuser-agent وreferer أهم حقول التحليل."},
+        {"key": "subnetting", "title": "الـsubnetting بسرعة", "body": "/24 = 256 عنوان (254 جهاز)، /25 نصها، /30 أربعة عناوين (نقطتين). القناع بيحدد جزء الشبكة وجزء الجهاز. العناوين الخاصة: 10.0.0.0/8 و172.16.0.0/12 و192.168.0.0/16، و169.254.0.0/16 link-local."},
+        {"key": "tls-handshake", "title": "TLS handshake بالمختصر", "body": "ClientHello (إصدارات وciphers) -> ServerHello + شهادة -> تبادل مفاتيح -> قناة مشفرة. للمحلل: SNI في ClientHello بيكشف الدومين حتى مع التشفير، والشهادات الذاتية أو منتهية إشارة تحقق."},
+        {"key": "nat", "title": "NAT", "body": "ترجمة عناوين خاصة لعامة عند الراوتر. بيفسر ليه أجهزة كتير بتظهر بنفس الـIP العام في اللوجات الخارجية، وليه الـport forwarding محتاج إعداد يدوي."},
+        {"key": "arp", "title": "ARP وانتحاله", "body": "ARP بيربط IP بـMAC على الشبكة المحلية. ARP spoofing (ردود مزيفة) أساس هجمات الاعتراض المحلية. كشف: تغيرات مفاجئة في ربط IP/MAC، أدوات زي arpwatch."}
+      ]
+    },
+    {
+      "id": "programming-core",
+      "title": "نواة البرمجة ولغاتها (مكتوبة لينا)",
+      "domain": "programming",
+      "entries": [
+        {"key": "lang-map", "title": "خريطة اللغات واستخداماتها", "body": "C/C++ أنظمة وأداء وذاكرة يدوية. Rust أمان ذاكرة بدون GC. Go خدمات شبكات وأدوات CLI (البرنامج ده مكتوب بيها). Python تحليل بيانات وأتمتة وأمن (الأشهر في SOC). JavaScript/TypeScript ويب. Java/Kotlin مؤسسات وأندرويد. C# ويندوز و.NET. Bash/PowerShell أتمتة نظام. SQL قواعد بيانات."},
+        {"key": "low-level", "title": "الـlow-level: من الكود للتنفيذ", "body": "الكود بيترجم (compile) لـassembly ثم machine code (أصفار وواحد). الـCPU بيشغل تعليمات على registers، والذاكرة stack للاستدعاءات وheap للتخصيص الديناميكي. معرفة الـcalling conventions والـmemory layout أساس فهم ثغرات الـbuffers والـexploitation من منظور دفاعي."},
+        {"key": "data-structures", "title": "هياكل البيانات الأساسية", "body": "array وصول مباشر O(1). linked list إدراج رخيص. hash map بحث متوسط O(1). stack آخر داخل أول خارج (استدعاءات). queue أول داخل أول خارج. tree مرتبة للبحث. graph للعلاقات. اختيار الهيكل الصح نص حل المشكلة."},
+        {"key": "complexity", "title": "تعقيد الخوارزميات Big O", "body": "O(1) ثابت، O(log n) بحث ثنائي، O(n) مرور واحد، O(n log n) ترتيب كفء، O(n²) حلقتين متداخلتين، O(2^n) أسي غير عملي لمدخلات كبيرة. قبل ما تكتب كود اسأل: إيه أكبر n متوقع؟"},
+        {"key": "problem-solving", "title": "منهج حل المشكلات", "body": "1 افهم المطلوب بأمثلة إدخال وإخراج. 2 حل بالقوة الغاشمة بسيط الأول (صح قبل السرعة). 3 دور على النمط: بحث ثنائي لو مرتب، hash لو محتاج بحث سريع، مؤشران لو أزواج، BFS/DFS لو شجرة أو graph، DP لو قرارات متداخلة. 4 اختبر الحواف: فاضي، عنصر واحد، أكبر مدخل."},
+        {"key": "debugging", "title": "منهج التصحيح", "body": "1 أعد إنتاج المشكلة بثبات. 2 صغّر المدخل لأبسط حالة بتفشل. 3 كوّن فرضية واختبرها (طباعة/نقاط توقف) مش تخمين عشوائي. 4 غير حاجة واحدة بس كل مرة. 5 لما تصلح اكتب اختبار يمنع الرجوع (البرنامج ده نفسه بيطبق القاعدة دي)."},
+        {"key": "ai-concepts", "title": "مفاهيم AI عملية", "body": "نموذج لغوي = تنبؤ بالرمز التالي مدرب على نصوص ضخمة. السياق (context window) هو ذاكرته الحالية. الـprompt engineering هو صياغة التعليمات والأمثلة. التقييم بـbenchmarks حقيقية أهم من الانطباع (البرنامج ده بيقيس الموديلات بسلم اختبارات). الـhallucination = إجابات واثقة غلط، فالتحقق من المصادر واجب."}
+      ]
+    },
+    {
+      "id": "opsec-privacy",
+      "title": "الخصوصية والـOPSEC الدفاعي (مكتوبة لينا)",
+      "domain": "privacy",
+      "entries": [
+        {"key": "opsec-basics", "title": "أساسيات OPSEC", "body": "قلل البيانات المنشورة عنك، افصل الهويات (شخصي/شغل/تجارب)، استخدم مدير كلمات سر وباسورد مختلف لكل حساب، فعّل MFA بأجهزة أو تطبيقات مش SMS، وحدّث الأنظمة أول بأول."},
+        {"key": "encryption", "title": "التشفير العملي", "body": "للملفات: age أو GPG. للأقراص: BitLocker على ويندوز وLUKS على لينكس. للاتصال: TLS 1.2+. قاعدة: التشفير بيحمي البيانات لكن مش بيخفيك، والمفتاح الضايع = بيانات ضايعة."},
+        {"key": "metadata", "title": "البيانات الوصفية", "body": "الصور فيها EXIF (مكان وجهاز ووقت)، والملفات فيها تواريخ وأسماء مؤلفين. قبل مشاركة أي ملف شيل الـmetadata (أدوات زي exiftool). في التحقيقات العكس صحيح: الـmetadata كنز أدلة."},
+        {"key": "lab-safety", "title": "أمان المعمل", "body": "اعمل التجارب في VMs معزولة (snapshots قبل كل تجربة)، شبكة host-only منفصلة عن النت الحقيقي، وممنوع تجرب أي أداة هجومية على أنظمة مش بتاعتك أو بدون إذن مكتوب. الأدوات المدمجة هنا معادة لجهازك ومعملك بس."}
+      ]
+    }
+  ]
+}

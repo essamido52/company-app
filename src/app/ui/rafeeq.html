@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>رفيق</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--txt:#e6edf3;--dim:#8b949e;--accent:#2ea043}
+*{box-sizing:border-box;margin:0;font-family:system-ui,Tahoma,sans-serif}
+body{background:var(--bg);color:var(--txt);min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:2rem}
+.brand{color:var(--accent);font-size:2rem;font-weight:700;margin-bottom:.25rem}
+.sub{color:var(--dim);margin-bottom:2rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1.5rem;width:min(560px,94vw)}
+h2{font-size:1.05rem;margin-bottom:1rem}
+label{color:var(--dim);font-size:.85rem;display:block;margin:.8rem 0 .3rem}
+textarea,input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:.6rem;font-family:monospace;font-size:.85rem}
+button{margin-top:1rem;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:.7rem 1.4rem;font-size:1rem;cursor:pointer}
+button:hover{filter:brightness(1.15)}
+.msg{margin-top:.8rem;font-size:.9rem;min-height:1.2em}
+.msg.err{color:#f85149}.msg.ok{color:#3fb950}
+.did{direction:ltr;text-align:left;user-select:all;cursor:copy;background:#0d1117;border:1px dashed var(--line);border-radius:8px;padding:.6rem;font-size:.8rem;word-break:break-all}
+.hint{color:var(--dim);font-size:.8rem;margin-top:.5rem}
+#app{display:none;width:min(900px,96vw)}
+</style>
+</head>
+<body>
+<div class="brand">رفيق</div>
+<div class="sub">Rafeeq · النسخة المصغرة للأصحاب</div>
+
+<div class="card" id="lock">
+  <h2>الجهاز ده محتاج موافقة Mo</h2>
+  <label>1. ابعت لـ Mo البيانات دي (اضغط عليها تتنسخ):</label>
+  <div class="did" id="devinfo">...</div>
+  <div class="hint">الـ ID مربوط ببصمة الجهاز ده بالذات، نقله لجهاز تاني مش هينفع.</div>
+  <label>2. Mo هيديك كود موافقة، حطه هنا:</label>
+  <textarea id="code" rows="3" placeholder="الصق الكود هنا" style="direction:ltr"></textarea>
+  <button id="activate">تفعيل</button>
+  <div class="msg" id="lockmsg"></div>
+</div>
+
+<div id="app">
+  <div class="card">
+    <h2>أهلاً 👋 رفيق شغال</h2>
+    <div class="sub" style="margin-bottom:0" id="ver"></div>
+    <div class="hint">الواجهة الكاملة (شات + حسابات + قواعد) جاية في التحديث الجاي. دلوقتي البوابة شغالة على
+    <span class="did" style="display:inline-block;padding:.2rem .6rem" id="addr"></span> وتقدر توصل برامجك بيها.</div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+async function j(u,o){const r=await fetch(u,o);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('خطأ '+r.status));return d}
+async function load(){
+  try{
+    const s=await j('/api/lock/status');
+    if(s.no_key){$('lock').querySelector('h2').textContent='النسخة دي مش مخصصة للتوزيع';$('devinfo').textContent='مفيش مفتاح تحقق متبني في النسخة دي.';$('code').style.display='none';$('activate').style.display='none';return}
+    $('devinfo').textContent='device: '+s.device+'\nmachine: '+s.machine;
+    if(s.approved){$('lock').style.display='none';$('app').style.display='block';
+      const v=await j('/api/version');$('ver').textContent='الإصدار '+v.version;
+      $('addr').textContent='http://127.0.0.1:'+(location.port||'8080')+'/v1';
+    }
+  }catch(e){$('lockmsg').textContent=e.message;$('lockmsg').className='msg err'}
+}
+$('devinfo').onclick=()=>{navigator.clipboard.writeText($('devinfo').textContent)};
+$('activate').onclick=async()=>{
+  $('lockmsg').className='msg';
+  try{await j('/api/lock/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:$('code').value.trim()})});
+    $('lockmsg').textContent='اتفعل بنجاح';$('lockmsg').className='msg ok';setTimeout(load,600);
+  }catch(e){$('lockmsg').textContent=e.message;$('lockmsg').className='msg err'}
+};
+load();
+</script>
+</body>
+</html>

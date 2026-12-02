@@ -1,0 +1,695 @@
+package app
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Version and DefaultRepo can be set at build time:
+//
+//	-ldflags "-X companyapp/app.Version=0.3.0 -X companyapp/app.DefaultRepo=owner/repo"
+var (
+	Version     = "0.12.4"
+	DefaultRepo = ""
+)
+
+// assetNames lists the release assets this binary accepts for its OS, newest
+// naming first. Zaynox releases ship Zaynox-<os>-amd64.zip; CompanyApp-* stays
+// accepted so installs from before the rebrand keep updating through the
+// transition release. Rafeeq uses its own names.
+func assetNames() []string {
+	base := "Zaynox"
+	if Flavor == "rafeeq" {
+		base = "Rafeeq"
+	}
+	names := []string{base + "-" + runtime.GOOS + "-amd64.zip"}
+	if Flavor != "rafeeq" {
+		names = append(names, "CompanyApp-"+runtime.GOOS+"-amd64.zip") // pre-rebrand name
+	}
+	return names
+}
+
+// exeEntryNames lists the binary names accepted inside an update zip.
+func exeEntryNames() []string {
+	return []string{"Zaynox.exe", "Zaynox", "Rafeeq.exe", "Rafeeq", "CompanyApp.exe", "CompanyApp"}
+}
+
+type UpdateConfig struct {
+	Repo    string `json:"repo"`
+	Auto    bool   `json:"auto"`
+	AutoSet bool   `json:"auto_set,omitempty"` // true once the user chose auto on or off with the current UI
+	APIBase string `json:"api_base,omitempty"` // for tests or GitHub Enterprise
+	WebBase string `json:"web_base,omitempty"` // for tests or GitHub Enterprise (the html site)
+}
+
+type UpdateInfo struct {
+	Current   string `json:"current"`
+	Latest    string `json:"latest"`
+	Available bool   `json:"available"`
+	Notes     string `json:"notes"`
+	Repo      string `json:"repo"`
+	Error     string `json:"error,omitempty"`
+	CheckedAt string `json:"checked_at"`
+	zipURL    string
+	sumURL    string
+}
+
+func (g *Gateway) updateCfgPath() string { return filepath.Join(g.P.Config(), "update.json") }
+
+func (g *Gateway) loadUpdateCfg() UpdateConfig {
+	c := UpdateConfig{Repo: DefaultRepo, APIBase: "https://api.github.com", WebBase: "https://github.com", Auto: true}
+	if b, err := os.ReadFile(g.updateCfgPath()); err == nil {
+		var f struct {
+			Repo    string `json:"repo"`
+			Auto    *bool  `json:"auto"`
+			AutoSet bool   `json:"auto_set"`
+			APIBase string `json:"api_base"`
+			WebBase string `json:"web_base"`
+		}
+		if json.Unmarshal(b, &f) == nil {
+			if f.Repo != "" {
+				c.Repo = f.Repo
+			}
+			if f.APIBase != "" {
+				c.APIBase = f.APIBase
+			}
+			if f.WebBase != "" {
+				c.WebBase = f.WebBase
+			}
+			// updates always auto-install (zero clicks is a hard requirement);
+			// any saved auto=false comes from an old UI and is ignored on purpose
+			_ = f.Auto
+		}
+	}
+	return c
+}
+
+func (g *Gateway) saveUpdateCfg(c UpdateConfig) error {
+	os.MkdirAll(g.P.Config(), 0o755)
+	b, _ := json.MarshalIndent(c, "", " ")
+	return os.WriteFile(g.updateCfgPath(), b, 0o644)
+}
+
+var semRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)`)
+
+// newer reports whether a is a higher version than b.
+func newer(a, b string) bool {
+	ma, mb := semRe.FindStringSubmatch(a), semRe.FindStringSubmatch(b)
+	if ma == nil || mb == nil {
+		return false
+	}
+	for i := 1; i <= 3; i++ {
+		x, _ := strconv.Atoi(ma[i])
+		y, _ := strconv.Atoi(mb[i])
+		if x != y {
+			return x > y
+		}
+	}
+	return false
+}
+
+var repoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// updateNetMsg is what the user sees for a network/DNS failure instead of a raw error.
+const updateNetMsg = "مفيش نت أو الـDNS واقع دلوقتي. هراجع لوحدي كل شوية وأثبّت التحديث أول ما النت يرجع."
+
+// isNetErr reports whether err is a connectivity problem (DNS, refused, timeout),
+// not a server or data problem.
+func isNetErr(err error) bool {
+	var de *net.DNSError
+	if errors.As(err, &de) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	s := err.Error()
+	for _, frag := range []string{"no such host", "connection refused", "network is unreachable", "connection reset", "i/o timeout"} {
+		if strings.Contains(s, frag) {
+			return true
+		}
+	}
+	return false
+}
+
+// dohEndpoints are public DNS-over-HTTPS resolvers used only when the system DNS fails.
+var dohEndpoints = []string{"https://1.1.1.1/dns-query", "https://dns.google/resolve"}
+
+// dohLookup resolves host to IPv4 addresses through DNS-over-HTTPS.
+func dohLookup(host string) ([]string, error) {
+	return dohLookupVia(dohEndpoints, host)
+}
+
+func dohLookupVia(endpoints []string, host string) ([]string, error) {
+	var lastErr error = errors.New("مفيش مصدر DoH")
+	for _, ep := range endpoints {
+		c := &http.Client{Timeout: 8 * time.Second}
+		req, _ := http.NewRequest("GET", ep+"?name="+url.QueryEscape(host)+"&type=A", nil)
+		req.Header.Set("Accept", "application/dns-json")
+		resp, err := c.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		var r struct {
+			Answer []struct {
+				Data string `json:"data"`
+			} `json:"Answer"`
+		}
+		json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r)
+		resp.Body.Close()
+		var ips []string
+		for _, a := range r.Answer {
+			if ip := net.ParseIP(a.Data); ip != nil && ip.To4() != nil {
+				ips = append(ips, a.Data)
+			}
+		}
+		if len(ips) > 0 {
+			return ips, nil
+		}
+		lastErr = errors.New("الـDoH رجّع من غير عناوين")
+	}
+	return nil, lastErr
+}
+
+// updCheckTimeout is the hard total deadline for one update CHECK (fast path + API
+// call). A check must never hang the UI or the loop: on a stalled connection it
+// fails with a visible error and the next pass retries. Downloads get their own,
+// much longer budget in ApplyUpdate.
+var updCheckTimeout = 20 * time.Second
+
+// updTransport dials normally, but when the system DNS cannot resolve a host it retries
+// through DNS-over-HTTPS, so a broken local DNS never blocks updates. TLS still verifies
+// the certificate against the original host name. Every phase has a hard timeout.
+var updTransport = func() *http.Transport {
+	tr, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		tr = &http.Transport{}
+	} else {
+		tr = tr.Clone()
+	}
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	tr.TLSHandshakeTimeout = 10 * time.Second
+	tr.ResponseHeaderTimeout = 15 * time.Second
+	tr.ExpectContinueTimeout = time.Second
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := d.DialContext(ctx, network, addr)
+		if err == nil || !isNetErr(err) {
+			return conn, err
+		}
+		host, port, serr := net.SplitHostPort(addr)
+		if serr != nil || net.ParseIP(host) != nil {
+			return conn, err
+		}
+		ips, lerr := dohLookup(host)
+		if lerr != nil {
+			return conn, err
+		}
+		for _, ip := range ips {
+			if c2, e2 := d.DialContext(ctx, network, net.JoinHostPort(ip, port)); e2 == nil {
+				return c2, nil
+			}
+		}
+		return conn, err
+	}
+	return tr
+}()
+
+func httpGet(u string, max int64) ([]byte, error) {
+	return httpGetTimeout(u, max, 5*time.Minute)
+}
+
+func httpGetTimeout(u string, max int64, total time.Duration) ([]byte, error) {
+	c := &http.Client{Timeout: total, Transport: updTransport}
+	req, _ := http.NewRequest("GET", u, nil)
+	req.Header.Set("User-Agent", "CompanyApp-updater")
+	req.Header.Set("Accept", "application/vnd.github+json, application/octet-stream")
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("السيرفر رد بـ %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, errors.New("الملف أكبر من المسموح")
+	}
+	return b, nil
+}
+
+// latestTagFast resolves /releases/latest on the web site once, without following the redirect
+// and without touching the rate-limited API, and returns the tag it points at.
+// Returns "" when the configured API is not the public GitHub one (tests, Enterprise),
+// so those setups keep using the API path directly.
+func latestTagFast(cfg UpdateConfig) (string, error) {
+	if strings.TrimSuffix(cfg.APIBase, "/") != "https://api.github.com" || strings.Contains(cfg.WebBase, "127.0.0.1") || strings.Contains(cfg.WebBase, "localhost") {
+		return "", errors.New("الفحص السريع شغال مع github.com بس")
+	}
+	c := &http.Client{Timeout: updCheckTimeout, Transport: updTransport, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest("GET", strings.TrimSuffix(cfg.WebBase, "/")+"/"+cfg.Repo+"/releases/latest", nil)
+	req.Header.Set("User-Agent", "CompanyApp-updater")
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return "", fmt.Errorf("رد غير متوقع %d", resp.StatusCode)
+	}
+	loc := resp.Header.Get("Location")
+	i := strings.LastIndex(loc, "/tag/")
+	if i < 0 {
+		return "", errors.New("الرد مفيهوش رقم نسخة")
+	}
+	return loc[i+5:], nil
+}
+
+// CheckUpdate answers from a short cache so UI polls never hit the network, and keeps a
+// pending update visible (up to 15 minutes) instead of re-hitting the API on every check.
+// A POST on the settings page forces a fresh network check.
+func (g *Gateway) CheckUpdate() UpdateInfo {
+	return g.checkUpdate(false)
+}
+
+func (g *Gateway) checkUpdate(force bool) UpdateInfo {
+	g.mu.Lock()
+	last, at := g.lastUpdate, g.lastCheckAt
+	g.mu.Unlock()
+	if !force && !at.IsZero() {
+		if last.Available && newer(last.Latest, Version) && time.Since(at) < 15*time.Minute {
+			return last // a known update stays visible and installs without more network calls
+		}
+		if time.Since(at) < 60*time.Second {
+			return last
+		}
+	}
+	info := g.checkUpdateNet()
+	if info.Error != "" && last.Available && newer(last.Latest, Version) {
+		// the network check failed but we already know about an update: keep it visible
+		info.Available, info.Latest, info.Notes, info.zipURL, info.sumURL = true, last.Latest, last.Notes, last.zipURL, last.sumURL
+	}
+	g.mu.Lock()
+	g.lastUpdate, g.lastCheckAt = info, time.Now()
+	g.mu.Unlock()
+	return info
+}
+
+// logCheckLine writes a check line only when it differs from the last one, plus one
+// heartbeat per hour, so real events (apply/swap/restart) are never buried.
+func (g *Gateway) logCheckLine(line string) {
+	g.mu.Lock()
+	changed := line != g.lastCheckLine || time.Since(g.lastCheckLogAt) > time.Hour
+	if changed {
+		g.lastCheckLine, g.lastCheckLogAt = line, time.Now()
+	}
+	g.mu.Unlock()
+	if changed {
+		g.updateLog(line)
+	}
+}
+
+func (g *Gateway) checkUpdateNet() (info UpdateInfo) {
+	defer func() {
+		line := fmt.Sprintf("check: current=%s latest=%s available=%v error=%q",
+			info.Current, info.Latest, info.Available, info.Error)
+		g.logCheckLine(line)
+	}()
+	cfg := g.loadUpdateCfg()
+	info = UpdateInfo{Current: Version, Repo: cfg.Repo, CheckedAt: time.Now().Format("15:04")}
+	if !repoRe.MatchString(cfg.Repo) {
+		info.Error = "مصدر التحديث لسه مش متحدد (اسم الـ repo على GitHub)"
+		return info
+	}
+	// Fast path: one redirect-free hit to the web site (no API rate limit). The API is only
+	// touched when this reports a newer tag, about once per release.
+	if tag, err := latestTagFast(cfg); err == nil {
+		info.Latest = strings.TrimPrefix(tag, "v")
+		if !newer(tag, Version) {
+			return info // no update: never call the API
+		}
+	}
+	b, err := httpGetTimeout(cfg.APIBase+"/repos/"+cfg.Repo+"/releases/latest", 2<<20, updCheckTimeout)
+	if err != nil {
+		if isNetErr(err) {
+			info.Error = updateNetMsg // quiet retry: the loop re-checks every minute
+		} else {
+			info.Error = "مقدرتش أوصل لمصدر التحديث: " + err.Error()
+		}
+		return info
+	}
+	var rel struct {
+		Tag    string `json:"tag_name"`
+		Body   string `json:"body"`
+		Assets []struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(b, &rel); err != nil {
+		info.Error = "رد مصدر التحديث مش مفهوم"
+		return info
+	}
+	info.Latest, info.Notes = strings.TrimPrefix(rel.Tag, "v"), rel.Body
+	for _, a := range rel.Assets {
+		for _, n := range assetNames() {
+			switch a.Name {
+			case n:
+				info.zipURL = a.URL
+			case n + ".sha256":
+				info.sumURL = a.URL
+			}
+		}
+	}
+	info.Available = newer(rel.Tag, Version) && info.zipURL != "" && info.sumURL != ""
+	if newer(rel.Tag, Version) && !info.Available {
+		info.Error = "النسخة الجديدة ناقصها ملف الزيب أو ملف الـ sha256"
+	}
+	return info
+}
+
+// updateLog appends one timestamped line to logs/update.log so the exact update
+// history (every check result, every apply decision, every failure) is never a guess.
+func (g *Gateway) updateLog(msg string) {
+	dir := g.P.Logs()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "update.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
+	f.Close()
+}
+
+// exePathFn is the running exe path (a var so the auto-update pass can be tested end to end).
+var exePathFn = os.Executable
+
+// applyFailRetry is how long the loop waits before retrying a failed install.
+// Short on purpose: most failures are transient network drops, not real blockers.
+const applyFailRetry = 3 * time.Minute
+
+// autoUpdatePass runs one zero-click update pass: check, install when newer, restart by itself.
+// The banner only informs; it never requires a click. Returns the info and the failure time.
+func (g *Gateway) autoUpdatePass(lastApplyFail time.Time) (UpdateInfo, time.Time) {
+	info := g.CheckUpdate()
+	g.mu.Lock()
+	g.lastUpdate = info
+	g.mu.Unlock()
+	if !info.Available {
+		return info, lastApplyFail
+	}
+	switch {
+	case !g.loadUpdateCfg().Auto:
+		g.updateLog("apply skipped " + info.Latest + ": auto off")
+	case g.isBadVersion(info.Latest):
+		g.logCheckLine("apply skipped " + info.Latest + ": it failed to start before and was rolled back")
+	case g.engine().BusyForUpdate():
+		g.updateLog("apply skipped " + info.Latest + ": a build is running right now")
+	case time.Since(lastApplyFail) <= applyFailRetry:
+		// quiet: retrying soon, no need to repeat the same line every minute
+	default:
+		if exe, err := exePathFn(); err == nil {
+			g.updateLog("apply start " + info.Latest)
+			g.saveState()
+			if err := g.ApplyUpdate(info, exe); err != nil {
+				lastApplyFail = time.Now()
+				restartLogDir = g.P.Logs()
+				restartLog("auto update to " + info.Latest + " failed: " + err.Error())
+				g.updateLog("apply failed " + info.Latest + ": " + err.Error())
+				g.mu.Lock()
+				g.lastUpdate.Error = "التحديث التلقائي فشل: " + err.Error()
+				g.lastApply, g.lastApplyAt = "فشل التثبيت: "+err.Error(), time.Now()
+				g.mu.Unlock()
+				g.saveState()
+			} else {
+				restartLogDir = g.P.Logs()
+				restartLog("auto update installed " + info.Latest + ", restarting")
+				g.updateLog("apply ok " + info.Latest + ", restarting")
+				g.mu.Lock()
+				g.lastApply, g.lastApplyAt = "اتثبت "+info.Latest+" وبيتعمل restart", time.Now()
+				g.mu.Unlock()
+				g.saveState()
+				restartFn(exe)
+			}
+		}
+	}
+	return info, lastApplyFail
+}
+
+// ApplyUpdate downloads, verifies and swaps the exe. exePath is the running exe. It does not restart.
+func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
+	if !info.Available {
+		return errors.New("مفيش نسخة جديدة جاهزة")
+	}
+	sumRaw, err := httpGetTimeout(info.sumURL, 1<<16, time.Minute)
+	if err != nil {
+		g.updateLog("apply: sha256 download failed: " + err.Error())
+		return err
+	}
+	fields := strings.Fields(string(sumRaw))
+	if len(fields) == 0 || len(fields[0]) != 64 {
+		return errors.New("ملف الـ sha256 مش سليم")
+	}
+	want := strings.ToLower(fields[0])
+	zb, err := httpGet(info.zipURL, 300<<20)
+	if err != nil && isNetErr(err) { // transient drop: one retry before giving up this round
+		g.updateLog("apply: zip download failed (" + err.Error() + "), retrying once")
+		time.Sleep(3 * time.Second)
+		zb, err = httpGet(info.zipURL, 300<<20)
+	}
+	if err != nil {
+		g.updateLog("apply: zip download failed: " + err.Error())
+		return err
+	}
+	got := sha256.Sum256(zb)
+	if hex.EncodeToString(got[:]) != want {
+		return errors.New("البصمة (sha256) مش مطابقة، التحديث اتلغى والنسخة الحالية سليمة")
+	}
+	g.updateLog(fmt.Sprintf("apply: zip ok (%d bytes, sha256 verified)", len(zb)))
+	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
+	if err != nil {
+		return errors.New("ملف التحديث تالف")
+	}
+	exeName := filepath.Base(exePath)
+	var newExe []byte
+	for _, f := range zr.File {
+		entryOK := filepath.Base(f.Name) == exeName
+		for _, n := range exeEntryNames() {
+			if filepath.Base(f.Name) == n {
+				entryOK = true
+			}
+		}
+		if entryOK {
+			rc, err := f.Open()
+			if err != nil {
+				return err
+			}
+			newExe, err = io.ReadAll(io.LimitReader(rc, 300<<20))
+			rc.Close()
+			if err != nil {
+				return err
+			}
+			break
+		}
+	}
+	if len(newExe) < 16 {
+		return errors.New("مفيش exe جوه ملف التحديث")
+	}
+	dir := filepath.Dir(exePath)
+	tmp := filepath.Join(dir, exeName+".new")
+	if err := os.WriteFile(tmp, newExe, 0o755); err != nil {
+		return err
+	}
+	// the new binary must start and report the expected version before we replace anything
+	vc := exec.Command(tmp, "--version")
+	hideWindow(vc)
+	out, err := vc.Output()
+	if err != nil || !strings.Contains(string(out), info.Latest) {
+		os.Remove(tmp)
+		g.updateLog("apply: new exe failed the version check: " + fmt.Sprint(err))
+		return errors.New("النسخة الجديدة ماقدرتش تشتغل في الفحص، التحديث اتلغى والنسخة الحالية سليمة")
+	}
+	prev := filepath.Join(dir, strings.TrimSuffix(exeName, filepath.Ext(exeName))+".prev"+filepath.Ext(exeName))
+	os.Remove(prev)
+	if err := renameRetry(exePath, prev); err != nil {
+		os.Remove(tmp)
+		g.updateLog("apply: could not move the running exe aside: " + err.Error())
+		return err
+	}
+	if err := renameRetry(tmp, exePath); err != nil {
+		os.Rename(prev, exePath) // put the old one back
+		g.updateLog("apply: could not put the new exe in place: " + err.Error())
+		return err
+	}
+	g.updateLog("apply: swapped exe to " + info.Latest)
+	restartExpect = info.Latest
+	return nil
+}
+
+// renameRetry renames with retries: on Windows an antivirus or the search indexer can
+// hold the exe open for a moment, and a single attempt fails spuriously.
+func renameRetry(from, to string) error {
+	var err error
+	for i := 0; i < 8; i++ {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	return err
+}
+
+// Rollback swaps the previous exe back.
+func RollbackExe(exePath string) error {
+	dir, exeName := filepath.Dir(exePath), filepath.Base(exePath)
+	prev := filepath.Join(dir, strings.TrimSuffix(exeName, filepath.Ext(exeName))+".prev"+filepath.Ext(exeName))
+	if _, err := os.Stat(prev); err != nil {
+		return errors.New("مفيش نسخة قديمة محفوظة")
+	}
+	bad := exePath + ".bad"
+	os.Remove(bad)
+	if err := os.Rename(exePath, bad); err != nil {
+		return err
+	}
+	if err := os.Rename(prev, exePath); err != nil {
+		os.Rename(bad, exePath)
+		return err
+	}
+	return nil
+}
+
+// listenAddr is the address the UI and tools reach us on; set once in main.
+var listenAddr = "127.0.0.1:8787"
+var restartLogDir string
+
+func restartLog(msg string) {
+	if restartLogDir == "" {
+		return
+	}
+	os.MkdirAll(restartLogDir, 0o755)
+	f, err := os.OpenFile(filepath.Join(restartLogDir, "restart.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err == nil {
+		fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
+		f.Close()
+	}
+}
+
+// restartFn starts the new exe detached (it waits for our port to free up), and only exits if it really started.
+var restartFn = func(exePath string) {
+	cmd := exec.Command(exePath)
+	cmd.Dir = filepath.Dir(exePath)
+	cmd.Env = append(os.Environ(), "COMPANYAPP_NOBROWSER=1", "COMPANYAPP_RESTARTED=1")
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		restartLog("restart FAILED to start " + exePath + ": " + err.Error())
+		return // stay alive on the old process so the program does not vanish
+	}
+	restartLog("restart: started new process pid " + fmt.Sprint(cmd.Process.Pid))
+	cmd.Process.Release()
+	spawnWatcher(exePath)
+	time.Sleep(500 * time.Millisecond)
+	os.Exit(0)
+}
+
+func (g *Gateway) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "POST" { // settings: repo and auto
+		var in struct {
+			Repo string `json:"repo"`
+			Auto bool   `json:"auto"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+			writeErr(w, 400, "بيانات غلط")
+			return
+		}
+		c := g.loadUpdateCfg()
+		if in.Repo != "" {
+			if !repoRe.MatchString(in.Repo) {
+				writeErr(w, 400, "الاسم لازم يبقى بالشكل owner/repo")
+				return
+			}
+			c.Repo = in.Repo
+		}
+		c.Auto, c.AutoSet = in.Auto, true
+		g.saveUpdateCfg(c)
+	}
+	info := g.checkUpdate(true)
+	cfg := g.loadUpdateCfg()
+	g.mu.Lock()
+	la, laAt := g.lastApply, g.lastApplyAt
+	g.mu.Unlock()
+	apply := map[string]string{"msg": la}
+	if !laAt.IsZero() {
+		apply["at"] = laAt.Format("15:04:05")
+	}
+	jsonOut(w, map[string]any{"info": info, "auto": cfg.Auto, "apply": apply})
+}
+
+func (g *Gateway) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	g.mu.Lock()
+	info := g.lastUpdate
+	g.mu.Unlock()
+	if !info.Available {
+		info = g.checkUpdate(true)
+	}
+	g.saveState()
+	if err := g.ApplyUpdate(info, exe); err != nil {
+		g.updateLog("manual apply failed " + info.Latest + ": " + err.Error())
+		writeErr(w, 500, err.Error())
+		return
+	}
+	g.updateLog("manual apply ok " + info.Latest + ", restarting")
+	jsonOut(w, map[string]string{"ok": "اتحدّث لنسخة " + info.Latest + ". البرنامج بيعيد تشغيل نفسه ثواني."})
+	go func() { time.Sleep(800 * time.Millisecond); restartFn(exe) }()
+}
+
+func (g *Gateway) handleUpdateRollback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return
+	}
+	exe, _ := os.Executable()
+	restartExpect = "" // a rollback needs no watcher
+	if err := RollbackExe(exe); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	jsonOut(w, map[string]string{"ok": "رجعنا للنسخة القديمة. البرنامج بيعيد تشغيل نفسه."})
+	go func() { time.Sleep(800 * time.Millisecond); restartFn(exe) }()
+}
+
+var _ = url.Parse

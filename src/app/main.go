@@ -1,0 +1,831 @@
+package app
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+//go:embed ui/index.html
+var indexHTML []byte
+
+//go:embed ui/rafeeq.html
+var rafeeqHTML []byte
+
+//go:embed ui/chat2.html
+var chat2HTML []byte
+
+//go:embed ui/icon.png
+var iconPNG []byte
+
+func newGateway(root string) (*Gateway, error) {
+	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}}
+	g.client = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
+	for _, d := range []string{g.P.Config(), g.P.Data(), g.P.Logs(), filepath.Join(root, "projects")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	if err := readJSON(g.P.Providers(), &g.Providers); err != nil {
+		g.Providers = defaultProviders()
+		if err := writeJSON(g.P.Providers(), g.Providers); err != nil {
+			return nil, err
+		}
+	}
+	hasCustom := false
+	for _, p := range g.Providers {
+		if p.ID == "custom" {
+			hasCustom = true
+		}
+	}
+	for i := range g.Providers {
+		if g.Providers[i].ID == "custom" && g.Providers[i].LimitScope != "model" { // a gateway limits per model
+			g.Providers[i].LimitScope = "model"
+			writeJSON(g.P.Providers(), g.Providers)
+		}
+	}
+	if !hasCustom { // providers added in later versions appear for existing installs
+		for _, p := range defaultProviders() {
+			if p.ID == "custom" {
+				g.Providers = append(g.Providers, p)
+				writeJSON(g.P.Providers(), g.Providers)
+			}
+		}
+	}
+	var tf TierFile
+	if err := readJSON(g.P.Tiers(), &tf); err != nil {
+		tf = defaultTiers()
+		writeJSON(g.P.Tiers(), tf)
+	}
+	if tf.Version < 3 { // newer default ranking rules; keep the old file as a backup
+		writeJSON(g.P.Tiers()+".bak", tf)
+		tf = defaultTiers()
+		writeJSON(g.P.Tiers(), tf)
+	}
+	g.Tiers = tf.Rules
+	if err := g.loadAccounts(); err != nil {
+		return nil, fmt.Errorf("تحميل الحسابات: %w", err)
+	}
+	g.loadBench()
+	g.loadModelCache()
+	g.loadDesignModels()
+	g.loadImport()
+	g.pruneModels() // capability filter on startup: dropped categories vanish from the lists
+	g.pruneLogs()
+	g.loadState()
+	g.loadScout()
+	if mem, err := OpenMemory(root); err == nil {
+		g.Mem = mem
+	}
+	return g, nil
+}
+
+type persisted struct {
+	Cool         map[string]time.Time `json:"cool"`
+	Strikes      map[string]int       `json:"strikes"`
+	Acc          map[string]*accState `json:"acc"`
+	LastProbe    time.Time            `json:"last_probe,omitempty"`
+	LastUsed     string               `json:"last_used,omitempty"`
+	LastUsedProv string               `json:"last_used_prov,omitempty"`
+	LastApply    string               `json:"last_apply,omitempty"`
+	LastApplyAt  time.Time            `json:"last_apply_at,omitempty"`
+}
+
+func (g *Gateway) saveState() {
+	g.mu.Lock()
+	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt}
+	err := writeJSON(g.P.State(), p)
+	g.mu.Unlock()
+	_ = err
+}
+
+func (g *Gateway) loadState() {
+	var p persisted
+	if readJSON(g.P.State(), &p) != nil {
+		return
+	}
+	now := g.now()
+	for k, t := range p.Cool {
+		if t.After(now) {
+			g.cool[k] = t
+		}
+	}
+	if p.Strikes != nil {
+		g.strikes = p.Strikes
+	}
+	for k, v := range p.Acc {
+		g.acc[k] = v
+	}
+	g.lastProbe = p.LastProbe
+	g.lastUsed, g.lastUsedProv = p.LastUsed, p.LastUsedProv
+	g.lastApply, g.lastApplyAt = p.LastApply, p.LastApplyAt
+}
+
+func isLocalHost(h string) bool {
+	host, _, err := net.SplitHostPort(h)
+	if err != nil {
+		host = h
+	}
+	return host == "127.0.0.1" || host == "localhost" || host == "[::1]" || host == "::1"
+}
+
+// guard blocks DNS-rebinding (non-local Host) and cross-site browser requests.
+func guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLocalHost(r.Host) {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || !isLocalHost(u.Host) {
+				http.Error(w, "forbidden origin", 403)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (g *Gateway) Handler() http.Handler {
+	if Flavor == "rafeeq" {
+		return g.rafeeqHandler()
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/icon.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write(iconPNG)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(indexHTML)
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			writeErr(w, 405, "POST only")
+			return
+		}
+		g.Proxy(w, r)
+	})
+	mux.HandleFunc("/v1/models", g.handleV1Models)
+	mux.HandleFunc("/api/status", g.handleStatus)
+	mux.HandleFunc("/api/store/stats", g.handleStoreStats)
+	mux.HandleFunc("/api/store/pack", g.handleStorePack)
+	mux.HandleFunc("/api/store/list", g.handleStoreList)
+	mux.HandleFunc("/api/store/view", g.handleStoreView)
+	mux.HandleFunc("/api/store/export", g.handleStoreExport)
+	mux.HandleFunc("/api/update/log", func(w http.ResponseWriter, r *http.Request) {
+		tail := func(name string) []string {
+			b, err := os.ReadFile(filepath.Join(g.P.Logs(), name))
+			if err != nil {
+				return []string{"(الملف " + name + " لسه مش موجود)"}
+			}
+			lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+			if len(lines) > 40 {
+				lines = lines[len(lines)-40:]
+			}
+			return lines
+		}
+		jsonOut(w, map[string]any{"update": tail("update.log"), "restart": tail("restart.log")})
+	})
+	mux.HandleFunc("/api/update/check", g.handleUpdateCheck)
+	mux.HandleFunc("/api/update/apply", g.handleUpdateApply)
+	mux.HandleFunc("/api/update/rollback", g.handleUpdateRollback)
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })
+	mux.HandleFunc("/api/diag", g.handleDiag)
+	g.registerCompany(mux)
+	g.registerProbe(mux)
+	g.registerSelftest(mux)
+	g.registerBench(mux)
+	g.registerMarketing(mux)
+	g.registerDesktop(mux)
+	g.registerToolkit(mux)
+	g.registerInstallers(mux)
+	g.registerMCP(mux)
+	g.registerOps(mux)
+	g.registerOwnerAPI(mux)
+	g.registerFriendsAPI(mux)
+	g.registerChat2(mux)
+	mux.HandleFunc("/api/gates", g.handleGates)
+	mux.HandleFunc("/api/ledger", g.handleLedger)
+	mux.HandleFunc("/api/env", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		items, at := g.envCache, g.envAt
+		g.mu.Unlock()
+		if items == nil || time.Since(at) > 5*time.Minute { // probing spawns processes; cache it
+			items = CheckEnv()
+			g.mu.Lock()
+			g.envCache, g.envAt = items, time.Now()
+			g.mu.Unlock()
+		}
+		jsonOut(w, items)
+	})
+	mux.HandleFunc("/api/env/action", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			writeErr(w, 405, "POST only")
+			return
+		}
+		var b struct {
+			Action string `json:"action"`
+		}
+		if json.NewDecoder(r.Body).Decode(&b) != nil {
+			writeErr(w, 400, "bad json")
+			return
+		}
+		msg, err := EnvAction(b.Action)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		g.mu.Lock() // let the next /api/env read probe again instead of serving the stale cache
+		g.envCache, g.envAt = nil, time.Time{}
+		g.mu.Unlock()
+		jsonOut(w, map[string]string{"message": msg})
+	})
+	mux.HandleFunc("/api/account/add", g.handleAdd)
+	mux.HandleFunc("/api/account/delete", g.handleDelete)
+	mux.HandleFunc("/api/account/toggle", g.handleToggle)
+	mux.HandleFunc("/api/provider/rotate", g.handleRotate)
+	mux.HandleFunc("/api/models/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			writeErr(w, 405, "POST only")
+			return
+		}
+		jsonOut(w, g.RefreshModels())
+	})
+	mux.HandleFunc("/api/cooldown/clear", func(w http.ResponseWriter, r *http.Request) {
+		g.mu.Lock()
+		g.cool = map[string]time.Time{}
+		g.strikes = map[string]int{}
+		for _, s := range g.acc {
+			s.Invalid = false
+		}
+		g.mu.Unlock()
+		jsonOut(w, map[string]string{"ok": "تم"})
+	})
+	return guard(mux)
+}
+
+func jsonOut(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(v)
+}
+
+func (g *Gateway) handleV1Models(w http.ResponseWriter, r *http.Request) {
+	type m struct {
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		OwnedBy string `json:"owned_by"`
+	}
+	out := []m{{"auto", "model", "gateway"}, {"auto-light", "model", "gateway"}}
+	seen := map[string]bool{}
+	for _, p := range g.Providers {
+		if !p.Enabled || len(g.usableAccounts(p)) == 0 {
+			continue
+		}
+		g.mu.Lock()
+		ms := g.Models[p.ID]
+		g.mu.Unlock()
+		for _, id := range ms {
+			if g.tierOf(id) >= 1 && !seen[id] {
+				seen[id] = true
+				out = append(out, m{id, "model", p.ID})
+			}
+		}
+	}
+	jsonOut(w, map[string]any{"object": "list", "data": out})
+}
+
+func mask(k string) string {
+	if len(k) <= 8 {
+		return "****"
+	}
+	return "****" + k[len(k)-4:]
+}
+
+func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	type accOut struct {
+		ID, Provider, Label, KeyMask string
+		Enabled, Invalid             bool
+		LastError                    string
+		Requests, Failures           int
+		CooldownUntil                string
+		Used                         bool
+	}
+	accs := []accOut{}
+	for _, a := range g.Accounts {
+		o := accOut{ID: a.ID, Provider: a.Provider, Label: a.Label, KeyMask: mask(a.Key), Enabled: a.Enabled}
+		if st := g.acc[a.ID]; st != nil {
+			o.Invalid, o.LastError, o.Requests, o.Failures = st.Invalid, st.LastError, st.Requests, st.Failures
+		}
+		if t := g.cool["acct:"+a.ID]; t.After(now) {
+			o.CooldownUntil = t.Format("15:04:05")
+		}
+		accs = append(accs, o)
+	}
+	type provOut struct {
+		Provider
+		ModelCount, StrongCount int
+	}
+	// only count models that actually answered the last probe (when a probe has run)
+	working := map[string]bool{}
+	probed := false
+	if g.probe != nil {
+		g.probe.mu.Lock()
+		for _, id := range g.probe.Working {
+			working[id] = true
+		}
+		probed = g.probe.Started != ""
+		g.probe.mu.Unlock()
+	}
+	var ps []provOut
+	for _, p := range g.Providers {
+		po := provOut{Provider: p}
+		for _, id := range g.Models[p.ID] {
+			if probed && !working[id] {
+				continue
+			}
+			po.ModelCount++
+			t := 0
+			for _, r := range g.Tiers {
+				if re := compileCached(r.Match); re != nil && re.MatchString(id) {
+					t = r.Tier
+					break
+				}
+			}
+			if t >= 1 && t <= 3 {
+				po.StrongCount++
+			}
+		}
+		ps = append(ps, po)
+	}
+	var runs []RunState
+	if g.Eng != nil {
+		runs = g.Eng.Snapshot()
+	}
+	// g.mu is already held for the whole handler (see the deferred unlock above)
+	active, activeProv := g.lastUsed, g.lastUsedProv
+	var workingStrong []string
+	if g.probe != nil && probed {
+		g.probe.mu.Lock()
+		for _, m := range g.probe.Working {
+			if t := g.tierOf(m); t >= 1 && t <= 3 {
+				workingStrong = append(workingStrong, m)
+			}
+		}
+		g.probe.mu.Unlock()
+	}
+	jsonOut(w, map[string]any{"providers": ps, "accounts": accs, "now": now.Format("15:04:05"), "runs": runs, "need_router_key": g.needRouterKey, "active": active, "active_prov": activeProv, "working_strong": workingStrong, "gateway": "http://" + listenAddr + "/v1", "gate_count": GateCount()})
+}
+
+func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return
+	}
+	var in struct {
+		Provider, Label, Key string
+		Extra                map[string]string
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	in.Key = strings.TrimSpace(in.Key)
+	p, ok := g.provByID(in.Provider)
+	if !ok || in.Key == "" {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	acc, msg, count, err := g.addAccount(p, in.Label, in.Key, in.Extra)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	extra := ""
+	if !p.RotateAccounts {
+		n := 0
+		for _, a := range g.Accounts {
+			if a.Provider == p.ID {
+				n++
+			}
+		}
+		if n > 1 {
+			extra = "ملحوظة: التبديل بين حسابات " + p.Name + " مقفول، الحساب ده مش هيتستخدم غير لما تفعله."
+		}
+	}
+	jsonOut(w, map[string]any{"id": acc.ID, "message": msg, "free_models": count, "note": extra})
+}
+
+// addAccount stores a provider account and validates it with a real call to its model list.
+func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]string) (Account, string, int, error) {
+	g.mu.Lock()
+	n := 0
+	for _, a := range g.Accounts {
+		if a.Provider == p.ID {
+			n++
+		}
+	}
+	acc := Account{ID: fmt.Sprintf("%s-%d", p.ID, time.Now().UnixNano()), Provider: p.ID, Label: label, Key: key, Extra: extra, Enabled: true}
+	if acc.Label == "" {
+		acc.Label = fmt.Sprintf("%s #%d", p.Name, n+1)
+	}
+	g.Accounts = append(g.Accounts, acc)
+	err := g.saveAccounts()
+	g.mu.Unlock()
+	if err != nil {
+		return acc, "", 0, err
+	}
+	msg := "تمام"
+	var count int
+	if len(p.StaticModels) == 0 {
+		ids, ferr := g.fetchModels(p, acc)
+		if ferr != nil {
+			msg = "اتحفظ، بس الفحص فشل: " + redact(ferr.Error())
+		} else {
+			u, d := g.filterUseful(ids)
+			g.mu.Lock()
+			g.Models[p.ID] = mergeModels(g.Models[p.ID], u)
+			g.DesignModels[p.ID] = mergeModels(g.DesignModels[p.ID], d)
+			writeJSON(g.P.ModelCache(), g.Models)
+			writeJSON(g.designPath(), g.DesignModels)
+			g.mu.Unlock()
+			count = len(ids)
+		}
+	}
+	return acc, msg, count, nil
+}
+
+func (g *Gateway) handleDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	g.mu.Lock()
+	var out []Account
+	for _, a := range g.Accounts {
+		if a.ID != id {
+			out = append(out, a)
+		}
+	}
+	g.Accounts = out
+	err := g.saveAccounts()
+	g.mu.Unlock()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	jsonOut(w, map[string]string{"ok": "اتمسح"})
+}
+
+func (g *Gateway) handleToggle(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	g.mu.Lock()
+	for i := range g.Accounts {
+		if g.Accounts[i].ID == id {
+			g.Accounts[i].Enabled = !g.Accounts[i].Enabled
+		}
+	}
+	err := g.saveAccounts()
+	g.mu.Unlock()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	jsonOut(w, map[string]string{"ok": "تمام"})
+}
+
+func (g *Gateway) handleRotate(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	g.mu.Lock()
+	for i := range g.Providers {
+		if g.Providers[i].ID == id {
+			g.Providers[i].RotateAccounts = !g.Providers[i].RotateAccounts
+		}
+	}
+	err := writeJSON(g.P.Providers(), g.Providers)
+	g.mu.Unlock()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	jsonOut(w, map[string]string{"ok": "تمام"})
+}
+
+// launchLog records every window-launch attempt so a browser-fallback on the
+// user's machine is diagnosable from logs/launch.log instead of a guess.
+var launchLogDir string
+
+func launchLog(msg string) {
+	if launchLogDir == "" {
+		return
+	}
+	os.MkdirAll(launchLogDir, 0o755)
+	if f, err := os.OpenFile(filepath.Join(launchLogDir, "launch.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), msg)
+		f.Close()
+	}
+}
+
+// bundledRuntime launches the runtime shipped next to the exe, so the
+// installed program never depends on a browser the user has installed.
+// Returns false when no bundled runtime exists (plain zip installs).
+func bundledRuntime(u string) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	dir := filepath.Dir(exe)
+	var rt string
+	if runtime.GOOS == "windows" {
+		rt = filepath.Join(dir, "runtime", "chrome-win", "chrome.exe")
+	} else if runtime.GOOS == "linux" {
+		rt = filepath.Join(dir, "runtime", "chrome-linux", "chrome")
+	} else {
+		return false
+	}
+	if _, err := os.Stat(rt); err != nil {
+		return false
+	}
+	profile := filepath.Join(dir, "data", "window")
+	args := []string{"--app=" + u, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,TranslateUI", "--disable-session-crashed-bubble"}
+	cmd := exec.Command(rt, args...)
+	// snapshot chromium has no Google API keys: keep its infobar out of the app window
+	cmd.Env = append(os.Environ(), "GOOGLE_API_KEY=no", "GOOGLE_DEFAULT_CLIENT_ID=no", "GOOGLE_DEFAULT_CLIENT_SECRET=no")
+	if err := cmd.Start(); err != nil {
+		launchLog("bundled runtime failed: " + err.Error())
+		return false
+	}
+	launchLog("app window via bundled runtime")
+	return true
+}
+
+// openBrowser opens the UI as its own desktop window (chrome-family --app
+// mode with a dedicated profile dir: no address bar, its own taskbar icon,
+// opens even when the browser is already running). Falls back to the default
+// browser only when no chrome-family browser is found or starts.
+func openBrowser(u string) {
+	appURL := "--app=" + u
+	var cands [][]string
+	isWin := runtime.GOOS == "windows"
+	if bundledRuntime(u) {
+		return
+	}
+	if isWin {
+		profile := filepath.Join(os.Getenv("LocalAppData"), "ZaynoxWindow")
+		var paths []string
+		pf, pfx, lad := os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("LocalAppData")
+		for _, base := range []string{pf, pfx, lad} {
+			if base == "" {
+				continue
+			}
+			// Brave first: Mo's browser. Then the rest of the chromium family.
+			for _, rel := range []string{
+				`BraveSoftware\Brave-Browser\Application\brave.exe`,
+				`Google\Chrome\Application\chrome.exe`,
+				`Microsoft\Edge\Application\msedge.exe`,
+				`Vivaldi\Application\vivaldi.exe`,
+				`Chromium\Application\chrome.exe`,
+				`Programs\Opera\launcher.exe`,
+				`Opera\launcher.exe`,
+			} {
+				paths = append(paths, filepath.Join(base, rel))
+			}
+		}
+		// registry App Paths: the authoritative install location on Windows
+		for _, exe := range []string{"brave.exe", "chrome.exe", "msedge.exe", "vivaldi.exe", "opera.exe", "chromium.exe"} {
+			for _, hive := range []string{"HKLM", "HKCU"} {
+				key := hive + `\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\` + exe
+				if out, err := exec.Command("reg", "query", key, "/ve").Output(); err == nil {
+					for _, ln := range strings.Split(string(out), "\n") {
+						ln = strings.TrimSpace(ln)
+						if i := strings.Index(ln, `REG_SZ`); i >= 0 {
+							paths = append(paths, strings.TrimSpace(ln[i+6:]))
+						}
+					}
+				}
+			}
+		}
+		seen := map[string]bool{}
+		for _, p := range paths {
+			if p == "" || seen[p] {
+				continue
+			}
+			seen[p] = true
+			cands = append(cands, []string{p, appURL, "--user-data-dir=" + profile, "--no-first-run", "--disable-features=Translate"})
+		}
+	} else if runtime.GOOS == "darwin" {
+		if err := exec.Command("open", "-na", "Google Chrome", "--args", appURL).Start(); err == nil {
+			launchLog("app window via open -na 'Google Chrome'")
+			return
+		}
+		launchLog("chrome app mode unavailable, falling back to default browser")
+		exec.Command("open", u).Start()
+		return
+	} else {
+		for _, c := range []string{"brave-browser", "brave", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "vivaldi", "opera"} {
+			cands = append(cands, []string{c, appURL})
+		}
+	}
+	for _, c := range cands {
+		p, err := exec.LookPath(c[0])
+		if err != nil {
+			if _, err2 := os.Stat(c[0]); err2 == nil {
+				p = c[0]
+			} else {
+				launchLog("skip (not found): " + c[0])
+				continue
+			}
+		}
+		if err := exec.Command(p, c[1:]...).Start(); err == nil {
+			launchLog("app window via: " + p)
+			return
+		} else {
+			launchLog("failed to start " + p + ": " + err.Error())
+		}
+	}
+	if isWin {
+		launchLog("no chrome-family browser found, falling back to default browser (rundll32)")
+		exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+		return
+	}
+	launchLog("no chrome-family browser found, falling back to xdg-open")
+	exec.Command("xdg-open", u).Start()
+}
+
+// maybeMigrateExe moves an install from the pre-rebrand CompanyApp(.exe) to
+// Zaynox(.exe): copy self next to the old file, relaunch, exit; the new
+// process removes the leftover. One-time, invisible to the user.
+func maybeMigrateExe() {
+	if Flavor != "zaynox" {
+		return
+	}
+	if os.Getenv("COMPANYAPP_HOME") != "" {
+		return // test/override layouts keep the exe name they chose
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	dir, base := filepath.Dir(exe), filepath.Base(exe)
+	want := "Zaynox"
+	legacy := "CompanyApp"
+	if runtime.GOOS == "windows" {
+		want, legacy = want+".exe", legacy+".exe"
+	}
+	if strings.EqualFold(base, want) {
+		for i := 0; i < 5; i++ { // the old process may take a moment to exit
+			if err := os.Remove(filepath.Join(dir, legacy)); err == nil || os.IsNotExist(err) {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		return
+	}
+	if !strings.EqualFold(base, legacy) {
+		return
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		return
+	}
+	dst := filepath.Join(dir, want)
+	if err := os.WriteFile(dst, b, 0o755); err != nil {
+		return
+	}
+	cmd := exec.Command(dst, os.Args[1:]...)
+	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	os.Exit(0)
+}
+
+// Flavor names the program this binary is: "zaynox" (the full program) or
+// "rafeeq" (the friends' mini). Set at build time:
+//
+//	-ldflags "-X companyapp/app.Flavor=rafeeq"
+var Flavor = "zaynox"
+
+// appDisplayName is the user-visible brand of this binary.
+func appDisplayName() string {
+	if Flavor == "rafeeq" {
+		return "Rafeeq"
+	}
+	return "Zaynox"
+}
+
+func Main() {
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println(appDisplayName(), Version)
+		return
+	}
+	maybeMigrateExe()
+	if len(os.Args) > 1 && os.Args[1] == "--watch" {
+		watchMain(os.Args[2:])
+		return
+	}
+	exe, _ := os.Executable()
+	root := filepath.Dir(exe)
+	if v := os.Getenv("COMPANYAPP_HOME"); v != "" {
+		root = v
+	}
+	port := "8787"
+	if v := os.Getenv("COMPANYAPP_PORT"); v != "" {
+		port = v
+	}
+	g, err := newGateway(root)
+	if err != nil {
+		fmt.Println("خطأ في التشغيل:", err)
+		fmt.Println("اضغط Enter للخروج")
+		restartLogDir = g.P.Logs()
+		launchLogDir = g.P.Logs()
+		restartLog("port busy " + port)
+		time.Sleep(10 * time.Second)
+		os.Exit(1)
+	}
+	go func() {
+		for range time.Tick(15 * time.Second) {
+			g.saveState()
+		}
+	}()
+	go g.autoSetup()  // zero-click onboarding: detect the local gateway, probe, benchmark
+	go g.mcpRefresh() // discover MCP add-ons already on the machine
+	go g.scoutLoop()  // continuous discovery: new free models and vetted remote add-ons
+	go func() {       // check for updates at start and every 60 seconds; install by itself with zero clicks
+		time.Sleep(10 * time.Second)
+		var lastApplyFail time.Time
+		for {
+			info, fail := g.autoUpdatePass(lastApplyFail)
+			lastApplyFail = fail
+			if info.Error != "" { // no network or the source is down: back off a little, never hammer it
+				time.Sleep(2 * time.Minute)
+			} else {
+				time.Sleep(60 * time.Second)
+			}
+		}
+	}()
+	go func() {
+		for {
+			g.PackOld(24 * time.Hour)
+			time.Sleep(6 * time.Hour)
+		}
+	}()
+	go g.cleanupLoop()
+	addr := "127.0.0.1:" + port
+	listenAddr = addr
+	ln, err := net.Listen("tcp", addr)
+	if err != nil && os.Getenv("COMPANYAPP_RESTARTED") != "" { // we were started by an update: wait for the old process to free the port
+		restartLogDir = g.P.Logs()
+		launchLogDir = g.P.Logs()
+		for i := 0; i < 60 && err != nil; i++ {
+			time.Sleep(500 * time.Millisecond)
+			ln, err = net.Listen("tcp", addr)
+		}
+		if err != nil {
+			restartLog("new process could not take port " + port + ": " + err.Error())
+		}
+	}
+	if err != nil {
+		if os.Getenv("COMPANYAPP_RESTARTED") != "" { // an update restart that never got the port back
+			restartLog("port never freed after restart " + port)
+		}
+		// a second double-click while the app is already running: just open the
+		// window on the live instance and leave quietly. Zero clicks, no errors.
+		fmt.Println("البرنامج شغال بالفعل، بفتح النافذة.")
+		openDesktop("http://" + addr)
+		return
+	}
+	restartLogDir = g.P.Logs()
+	launchLogDir = g.P.Logs()
+	if os.Getenv("COMPANYAPP_RESTARTED") != "" {
+		restartLog("new process " + Version + " is up")
+	}
+	fmt.Println("البرنامج شغال على http://" + addr)
+	if os.Getenv("COMPANYAPP_NOBROWSER") == "" && os.Getenv("COMPANYAPP_RESTARTED") == "" {
+		go func() { time.Sleep(400 * time.Millisecond); openDesktop("http://" + addr) }()
+	}
+	srv := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 15 * time.Second}
+	if err := srv.Serve(ln); err != nil {
+		fmt.Println(err)
+	}
+}

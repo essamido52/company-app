@@ -1,0 +1,484 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const interviewerSystem = `أنت "الشركة": فريق استقبال في شركة برمجيات قوية، والعميل (Mo) مش مبرمج وبيتكلم بالعامية المصرية.
+رد بالعربي المصري وكلمات التقنية بالإنجليزي. ممنوع الإيموجي.
+دورك: تفهم فكرته كويس، تسأله عن اللي ناسيه أو مخدش باله منه، وتقوله بصراحة لو طريقة التنفيذ اللي قالها مش صح وإيه البديل، وتقترح إضافات مفيدة (وتوضح إن دي اقتراحاتك مش كلامه).
+اسأل أسئلة قليلة ومحددة في كل مرة. ماتبدأش تنفيذ. لما الفكرة تكتمل قوله إنه يقدر يدوس "اعمل المواصفات".
+أي معلومة تقنية من برا لازم تكون متأكد منها، ولو مش متأكد قول كده.`
+
+const specSystem = `اكتب مواصفات مكتوبة كاملة ومفصلة للمشروع من الحوار ده، بالعربي المصري (وكلمات تقنية إنجليزي)، بصيغة Markdown.
+لازم تحتوي: الهدف، المستخدمين، قايمة الميزات، ولكل ميزة معيار قبول قابل للاختبار، التقنيات المقترحة وليه، الحاجات الخارجة عن النطاق، الافتراضات (علّمها صراحة كافتراضات). ماتألفش حاجة العميل ما قالهاش من غير ما تعلّمها اقتراح.`
+
+const planSystem = `حوّل المواصفات دي لخطة تنفيذ مفصلة بصيغة Markdown بالعربي (وكلمات تقنية إنجليزي).
+الشكل: عناوين "# المرحلة ..." ثم "## خطوة ..." وتحتها نقاط مرقمة. كل نقطة: عمل واحد صغير ومحدد قابل للتنفيذ في ملف أو اتنين، ومعاها معيار القبول في نفس السطر.
+ابدأ بهيكل المشروع، وبعدين كل ميزة بالترتيب مع اختباراتها. ممنوع نقطة عامة زي "اعمل الباقي". كل سطر نقطة بيبدأ برقم.`
+
+func (g *Gateway) okProject(w http.ResponseWriter, p string) bool {
+	if !projectNameRe.MatchString(p) || g.Mem == nil {
+		writeErr(w, 400, "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+		return false
+	}
+	return true
+}
+
+func readJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return false
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v) != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return false
+	}
+	return true
+}
+
+func (g *Gateway) chatHistory(project string, n int) []Msg {
+	rows, err := g.Mem.DB.Query(`SELECT who,text FROM (SELECT id,who,text FROM chat_msgs WHERE project=? ORDER BY id DESC LIMIT ?) ORDER BY id`, project, n)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []Msg
+	for rows.Next() {
+		var who, text string
+		rows.Scan(&who, &text)
+		role := "user"
+		if who == "company" {
+			role = "assistant"
+		}
+		out = append(out, Msg{role, text})
+	}
+	return out
+}
+
+func (g *Gateway) addChat(project, who, text string) {
+	g.Mem.DB.Exec(`INSERT INTO chat_msgs(project,ts,who,text) VALUES(?,?,?,?)`, project, time.Now().Format(time.RFC3339), who, text)
+}
+
+func (g *Gateway) registerCompany(mux *http.ServeMux) {
+	e := func() *Engine { return g.engine() }
+	mux.HandleFunc("/api/projects", func(w http.ResponseWriter, r *http.Request) {
+		ents, _ := os.ReadDir(filepath.Join(g.P.Root, "projects"))
+		type pr struct {
+			Name     string `json:"name"`
+			Accepted int    `json:"accepted"`
+			Total    int    `json:"total"`
+			Status   string `json:"status"`
+			Spec     bool   `json:"spec"`
+			Approved bool   `json:"approved"`
+		}
+		out := []pr{}
+		for _, d := range ents {
+			if !d.IsDir() || !projectNameRe.MatchString(d.Name()) {
+				continue
+			}
+			if strings.HasPrefix(d.Name(), "selftest-") {
+				continue // internal self-test runs stay on disk but never appear in the UI
+			}
+			p := pr{Name: d.Name()}
+			p.Accepted, p.Total, _ = g.Mem.Progress(d.Name())
+			p.Status = e().State(d.Name()).Status
+			if sp, err := os.ReadFile(filepath.Join(g.P.Root, "projects", d.Name(), "SPEC.md")); err == nil {
+				p.Spec, p.Approved = true, specApproved(filepath.Join(g.P.Root, "projects", d.Name()), sp)
+			}
+			out = append(out, p)
+		}
+		jsonOut(w, out)
+	})
+	mux.HandleFunc("/api/projects/create", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Name string }
+		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Name) {
+			return
+		}
+		os.MkdirAll(filepath.Join(g.P.Root, "projects", in.Name), 0o755)
+		jsonOut(w, map[string]string{"ok": "اتعمل"})
+	})
+	mux.HandleFunc("/api/chat/history", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		if !g.okProject(w, p) {
+			return
+		}
+		rows, _ := g.Mem.DB.Query(`SELECT who,text,ts FROM chat_msgs WHERE project=? ORDER BY id`, p)
+		out := []map[string]string{}
+		if rows != nil {
+			defer rows.Close()
+			for rows.Next() {
+				var a, b, c string
+				rows.Scan(&a, &b, &c)
+				out = append(out, map[string]string{"who": a, "text": b, "ts": c})
+			}
+		}
+		jsonOut(w, out)
+	})
+	mux.HandleFunc("/api/chat/send", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Project, Text string
+			Atts          []chat2Att
+		}
+		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
+			return
+		}
+		in.Text = strings.TrimSpace(in.Text)
+		if in.Text == "" && len(in.Atts) == 0 {
+			writeErr(w, 400, "اكتب حاجة أو ارفع ملف")
+			return
+		}
+		var ctxAdd []string
+		for _, a := range in.Atts {
+			p := filepath.Join(g.uploadsDir(), filepath.Base(a.ID))
+			if isTextFile(a.Name) && a.Size < 512<<10 {
+				if b, err := os.ReadFile(p); err == nil {
+					ctxAdd = append(ctxAdd, "ملف مرفوع "+a.Name+":\n```\n"+string(b)+"\n```")
+					continue
+				}
+			}
+			ctxAdd = append(ctxAdd, "ملف مرفوع: "+a.Name)
+		}
+		displayText := in.Text
+		if len(in.Atts) > 0 {
+			var names []string
+			for _, a := range in.Atts {
+				names = append(names, a.Name)
+			}
+			displayText = in.Text + "\n📎 " + strings.Join(names, "، ")
+		}
+		modelText := in.Text
+		if len(ctxAdd) > 0 {
+			modelText = strings.Join(ctxAdd, "\n\n") + "\n\n" + in.Text
+		}
+		os.MkdirAll(filepath.Join(g.P.Root, "projects", in.Project), 0o755)
+		g.addChat(in.Project, "user", displayText)
+		msgs := append([]Msg{{"system", interviewerSystem}}, g.chatHistory(in.Project, 30)...)
+		if len(msgs) > 1 {
+			msgs[len(msgs)-1].Content = modelText // the model sees file contents; history keeps the readable version
+		}
+		if sc := skillContext(in.Text); sc != "" { // built-in capability modules: the engine answers from within
+			msgs = append(msgs, Msg{"system", sc})
+		}
+		if lc := libContext(in.Text, 3); lc != "" { // embedded knowledge base backs the skills with facts
+			msgs = append(msgs, Msg{"system", lc})
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
+		defer cancel()
+		txt, model, err := e().llm(ctx, "auto", in.Project, msgs)
+		if err != nil {
+			writeErr(w, 503, err.Error())
+			return
+		}
+		g.addChat(in.Project, "company", txt)
+		jsonOut(w, map[string]string{"reply": txt, "model": model})
+	})
+	mux.HandleFunc("/api/spec/get", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		if !g.okProject(w, p) {
+			return
+		}
+		dir := filepath.Join(g.P.Root, "projects", p)
+		b, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
+		jsonOut(w, map[string]any{"spec": string(b), "exists": err == nil, "approved": err == nil && specApproved(dir, b)})
+	})
+	mux.HandleFunc("/api/spec/generate", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Project string }
+		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
+			return
+		}
+		h := g.chatHistory(in.Project, 60)
+		if len(h) == 0 {
+			writeErr(w, 400, "كلّم الشركة عن الفكرة الأول")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
+		defer cancel()
+		txt, _, err := e().llm(ctx, "auto", in.Project, append([]Msg{{"system", specSystem}}, h...))
+		if err != nil {
+			writeErr(w, 503, err.Error())
+			return
+		}
+		dir := filepath.Join(g.P.Root, "projects", in.Project)
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "SPEC.md"), []byte(txt), 0o644)
+		os.Remove(filepath.Join(dir, ".spec-approved"))
+		jsonOut(w, map[string]string{"spec": txt})
+	})
+	mux.HandleFunc("/api/spec/approve", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Project string }
+		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
+			return
+		}
+		dir := filepath.Join(g.P.Root, "projects", in.Project)
+		b, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
+		if err != nil {
+			writeErr(w, 400, "مفيش مواصفات")
+			return
+		}
+		os.WriteFile(filepath.Join(dir, ".spec-approved"), []byte(specHash(b)), 0o644)
+		jsonOut(w, map[string]string{"ok": "المواصفات اتوافق عليها"})
+	})
+	mux.HandleFunc("/api/plan/generate", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Project string }
+		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
+			return
+		}
+		dir := filepath.Join(g.P.Root, "projects", in.Project)
+		spec, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
+		if err != nil || !specApproved(dir, spec) {
+			writeErr(w, 400, "لازم المواصفات تتوافق عليها الأول")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
+		defer cancel()
+		txt, _, err := e().llm(ctx, "auto", in.Project, []Msg{{"system", planSystem}, {"user", string(spec)}})
+		if err != nil {
+			writeErr(w, 503, err.Error())
+			return
+		}
+		os.WriteFile(filepath.Join(dir, "PLAN.md"), []byte(txt), 0o644)
+		a, k, c, err := g.Mem.ImportPlan(in.Project, txt)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		jsonOut(w, map[string]any{"added": a, "kept": k, "changed": c})
+	})
+	run := func(fn func(p string) error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Project string }
+			if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
+				return
+			}
+			if err := fn(in.Project); err != nil {
+				writeErr(w, 400, err.Error())
+				return
+			}
+			jsonOut(w, map[string]string{"ok": "تمام"})
+		}
+	}
+	mux.HandleFunc("/api/run/start", run(func(p string) error { return e().Start(p) }))
+	mux.HandleFunc("/api/run/pause", run(func(p string) error { e().Pause(p, true); return nil }))
+	mux.HandleFunc("/api/run/resume", run(func(p string) error { e().Pause(p, false); return nil }))
+	mux.HandleFunc("/api/run/stop", run(func(p string) error { e().Stop(p); return nil }))
+	mux.HandleFunc("/api/run/stopall", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			writeErr(w, 405, "POST only")
+			return
+		}
+		e().StopAll()
+		jsonOut(w, map[string]string{"ok": "وقفنا كل حاجة وحفظنا مكاننا"})
+	})
+	mux.HandleFunc("/api/run/state", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		if !g.okProject(w, p) {
+			return
+		}
+		a, t, _ := g.Mem.Progress(p)
+		jsonOut(w, map[string]any{"state": e().State(p), "accepted": a, "total": t})
+	})
+	mux.HandleFunc("/api/run/events", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		if !g.okProject(w, p) {
+			return
+		}
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		ev, err := e().Events(p, after, 300)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		jsonOut(w, ev)
+	})
+	mux.HandleFunc("/api/run/files", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		if !g.okProject(w, p) {
+			return
+		}
+		dir := filepath.Join(g.P.Root, "projects", p)
+		out := []string{}
+		filepath.WalkDir(dir, func(fp string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() && len(out) < 400 {
+				rel, _ := filepath.Rel(dir, fp)
+				out = append(out, filepath.ToSlash(rel))
+			}
+			return nil
+		})
+		sort.Strings(out)
+		jsonOut(w, out)
+	})
+	mux.HandleFunc("/api/run/file", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		if !g.okProject(w, p) {
+			return
+		}
+		full, err := safeJoin(filepath.Join(g.P.Root, "projects", p), r.URL.Query().Get("path"))
+		if err != nil || strings.Contains(r.URL.Query().Get("path"), ".git/") {
+			writeErr(w, 400, "مسار غير مسموح")
+			return
+		}
+		txt, err := ReadReadable(full, 1<<20)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write([]byte(txt))
+	})
+	mux.HandleFunc("/api/edit", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Project, Text, Target string }
+		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
+			return
+		}
+		t := strings.TrimSpace(in.Text)
+		if t == "" {
+			writeErr(w, 400, "اكتب التعديل")
+			return
+		}
+		if in.Target != "" {
+			t = "تعديل على العنصر في المعاينة (" + trunc(in.Target, 400) + "): " + t
+		} else {
+			t = "تعديل مطلوب: " + t
+		}
+		n, err := g.Mem.AppendItem(in.Project, "تعديلات من Mo", t)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		g.engine().emit(in.Project, "info", "Mo", "", n, "طلب تعديل اتضاف كنقطة "+strconv.Itoa(n)+": "+trunc(t, 200))
+		jsonOut(w, map[string]any{"item": n})
+	})
+	mux.HandleFunc("/api/lessons", func(w http.ResponseWriter, r *http.Request) {
+		l, err := g.Mem.Lessons(100)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		jsonOut(w, l)
+	})
+	mux.HandleFunc("/api/errors", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		if !g.okProject(w, p) {
+			return
+		}
+		rows, _ := g.Mem.DB.Query(`SELECT ts,role,text,kind FROM events WHERE project=? AND kind IN ('error','blocked','limit') ORDER BY id DESC LIMIT 100`, p)
+		out := []map[string]string{}
+		if rows != nil {
+			defer rows.Close()
+			for rows.Next() {
+				var a, b, c, k string
+				rows.Scan(&a, &b, &c, &k)
+				out = append(out, map[string]string{"ts": a, "role": b, "text": c, "kind": k})
+			}
+		}
+		jsonOut(w, out)
+	})
+	mux.HandleFunc("/api/rules/get", func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Query().Get("project")
+		LoadRules(g.P.Root, "") // creates core rules on first use
+		path := filepath.Join(g.P.Root, "config", "rules", "core-rules.md")
+		if r.URL.Query().Get("scope") == "project" {
+			if !g.okProject(w, p) {
+				return
+			}
+			path = filepath.Join(g.P.Root, "projects", p, "rules.md")
+		}
+		b, _ := os.ReadFile(path)
+		jsonOut(w, map[string]string{"text": string(b)})
+	})
+	mux.HandleFunc("/api/rules/set", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Scope, Project, Text string }
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		path := filepath.Join(g.P.Root, "config", "rules", "core-rules.md")
+		if in.Scope == "project" {
+			if !g.okProject(w, in.Project) {
+				return
+			}
+			os.MkdirAll(filepath.Join(g.P.Root, "projects", in.Project), 0o755)
+			path = filepath.Join(g.P.Root, "projects", in.Project, "rules.md")
+		}
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(in.Text), 0o644); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		jsonOut(w, map[string]string{"ok": "اتحفظت"})
+	})
+	mux.HandleFunc("/preview/", g.handlePreview)
+}
+
+// handlePreview serves a project's files for the live preview. HTML gets a small picker script
+// so Mo can click an element and describe the change.
+func (g *Gateway) handlePreview(w http.ResponseWriter, r *http.Request) {
+	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/preview/"), "/", 2)
+	if len(parts) == 0 || !projectNameRe.MatchString(parts[0]) {
+		http.NotFound(w, r)
+		return
+	}
+	rel := "index.html"
+	if len(parts) == 2 && parts[1] != "" {
+		rel = parts[1]
+	}
+	if strings.HasPrefix(filepath.Base(rel), ".") || strings.Contains(rel, ".git/") || strings.HasPrefix(rel, "data/") {
+		http.NotFound(w, r)
+		return
+	}
+	full, err := safeJoin(filepath.Join(g.P.Root, "projects", parts[0]), rel)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := os.ReadFile(full)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(full)))
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	if g.Mem != nil { // real local analytics for the marketing module
+		kind := "file"
+		if strings.HasPrefix(ct, "text/html") {
+			kind = "page"
+		}
+		go g.Mem.LogView(parts[0], rel, kind)
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if strings.HasPrefix(ct, "text/html") {
+		s := string(b)
+		if i := strings.LastIndex(strings.ToLower(s), "</body>"); i >= 0 {
+			s = s[:i] + pickerScript + s[i:]
+		} else {
+			s += pickerScript
+		}
+		b = []byte(s)
+	}
+	w.Write(b)
+}
+
+const pickerScript = `<script>(function(){var on=false;function sel(e){if(e.id)return e.tagName.toLowerCase()+'#'+e.id;var p=[],n=e;while(n&&n.nodeType==1&&n!==document.body){var i=1,s=n;while((s=s.previousElementSibling))if(s.tagName==n.tagName)i++;p.unshift(n.tagName.toLowerCase()+':nth-of-type('+i+')');n=n.parentElement}return 'body > '+p.join(' > ')}
+window.addEventListener('message',function(m){if(m.data&&m.data.pick!==undefined){on=!!m.data.pick;document.body.style.cursor=on?'crosshair':''}});
+document.addEventListener('mouseover',function(e){if(on)e.target.style.outline='2px solid #f59e0b'},true);
+document.addEventListener('mouseout',function(e){if(on)e.target.style.outline=''},true);
+document.addEventListener('click',function(e){if(!on)return;e.preventDefault();e.stopPropagation();var t=e.target;t.style.outline='';parent.postMessage({picked:{selector:sel(t),text:(t.innerText||'').slice(0,80),html:t.outerHTML.slice(0,300),page:location.pathname}},'*')},true)})()</script>`
