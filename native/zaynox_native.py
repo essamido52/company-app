@@ -938,8 +938,11 @@ class ModelsPage(QWidget):
         self.on_add = None
         self.on_delete = None
         self.on_probe = None
+        self.suggest_data = []
 
-    def render(self, data, probe=None):
+    def render(self, data, probe=None, suggest=None):
+        if suggest is not None:
+            self.suggest_data = suggest
         while self.bodyLay.count():
             it = self.bodyLay.takeAt(0)
             w = it.widget()
@@ -977,6 +980,16 @@ class ModelsPage(QWidget):
             meta = QLabel(f"{p.get('model_count', p.get('ModelCount', 0))} موديل · {p.get('strong_count', p.get('StrongCount', 0))} قوي")
             meta.setObjectName("projMeta")
             pcol.addWidget(meta)
+            if p.get("usage_total", 0):
+                usg = QLabel(f"{p.get('usage_total')} طلب اتعمل من المزود ده")
+                usg.setObjectName("projMeta")
+                pcol.addWidget(usg)
+            tmap = {"allowed": "شروطهم بتسمح بالاستخدام الآلي", "limited": "شروطهم فيها قيود — راجع الرابط", "unknown": "شروطهم غير واضحة — راجع بنفسك"}
+            if p.get("terms"):
+                tt = QLabel("الشروط: " + tmap.get(p.get("terms"), p.get("terms")) + (" — " + str(p.get("terms_url", "")) if p.get("terms_url") else "") + (" (اتفحصت " + str(p.get("terms_date", "")) + ")" if p.get("terms_date") else ""))
+                tt.setObjectName("projMeta")
+                tt.setWordWrap(True)
+                pcol.addWidget(tt)
             if p.get("bridge"):
                 br = QLabel(p["bridge"])
                 br.setObjectName("projMeta")
@@ -1076,6 +1089,63 @@ class ModelsPage(QWidget):
         pbtn.clicked.connect(lambda: self.on_probe and self.on_probe())
         pl.addWidget(pbtn)
         self.bodyLay.addWidget(pcard)
+
+        usage = data.get("usage") or {}
+        if any(v > 0 for v in usage.values()):
+            secU = QLabel("الاستخدام لكل موديل")
+            secU.setObjectName("section")
+            self.bodyLay.addWidget(secU)
+            ucard = QFrame()
+            ucard.setObjectName("card")
+            ul = QVBoxLayout(ucard)
+            ul.setContentsMargins(18, 14, 18, 14)
+            ul.setSpacing(4)
+            for k in sorted(usage, key=lambda x: -usage[x]):
+                if usage[k] <= 0:
+                    continue
+                row = QHBoxLayout()
+                nm = QLabel(k)
+                nm.setObjectName("cellText")
+                nm.setLayoutDirection(Qt.LeftToRight)
+                row.addWidget(nm)
+                row.addStretch(1)
+                row.addWidget(Pill(str(usage[k]) + " طلب", "ok"))
+                ul.addLayout(row)
+            note = QLabel("العدّاد بيتحفظ على جهازك وبيعدّي كل طلب شغال.")
+            note.setObjectName("projMeta")
+            ul.addWidget(note)
+            self.bodyLay.addWidget(ucard)
+
+        sug = self.suggest_data or []
+        if sug:
+            secS = QLabel("اقتراحات مزودين وأدوات (اتكشفت من الكتالوجات الرسمية وجهازك)")
+            secS.setObjectName("section")
+            self.bodyLay.addWidget(secS)
+            scard = QFrame()
+            scard.setObjectName("card")
+            sl = QVBoxLayout(scard)
+            sl.setContentsMargins(18, 14, 18, 14)
+            sl.setSpacing(6)
+            for it in sug:
+                row = QHBoxLayout()
+                col = QVBoxLayout()
+                col.setSpacing(2)
+                nm = QLabel(str(it.get("name", "")) + "  ·  " + str(it.get("kind", "")))
+                nm.setObjectName("cellText")
+                col.addWidget(nm)
+                if it.get("how"):
+                    hw = QLabel(str(it["how"]))
+                    hw.setObjectName("projMeta")
+                    hw.setWordWrap(True)
+                    col.addWidget(hw)
+                row.addLayout(col, 1)
+                row.addWidget(Pill(str(it.get("status", "")), "ok" if it.get("status") == "متظبط" else "warn"))
+                sl.addLayout(row)
+            noteS = QLabel("الاكتشاف قراءة بس من مسارات معروفة — مفيش أي تثبيت أو تغيير من غير زرار صريح منك.")
+            noteS.setObjectName("projMeta")
+            noteS.setWordWrap(True)
+            sl.addWidget(noteS)
+            self.bodyLay.addWidget(scard)
 
         addCard = QFrame()
         addCard.setObjectName("card")
@@ -1821,6 +1891,27 @@ class SettingsPage(QWidget):
         l3.addWidget(d3)
         bl.addWidget(c3)
 
+        c5 = QFrame()
+        c5.setObjectName("card")
+        l5 = QVBoxLayout(c5)
+        l5.setContentsMargins(18, 14, 18, 14)
+        l5.setSpacing(6)
+        h5 = QLabel("الخصوصية والكاش")
+        h5.setObjectName("cardTitle")
+        l5.addWidget(h5)
+        self.piiChk = QCheckBox("حجب البيانات الشخصية قبل الإرسال للمزود (إيميلات، كروت، تليفونات، عناوين IP)")
+        l5.addWidget(self.piiChk)
+        self.cacheChk = QCheckBox("الكاش الدلالي (اختياري): ردود الأسئلة المتكررة بتتجاوب محلي من غير استهلاك حد المزود")
+        l5.addWidget(self.cacheChk)
+        d5 = QLabel("الكاش الدلالي بيتخزن على جهازك بس، وبيقارن الأسئلة المتشابهة (٩٢٪ تشابه أو أكتر). الافتراضي: مقفول، إنت اللي تشغله.")
+        d5.setObjectName("projMeta")
+        d5.setWordWrap(True)
+        l5.addWidget(d5)
+        self.settMsg = QLabel("")
+        self.settMsg.setObjectName("projMeta")
+        l5.addWidget(self.settMsg)
+        bl.addWidget(c5)
+
         c4 = QFrame()
         c4.setObjectName("card")
         l4 = QVBoxLayout(c4)
@@ -1844,6 +1935,9 @@ class SettingsPage(QWidget):
         self.on_rollback = None
         self.on_diag = None
         self.on_linux_install = None
+        self.on_save_settings = None
+        self.piiChk.toggled.connect(lambda c: self.on_save_settings and self.on_save_settings())
+        self.cacheChk.toggled.connect(lambda c: self.on_save_settings and self.on_save_settings())
         self.saveBtn.clicked.connect(lambda: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip(), self.autoChk.isChecked()))
         self.autoChk.toggled.connect(lambda c: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip(), c))
         self.rbBtn.clicked.connect(lambda: self.on_rollback and self.on_rollback())
@@ -1853,8 +1947,15 @@ class SettingsPage(QWidget):
             self.rbBtn.hide()
         self.lxBtn.clicked.connect(lambda: self.on_linux_install and self.on_linux_install())
 
-    def render(self, upd, linux):
+    def render(self, upd, linux, settings=None):
         self.linuxCard.setVisible(sys.platform.startswith("linux"))
+        if settings:
+            self.piiChk.blockSignals(True)
+            self.piiChk.setChecked(bool(settings.get("redact_pii", True)))
+            self.piiChk.blockSignals(False)
+            self.cacheChk.blockSignals(True)
+            self.cacheChk.setChecked(bool(settings.get("semantic_cache", False)))
+            self.cacheChk.blockSignals(False)
         info = (upd or {}).get("info") or {}
         if not self.repoIn.hasFocus() and not self.repoIn.text():
             self.repoIn.setText(str(info.get("repo", "")))
@@ -2479,6 +2580,7 @@ class MainWindow(QMainWindow):
         self.res.on_pack = self.store_pack
         self.res.on_export = self.store_export
         self.sett.on_save_upd = self.upd_save
+        self.sett.on_save_settings = self.settings_save
         self.sett.on_rollback = self.upd_rollback
         self.sett.on_diag = self.diag_download
         self.sett.on_linux_install = self.linux_install
@@ -2668,6 +2770,16 @@ class MainWindow(QMainWindow):
             self.res.msg.setText("فشل التصدير: " + str((r or {}).get("error", "")))
         self.refresh()
 
+    def settings_save(self):
+        cur = api("/api/settings") or {}
+        cur["redact_pii"] = self.sett.piiChk.isChecked()
+        cur["semantic_cache"] = self.sett.cacheChk.isChecked()
+        r = api("/api/settings", cur, timeout=10)
+        if r is None or r.get("error"):
+            self.sett.settMsg.setText("خطأ في الحفظ: " + str((r or {}).get("error", "مفيش رد")))
+        else:
+            self.sett.settMsg.setText("اتحفظ")
+
     def upd_save(self, repo, auto):
         self.sett.updMsg.setText("بفحص دلوقتي…")
         QApplication.processEvents()
@@ -2827,7 +2939,7 @@ class MainWindow(QMainWindow):
         self.plan.projBox.blockSignals(False)
         ledger = api("/api/ledger?project=" + self.current_project) if self.current_project else []
         self.plan.render(ledger or [])
-        self.models.render(api("/api/status") or {}, api("/api/models/probe") or {})
+        self.models.render(api("/api/status") or {}, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
         for pg in (self.gates, self.rules, self.mkt, self.err, self.ops):
             pg.projBox.blockSignals(True)
             pg.projBox.clear()
@@ -2848,7 +2960,7 @@ class MainWindow(QMainWindow):
         self.mkt.render(mkt_stats, mkt_seo)
         self.err.render(errs, api("/api/lessons") or [])
         self.res.render(api("/api/store/stats") or {}, api("/api/store/list") or [])
-        self.sett.render(api("/api/update/check") or {}, api("/api/linux/status") or {})
+        self.sett.render(api("/api/update/check") or {}, api("/api/linux/status") or {}, api("/api/settings") or {})
         owner_status = api("/api/owner/status") or {}
         self.friends.render(owner_status, (api("/api/friends/list") or {}).get("friends") or [])
         ops_data = api("/api/ops") or {}

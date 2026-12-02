@@ -28,7 +28,9 @@ var chat2HTML []byte
 var iconPNG []byte
 
 func newGateway(root string) (*Gateway, error) {
-	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}}
+	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}}
+	g.loadSettings()
+	g.loadSemCache()
 	g.client = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
 	for _, d := range []string{g.P.Config(), g.P.Data(), g.P.Logs(), filepath.Join(root, "projects")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -98,11 +100,12 @@ type persisted struct {
 	LastUsedProv string               `json:"last_used_prov,omitempty"`
 	LastApply    string               `json:"last_apply,omitempty"`
 	LastApplyAt  time.Time            `json:"last_apply_at,omitempty"`
+	Usage        map[string]int       `json:"usage,omitempty"`
 }
 
 func (g *Gateway) saveState() {
 	g.mu.Lock()
-	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt}
+	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage}
 	err := writeJSON(g.P.State(), p)
 	g.mu.Unlock()
 	_ = err
@@ -118,6 +121,9 @@ func (g *Gateway) loadState() {
 		if t.After(now) {
 			g.cool[k] = t
 		}
+	}
+	if p.Usage != nil {
+		g.usage = p.Usage
 	}
 	if p.Strikes != nil {
 		g.strikes = p.Strikes
@@ -257,6 +263,10 @@ func (g *Gateway) Handler() http.Handler {
 		jsonOut(w, map[string]string{"message": msg})
 	})
 	mux.HandleFunc("/api/account/add", g.handleAdd)
+	g.registerProtocols(mux)
+	g.registerDiscovery(mux)
+	g.registerSettings(mux)
+	g.registerProviderTerms(mux)
 	mux.HandleFunc("/api/account/delete", g.handleDelete)
 	mux.HandleFunc("/api/account/toggle", g.handleToggle)
 	mux.HandleFunc("/api/provider/rotate", g.handleRotate)
@@ -344,6 +354,7 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Provider
 		ModelCount, StrongCount int
 		Bridge                  string `json:"bridge,omitempty"`
+		UsageTotal              int    `json:"usage_total"`
 	}
 	// only count models that actually answered the last probe (when a probe has run)
 	working := map[string]bool{}
@@ -364,6 +375,11 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 			po.Bridge = "جسر التوافق مدمج: بيشتغل تلقائي بالمسار المجاني الرسمي أول ما تضيف التوكن"
 		case p.ID == "custom":
 			po.Bridge = "بوابة محلية: البرنامج بيكتشفها وبيضيفها تلقائي من جهازك"
+		}
+		for id, n := range g.usage {
+			if strings.HasPrefix(id, p.ID+"/") {
+				po.UsageTotal += n
+			}
 		}
 		for _, id := range g.Models[p.ID] {
 			if probed && !working[id] {
@@ -399,7 +415,11 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		g.probe.mu.Unlock()
 	}
-	jsonOut(w, map[string]any{"providers": ps, "accounts": accs, "now": now.Format("15:04:05"), "runs": runs, "need_router_key": g.needRouterKey, "active": active, "active_prov": activeProv, "working_strong": workingStrong, "gateway": "http://" + listenAddr + "/v1", "gate_count": GateCount()})
+	usageCopy := map[string]int{}
+	for k, v := range g.usage {
+		usageCopy[k] = v
+	}
+	jsonOut(w, map[string]any{"providers": ps, "accounts": accs, "now": now.Format("15:04:05"), "runs": runs, "need_router_key": g.needRouterKey, "active": active, "active_prov": activeProv, "working_strong": workingStrong, "usage": usageCopy, "gateway": "http://" + listenAddr + "/v1", "gate_count": GateCount()})
 }
 
 func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {

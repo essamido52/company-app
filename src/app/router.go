@@ -229,6 +229,8 @@ func (g *Gateway) markOK(a Account, p Provider, model string) {
 	st.LastOK = g.now()
 	st.LastError = ""
 	g.lastUsed, g.lastUsedProv = model, p.ID
+	g.usage[p.ID+"/"+model]++
+	go g.saveState()
 	delete(g.strikes, coolKey(p, a, model))
 }
 
@@ -290,6 +292,19 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 	}
 	reqModel, _ := req["model"].(string)
 	stream, _ := req["stream"].(bool)
+	st := g.getSettings()
+	piiRedacted := st.RedactPII && redactRequestPII(req)
+	if st.SemCache && !stream {
+		if msgs, ok := req["messages"].([]any); ok {
+			if body, hit := g.cacheLookup(reqModel, msgs); hit {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Cache", "hit")
+				w.WriteHeader(200)
+				w.Write(body)
+				return
+			}
+		}
+	}
 	if proj := r.Header.Get("X-Project"); proj != "" {
 		if !projectNameRe.MatchString(proj) {
 			writeErr(w, 400, "اسم المشروع غير سليم")
@@ -349,7 +364,22 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Gateway-Provider", c.Prov.ID)
 			w.Header().Set("X-Gateway-Account", c.Acc.Label)
 			w.Header().Set("X-Gateway-Model", c.Model)
+			if piiRedacted {
+				w.Header().Set("X-PII-Redacted", "1")
+			}
 			w.WriteHeader(200)
+			if st.SemCache && !stream {
+				if msgs, ok := req["messages"].([]any); ok {
+					body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+					resp.Body.Close()
+					g.cacheStore(reqModel, msgs, body)
+					g.saveSemCache()
+					w.Write(body)
+					tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, ""})
+					g.logRequest(reqModel, tried, g.now().Sub(start), "ok")
+					return
+				}
+			}
 			copyFlush(w, resp.Body)
 			resp.Body.Close()
 			tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, ""})

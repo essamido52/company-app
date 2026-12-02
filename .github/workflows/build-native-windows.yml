@@ -1,6 +1,10 @@
 name: Build Windows native app
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (e.g. native-win-8)"
+        required: false
   push:
     tags: ["winbuild-*"]
 
@@ -28,7 +32,7 @@ jobs:
         shell: cmd
         run: |
           mkdir build
-          go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1" -o ..\build\zaynox-backend.exe .\cmd\zaynox
+          go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=${{ inputs.version || format('native-win-{0}', github.run_number) }}" -o ..\build\zaynox-backend.exe .\cmd\zaynox
 
       - name: Build native bundle with PyInstaller
         shell: cmd
@@ -64,5 +68,5 @@ jobs:
           $z = "build/dist/Zaynox-windows-amd64-native.zip"
           $h = (Get-FileHash $z -Algorithm SHA256).Hash.ToLower()
           Set-Content -NoNewline -Path "$z.sha256" -Value $h
-          $tag = "native-win-$env:GITHUB_RUN_NUMBER"
+          $tag = "${{ inputs.version || format('native-win-{0}', github.run_number) }}"
           gh release create $tag $z "$z.sha256" --repo $env:GITHUB_REPOSITORY --title "Zaynox native Windows build $env:GITHUB_RUN_NUMBER" --notes "SHA-256: $h" --latest=false --prerelease

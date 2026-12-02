@@ -1,0 +1,123 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Anthropic /v1/messages round trip through the gateway pipeline.
+func TestAnthropicAdapterRoundTrip(t *testing.T) {
+	srv := anthropicUpstream(t)
+	defer srv.Close()
+	g, err := newGateway(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup(g, []Provider{{ID: "p1", Name: "p1", BaseURL: srv.URL + "/v1", Enabled: true, LimitScope: "account", CooldownSec: 60}},
+		[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
+		map[string][]string{"p1": {"m1"}})
+	body := `{"model":"m1","max_tokens":100,"system":"be terse","messages":[{"role":"user","content":"hi"}]}`
+	r := httptest.NewRequest("POST", "http://127.0.0.1/v1/messages", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("not anthropic shape: %v: %s", err, w.Body.String())
+	}
+	if out.Role != "assistant" || len(out.Content) == 0 || out.Content[0].Text == "" {
+		t.Fatalf("bad anthropic response: %s", w.Body.String())
+	}
+}
+
+// Ollama /api/chat round trip.
+func TestOllamaAdapterRoundTrip(t *testing.T) {
+	srv := anthropicUpstream(t)
+	defer srv.Close()
+	g, err := newGateway(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup(g, []Provider{{ID: "p1", Name: "p1", BaseURL: srv.URL + "/v1", Enabled: true, LimitScope: "account", CooldownSec: 60}},
+		[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
+		map[string][]string{"p1": {"m1"}})
+	body := `{"model":"m1","messages":[{"role":"user","content":"hi"}],"stream":false}`
+	r := httptest.NewRequest("POST", "http://127.0.0.1/api/chat", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Message struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"message"`
+		Done bool `json:"done"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Message.Content == "" || !out.Done {
+		t.Fatalf("bad ollama response: %v: %s", err, w.Body.String())
+	}
+}
+
+// PII redaction is applied before the request reaches the provider when enabled.
+func TestProxyRedactsPII(t *testing.T) {
+	var seen string
+	srv := httptest.NewServer(jsonUpstream(func(m map[string]any) {
+		msgs, _ := m["messages"].([]any)
+		if len(msgs) > 0 {
+			mm, _ := msgs[0].(map[string]any)
+			seen, _ = mm["content"].(string)
+		}
+	}))
+	defer srv.Close()
+	g, err := newGateway(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup(g, []Provider{{ID: "p1", Name: "p1", BaseURL: srv.URL + "/v1", Enabled: true, LimitScope: "account", CooldownSec: 60}},
+		[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
+		map[string][]string{"p1": {"m1"}})
+	g.settings.RedactPII = true
+	body := `{"model":"m1","messages":[{"role":"user","content":"my mail is a@b.com"}]}`
+	r := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if seen != "my mail is [بريد محذوف]" {
+		t.Fatalf("upstream saw %q", seen)
+	}
+	if w.Header().Get("X-PII-Redacted") != "1" {
+		t.Fatal("missing X-PII-Redacted header")
+	}
+}
+
+func anthropicUpstream(t *testing.T) *httptest.Server {
+	return httptest.NewServer(jsonUpstream(nil))
+}
+
+func jsonUpstream(capture func(map[string]any)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		json.NewDecoder(r.Body).Decode(&m)
+		if capture != nil {
+			capture(m)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": "hello back"}, "finish_reason": "stop"}},
+		})
+	})
+}

@@ -19,6 +19,9 @@ type Provider struct {
 	FreeFilter     string   `json:"free_filter"`     // "openrouter_free", "pricing", "all"
 	StaticModels   []string `json:"static_models,omitempty"`
 	ExtraFields    []string `json:"extra_fields,omitempty"`
+	Terms          string   `json:"terms,omitempty"`      // owner-recorded terms status: allowed/limited/unknown
+	TermsURL       string   `json:"terms_url,omitempty"`  // where the owner read it
+	TermsDate      string   `json:"terms_date,omitempty"` // when it was checked
 	CooldownSec    int      `json:"cooldown_sec"`
 	Note           string   `json:"note"`
 	Signup         string   `json:"signup,omitempty"`  // where the user creates the account/key
@@ -61,6 +64,8 @@ func (p Paths) MasterKey() string  { return filepath.Join(p.Data(), "master.key"
 func (p Paths) Logs() string       { return filepath.Join(p.Data(), "logs") }
 func (p Paths) ModelCache() string { return filepath.Join(p.Data(), "models-cache.json") }
 func (p Paths) State() string      { return filepath.Join(p.Data(), "state.json") }
+func (p Paths) Settings() string   { return filepath.Join(p.Data(), "settings.json") }
+func (p Paths) SemCache() string   { return filepath.Join(p.Data(), "sem-cache.json") }
 
 func readJSON(path string, v any) error {
 	b, err := os.ReadFile(path)
@@ -105,6 +110,10 @@ type Gateway struct {
 	DesignModels   map[string][]string // provider id -> image models, design phase only (never chat/code)
 	cool           map[string]time.Time
 	strikes        map[string]int
+	usage          map[string]int
+	settings       appSettings
+	semMu          sync.Mutex
+	semCache       semCacheStore
 	acc            map[string]*accState
 	Now            func() time.Time
 	client         httpDoer

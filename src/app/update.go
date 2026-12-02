@@ -62,8 +62,9 @@ type UpdateConfig struct {
 	Repo    string `json:"repo"`
 	Auto    bool   `json:"auto"`
 	AutoSet bool   `json:"auto_set,omitempty"` // true once the user chose auto on or off with the current UI
-	APIBase string `json:"api_base,omitempty"` // for tests or GitHub Enterprise
-	WebBase string `json:"web_base,omitempty"` // for tests or GitHub Enterprise (the html site)
+	APIBase    string `json:"api_base,omitempty"`    // for tests or GitHub Enterprise
+	WebBase    string `json:"web_base,omitempty"`    // for tests or GitHub Enterprise (the html site)
+	ETagNative string `json:"etag_native,omitempty"` // ETag of the last releases-list poll (native path)
 }
 
 type UpdateInfo struct {
@@ -84,11 +85,12 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 	c := UpdateConfig{Repo: DefaultRepo, APIBase: "https://api.github.com", WebBase: "https://github.com", Auto: true}
 	if b, err := os.ReadFile(g.updateCfgPath()); err == nil {
 		var f struct {
-			Repo    string `json:"repo"`
-			Auto    *bool  `json:"auto"`
-			AutoSet bool   `json:"auto_set"`
-			APIBase string `json:"api_base"`
-			WebBase string `json:"web_base"`
+			Repo       string `json:"repo"`
+			Auto       *bool  `json:"auto"`
+			AutoSet    bool   `json:"auto_set"`
+			APIBase    string `json:"api_base"`
+			WebBase    string `json:"web_base"`
+			ETagNative string `json:"etag_native"`
 		}
 		if json.Unmarshal(b, &f) == nil {
 			if f.Repo != "" {
@@ -99,6 +101,9 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 			}
 			if f.WebBase != "" {
 				c.WebBase = f.WebBase
+			}
+			if f.ETagNative != "" {
+				c.ETagNative = f.ETagNative
 			}
 			// updates always auto-install (zero clicks is a hard requirement);
 			// any saved auto=false comes from an old UI and is ignored on purpose
@@ -343,7 +348,13 @@ func (g *Gateway) logCheckLine(line string) {
 // skips prereleases) and reports the newest release that ships a -native asset. It never
 // points at the classic web-app zip: the native shell would not be able to apply it.
 func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) UpdateInfo {
-	b, err := httpGetTimeout(cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=10", 4<<20, updCheckTimeout)
+	req, _ := http.NewRequest("GET", cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=10", nil)
+	req.Header.Set("User-Agent", "CompanyApp-updater")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if cfg.ETagNative != "" {
+		req.Header.Set("If-None-Match", cfg.ETagNative) // 304 = nothing new, and does not burn the rate limit
+	}
+	resp, err := (&http.Client{Timeout: updCheckTimeout, Transport: updTransport}).Do(req)
 	if err != nil {
 		if isNetErr(err) {
 			info.Error = updateNetMsg
@@ -351,6 +362,28 @@ func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) Update
 			info.Error = "مقدرتش أوصل لمصدر التحديث: " + err.Error()
 		}
 		return info
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified { // no new releases since the last poll
+		g.mu.Lock()
+		last := g.lastUpdate
+		g.mu.Unlock()
+		last.Error, last.CheckedAt = "", info.CheckedAt
+		last.Current = info.Current
+		return last
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+		info.Error = updateNetMsg // quiet backoff; the loop retries later
+		return info
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil || resp.StatusCode != 200 {
+		info.Error = "مقدرتش أوصل لمصدر التحديث"
+		return info
+	}
+	if et := resp.Header.Get("ETag"); et != "" && et != cfg.ETagNative {
+		cfg.ETagNative = et
+		g.saveUpdateCfg(cfg)
 	}
 	var rels []struct {
 		Tag    string `json:"tag_name"`
@@ -364,6 +397,14 @@ func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) Update
 		info.Error = "رد مصدر التحديث مش مفهوم"
 		return info
 	}
+	// Pick the NEWEST release that ships a native asset. The releases list is not
+	// ordered by our tag scheme (a full release sorts above prereleases whatever
+	// its number), so taking the first hit can offer an old build: compare every
+	// candidate and keep the best tag (native-win-N numerically, else semver).
+	type cand struct {
+		tag, body, zipURL, sumURL string
+	}
+	var best *cand
 	for _, rel := range rels {
 		var zipURL, sumURL string
 		for _, a := range rel.Assets {
@@ -379,14 +420,46 @@ func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) Update
 		if zipURL == "" {
 			continue
 		}
-		info.Latest, info.Notes = strings.TrimPrefix(rel.Tag, "v"), rel.Body
-		if rel.Tag != "v"+Version && rel.Tag != Version {
-			info.Available = true
-			info.zipURL, info.sumURL = zipURL, sumURL
+		c := cand{rel.Tag, rel.Body, zipURL, sumURL}
+		if best == nil || tagBetter(c.tag, best.tag) {
+			b := c
+			best = &b
 		}
+	}
+	if best == nil {
 		return info
 	}
+	info.Latest, info.Notes = strings.TrimPrefix(best.tag, "v"), best.body
+	if best.tag != "v"+Version && best.tag != Version && tagBetter(best.tag, Version) {
+		info.Available = true
+		info.zipURL, info.sumURL = best.zipURL, best.sumURL
+	}
 	return info
+}
+
+// tagBetter reports whether release tag a is newer than tag/version b.
+// Native builds tag native-win-N (numeric); classic builds tag vX.Y.Z (semver).
+// Mixed schemes: a native-win-N tag counts as newer only against another
+// native-win tag; a current build without a native-win tag (unversioned dev
+// build) treats any native-win tag as newer.
+func tagBetter(a, b string) bool {
+	if an, ok := nativeTagNum(a); ok {
+		if bn, ok2 := nativeTagNum(b); ok2 {
+			return an > bn
+		}
+		return true // b is a semver/unversioned build: any native-win tag is newer
+	}
+	return newer(a, b)
+}
+
+// nativeTagNum extracts N from a native-win-N tag.
+func nativeTagNum(tag string) (int, bool) {
+	const p = "native-win-"
+	if !strings.HasPrefix(tag, p) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(tag, p))
+	return n, err == nil
 }
 
 func (g *Gateway) checkUpdateNet() (info UpdateInfo) {
@@ -484,10 +557,28 @@ func (g *Gateway) autoUpdatePass(lastApplyFail time.Time) (UpdateInfo, time.Time
 		return info, lastApplyFail
 	}
 	switch {
+	case NativeUI == "1" && g.isBadVersion(info.Latest):
+		g.logCheckLine("apply skipped " + info.Latest + ": it failed to start before and was rolled back")
+	case NativeUI == "1" && g.engine().BusyForUpdate():
+		g.updateLog("apply skipped " + info.Latest + ": a build is running right now")
+	case NativeUI == "1" && time.Since(lastApplyFail) <= applyFailRetry:
+		// quiet retry soon
 	case NativeUI == "1":
-		// the native shell shows the available release in Settings; installs are manual
-		if info.Available {
-			g.updateLog("native update available " + info.Latest + " (manual install)")
+		if exe, err := exePathFn(); err == nil {
+			g.updateLog("native apply start " + info.Latest)
+			g.saveState()
+			if err := g.ApplyUpdateNative(info, exe); err != nil {
+				lastApplyFail = time.Now()
+				restartLogDir = g.P.Logs()
+				restartLog("native update to " + info.Latest + " failed: " + err.Error())
+				g.updateLog("apply failed " + info.Latest + ": " + err.Error())
+				g.mu.Lock()
+				g.lastUpdate.Error = "التحديث التلقائي فشل: " + err.Error()
+				g.lastApply, g.lastApplyAt = "فشل التثبيت: "+err.Error(), time.Now()
+				g.mu.Unlock()
+				g.saveState()
+			}
+			// on success ApplyUpdateNative already spawned the swapper and exited the process
 		}
 	case !g.loadUpdateCfg().Auto:
 		g.updateLog("apply skipped " + info.Latest + ": auto off")
@@ -531,29 +622,10 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 	if !info.Available {
 		return errors.New("مفيش نسخة جديدة جاهزة")
 	}
-	sumRaw, err := httpGetTimeout(info.sumURL, 1<<16, time.Minute)
+	zb, err := downloadVerifiedZip(info)
 	if err != nil {
-		g.updateLog("apply: sha256 download failed: " + err.Error())
+		g.updateLog("apply: download/verify failed: " + err.Error())
 		return err
-	}
-	fields := strings.Fields(string(sumRaw))
-	if len(fields) == 0 || len(fields[0]) != 64 {
-		return errors.New("ملف الـ sha256 مش سليم")
-	}
-	want := strings.ToLower(fields[0])
-	zb, err := httpGet(info.zipURL, 300<<20)
-	if err != nil && isNetErr(err) { // transient drop: one retry before giving up this round
-		g.updateLog("apply: zip download failed (" + err.Error() + "), retrying once")
-		time.Sleep(3 * time.Second)
-		zb, err = httpGet(info.zipURL, 300<<20)
-	}
-	if err != nil {
-		g.updateLog("apply: zip download failed: " + err.Error())
-		return err
-	}
-	got := sha256.Sum256(zb)
-	if hex.EncodeToString(got[:]) != want {
-		return errors.New("البصمة (sha256) مش مطابقة، التحديث اتلغى والنسخة الحالية سليمة")
 	}
 	g.updateLog(fmt.Sprintf("apply: zip ok (%d bytes, sha256 verified)", len(zb)))
 	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
@@ -614,6 +686,144 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 	g.updateLog("apply: swapped exe to " + info.Latest)
 	restartExpect = info.Latest
 	return nil
+}
+
+// ApplyUpdateNative downloads the full native bundle zip, verifies its sha256,
+// stages it next to the install dir, then hands the swap to a detached script that
+// kills this process and the shell, moves the new bundle in place (keeping the old
+// one as .prev for rollback), and relaunches. On success this function never
+// returns: the process exits. exePath is the running backend exe
+// (<install>/_internal/zaynox-backend.exe in the PyInstaller bundle).
+func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
+	zb, err := downloadVerifiedZip(info)
+	if err != nil {
+		return err
+	}
+	g.updateLog(fmt.Sprintf("native apply: zip ok (%d bytes, sha256 verified)", len(zb)))
+	script, err := stageNativeUpdate(zb, exePath, info.Latest)
+	if err != nil {
+		return err
+	}
+	g.updateLog("native apply: staged, swapping and restarting")
+	restartLogDir = g.P.Logs()
+	restartLog("native update to " + info.Latest + " staged, swapping")
+	spawnDetachedFn(script)
+	exitFn(0)
+	return nil
+}
+
+// spawnDetachedFn / exitFn are vars so tests can observe without a real swap.
+var spawnDetachedFn = func(script string) {
+	c := exec.Command(script)
+	hideWindow(c)
+	c.Dir = filepath.Dir(script)
+	_ = c.Start()
+}
+var exitFn = os.Exit
+
+// stageNativeUpdate extracts the bundle zip into <install>.new and writes the swap
+// script <install>-swap.bat next to it. Returns the script path.
+func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
+	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
+	if err != nil {
+		return "", errors.New("ملف التحديث تالف")
+	}
+	binDir := filepath.Dir(exePath)
+	installDir := binDir
+	if strings.EqualFold(filepath.Base(binDir), "_internal") {
+		installDir = filepath.Dir(binDir)
+	}
+	staging := installDir + ".new"
+	os.RemoveAll(staging)
+	// the zip ships one top folder (Zaynox/...); strip it so staging == bundle root
+	strip := ""
+	for _, f := range zr.File {
+		parts := strings.SplitN(filepath.ToSlash(f.Name), "/", 2)
+		if len(parts) == 2 && parts[1] != "" {
+			strip = parts[0] + "/"
+			break
+		}
+	}
+	for _, f := range zr.File {
+		name := strings.TrimPrefix(filepath.ToSlash(f.Name), strip)
+		if name == "" {
+			continue
+		}
+		dst := filepath.Join(staging, filepath.FromSlash(name))
+		if !strings.HasPrefix(dst, staging) {
+			return "", errors.New("ملف التحديث فيه مسار مش أمن")
+		}
+		if f.FileInfo().IsDir() {
+			os.MkdirAll(dst, 0o755)
+			continue
+		}
+		os.MkdirAll(filepath.Dir(dst), 0o755)
+		rc, err := f.Open()
+		if err != nil {
+			return "", err
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, 300<<20))
+		rc.Close()
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(dst, data, 0o755); err != nil {
+			return "", err
+		}
+	}
+	// smoke check: the staged bundle must contain the backend exe we are replacing
+	if _, err := os.Stat(filepath.Join(staging, filepath.Base(binDir), filepath.Base(exePath))); err != nil {
+		os.RemoveAll(staging)
+		return "", errors.New("النسخة الجديدة ناقصها ملف التشغيل، التحديث اتلغى")
+	}
+	prev := installDir + ".prev"
+	self := exePath
+	shell := filepath.Join(installDir, "Zaynox.exe")
+	bat := installDir + "-swap.bat"
+	lines := []string{
+		"@echo off",
+		"rem waits for the app to exit, swaps the bundle, relaunches",
+		"ping -n 4 127.0.0.1 >nul",
+		"taskkill /PID " + fmt.Sprint(os.Getpid()) + " /F >nul 2>&1",
+		"taskkill /PID " + fmt.Sprint(os.Getppid()) + " /F >nul 2>&1",
+		"ping -n 2 127.0.0.1 >nul",
+		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\"",
+		"move \"" + installDir + "\" \"" + prev + "\" >nul",
+		"move \"" + staging + "\" \"" + installDir + "\" >nul",
+		"start \"\" \"" + shell + "\"",
+		"del \"%~f0\"",
+	}
+	if err := os.WriteFile(bat, []byte(strings.Join(lines, "\r\n")), 0o755); err != nil {
+		return "", err
+	}
+	_ = self
+	return bat, nil
+}
+
+// downloadVerifiedZip fetches the update zip and checks it against the .sha256 asset.
+func downloadVerifiedZip(info UpdateInfo) ([]byte, error) {
+	sumRaw, err := httpGetTimeout(info.sumURL, 1<<16, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Fields(string(sumRaw))
+	if len(fields) == 0 || len(fields[0]) != 64 {
+		return nil, errors.New("ملف الـ sha256 مش سليم")
+	}
+	want := strings.ToLower(fields[0])
+	zb, err := httpGet(info.zipURL, 300<<20)
+	if err != nil && isNetErr(err) {
+		time.Sleep(3 * time.Second)
+		zb, err = httpGet(info.zipURL, 300<<20)
+	}
+	if err != nil {
+		return nil, err
+	}
+	got := sha256.Sum256(zb)
+	if hex.EncodeToString(got[:]) != want {
+		return nil, errors.New("البصمة (sha256) مش مطابقة، التحديث اتلغى والنسخة الحالية سليمة")
+	}
+	return zb, nil
 }
 
 // renameRetry renames with retries: on Windows an antivirus or the search indexer can
