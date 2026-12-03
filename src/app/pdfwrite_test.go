@@ -134,16 +134,33 @@ func TestPDFTextCopiesBackAsArabic(t *testing.T) {
 		}
 		t.Skip(why + "; the ToUnicode map is covered by TestPDFHasToUnicodeForCopiedText")
 	}
-	py := ""
-	for _, name := range []string{"python3", "python"} {
-		p, err := exec.LookPath(name)
-		if err == nil && exec.Command(p, "-c", "import pypdf").Run() == nil {
-			py = p
-			break
+	// First interpreter that imports pypdf wins. On the Windows runners setup-python
+	// gives python.exe and the py launcher, and python3 may be a Store stub.
+	type cand struct {
+		name string
+		pre  []string
+	}
+	var py string
+	var pyPre []string
+	var tried []string
+	for _, c := range []cand{{"python", nil}, {"py", []string{"-3"}}, {"python3", nil}} {
+		p, err := exec.LookPath(c.name)
+		if err != nil {
+			tried = append(tried, fmt.Sprintf("%s: not found (%v)", c.name, err))
+			continue
 		}
+		var stderr bytes.Buffer
+		cmd := exec.Command(p, append(append([]string{}, c.pre...), "-c", "import pypdf")...)
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			tried = append(tried, fmt.Sprintf("%s: found at %s, import pypdf failed: %v, stderr: %s", c.name, p, err, strings.TrimSpace(stderr.String())))
+			continue
+		}
+		py, pyPre = p, c.pre
+		break
 	}
 	if py == "" {
-		missing("no python with pypdf here")
+		missing("no python with pypdf here. Tried: " + strings.Join(tried, " | "))
 	}
 	body := []string{"سلام عليكم", "لا إله إلا الله", "تقرير عربي"}
 	pdf, err := buildArabicPDF("تقرير", body)
@@ -157,7 +174,7 @@ func TestPDFTextCopiesBackAsArabic(t *testing.T) {
 	script := `import sys, json, pypdf
 r = pypdf.PdfReader(sys.argv[1])
 print(json.dumps("".join(p.extract_text() or "" for p in r.pages)))`
-	out, err := exec.Command(py, "-c", script, path).Output()
+	out, err := exec.Command(py, append(append([]string{}, pyPre...), "-c", script, path)...).Output()
 	if err != nil {
 		t.Fatalf("extracting text back: %v", err)
 	}
