@@ -68,6 +68,24 @@ jobs:
           EXE=zaynox; [ "$RUNNER_OS" = "Windows" ] && EXE=zaynox.exe
           go build -o "../$EXE" ./cmd/zaynox
           go run ./cmd/e2e -bin "../$EXE" -out ../e2e-results.json | tee ../e2e.txt
+      - name: Arabic in a real browser (A22) - headless Chromium, measured, screenshot kept
+        shell: bash
+        run: |
+          # test-only tooling: Chromium is installed on the CI runner to look at the page;
+          # nothing of it ships with the app
+          EXE=zaynox; [ "$RUNNER_OS" = "Windows" ] && EXE=zaynox.exe
+          mkdir -p "$RUNNER_TEMP/zxhome-browser" browser-arabic-out "$RUNNER_TEMP/pw"
+          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright-core && npx playwright-core install --with-deps chromium)
+          COMPANYAPP_PORT=8898 COMPANYAPP_HOME="$RUNNER_TEMP/zxhome-browser" COMPANYAPP_NOBROWSER=1 "./$EXE" > browser-app.log 2>&1 &
+          APP_PID=$!
+          ok=0
+          for i in $(seq 1 60); do sleep 1; if curl -fsS http://127.0.0.1:8898/api/version >/dev/null; then ok=1; break; fi; done
+          [ "$ok" = "1" ] || { echo "app did not start for the browser check"; cat browser-app.log; exit 1; }
+          cp src/scripts/browser-arabic.mjs "$RUNNER_TEMP/pw/"
+          rc=0
+          (cd "$RUNNER_TEMP/pw" && node browser-arabic.mjs http://127.0.0.1:8898/ "$GITHUB_WORKSPACE/browser-arabic-out" "$GITHUB_WORKSPACE/e2e-results.json") || rc=$?
+          kill $APP_PID 2>/dev/null || true
+          exit $rc
       - name: Launch the built binary and prove it really runs
         shell: bash
         # a green build is not proof the program starts. On Windows this starts the
@@ -98,6 +116,8 @@ jobs:
             e2e.txt
             version.json
             app-launch.log
+            browser-arabic-out/
+            browser-app.log
       - name: Fail this OS if tests failed
         shell: bash
         run: '[ -z "$GOTEST_FAILED" ] || { echo "go test failed on ${{ matrix.os }}"; exit 1; }'

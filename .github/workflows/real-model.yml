@@ -1,0 +1,37 @@
+name: real-model
+# A23: does the app understand colloquial Egyptian Arabic? This needs a real model, so it is
+# run by hand (never on every push, it spends the owner's free quota) with the key stored as
+# the repository secret ZAYNOX_REAL_OPENROUTER_KEY. The key is only ever an environment
+# variable of this one step; the tool never prints it and the app only sees it in a
+# throwaway home folder.
+on:
+  workflow_dispatch:
+
+jobs:
+  intent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Build the app and run the real-model intent check
+        shell: bash
+        env:
+          ZAYNOX_REAL_OPENROUTER_KEY: ${{ secrets.ZAYNOX_REAL_OPENROUTER_KEY }}
+        run: |
+          cd src
+          go build -o ../zaynox ./cmd/zaynox
+          rc=0
+          go run ./cmd/realintent -bin ../zaynox -out ../real-intent-results.json | tee ../real-intent.txt || rc=$?
+          # 3 = not run (no key, or the key is capped): say so loudly, never go green on nothing
+          [ "$rc" != "3" ] || { echo "::error::real-model check NOT RUN (see log above)"; }
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-intent
+          path: |
+            real-intent.txt
+            real-intent-results.json
