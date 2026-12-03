@@ -525,6 +525,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	same := 0
 	var firstFail []GateResult
 	var hist []stuckStep
+	// Baseline for the conflict check: what the project looked like when this item
+	// started. A file changed on disk after this point is not overwritten blindly.
+	base := conflictSnapshot(dir)
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
 		r.set(func(s *RunState) { s.Attempt = attempt })
 		// company ladder: build team (medium models) -> supervisor (strong) -> general supervisor/manager (strongest, benchmark-ranked)
@@ -657,12 +660,18 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				e.emit(project, "info", role, "", it.Num, "الكتابة اتوقفت: "+why)
 				continue
 			}
+			if changed, why := conflictCheck(base, dir, f.Path); changed {
+				bad += "مرفوض (" + f.Path + "): " + why + "\n"
+				e.emit(project, "info", role, "", it.Num, why)
+				continue
+			}
 			e.g.Mem.BackupBeforeWrite(project, dir, f.Path)
 			os.MkdirAll(filepath.Dir(full), 0o755)
 			if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
 				bad += "كتابة فشلت: " + f.Path + "\n"
 				continue
 			}
+			base[filepath.ToSlash(f.Path)] = fileFingerprint(full) // our own write is the new baseline
 			wrote = append(wrote, f.Path)
 		}
 		e.emit(project, "write", role, e.State(project).Model, it.Num, "كتب: "+strings.Join(wrote, ", "))
