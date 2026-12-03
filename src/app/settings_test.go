@@ -15,7 +15,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("defaults: redact_pii on, sem_cache off, got %+v", g.settings)
 	}
 	mux := g.Handler()
-	req := httptest.NewRequest("POST", "http://127.0.0.1/api/settings", strings.NewReader(`{"redact_pii":true,"semantic_cache":true}`))
+	req := localReq("POST", "http://127.0.0.1/api/settings", strings.NewReader(`{"redact_pii":true,"semantic_cache":true}`))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	if w.Code != 200 {
@@ -95,7 +95,7 @@ func TestProviderTermsEndpoint(t *testing.T) {
 	}
 	mux := g.Handler()
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1/api/provider/terms", nil))
+	mux.ServeHTTP(w, localReq("GET", "http://127.0.0.1/api/provider/terms", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"terms"`) {
 		t.Fatalf("terms endpoint: %d %s", w.Code, w.Body)
 	}

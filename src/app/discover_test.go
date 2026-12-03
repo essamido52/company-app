@@ -13,7 +13,7 @@ func TestSuggestionsEndpoint(t *testing.T) {
 	}
 	mux := g.Handler()
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1/api/suggest", nil))
+	mux.ServeHTTP(w, localReq("GET", "http://127.0.0.1/api/suggest", nil))
 	body := w.Body.String()
 	if w.Code != 200 {
 		t.Fatalf("suggest: %d", w.Code)

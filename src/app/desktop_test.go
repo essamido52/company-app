@@ -115,7 +115,7 @@ func TestLinuxEndpoints(t *testing.T) {
 	g.registerDesktop(mux)
 
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/linux/status", nil))
+	mux.ServeHTTP(rec, localReq("GET", "/api/linux/status", nil))
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -125,7 +125,7 @@ func TestLinuxEndpoints(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder() // install is a Windows-only action, refused elsewhere
-	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/linux/install", nil))
+	mux.ServeHTTP(rec, localReq("POST", "/api/linux/install", nil))
 	if rec.Code != 400 {
 		t.Fatalf("install must be refused off Windows: %d", rec.Code)
 	}

@@ -41,7 +41,7 @@ func setup(g *Gateway, provs []Provider, accs []Account, models map[string][]str
 
 func post(g *Gateway, model string, stream bool) *httptest.ResponseRecorder {
 	b, _ := json.Marshal(map[string]any{"model": model, "stream": stream, "messages": []any{map[string]string{"role": "user", "content": "hi"}}})
-	r := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b))
+	r := localReq("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b))
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	return w
@@ -268,13 +268,13 @@ func TestKeysEncryptedAndNotLogged(t *testing.T) {
 // other websites must not be able to drive the local gateway.
 func TestGuardBlocksForeignOriginAndHost(t *testing.T) {
 	g := testGW(t)
-	r := httptest.NewRequest("GET", "http://evil.example/api/status", nil)
+	r := localReq("GET", "http://evil.example/api/status", nil)
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	if w.Code != 403 {
 		t.Fatalf("foreign host: %d", w.Code)
 	}
-	r = httptest.NewRequest("POST", "http://127.0.0.1:8787/api/models/refresh", nil)
+	r = localReq("POST", "http://127.0.0.1:8787/api/models/refresh", nil)
 	r.Header.Set("Origin", "https://evil.example")
 	w = httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
@@ -342,14 +342,14 @@ func TestRulesAndLessonsInjected(t *testing.T) {
 	setup(g, []Provider{{ID: "p", BaseURL: srv.URL, Enabled: true, LimitScope: "account", RotateAccounts: true}},
 		[]Account{{ID: "a", Provider: "p", Label: "A", Key: "K", Enabled: true}}, map[string][]string{"p": {"deepseek-v3"}})
 	b, _ := json.Marshal(map[string]any{"model": "auto", "messages": []any{map[string]string{"role": "user", "content": "write SQL query for users"}}})
-	r := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b))
+	r := localReq("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b))
 	r.Header.Set("X-Project", "shop")
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	if w.Code != 200 || !strings.Contains(got, "RULE-SHOP-ONLY") || !strings.Contains(got, "ممنوع TODO") || !strings.Contains(got, "never concatenate SQL") || strings.Contains(got, "unrelated button") {
 		t.Fatalf("code %d upstream body: %s", w.Code, got)
 	}
-	r = httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b))
+	r = localReq("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b))
 	r.Header.Set("X-Project", "../x")
 	w = httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
@@ -417,7 +417,7 @@ func TestProjectsHidesSelftestRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r := httptest.NewRequest("GET", "http://127.0.0.1/api/projects", nil)
+	r := localReq("GET", "http://127.0.0.1/api/projects", nil)
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	if w.Code != 200 {
@@ -439,4 +439,13 @@ func TestProjectsHidesSelftestRuns(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(g.P.Root, "projects", "selftest-20261201-213306")); err != nil {
 		t.Fatal("selftest project must stay on disk")
 	}
+}
+
+// localReq builds a request as the local app would send it: loopback remote
+// address, so the gateway key guard stays out of the way. A test that means a
+// remote client sets RemoteAddr itself afterwards.
+func localReq(method, target string, body io.Reader) *http.Request {
+	r := httptest.NewRequest(method, target, body)
+	r.RemoteAddr = "127.0.0.1:5555"
+	return r
 }

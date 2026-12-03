@@ -20,7 +20,7 @@ func TestAnthropicAdapterRoundTrip(t *testing.T) {
 		[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
 		map[string][]string{"p1": {"m1"}})
 	body := `{"model":"m1","max_tokens":100,"system":"be terse","messages":[{"role":"user","content":"hi"}]}`
-	r := httptest.NewRequest("POST", "http://127.0.0.1/v1/messages", strings.NewReader(body))
+	r := localReq("POST", "http://127.0.0.1/v1/messages", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	if w.Code != 200 {
@@ -52,7 +52,7 @@ func TestOllamaAdapterRoundTrip(t *testing.T) {
 		[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
 		map[string][]string{"p1": {"m1"}})
 	body := `{"model":"m1","messages":[{"role":"user","content":"hi"}],"stream":false}`
-	r := httptest.NewRequest("POST", "http://127.0.0.1/api/chat", strings.NewReader(body))
+	r := localReq("POST", "http://127.0.0.1/api/chat", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	if w.Code != 200 {
@@ -90,7 +90,7 @@ func TestProxyRedactsPII(t *testing.T) {
 		map[string][]string{"p1": {"m1"}})
 	g.settings.RedactPII = true
 	body := `{"model":"m1","messages":[{"role":"user","content":"my mail is a@b.com"}]}`
-	r := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", strings.NewReader(body))
+	r := localReq("POST", "http://127.0.0.1/v1/chat/completions", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	if w.Code != 200 {
@@ -138,7 +138,7 @@ func TestNewAdaptersRoundTrip(t *testing.T) {
 		return g
 	}
 	post := func(g *Gateway, path, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "http://127.0.0.1"+path, strings.NewReader(body))
+		r := localReq("POST", "http://127.0.0.1"+path, strings.NewReader(body))
 		w := httptest.NewRecorder()
 		g.Handler().ServeHTTP(w, r)
 		return w

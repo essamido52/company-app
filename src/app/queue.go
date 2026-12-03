@@ -108,6 +108,7 @@ func queueBody(raw json.RawMessage) (json.RawMessage, bool) {
 
 func (g *Gateway) queueSend(path string, body []byte) (int, string) {
 	req := httptest.NewRequest("POST", "http://127.0.0.1"+path, bytes.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:1" // an internal replay is the local app talking to itself
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	g.Handler().ServeHTTP(rec, req)

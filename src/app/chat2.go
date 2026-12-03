@@ -208,7 +208,8 @@ func (g *Gateway) registerChat2(mux *http.ServeMux) {
 			p := filepath.Join(g.uploadsDir(), filepath.Base(a.ID))
 			if isTextFile(a.Name) && a.Size < 512<<10 {
 				if b, err := os.ReadFile(p); err == nil {
-					ctxAdd = append(ctxAdd, "ملف مرفوع "+a.Name+":\n```\n"+string(b)+"\n```")
+					small, _, _ := g.compressAndLog("file:"+a.Name, string(b), fileCtxMaxChars)
+					ctxAdd = append(ctxAdd, "ملف مرفوع "+a.Name+":\n```\n"+small+"\n```")
 					continue
 				}
 			}
@@ -242,6 +243,9 @@ func (g *Gateway) registerChat2(mux *http.ServeMux) {
 		msgs[len(msgs)-1].Content = userText // attach file context to the live message only
 		if sc := skillContext(in.Text); sc != "" {
 			msgs = append(msgs, Msg{"system", sc})
+		}
+		if lib := g.skillsInject(in.Text, "chat2"); lib != "" { // library skills, matched and budgeted
+			msgs = append(msgs, Msg{"system", lib})
 		}
 		if lc := libContext(in.Text, 3); lc != "" {
 			msgs = append(msgs, Msg{"system", lc})

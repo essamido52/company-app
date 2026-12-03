@@ -33,7 +33,7 @@ func TestPackViewRestoreAndSizes(t *testing.T) {
 	}
 	// viewer returns the exact original text
 	rel := "data/logs/gateway-2020-01-01.jsonl.zst"
-	r := httptest.NewRequest("GET", "http://127.0.0.1/api/store/view?path="+rel, nil)
+	r := localReq("GET", "http://127.0.0.1/api/store/view?path="+rel, nil)
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	if w.Code != 200 || w.Body.String() != orig {
@@ -41,7 +41,7 @@ func TestPackViewRestoreAndSizes(t *testing.T) {
 	}
 	// path traversal and secrets are refused
 	for _, bad := range []string{"data/master.key", "../etc/passwd", "config/accounts.enc"} {
-		r = httptest.NewRequest("GET", "http://127.0.0.1/api/store/view?path="+bad, nil)
+		r = localReq("GET", "http://127.0.0.1/api/store/view?path="+bad, nil)
 		w = httptest.NewRecorder()
 		g.Handler().ServeHTTP(w, r)
 		if w.Code != 400 {
@@ -53,7 +53,7 @@ func TestPackViewRestoreAndSizes(t *testing.T) {
 		t.Fatalf("stats %+v", st)
 	}
 	// export gives readable copy
-	r = httptest.NewRequest("POST", "http://127.0.0.1/api/store/export", nil)
+	r = localReq("POST", "http://127.0.0.1/api/store/export", nil)
 	w = httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	b, err := os.ReadFile(filepath.Join(g.P.Data(), "readable-export", "data", "logs", "gateway-2020-01-01.jsonl"))

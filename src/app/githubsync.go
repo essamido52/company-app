@@ -25,6 +25,7 @@ import (
 )
 
 var githubAPIBase = "https://api.github.com"
+var githubRawBase = "https://raw.githubusercontent.com"
 
 var ghRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 var ghRefRe = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,100}$`)

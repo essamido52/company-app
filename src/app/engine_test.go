@@ -32,7 +32,7 @@ func engGW(t *testing.T, llm LLM) (*Gateway, *Engine) {
 
 func call(g *Gateway, path string, body any) *httptest.ResponseRecorder {
 	b, _ := json.Marshal(body)
-	r := httptest.NewRequest("POST", "http://127.0.0.1"+path, bytes.NewReader(b))
+	r := localReq("POST", "http://127.0.0.1"+path, bytes.NewReader(b))
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	return w
@@ -230,14 +230,14 @@ func TestEditAppendsItemAndPreviewInjectsPicker(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html><body><button id=buy>x</button></body></html>"), 0o644)
 	os.WriteFile(filepath.Join(dir, ".spec-approved"), []byte("secret"), 0o644)
-	r := httptest.NewRequest("GET", "http://127.0.0.1/preview/pv/", nil)
+	r := localReq("GET", "http://127.0.0.1/preview/pv/", nil)
 	rec := httptest.NewRecorder()
 	g.Handler().ServeHTTP(rec, r)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "postMessage") || !strings.Contains(rec.Body.String(), "<button id=buy>") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	for _, bad := range []string{"/preview/pv/.spec-approved", "/preview/pv/../../config/accounts.enc", "/preview/..%2f/x"} {
-		r = httptest.NewRequest("GET", "http://127.0.0.1"+bad, nil)
+		r = localReq("GET", "http://127.0.0.1"+bad, nil)
 		rec = httptest.NewRecorder()
 		g.Handler().ServeHTTP(rec, r)
 		if rec.Code == 200 {

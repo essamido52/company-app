@@ -56,7 +56,7 @@ func s3Do(g *Gateway, method, path string, body any) *httptest.ResponseRecorder 
 	mux := http.NewServeMux()
 	g.registerStream3(mux)
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(method, "http://127.0.0.1"+path, rd))
+	mux.ServeHTTP(w, localReq(method, "http://127.0.0.1"+path, rd))
 	return w
 }
 

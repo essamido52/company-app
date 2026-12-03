@@ -169,6 +169,9 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		if sc := skillContext(in.Text); sc != "" { // built-in capability modules: the engine answers from within
 			msgs = append(msgs, Msg{"system", sc})
 		}
+		if lib := g.skillsInject(in.Text, "project:"+in.Project); lib != "" { // library skills, matched and budgeted
+			msgs = append(msgs, Msg{"system", lib})
+		}
 		if lc := libContext(in.Text, 3); lc != "" { // embedded knowledge base backs the skills with facts
 			msgs = append(msgs, Msg{"system", lc})
 		}

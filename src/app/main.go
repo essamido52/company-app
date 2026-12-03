@@ -279,6 +279,8 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerProtocols(mux)
 	g.registerDiscovery(mux)
 	g.registerSettings(mux)
+	g.registerGatewayAuth(mux)
+	g.registerEmbeddings(mux)
 	g.registerProviderTerms(mux)
 	g.regAPI(mux, "/api/account/delete", g.handleDelete)
 	g.regAPI(mux, "/api/account/toggle", g.handleToggle)
@@ -300,7 +302,7 @@ func (g *Gateway) Handler() http.Handler {
 		g.mu.Unlock()
 		jsonOut(w, map[string]string{"ok": "تم"})
 	})
-	return guard(mux)
+	return g.secure(g.clientAuth(mux))
 }
 
 func jsonOut(w http.ResponseWriter, v any) {

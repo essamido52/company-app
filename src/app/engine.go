@@ -596,8 +596,13 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 					e.emit(project, "tool", role, "", it.Num, "الأداة "+ref.Server+"/"+ref.Tool+" فشلت: "+callErr.Error())
 					continue
 				}
-				results.WriteString("=== TOOL RESULT: " + ref.Server + "/" + ref.Tool + " ===\n" + res + "\n=== END ===\n")
-				e.emit(project, "tool", role, "", it.Num, "الأداة "+ref.Server+"/"+ref.Tool+" ردت ("+fmt.Sprint(len(res))+" حرف)")
+				small, before, after := e.g.compressAndLog("tool:"+ref.Server+"/"+ref.Tool, res, toolResultMaxChars)
+				results.WriteString("=== TOOL RESULT: " + ref.Server + "/" + ref.Tool + " ===\n" + small + "\n=== END ===\n")
+				if after < before {
+					e.emit(project, "tool", role, "", it.Num, "الأداة "+ref.Server+"/"+ref.Tool+" ردت ("+fmt.Sprint(before)+" حرف، اتضغطت لـ "+fmt.Sprint(after)+")")
+				} else {
+					e.emit(project, "tool", role, "", it.Num, "الأداة "+ref.Server+"/"+ref.Tool+" ردت ("+fmt.Sprint(len(res))+" حرف)")
+				}
 			}
 			out, err = e.call(ctx, r, project, role, hint, it.Num, []Msg{{"system", builderSystem}, {"user", prompt + "\n\nطلبت أدوات معلومات ودي نتايجها:\n" + results.String() + "\nدلوقتي كمّل ورد بالملفات النهائية كاملة بالشكل المطلوب."}})
 			if err != nil {

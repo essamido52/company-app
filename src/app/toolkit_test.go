@@ -185,19 +185,19 @@ func TestToolkitAndLibraryEndpoints(t *testing.T) {
 	g.registerInstallers(m)
 
 	rec := httptest.NewRecorder()
-	m.ServeHTTP(rec, httptest.NewRequest("POST", "/api/tools/run", strings.NewReader(`{"tool":"hashid","input":"5f4dcc3b5aa765d61d8327deb882cf99"}`)))
+	m.ServeHTTP(rec, localReq("POST", "/api/tools/run", strings.NewReader(`{"tool":"hashid","input":"5f4dcc3b5aa765d61d8327deb882cf99"}`)))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "MD5") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 
 	rec = httptest.NewRecorder()
-	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/tools/explain?tool=ports", nil))
+	m.ServeHTTP(rec, localReq("GET", "/api/tools/explain?tool=ports", nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "بورت") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 
 	rec = httptest.NewRecorder()
-	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/library/search?q=SQL+injection", nil))
+	m.ServeHTTP(rec, localReq("GET", "/api/library/search?q=SQL+injection", nil))
 	var libRes struct {
 		Results []libEntry `json:"results"`
 	}
@@ -206,13 +206,13 @@ func TestToolkitAndLibraryEndpoints(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	m.ServeHTTP(rec, httptest.NewRequest("GET", "/api/installers", nil))
+	m.ServeHTTP(rec, localReq("GET", "/api/installers", nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Nmap") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 
 	rec = httptest.NewRecorder() // unknown tool id must 404, never crash
-	m.ServeHTTP(rec, httptest.NewRequest("POST", "/api/installers/run?id=nope", nil))
+	m.ServeHTTP(rec, localReq("POST", "/api/installers/run?id=nope", nil))
 	if rec.Code != 404 {
 		t.Fatalf("%d", rec.Code)
 	}

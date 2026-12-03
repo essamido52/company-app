@@ -26,7 +26,7 @@ func s2do(mux *http.ServeMux, method, url string, body any) *httptest.ResponseRe
 	} else {
 		rd = bytes.NewReader(nil)
 	}
-	r := httptest.NewRequest(method, url, rd)
+	r := localReq(method, url, rd)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	return w

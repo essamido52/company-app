@@ -2727,6 +2727,45 @@ class OpsPage(QWidget):
         self.prioLbl.setWordWrap(True)
         prioRow.addWidget(prioLbl); prioRow.addWidget(self.prioBox); prioRow.addWidget(self.prioBtn); prioRow.addWidget(self.prioLbl, 1)
         tl.addLayout(prioRow)
+        skRow = QHBoxLayout()
+        skRow.setSpacing(8)
+        self.skRepo = QLineEdit()
+        self.skRepo.setPlaceholderText("repo مهارات عام (owner/name)…")
+        self.skImportBtn = QPushButton("استورد مهارات")
+        self.skImportBtn.setObjectName("ghostBtn")
+        self.skCollBox = QComboBox()
+        self.skCollBox.setMinimumWidth(130)
+        self.skOnBtn = QPushButton("فعّل")
+        self.skOnBtn.setObjectName("ghostBtn")
+        self.skOffBtn = QPushButton("وقّف")
+        self.skOffBtn.setObjectName("ghostBtn")
+        skRow.addWidget(self.skRepo, 1)
+        skRow.addWidget(self.skImportBtn)
+        skRow.addWidget(self.skCollBox)
+        skRow.addWidget(self.skOnBtn)
+        skRow.addWidget(self.skOffBtn)
+        tl.addLayout(skRow)
+        self.skLbl = QLabel("")
+        self.skLbl.setObjectName("projMeta")
+        self.skLbl.setWordWrap(True)
+        tl.addWidget(self.skLbl)
+        gwRow = QHBoxLayout()
+        gwRow.setSpacing(8)
+        self.gwKeyIn = QLineEdit()
+        self.gwKeyIn.setPlaceholderText("مفتاح بوابة العملاء (للأجهزة التانية)…")
+        self.gwKeyIn.setEchoMode(QLineEdit.Password)
+        self.gwSaveBtn = QPushButton("حفظ مفتاح البوابة")
+        self.gwSaveBtn.setObjectName("ghostBtn")
+        self.gwLbl = QLabel("")
+        self.gwLbl.setObjectName("projMeta")
+        gwRow.addWidget(self.gwKeyIn, 1)
+        gwRow.addWidget(self.gwSaveBtn)
+        gwRow.addWidget(self.gwLbl, 1)
+        tl.addLayout(gwRow)
+        self.cmpLbl = QLabel("")
+        self.cmpLbl.setObjectName("projMeta")
+        self.cmpLbl.setWordWrap(True)
+        tl.addWidget(self.cmpLbl)
         self.listLay.insertWidget(4, tc)
         self.revBtn.clicked.connect(lambda: self.on_review and self.on_review())
         self.srchBtn.clicked.connect(lambda: self.on_search and self.on_search(self.projSearch.text().strip()))
@@ -2737,6 +2776,13 @@ class OpsPage(QWidget):
         self.ghExportBtn.clicked.connect(lambda: self.on_ghexport and self.on_ghexport(self.ghRepo.text().strip()))
         self.on_ab = None
         self.on_prio = None
+        self.on_skimport = None
+        self.on_sktoggle = None
+        self.on_gwkey = None
+        self.gwSaveBtn.clicked.connect(lambda: self.on_gwkey and self.on_gwkey(self.gwKeyIn.text().strip()))
+        self.skImportBtn.clicked.connect(lambda: self.on_skimport and self.on_skimport(self.skRepo.text().strip()))
+        self.skOnBtn.clicked.connect(lambda: self.on_sktoggle and self.on_sktoggle(self.skCollBox.currentText(), True))
+        self.skOffBtn.clicked.connect(lambda: self.on_sktoggle and self.on_sktoggle(self.skCollBox.currentText(), False))
         self.abBtn.clicked.connect(lambda: self.on_ab and self.on_ab(self.abA.text().strip(), self.abB.text().strip(), self.abPrompt.text().strip()))
         self.prioBtn.clicked.connect(lambda: self.on_prio and self.on_prio(int(self.prioBox.currentText().split()[0])))
 
@@ -3267,6 +3313,9 @@ class MainWindow(QMainWindow):
         self.ops.on_ghexport = self.github_export
         self.ops.on_ab = self.run_ab
         self.ops.on_prio = self.set_priority
+        self.ops.on_skimport = self.skills_import
+        self.ops.on_sktoggle = self.skills_toggle
+        self.ops.on_gwkey = self.save_gateway_key
         self.status.on_flush = self.flush_queue
         self.chat.on_export = self.chat_export
         self.chat.on_project = self.pick_project
@@ -3574,6 +3623,66 @@ class MainWindow(QMainWindow):
             self.ops.ghLbl.setText("اتصدّر ✓ " + str(r.get("commit") or "")[:40])
         else:
             self.ops.ghLbl.setText("التصدير فشل: " + str((r or {}).get("error", ""))[:120])
+
+    def skills_import(self, repo):
+        if not repo:
+            self.ops.skLbl.setText("اكتب owner/name")
+            return
+        self.ops.skLbl.setText("بستورد… ممكن ياخد شوية")
+        r = api("/api/skills/import", {"repo": repo}, timeout=240)
+        if r and r.get("ok"):
+            self.ops.skLbl.setText("%d مهارة جديدة من %s، الرخصة: %s، متوقفة لحد ما تفعّلها" % (
+                r.get("added", 0), repo, r.get("license", "?")))
+        else:
+            self.ops.skLbl.setText("الاستيراد فشل: " + str((r or {}).get("error", ""))[:120])
+        self.refresh_skills()
+
+    def skills_toggle(self, coll, enabled):
+        if not coll:
+            self.ops.skLbl.setText("اختار مجموعة الأول")
+            return
+        r = api("/api/skills/toggle", {"collection": coll, "enabled": enabled}, timeout=20)
+        if r and r.get("ok"):
+            self.ops.skLbl.setText("اتغيرت %s مهارة في %s" % (r.get("changed"), coll))
+        else:
+            self.ops.skLbl.setText("التغيير فشل: " + str((r or {}).get("error", ""))[:80])
+        self.refresh_skills()
+
+    def save_gateway_key(self, key):
+        if not key:
+            self.ops.gwLbl.setText("اكتب المفتاح الأول")
+            return
+        r = api("/api/gateway/key", {"key": key}, timeout=15)
+        if r and r.get("ok"):
+            self.ops.gwKeyIn.clear()
+            self.ops.gwLbl.setText("المفتاح اتحفظ مشفر ✓ (الجهاز المحلي مش محتاجه)")
+        else:
+            self.ops.gwLbl.setText("الحفظ فشل: " + str((r or {}).get("error", ""))[:60])
+
+    def refresh_compress(self):
+        st = api("/api/compress/stats") or {}
+        runs = st.get("runs", 0)
+        if runs:
+            self.ops.cmpLbl.setText("ضغط نتائج الأدوات: %s عملية، اتوفر %s حرف من %s (%s%%)" % (
+                runs, st.get("saved", 0), st.get("chars_before", 0), round(st.get("saved_pct", 0), 1)))
+        else:
+            self.ops.cmpLbl.setText("ضغط نتائج الأدوات: لسه مفيش عملية اتسجلت")
+
+    def refresh_skills(self):
+        lib = api("/api/skills/library") or {}
+        items = lib.get("items") or []
+        colls = sorted({s.get("collection") for s in items if s.get("collection")})
+        cur = self.ops.skCollBox.currentText()
+        self.ops.skCollBox.clear()
+        self.ops.skCollBox.addItems(colls or ["(مفيش مهارات)"])
+        if cur in colls:
+            self.ops.skCollBox.setCurrentText(cur)
+        inj = (api("/api/skills/injected?limit=1") or {}).get("items") or []
+        line = "مكتبة المهارات: %d مهارة، %d مفعّلة" % (lib.get("count", 0), lib.get("enabled", 0))
+        if inj:
+            last = inj[-1]
+            line += " | آخر حقن: " + "، ".join(last.get("names") or []) + " (≈%s توكن)" % last.get("tokens_est", 0)
+        self.ops.skLbl.setText(line)
 
     def run_ab(self, a, b, prompt):
         if not prompt:
@@ -3997,6 +4106,11 @@ class MainWindow(QMainWindow):
         run_events = api("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
         run_files = api("/api/run/files?project=" + self.current_project) if self.current_project else []
         self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {}, data.get("insights") or {}, data.get("decisions") or {})
+        try:
+            self.refresh_skills()
+            self.refresh_compress()
+        except Exception:
+            pass
         self.owner.render(api("/api/owner/status") or {})
 
 

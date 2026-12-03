@@ -16,7 +16,7 @@ import (
 // Entries are written by the user/app (/api/skills/log) or derived from recorded specialization
 // outcomes (/api/skills/derive), never invented.
 
-var skillsMu sync.Mutex
+var skillsLogMu sync.Mutex
 
 type skillEntry struct {
 	Time   string `json:"time"`
@@ -30,8 +30,8 @@ type skillEntry struct {
 func (g *Gateway) skillsPath() string { return filepath.Join(g.P.Data(), "skillslog.jsonl") }
 
 func (g *Gateway) skillsLoad() []skillEntry {
-	skillsMu.Lock()
-	defer skillsMu.Unlock()
+	skillsLogMu.Lock()
+	defer skillsLogMu.Unlock()
 	return g.skillsLoadLocked()
 }
 
@@ -54,8 +54,8 @@ func (g *Gateway) skillsLoadLocked() []skillEntry {
 }
 
 func (g *Gateway) skillsAppend(es ...skillEntry) error {
-	skillsMu.Lock()
-	defer skillsMu.Unlock()
+	skillsLogMu.Lock()
+	defer skillsLogMu.Unlock()
 	if _, err := os.Stat(g.P.Data()); err != nil {
 		return err // never recreate a data dir that was removed (test cleanup, uninstall)
 	}

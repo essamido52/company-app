@@ -99,7 +99,7 @@ func TestOpsEndpoint(t *testing.T) {
 	g := testGW(t)
 	mux := newMuxForOpsTest(g)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/ops", nil))
+	mux.ServeHTTP(rec, localReq("GET", "/api/ops", nil))
 	if rec.Code != 200 {
 		t.Fatal(rec.Code)
 	}

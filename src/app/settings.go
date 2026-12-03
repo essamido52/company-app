@@ -25,6 +25,9 @@ type appSettings struct {
 	// GhSyncTokenEnc is a SEPARATE optional token the owner enters himself for
 	// project import/export to GitHub. It is never shared with diagnostics.
 	GhSyncTokenEnc string `json:"gh_sync_token_enc,omitempty"`
+	// GatewayKeyEnc is the key other machines must send to use /v1/... . Loopback
+	// (the app itself) stays open. Empty means remote clients are refused.
+	GatewayKeyEnc string `json:"gateway_key_enc,omitempty"`
 }
 
 func defaultSettings() appSettings {

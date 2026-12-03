@@ -118,7 +118,7 @@ func TestProbePostWhileRunningShowsState(t *testing.T) {
 	g.probe.Running, g.probe.Total, g.probe.Done = true, 40, 6
 	g.probe.mu.Unlock()
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/models/probe", nil))
+	mux.ServeHTTP(rec, localReq("POST", "/api/models/probe", nil))
 	if rec.Code != 200 {
 		t.Fatalf("pressing during a probe must show the check, got %d: %s", rec.Code, rec.Body)
 	}
