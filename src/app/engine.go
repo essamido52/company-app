@@ -42,6 +42,18 @@ func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg
 	if rec.Code == 503 {
 		return "", "", errNoModels
 	}
+	if rec.Code == 429 {
+		// the per-project budget (not a provider limit): show its own sentence
+		// instead of wrapping it in the raw proxy JSON
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &e) == nil && strings.TrimSpace(e.Error.Message) != "" {
+			return "", "", errors.New(e.Error.Message)
+		}
+	}
 	if rec.Code != 200 {
 		return "", "", fmt.Errorf("الموديلات رجّعت خطأ %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
 	}

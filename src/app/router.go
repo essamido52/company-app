@@ -356,12 +356,24 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	projName := ""
 	if proj := r.Header.Get("X-Project"); proj != "" {
 		if !projectNameRe.MatchString(proj) {
 			writeErr(w, 400, "اسم المشروع غير سليم")
 			return
 		}
+		projName = proj
 		g.injectRules(req, proj)
+	}
+	// the owner's per-project budget: refuse before anything leaves the machine,
+	// and count every request that does go out
+	if projName != "" {
+		if blocked, qs := g.quotaBlock(projName); blocked {
+			w.Header().Set("X-Quota", "full")
+			writeErr(w, 429, qs.Message)
+			return
+		}
+		defer g.quotaAddRequest(projName, 0)
 	}
 	routeBegin := time.Now()
 	cs := g.candidates(reqModel)
@@ -452,6 +464,18 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 					g.logRequest(reqModel, tried, g.now().Sub(start), "ok")
 					return
 				}
+			}
+			if projName != "" && !stream && g.quotaHasTokenBudget(projName) {
+				// only when the owner set a token budget: read the body to count the
+				// tokens the provider itself reported, then pass it on unchanged
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+				resp.Body.Close()
+				g.quotaAddTokens(projName, quotaTokensFromBody(b))
+				w.Write(b)
+				tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, ""})
+				doneOK = true
+				g.logRequest(reqModel, tried, g.now().Sub(start), "ok")
+				return
 			}
 			copyFlush(w, resp.Body)
 			resp.Body.Close()
