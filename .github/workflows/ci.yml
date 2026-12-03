@@ -34,6 +34,18 @@ jobs:
           python -c "import sys,os; open(os.environ['GITHUB_ENV'],'a').write('ZAYNOX_PYTHON='+sys.executable.replace(chr(92),'/')+'\n')"
           python -m pip install pypdf
           python -c "import sys, pypdf; print('pypdf', pypdf.__version__, 'in', sys.executable)"
+      - name: Install pypdf into the py launcher's Python too (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # the Go test cannot see the setup-python path on this runner, but it can run
+          # "py -3": give that interpreter pypdf as well, and print proof in the log
+          py -3 -c "import sys; print(sys.executable)"
+          if ! py -3 -m pip install pypdf; then
+            echo "pip install into py -3 failed, retrying with --user"
+            py -3 -m pip install --user pypdf
+          fi
+          py -3 -c "import pypdf; print('py -3 has pypdf', pypdf.__version__)"
       - name: Release gate (vet, all tests, e2e against the built binary, matrix check)
         shell: bash
         env:
