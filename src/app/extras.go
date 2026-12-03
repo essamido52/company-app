@@ -286,5 +286,7 @@ func (g *Gateway) registerExtras(mux *http.ServeMux) {
 	g.registerStream4(mux)
 	g.registerStream5(mux)
 	g.registerSkillsLib(mux)
+	g.registerSkillsUI(mux)
+	g.registerStreamE(mux)
 	g.registerCompress(mux)
 }

@@ -328,6 +328,19 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "الطلب مش JSON سليم")
 		return
 	}
+	// Stream E3 wiring: one local trace per request, spans for each step. Nothing leaves the machine.
+	var tr *Trace
+	traceModel := ""
+	if proj := r.Header.Get("X-Project"); proj != "" && projectNameRe.MatchString(proj) {
+		tr = g.StartTrace(proj)
+	}
+	traceBegin := time.Now()
+	defer func() {
+		if tr != nil {
+			tr.Span("request", traceBegin, nil, nil)
+			tr.End(traceModel, nil)
+		}
+	}()
 	reqModel, _ := req["model"].(string)
 	stream, _ := req["stream"].(bool)
 	st := g.getSettings()
@@ -350,9 +363,13 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		}
 		g.injectRules(req, proj)
 	}
+	routeBegin := time.Now()
 	cs := g.candidates(reqModel)
 	prompt := promptText(req)
 	cs = g.applySpecialization(prompt, cs)
+	if tr != nil {
+		tr.Span("routing", routeBegin, nil, map[string]string{"candidates": strconv.Itoa(len(cs)), "requested": reqModel})
+	}
 	if len(cs) == 0 {
 		writeErr(w, 503, "مفيش أي موديل متاح لطلبك. ضيف حساب أو مفتاح من الواجهة، أو حدّث قائمة الموديلات.")
 		return
@@ -370,6 +387,8 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		}
 		req["model"] = c.Model
 		chosen = c.Model
+		traceModel = c.Model
+		attemptBegin := time.Now()
 		nb, _ := json.Marshal(req)
 		ctx := r.Context()
 		if !stream {
@@ -395,6 +414,13 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			g.markFail(c.Acc, "اتصال: "+redact(err.Error()), false)
 			tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 0, "network"})
 			continue
+		}
+		if tr != nil {
+			var aerr error
+			if resp.StatusCode != 200 {
+				aerr = fmt.Errorf("status %d", resp.StatusCode)
+			}
+			tr.Span("attempt", attemptBegin, aerr, map[string]string{"provider": c.Prov.ID, "model": c.Model, "status": strconv.Itoa(resp.StatusCode)})
 		}
 		if resp.StatusCode == 200 {
 			g.markOK(c.Acc, c.Prov, c.Model)
@@ -615,5 +641,13 @@ func (g *Gateway) injectRules(req map[string]any, project string) {
 		}
 		lessons, _ = g.Mem.RelevantLessons(task, 5)
 	}
-	injectSystem(req, BuildSystemPrompt(rules, lessons))
+	sys := BuildSystemPrompt(rules, lessons)
+	// Stream E4 wiring: compress the rules/system block only, never the user's own words.
+	if len(sys) > 4000 {
+		if cr := compressPrompt(sys); cr.SavedPercent >= 8 && cr.AfterBytes > 0 {
+			g.logPromptCompress(cr)
+			sys = cr.Text
+		}
+	}
+	injectSystem(req, sys)
 }

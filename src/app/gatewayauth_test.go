@@ -18,7 +18,9 @@ func gwKeySet(t *testing.T, g *Gateway, key string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.mu.Lock()
 	g.settings.GatewayKeyEnc = string(enc)
+	g.mu.Unlock()
 }
 
 func v1Do(h http.Handler, remote, host, auth string) *httptest.ResponseRecorder {
