@@ -143,7 +143,12 @@ func TestPDFTextCopiesBackAsArabic(t *testing.T) {
 	var py string
 	var pyPre []string
 	var tried []string
-	for _, c := range []cand{{"python", nil}, {"py", []string{"-3"}}, {"python3", nil}} {
+	cands := []cand{{"python", nil}, {"py", []string{"-3"}}, {"python3", nil}}
+	if p := os.Getenv("ZAYNOX_PYTHON"); p != "" {
+		// CI names the exact interpreter it installed pypdf into: no guessing
+		cands = []cand{{p, nil}}
+	}
+	for _, c := range cands {
 		p, err := exec.LookPath(c.name)
 		if err != nil {
 			tried = append(tried, fmt.Sprintf("%s: not found (%v)", c.name, err))

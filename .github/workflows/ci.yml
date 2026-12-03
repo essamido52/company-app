@@ -26,7 +26,13 @@ jobs:
           python-version: "3.12"
       - name: Install pypdf (the Arabic PDF copy-back proof needs a real PDF reader)
         shell: bash
-        run: python -m pip install pypdf
+        run: |
+          # the interpreter setup-python put first on PATH; its own path is handed to the
+          # tests, because on the Windows runners "python3" is a Store stub that cannot run
+          PY="$(python -c 'import sys; print(sys.executable)')"
+          echo "ZAYNOX_PYTHON=$PY" >> "$GITHUB_ENV"
+          "$PY" -m pip install pypdf
+          "$PY" -c "import pypdf; print('pypdf', pypdf.__version__, 'in', '$PY')"
       - name: Release gate (vet, all tests, e2e against the built binary, matrix check)
         shell: bash
         env:
