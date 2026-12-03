@@ -114,14 +114,17 @@ type Run struct {
 }
 
 type Engine struct {
-	g       *Gateway
-	llm     LLM
-	mu      sync.Mutex
-	runs    map[string]*Run
-	Retry   time.Duration // wait when no model is available
-	MaxTry  int
-	Gates   func(dir string) ([]GateResult, error)
-	MinPass int
+	g      *Gateway
+	llm    LLM
+	mu     sync.Mutex
+	runs   map[string]*Run
+	Retry  time.Duration // wait when no model is available
+	MaxTry int
+	Gates  func(dir string) ([]GateResult, error)
+	// SelfReview is the self-review pass that runs after an item is accepted.
+	// Nil means the real one (g.selfReviewRun); tests replace it to watch the call.
+	SelfReview func(target, dir string) ([]selfProposal, int, error)
+	MinPass    int
 }
 
 func (g *Gateway) engine() *Engine {
@@ -737,6 +740,26 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		e.g.Mem.SaveCheckpoint(project, it.Num, "اتقبلت النقطة", "")
 		if h, err := GitCommit(dir, fmt.Sprintf("النقطة %d: %s", it.Num, trunc(it.Text, 60))); err == nil && h != "" {
 			e.emit(project, "info", "النظام", "", it.Num, "حفظنا نسخة (git "+h+")")
+		}
+		// self-review runs inside the run itself, right after the item is accepted:
+		// the program reads what just landed and lists what is still weak. Local
+		// analysis only, no model call, so a run never waits on it.
+		sr := e.SelfReview
+		if sr == nil {
+			sr = e.g.selfReviewRun
+		}
+		if props, files, err := sr(project, dir); err == nil && len(props) > 0 {
+			names := ""
+			for i, p := range props {
+				if i == 3 {
+					break
+				}
+				if names != "" {
+					names += "، "
+				}
+				names += p.Title
+			}
+			e.emit(project, "review", "المراجعة الذاتية", "", it.Num, "بعد القبول: "+fmt.Sprint(len(props))+" اقتراح في "+fmt.Sprint(files)+" ملف — "+names)
 		}
 		if attempt > 1 && firstFail != nil { // a fixed mistake becomes a general lesson
 			_, ftxt := summarize(firstFail)

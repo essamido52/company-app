@@ -39,7 +39,9 @@ type TeamPlanOut struct {
 	Problems  []string   `json:"problems"`
 }
 
-var teamNameRe = regexp.MustCompile(`^[A-Za-z0-9_\- ]{1,40}$`)
+// Role names are typed by the owner, so Arabic letters are allowed here the same
+// as Latin ones: an Arabic role name is a name, not a validation error.
+var teamNameRe = regexp.MustCompile(`^[\p{Arabic}A-Za-z0-9_\- ]{1,40}$`)
 
 func (g *Gateway) teamPath(project string) string {
 	return filepath.Join(g.projectDir(project), "team.json")

@@ -235,6 +235,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerToolkit(mux)
 	g.registerInstallers(mux)
 	g.registerMCP(mux)
+	g.registerMCPAdd(mux)
 	g.registerOps(mux)
 	g.registerOwnerAPI(mux)
 	g.registerFriendsAPI(mux)
