@@ -37,8 +37,23 @@ type mcpServer struct {
 	Error   string            `json:"error,omitempty"`
 }
 
+// mcpCacheEntry is one server's last answer, kept so a refresh does not query a
+// server that has not changed and so a slow server keeps its known tools.
+type mcpCacheEntry struct {
+	Tools []mcpTool
+	Err   string
+	At    time.Time
+}
+
+const (
+	mcpProbeWorkers = 6                // servers asked at the same time
+	mcpProbeTTL     = 10 * time.Minute // a server that did not change is not asked again before this
+	mcpProbeTimeout = 8 * time.Second
+)
+
 type mcpState struct {
 	mu         sync.Mutex
+	Cache      map[string]mcpCacheEntry
 	Servers    []mcpServer
 	At         time.Time
 	Refreshing bool
@@ -236,10 +251,10 @@ func (g *Gateway) mcpRefresh() {
 		st.Refreshing = false
 		st.mu.Unlock()
 	}()
-	var servers []mcpServer
 	seen := map[string]bool{}
 	paths := append(append(mcpConfigPaths(), mcpConfigPathsDiscovered()...), filepath.Join(g.P.Config(), "mcp.json"))
 	seenPath := map[string]bool{}
+	var defs []mcpServer
 	for _, path := range paths {
 		if seenPath[path] {
 			continue
@@ -260,20 +275,68 @@ func (g *Gateway) mcpRefresh() {
 				continue
 			}
 			seen[name] = true
-			srv := mcpServer{Name: name, Command: def.Command, Args: def.Args, Env: def.Env, Source: filepath.Base(path)}
-			tools, err := mcpQuery(def.Command, def.Args, def.Env, 8*time.Second)
+			defs = append(defs, mcpServer{Name: name, Command: def.Command, Args: def.Args, Env: def.Env, Source: filepath.Base(path)})
+		}
+	}
+	// Every server is asked at the same time, in a bounded pool, so one slow or
+	// dead server cannot hold up the rest. A server that has not changed since the
+	// last scan is not asked again at all.
+	servers := make([]mcpServer, len(defs))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, mcpProbeWorkers)
+	for i := range defs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			srv := defs[i]
+			key := srv.Command + "\x00" + strings.Join(srv.Args, "\x00")
+			st.mu.Lock()
+			ent, cached := st.Cache[key]
+			st.mu.Unlock()
+			if cached && time.Since(ent.At) < mcpProbeTTL {
+				srv.Tools, srv.Error = ent.Tools, ent.Err
+				servers[i] = srv
+				return
+			}
+			tools, err := mcpQuery(srv.Command, srv.Args, srv.Env, mcpProbeTimeout)
 			srv.Tools = tools
 			if err != nil {
 				srv.Error = err.Error()
+				if cached && len(ent.Tools) > 0 {
+					srv.Tools = ent.Tools // keep what we knew instead of dropping the tools
+				}
+			} else {
+				st.mu.Lock()
+				if st.Cache == nil {
+					st.Cache = map[string]mcpCacheEntry{}
+				}
+				st.Cache[key] = mcpCacheEntry{Tools: tools, At: time.Now()}
+				st.mu.Unlock()
 			}
-			servers = append(servers, srv)
-		}
+			servers[i] = srv
+		}(i)
 	}
+	wg.Wait()
 	sort.Slice(servers, func(i, j int) bool { return servers[i].Name < servers[j].Name })
 	st.mu.Lock()
 	st.Servers, st.At = servers, time.Now()
 	st.mu.Unlock()
 	g.mcpMergeKnown(servers)
+}
+
+// mcpKnownList is the last known server list read straight from disk, so the
+// first page load after a start shows servers instead of an empty card.
+func (g *Gateway) mcpKnownList() []mcpServer {
+	known := map[string]mcpServer{}
+	readJSON(g.mcpKnownPath(), &known)
+	out := make([]mcpServer, 0, len(known))
+	for _, s := range known {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // mcpKnownPath is the persistent cache of every MCP server that ever answered with tools.
@@ -319,6 +382,9 @@ func (g *Gateway) registerMCP(mux *http.ServeMux) {
 			go g.mcpRefresh()
 		}
 		servers = append(servers, g.scoutRemote()...) // vetted remote add-ons from the scout
+		if len(servers) == 0 {
+			servers = g.mcpKnownList() // first load after a start: show what we knew, not an empty card
+		}
 		for i := range servers {
 			servers[i].Env = nil // env values can hold keys: never serve them
 		}

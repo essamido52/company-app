@@ -456,7 +456,7 @@ func (e *Engine) call(ctx context.Context, r *Run, project, role, hint string, i
 		}
 		if errors.Is(err, errNoModels) {
 			r.set(func(s *RunState) { s.Status = "waiting" })
-			e.emit(project, "limit", role, "", item, "كل الموديلات القوية خلصت الـ limit. الشغل واقف ومحفوظ، وهكمّل لوحدي لما يتجدد (بحاول كل "+e.Retry.String()+").")
+			e.emit(project, "limit", role, "", item, "كل الموديلات اللي تقدر تشتغل بدور «"+role+"» وصلت حدها ("+hint+"). مفيش موديل أضعف هيتستخدم بدالك، والشغل واقف ومحفوظ وهيكمل لوحده لما الحد يتجدد (بحاول كل "+e.Retry.String()+").")
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()

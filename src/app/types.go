@@ -137,6 +137,7 @@ type Gateway struct {
 	needRouterKey  bool
 	envCache       []EnvItem
 	envAt          time.Time
+	envBusy        bool
 	lastCleanup    cleanupResult
 	lastCheckLine  string
 	lastCheckLogAt time.Time

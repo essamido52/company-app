@@ -236,6 +236,8 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerInstallers(mux)
 	g.registerMCP(mux)
 	g.registerMCPAdd(mux)
+	g.registerMktChannels(mux)
+	g.registerRafeeqOwnerAPI(mux)
 	g.registerOps(mux)
 	g.registerOwnerAPI(mux)
 	g.registerFriendsAPI(mux)
@@ -243,14 +245,32 @@ func (g *Gateway) Handler() http.Handler {
 	g.regAPI(mux, "/api/gates", g.handleGates)
 	g.regAPI(mux, "/api/ledger", g.handleLedger)
 	g.regAPI(mux, "/api/env", func(w http.ResponseWriter, r *http.Request) {
+		// Probing spawns processes, so the page never waits for it: answer from the
+		// cache straight away and refresh in the background when the cache is old.
 		g.mu.Lock()
-		items, at := g.envCache, g.envAt
+		items, at, busy := g.envCache, g.envAt, g.envBusy
+		stale := items == nil || time.Since(at) > 5*time.Minute
+		if stale && !busy {
+			g.envBusy = true
+		}
 		g.mu.Unlock()
-		if items == nil || time.Since(at) > 5*time.Minute { // probing spawns processes; cache it
-			items = CheckEnv()
+		if items == nil {
+			// cold start, nobody has probed yet: do it once so the card is never
+			// empty. Every call after this one is answered from the cache.
+			fresh := CheckEnv()
 			g.mu.Lock()
-			g.envCache, g.envAt = items, time.Now()
+			g.envCache, g.envAt, g.envBusy = fresh, time.Now(), false
 			g.mu.Unlock()
+			jsonOut(w, fresh)
+			return
+		}
+		if stale && !busy {
+			go func() {
+				fresh := CheckEnv()
+				g.mu.Lock()
+				g.envCache, g.envAt, g.envBusy = fresh, time.Now(), false
+				g.mu.Unlock()
+			}()
 		}
 		jsonOut(w, items)
 	})
@@ -943,7 +963,8 @@ func Main() {
 }
 
 // regAPI registers an API route and records it, so the self-test sweep covers every
-// endpoint automatically as the program grows (Mo's rule: no fixed test lists).
+// endpoint automatically as the program grows, instead of a hand-kept list that
+// goes stale: the test walks whatever the router registers.
 func (g *Gateway) regAPI(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 	g.apiRoutes = append(g.apiRoutes, pattern)
 	mux.HandleFunc(pattern, h)

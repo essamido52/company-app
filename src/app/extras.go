@@ -304,6 +304,8 @@ func (g *Gateway) registerExtras(mux *http.ServeMux) {
 	g.registerAutoapprove(mux)
 	g.registerH4(mux)
 	g.registerFeaturesUI(mux)
+	g.registerScorecard(mux)
+	g.registerDocsAr(mux)
 	g.startTriggerWatch()
 	g.registerCompress(mux)
 }
