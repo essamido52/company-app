@@ -13,7 +13,7 @@ import (
 // Insights: repeated errors propose rules, degrading providers get flagged,
 // per-model real-run stats come from the actual logs.
 func TestInsightsFromRealLogs(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

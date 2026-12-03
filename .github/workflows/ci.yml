@@ -30,7 +30,15 @@ jobs:
           # per-OS run: the matrix job below judges both OS results together
           cd src
           go vet ./...
-          go test -count=1 -json ./... > ../go-test.json || echo "GOTEST_FAILED=1" >> "$GITHUB_ENV"
+          # the app package runs in shards, each with its own timeout, so a slow shard
+          # cannot pass for a hang and the failing shard is named in the log
+          : > ../go-test.json
+          go test -count=1 -timeout 20m -json $(go list ./... | grep -v '/app$') >> ../go-test.json || { echo "SHARD FAILED: other packages"; echo "GOTEST_FAILED=1" >> "$GITHUB_ENV"; }
+          for shard in 'Test[A-F]' 'Test[G-O]' 'Test[P-Z]' 'Test[^A-Z]'; do
+            echo "::group::app shard $shard"
+            go test -count=1 -timeout 20m -run "^$shard" -json ./app >> ../go-test.json || { echo "SHARD FAILED: app $shard"; echo "GOTEST_FAILED=1" >> "$GITHUB_ENV"; }
+            echo "::endgroup::"
+          done
           EXE=zaynox; [ "$RUNNER_OS" = "Windows" ] && EXE=zaynox.exe
           go build -o "../$EXE" ./cmd/zaynox
           go run ./cmd/e2e -bin "../$EXE" -out ../e2e-results.json | tee ../e2e.txt

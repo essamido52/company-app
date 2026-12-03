@@ -119,7 +119,7 @@ func TestPriorityPersistsAcrossReload(t *testing.T) {
 	if code, out := xpost(t, srv, "/api/priority/set", `{"project":"alpha","priority":2}`); code != 200 {
 		t.Fatalf("set: %d %v", code, out)
 	}
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil {
 		t.Fatal(err)
 	}

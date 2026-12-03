@@ -14,7 +14,7 @@ import (
 
 func fTestGW(t *testing.T) (*Gateway, string) {
 	t.Helper()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import (
 func TestAnthropicAdapterRoundTrip(t *testing.T) {
 	srv := anthropicUpstream(t)
 	defer srv.Close()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestAnthropicAdapterRoundTrip(t *testing.T) {
 func TestOllamaAdapterRoundTrip(t *testing.T) {
 	srv := anthropicUpstream(t)
 	defer srv.Close()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestProxyRedactsPII(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestNewAdaptersRoundTrip(t *testing.T) {
 	srv := httptest.NewServer(jsonUpstream(nil))
 	defer srv.Close()
 	mk := func() *Gateway {
-		g, err := newGateway(t.TempDir())
+		g, err := newTestGateway(t, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestNewAdaptersRoundTrip(t *testing.T) {
 
 // Quota-aware preemptive switch: remaining<=1 cools the account+model.
 func TestNoteRateLimitPreemptive(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestNoteRateLimitPreemptive(t *testing.T) {
 	}
 	h2 := http.Header{}
 	h2.Set("X-RateLimit-Remaining-Requests", "50")
-	g2, _ := newGateway(t.TempDir())
+	g2, _ := newTestGateway(t, t.TempDir())
 	g2.noteRateLimit(a, p, "m1", h2)
 	if g2.cool[coolKey(p, a, "m1")].After(g2.now()) {
 		t.Fatal("healthy remaining must not cool")
@@ -213,7 +213,7 @@ func TestVertexParseRejectsPathWithoutModels(t *testing.T) {
 
 // The self-check must exercise every adapter through a path its match accepts.
 func TestProtocolAdaptersSelfCheckPasses(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

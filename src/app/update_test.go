@@ -320,7 +320,7 @@ func TestAtomFallbackHintsAndProbe(t *testing.T) {
 		w.WriteHeader(404)
 	}))
 	defer srv.Close()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 )
 
 func TestSelfCheckWritesRedactedReport(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestSelfCheckWritesRedactedReport(t *testing.T) {
 }
 
 func TestDiagUploadRequiresPrivateRepo(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

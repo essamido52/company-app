@@ -62,7 +62,7 @@ func TestMCPKnownAdditive(t *testing.T) {
 		t.Fatal("the kept server must say it was not in the last scan")
 	}
 	// the cache survives a restart
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil {
 		t.Fatal(err)
 	}

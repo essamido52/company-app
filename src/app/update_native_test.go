@@ -44,7 +44,7 @@ func TestCheckUpdateNetNativePicksNewest(t *testing.T) {
 		json.NewEncoder(w).Encode(rels)
 	}))
 	defer srv.Close()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

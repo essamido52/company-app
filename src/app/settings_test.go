@@ -7,7 +7,7 @@ import (
 )
 
 func TestSettingsRoundTrip(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	// persisted
 	g.saveSemCache()
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 }
 
 func TestSemCacheLookupStore(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestSemCacheLookupStore(t *testing.T) {
 	}
 	// persisted
 	g.saveSemCache()
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestSemCacheLookupStore(t *testing.T) {
 }
 
 func TestSemCacheDisabledMeansNoStore(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestSemCacheDisabledMeansNoStore(t *testing.T) {
 }
 
 func TestProviderTermsEndpoint(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

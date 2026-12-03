@@ -20,7 +20,7 @@ func TestNightWindow(t *testing.T) {
 	if !inNightWindow(time.Date(2026, 12, 2, 12, 0, 0, 0, time.Local), "08:00", "18:00") {
 		t.Fatal("noon must be inside 08:00-18:00")
 	}
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestNightWindow(t *testing.T) {
 }
 
 func TestDailyReportAndErrorSearch(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestDailyReportAndErrorSearch(t *testing.T) {
 }
 
 func TestBackupConfig(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestBackupConfig(t *testing.T) {
 }
 
 func TestPaidModelExcluded(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestPaidModelExcluded(t *testing.T) {
 	}
 	// persisted
 	g.saveState()
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestPaidModelSignalPerProvider(t *testing.T) {
 
 func TestClassifyPerProviderBilling(t *testing.T) {
 	mk := func(id string) (*Gateway, candidate) {
-		g, err := newGateway(t.TempDir())
+		g, err := newTestGateway(t, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestClassifyPerProviderBilling(t *testing.T) {
 // the real error, never from a fixed list; keys and rate limits are never dropped.
 func TestClassifyDropsUnusableModels(t *testing.T) {
 	mk := func(id string) (*Gateway, candidate) {
-		g, err := newGateway(t.TempDir())
+		g, err := newTestGateway(t, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -8,7 +8,7 @@ import (
 )
 
 func TestCatalogSuggestionsAndRefresh(t *testing.T) {
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

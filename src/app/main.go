@@ -141,6 +141,18 @@ func (g *Gateway) waitBackground() {
 	g.bg.Wait()
 }
 
+// Close stops background writers, then closes the project store. The store is a
+// sqlite pool the gateway opened itself, so the gateway is its only owner.
+func (g *Gateway) Close() error {
+	g.waitBackground()
+	if g.Mem != nil {
+		m := g.Mem
+		g.Mem = nil
+		return m.Close()
+	}
+	return nil
+}
+
 func (g *Gateway) saveState() {
 	g.mu.Lock()
 	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}

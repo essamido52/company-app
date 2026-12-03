@@ -16,13 +16,12 @@ import (
 
 func testGW(t *testing.T) *Gateway {
 	t.Helper()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.updateSrcOverride = true // tests run their own update server
 	// registered after t.TempDir(), so it runs before the folder is removed
-	t.Cleanup(g.waitBackground)
 	return g
 }
 
@@ -240,7 +239,7 @@ func TestKeysEncryptedAndNotLogged(t *testing.T) {
 	if bytes.Contains(raw, []byte("SECRETSECRET")) {
 		t.Fatal("key in plain text on disk")
 	}
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil || len(g2.Accounts) != 1 || g2.Accounts[0].Key != "sk-SECRETSECRET123456" {
 		t.Fatalf("round trip failed: %v", err)
 	}
@@ -322,7 +321,7 @@ func TestStatePersists(t *testing.T) {
 	g := testGW(t)
 	g.cool["acct:a"] = time.Now().Add(time.Hour)
 	g.saveState()
-	g2, _ := newGateway(g.P.Root)
+	g2, _ := newTestGateway(t, g.P.Root)
 	if g2.cool["acct:a"].IsZero() {
 		t.Fatal("cooldown lost")
 	}
@@ -375,7 +374,7 @@ func TestActiveModelTrackedAndReported(t *testing.T) {
 	}
 	// it survives a restart through the state file
 	g.saveState()
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil {
 		t.Fatal(err)
 	}

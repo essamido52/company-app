@@ -197,7 +197,7 @@ func TestUpdateSourceCannotBeMovedFromTheConfig(t *testing.T) {
 	DefaultRepo = "me/app"
 	defer func() { DefaultRepo = oldRepo }()
 
-	g, err := newGateway(t.TempDir()) // a real gateway: no test override
+	g, err := newTestGateway(t, t.TempDir()) // a real gateway: no test override
 	if err != nil {
 		t.Fatal(err)
 	}

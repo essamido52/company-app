@@ -16,3 +16,15 @@ func openTestStore(t *testing.T, root string) *Memory {
 	t.Cleanup(func() { _ = m.Close() })
 	return m
 }
+
+// newTestGateway builds a real gateway and closes everything it opened (background
+// writers first, then the sqlite pool) before the temp folder is removed.
+func newTestGateway(t *testing.T, root string) (*Gateway, error) {
+	t.Helper()
+	g, err := newGateway(root)
+	if err != nil {
+		return g, err
+	}
+	t.Cleanup(func() { _ = g.Close() })
+	return g, nil
+}

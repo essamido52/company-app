@@ -82,7 +82,7 @@ func TestScoutPassKeepsLastGoodOnFailure(t *testing.T) {
 		t.Fatal("the kept entry must say it missed the last pass")
 	}
 	// and it survives a restart through the cache file
-	g2, err := newGateway(g.P.Root)
+	g2, err := newTestGateway(t, g.P.Root)
 	if err != nil {
 		t.Fatal(err)
 	}

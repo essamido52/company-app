@@ -60,7 +60,7 @@ func TestAutoUpdatePassNativeApplies(t *testing.T) {
 	old := NativeUI
 	NativeUI = "1"
 	defer func() { NativeUI = old }()
-	g, err := newGateway(t.TempDir())
+	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
