@@ -467,7 +467,11 @@ type cand struct {
 // pickNativeRelease applies the newest-native-asset rule to a release list and fills info.
 func (g *Gateway) pickNativeRelease(info UpdateInfo, rels []ghRelease) UpdateInfo {
 	var best *cand
+	newerTag := "" // newest release that is newer than this build, whatever assets it ships
 	for _, rel := range rels {
+		if tagBetter(rel.Tag, Version) && (newerTag == "" || tagBetter(rel.Tag, newerTag)) {
+			newerTag = rel.Tag
+		}
 		var zipURL, sumURL string
 		for _, a := range rel.Assets {
 			for _, n := range assetNames() {
@@ -489,6 +493,14 @@ func (g *Gateway) pickNativeRelease(info UpdateInfo, rels []ghRelease) UpdateInf
 		}
 	}
 	if best == nil {
+		// A newer release can exist with no asset for this OS (the published
+		// releases ship Zaynox-windows-amd64-native.zip only). Reporting "no
+		// newer version" there is wrong: it hid the real reason the check found
+		// nothing to install. Name the release and the asset it is missing.
+		if newerTag != "" {
+			info.Latest = strings.TrimPrefix(newerTag, "v")
+			info.Error = "النسخة " + info.Latest + " موجودة على GitHub، بس مفيش فيها ملف لـ" + runtime.GOOS + " (" + assetNames()[0] + ")، فمفيش حاجة تتنزّل على الجهاز ده."
+		}
 		return info
 	}
 	info.Latest, info.Notes = strings.TrimPrefix(best.tag, "v"), best.body
@@ -1243,4 +1255,64 @@ func (g *Gateway) handleUpdateRetry(w http.ResponseWriter, r *http.Request) {
 	g.setUpdateState("اتشالت العلامة عن النسخة " + cleared + "، بيفحص ويحاول تاني دلوقتي…")
 	info, _ := g.autoUpdatePass(time.Time{})
 	jsonOut(w, map[string]any{"ok": true, "cleared": cleared, "available": info.Available, "latest": info.Latest})
+}
+
+// handleUpdateSelfTest proves the update path on the owner's own machine without
+// touching the running build: it asks GitHub for the newest release, downloads the
+// real asset, verifies its sha256 and stages it in the update temp directory, then
+// stops before any swap. Every step comes back with the real numbers so the
+// settings page can show them.
+func (g *Gateway) handleUpdateSelfTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return
+	}
+	type step struct {
+		Name string `json:"name"`
+		OK   bool   `json:"ok"`
+		Note string `json:"note"`
+	}
+	var steps []step
+	info := g.CheckUpdate()
+	if !info.Available {
+		// When the check knows WHY there is nothing to install (a newer release with
+		// no asset for this platform, a network failure, a missing .sha256), that
+		// reason IS the answer: never replace it with "no newer version".
+		note := info.Error
+		if note == "" {
+			note = "مفيش نسخة أحدث من اللي عندك"
+			if info.Latest != "" {
+				note += " (الأحدث: " + info.Latest + ")"
+			}
+		}
+		steps = append(steps, step{"فحص GitHub", false, note})
+		jsonOut(w, map[string]any{"ok": false, "steps": steps, "current": Version, "latest": info.Latest})
+		return
+	}
+	steps = append(steps, step{"فحص GitHub", true, "لقى نسخة " + info.Latest + " (عندك " + Version + ")"})
+	zb, err := downloadVerifiedZip(info)
+	if err != nil {
+		steps = append(steps, step{"تنزيل الأصل والتحقق من sha256", false, err.Error()})
+		jsonOut(w, map[string]any{"ok": false, "steps": steps, "current": Version, "latest": info.Latest})
+		return
+	}
+	sh := sha256.Sum256(zb)
+	sum := hex.EncodeToString(sh[:])
+	steps = append(steps, step{"تنزيل الأصل والتحقق من sha256", true,
+		fmt.Sprintf("اتنزل %d بايت، البصمة %s… وطابقت المعلن", len(zb), sum[:16])})
+	exe, exErr := exePathFn()
+	if exErr != nil {
+		steps = append(steps, step{"تجهيز النسخة في مجلد التحديث", false, "مقدرتش أحدد مسار البرنامج: " + exErr.Error()})
+		jsonOut(w, map[string]any{"ok": false, "steps": steps, "current": Version, "latest": info.Latest})
+		return
+	}
+	script, stErr := stageNativeUpdate(zb, exe, info.Latest)
+	if stErr != nil {
+		steps = append(steps, step{"تجهيز النسخة في مجلد التحديث", false, stErr.Error()})
+		jsonOut(w, map[string]any{"ok": false, "steps": steps, "current": Version, "latest": info.Latest})
+		return
+	}
+	steps = append(steps, step{"تجهيز النسخة في مجلد التحديث", true, "اتجهزت في " + filepath.Dir(script)})
+	steps = append(steps, step{"التبديل", false, "متوقف بالسؤال ده: الفحص بيسيب النسخة مجهزة ومابيبدلش حاجة. البرنامج الحالي زي ما هو."})
+	jsonOut(w, map[string]any{"ok": true, "steps": steps, "current": Version, "latest": info.Latest, "bytes": len(zb)})
 }

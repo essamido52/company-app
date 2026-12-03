@@ -101,12 +101,12 @@ func featuresPageHTML(catalogJSON string) string {
 <title>كل الميزات</title>
 <style>
 :root{--bg:#0f1115;--card:#171a21;--line:#262b35;--txt:#e8eaf0;--dim:#9aa3b2;--ok:#2ecc71;--warn:#f0b429}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,"Segoe UI",Tahoma,sans-serif}
+*{box-sizing:border-box}html,body{max-width:100%;overflow-x:hidden}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,"Segoe UI",Tahoma,sans-serif}
 header{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
 h1{font-size:20px;margin:0}header p{margin:0;color:var(--dim);font-size:13px}
-main{padding:18px 22px;max-width:1180px;margin:0 auto}
+main{padding:18px 22px;max-width:100%;margin:0 auto}
 h2{font-size:16px;margin:22px 0 10px;color:var(--dim);font-weight:600}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px}
 .card h3{margin:0;font-size:15px}.card p{margin:0;color:var(--dim);font-size:13px;line-height:1.6}
 .note{font-size:12px;color:var(--warn)}
