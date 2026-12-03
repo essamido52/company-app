@@ -31,7 +31,6 @@ func knownProviderTools() []struct{ id, name, signup, how string } {
 		{"mistral", "Mistral", "https://console.mistral.ai/", "فعّل الخطة المجانية واعمل مفتاح"},
 		{"nvidia", "NVIDIA NIM", "https://build.nvidia.com/", "اعمل Get API Key من صفحة أي موديل"},
 		{"huggingface", "Hugging Face", "https://huggingface.co/settings/tokens", "اعمل token بصلاحية Inference"},
-		{"github", "GitHub Models", "https://github.com/settings/tokens", "اعمل personal access token عادي"},
 		{"cloudflare", "Cloudflare Workers AI", "https://dash.cloudflare.com/sign-up", "هات account ID وAPI token"},
 		{"puter", "Puter", "https://puter.com/", "هات auth token من puter.com/dashboard#account — الجسر المجاني شغال تلقائي"},
 	}

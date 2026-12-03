@@ -278,4 +278,7 @@ func (g *Gateway) registerExtras(mux *http.ServeMux) {
 	g.regAPI(mux, "/api/chat/export", g.handleChatExport)
 	g.regAPI(mux, "/api/rules/export", g.handleRulesExport)
 	g.regAPI(mux, "/api/rules/import", g.handleRulesImport)
+	g.regAPI(mux, "/api/insights", g.handleInsights)
+	g.regAPI(mux, "/api/decisions", g.handleDecisions)
+	g.registerWave2(mux)
 }

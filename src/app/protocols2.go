@@ -162,7 +162,9 @@ var llamacppAdapter = wireAdapter{
 		if err := json.Unmarshal(body, &in); err != nil {
 			return nil, err
 		}
-		out := map[string]any{"model": "llamacpp", "messages": []map[string]any{{"role": "user", "content": in.Prompt}}}
+		// llama.cpp's native /completion carries no model name; route it as auto
+		// so the gateway picks the best free model, like every other client.
+		out := map[string]any{"model": "", "messages": []map[string]any{{"role": "user", "content": in.Prompt}}}
 		if in.NPredict > 0 {
 			out["max_tokens"] = in.NPredict
 		}

@@ -26,7 +26,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout,
-    QWidget, QAbstractItemView, QProgressBar, QSizePolicy,
+    QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox,
 )
 
 PORT = "8787"
@@ -683,8 +683,29 @@ class ChatPage(QWidget):
 
         comp = QFrame()
         comp.setObjectName("composer")
-        cl = QHBoxLayout(comp)
-        cl.setContentsMargins(8, 8, 8, 8)
+        cvl = QVBoxLayout(comp)
+        cvl.setContentsMargins(8, 8, 8, 8)
+        cvl.setSpacing(4)
+        rateRow = QHBoxLayout()
+        rateRow.setSpacing(6)
+        rlbl = QLabel("قيّم آخر رد:")
+        rlbl.setObjectName("projMeta")
+        self.rateBox = QComboBox()
+        self.rateBox.addItems(["5", "4", "3", "2", "1"])
+        self.rateBox.setFixedWidth(56)
+        self.rateNote = QLineEdit()
+        self.rateNote.setPlaceholderText("ملاحظة (اختياري)…")
+        self.rateBtn = QPushButton("سجّل التقييم")
+        self.rateBtn.setObjectName("ghostBtn")
+        self.rateMsg = QLabel("")
+        self.rateMsg.setObjectName("projMeta")
+        rateRow.addWidget(rlbl)
+        rateRow.addWidget(self.rateBox)
+        rateRow.addWidget(self.rateNote, 1)
+        rateRow.addWidget(self.rateBtn)
+        rateRow.addWidget(self.rateMsg)
+        cvl.addLayout(rateRow)
+        cl = QHBoxLayout()
         cl.setSpacing(8)
         self.input = QLineEdit()
         self.input.setObjectName("composerInput")
@@ -695,9 +716,12 @@ class ChatPage(QWidget):
         send.clicked.connect(self._send)
         cl.addWidget(self.input, 1)
         cl.addWidget(send)
+        cvl.addLayout(cl)
         lay.addWidget(comp)
 
         self.on_send = None
+        self.on_rate = None
+        self.rateBtn.clicked.connect(lambda: self.on_rate and self.on_rate(int(self.rateBox.currentText()), self.rateNote.text().strip()))
         self.on_project = None
         self.on_export = None
         self._all_msgs = []
@@ -922,6 +946,10 @@ class PlanPage(QWidget):
         barRow = QHBoxLayout()
         barRow.setSpacing(10)
         self.pct = QLabel("0/0")
+        self.estLbl = QLabel("")
+        self.estLbl.setObjectName("projMeta")
+        self.estLbl.setWordWrap(True)
+        self.estLbl.hide()
         self.pct.setObjectName("projMeta")
         self.pct.setFixedWidth(50)
         self.bar = QProgressBar()
@@ -931,6 +959,7 @@ class PlanPage(QWidget):
         barRow.addWidget(self.pct)
         barRow.addWidget(self.bar, 1)
         lay.addLayout(barRow)
+        lay.addWidget(self.estLbl)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -946,7 +975,7 @@ class PlanPage(QWidget):
         self.on_project = None
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
-    def render(self, items):
+    def render(self, items, estimate=None):
         while self.listLay.count() > 1:
             it = self.listLay.takeAt(0)
             if it.widget():
@@ -963,6 +992,9 @@ class PlanPage(QWidget):
         self.pct.setText(f"{acc}/{tot}")
         self.bar.setRange(0, max(tot, 1))
         self.bar.setValue(acc)
+        est_note = (estimate or {}).get("note", "")
+        self.estLbl.setText(est_note)
+        self.estLbl.setVisible(bool(est_note))
         if not items:
             a = QLabel("لسه مفيش خطة — وافق على الـ SPEC وبعدين دوس «توليد الخطة»")
             a.setObjectName("emptyTitle")
@@ -2453,7 +2485,7 @@ class OpsPage(QWidget):
         self.stopAllBtn.clicked.connect(lambda: self.on_run and self.on_run("stopall"))
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
-    def render(self, ops, now, run_state, events, files, routing=None):
+    def render(self, ops, now, run_state, events, files, routing=None, insights=None, decisions=None):
         st = (run_state or {}).get("state") or {}
         acc = (run_state or {}).get("accepted", 0)
         tot = (run_state or {}).get("total", 0)
@@ -2538,6 +2570,67 @@ class OpsPage(QWidget):
                 al2.setObjectName("projMeta")
                 rl2.addWidget(al2)
         self.listLay.insertWidget(1, rc)
+
+        # insights from real request logs: rule proposals, provider degradation, model stats
+        ins = insights or {}
+        ic = QFrame()
+        ic.setObjectName("card")
+        il = QVBoxLayout(ic)
+        il.setContentsMargins(18, 14, 18, 14)
+        il.setSpacing(4)
+        it = QLabel("رؤى من الشغل الحقيقي")
+        it.setObjectName("cardTitle")
+        il.addWidget(it)
+        shown = False
+        for d in (ins.get("degradation") or [])[:5]:
+            dl = QLabel("⚠ " + str(d.get("note", "")))
+            dl.setObjectName("warnText")
+            dl.setWordWrap(True)
+            il.addWidget(dl)
+            shown = True
+        for p in (ins.get("rule_proposals") or [])[:5]:
+            pl = QLabel("💡 " + str(p.get("proposal", "")))
+            pl.setObjectName("projMeta")
+            pl.setWordWrap(True)
+            il.addWidget(pl)
+            shown = True
+        models = (ins.get("models") or [])[:5]
+        for m in models:
+            tot = (m.get("ok") or 0) + (m.get("fail") or 0)
+            ml = QLabel(str(m.get("provider", "")) + " / " + str(m.get("model", "")) + ": " + str(m.get("ok", 0)) + " ناجح من " + str(tot))
+            ml.setObjectName("cellText")
+            il.addWidget(ml)
+            shown = True
+        if not shown:
+            e0 = QLabel("لسه مفيش بيانات كفاية من الطلبات الحقيقية")
+            e0.setObjectName("emptyTitle")
+            il.addWidget(e0)
+        self.listLay.insertWidget(2, ic)
+
+        # decision log: why things happened, newest first
+        dec = decisions or {}
+        ditems = dec.get("items") or []
+        dc = QFrame()
+        dc.setObjectName("card")
+        dl2 = QVBoxLayout(dc)
+        dl2.setContentsMargins(18, 14, 18, 14)
+        dl2.setSpacing(4)
+        dt = QLabel("سجل القرارات")
+        dt.setObjectName("cardTitle")
+        dl2.addWidget(dt)
+        if not ditems:
+            e0 = QLabel("لسه مفيش قرارات متسجلة")
+            e0.setObjectName("emptyTitle")
+            dl2.addWidget(e0)
+        for d0 in ditems[:12]:
+            line = str(d0.get("time", ""))[5:16] + " — " + str(d0.get("decision", ""))
+            if d0.get("reason"):
+                line += " (" + str(d0["reason"]) + ")"
+            dl = QLabel(line)
+            dl.setObjectName("projMeta")
+            dl.setWordWrap(True)
+            dl2.addWidget(dl)
+        self.listLay.insertWidget(3, dc)
 
         fc = QFrame()
         fc.setObjectName("card")
@@ -2917,6 +3010,9 @@ class StatusPage(QWidget):
         self.runBtn = QPushButton("اعمل فحص شامل دلوقتي")
         self.runBtn.setObjectName("primaryBtn")
         head.addWidget(self.runBtn)
+        self.weekBtn = QPushButton("ملخص الأسبوع")
+        self.weekBtn.setObjectName("ghostBtn")
+        head.addWidget(self.weekBtn)
         lay.addLayout(head)
         self.summary = QLabel("بيقرأ آخر تقرير…")
         self.summary.setObjectName("projMeta")
@@ -2932,6 +3028,8 @@ class StatusPage(QWidget):
         self.scroll.setWidget(body)
         lay.addWidget(self.scroll, 1)
         self.on_run = None
+        self.on_weekly = None
+        self.weekBtn.clicked.connect(lambda: self.on_weekly and self.on_weekly())
         self.runBtn.clicked.connect(lambda: self.on_run and self.on_run())
 
     def render(self, rep, running=False):
@@ -3032,6 +3130,7 @@ class MainWindow(QMainWindow):
         self.home.on_open = self.open_project
         self.home.on_create = self.create_project
         self.chat.on_send = self.send_msg
+        self.chat.on_rate = self.send_feedback
         self.chat.on_export = self.chat_export
         self.chat.on_project = self.pick_project
         self.spec.on_generate = self.spec_generate
@@ -3051,6 +3150,7 @@ class MainWindow(QMainWindow):
         self.res.on_export = self.store_export
         self._status_report = None
         self.status.on_run = self.status_run
+        self.status.on_weekly = self.weekly_report
         self.sett.on_save_upd = self.upd_save
         self.sett.on_apply = self.upd_apply
         self.sett.on_save_settings = self.settings_save
@@ -3249,6 +3349,21 @@ class MainWindow(QMainWindow):
             self.rules.msg.setText("الاستيراد فشل: " + str((r or {}).get("error", ""))[:120])
         self._last_refresh_sig = None
         self.refresh()
+
+    def weekly_report(self):
+        r = api("/api/report/weekly", timeout=20)
+        if r and r.get("path"):
+            QMessageBox.information(self, "ملخص الأسبوع", str(r.get("content", ""))[:3000] + "\n\nالملف: " + str(r["path"]))
+        else:
+            QMessageBox.warning(self, "ملخص الأسبوع", "التقرير فشل")
+
+    def send_feedback(self, rating, note):
+        r = api("/api/feedback", {"project": self.current_project or "", "rating": rating, "note": note}, timeout=10)
+        if r and r.get("ok"):
+            self.chat.rateMsg.setText("اتسجل ✓")
+            self.chat.rateNote.clear()
+        else:
+            self.chat.rateMsg.setText("فشل: " + str((r or {}).get("error", ""))[:60])
 
     def open_project_folder(self):
         if not self.current_project:
@@ -3527,6 +3642,8 @@ class MainWindow(QMainWindow):
         data["usage_today"] = api("/api/usage/today") or {}
         data["cooldowns"] = api("/api/cooldowns") or {}
         data["routing"] = api("/api/routing/recent") or {}
+        data["insights"] = api("/api/insights") or {}
+        data["decisions"] = api("/api/decisions") or {}
         data["project"] = proj
         return data
 
@@ -3575,7 +3692,8 @@ class MainWindow(QMainWindow):
             self.plan.projBox.setCurrentText(want)
         self.plan.projBox.blockSignals(False)
         ledger = api("/api/ledger?project=" + self.current_project) if self.current_project else []
-        self.plan.render(ledger or [])
+        est = api("/api/plan/estimate?project=" + self.current_project) if self.current_project else {}
+        self.plan.render(ledger or [], est or {})
         st_models = api("/api/status") or {}
         st_models["_usage_today"] = data.get("usage_today") or {}
         st_models["_cooldowns"] = data.get("cooldowns") or {}
@@ -3611,7 +3729,7 @@ class MainWindow(QMainWindow):
         run_state = api("/api/run/state?project=" + self.current_project) if self.current_project else {}
         run_events = api("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
         run_files = api("/api/run/files?project=" + self.current_project) if self.current_project else []
-        self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {})
+        self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {}, data.get("insights") or {}, data.get("decisions") or {})
         self.owner.render(api("/api/owner/status") or {})
 
 

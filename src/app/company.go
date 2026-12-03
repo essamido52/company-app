@@ -229,6 +229,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			return
 		}
 		os.WriteFile(filepath.Join(dir, ".spec-approved"), []byte(specHash(b)), 0o644)
+		g.logDecision("spec", "اتوافق على مواصفات "+in.Project, "موافقة المستخدم من صفحة المواصفات")
 		jsonOut(w, map[string]string{"ok": "المواصفات اتوافق عليها"})
 	})
 	mux.HandleFunc("/api/plan/generate", func(w http.ResponseWriter, r *http.Request) {
@@ -423,6 +424,13 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			writeErr(w, 500, err.Error())
 			return
 		}
+		scope := in.Scope
+		if scope == "project" {
+			scope = "مشروع " + in.Project
+		} else {
+			scope = "أساسية"
+		}
+		g.logDecision("rules", "تحديث قواعد "+scope, "تعديل المستخدم من صفحة القواعد")
 		jsonOut(w, map[string]string{"ok": "اتحفظت"})
 	})
 	mux.HandleFunc("/preview/", g.handlePreview)

@@ -212,3 +212,28 @@ func TestChatErrorBubble(t *testing.T) {
 		t.Fatalf("no error bubble in history: %v", arr)
 	}
 }
+
+// Decisions log: key decisions land in data/decisions.jsonl with reasons and
+// come back newest-first from /api/decisions.
+func TestDecisionsLog(t *testing.T) {
+	g, srv, _ := extrasGW(t)
+	g.logDecision("spec", "اتوافق على مواصفات demo", "اختبار")
+	g.logDecision("rules", "تحديث قواعد أساسية", "اختبار")
+	code, out := xget(t, srv, "/api/decisions")
+	if code != 200 {
+		t.Fatalf("decisions: %d", code)
+	}
+	raw, _ := json.Marshal(out)
+	var res struct {
+		Items []decisionEntry `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 2 || res.Items[0].Kind != "rules" || res.Items[1].Kind != "spec" {
+		t.Fatalf("bad decisions order/content: %+v", res.Items)
+	}
+	if res.Items[0].Reason == "" || res.Items[0].Time == "" {
+		t.Fatal("decision missing reason/time")
+	}
+}

@@ -133,7 +133,8 @@ func TestNewAdaptersRoundTrip(t *testing.T) {
 		}
 		setup(g, []Provider{{ID: "p1", Name: "p1", BaseURL: srv.URL + "/v1", Enabled: true, LimitScope: "account", CooldownSec: 60}},
 			[]Account{{ID: "a1", Provider: "p1", Label: "k", Key: "K", Enabled: true}},
-			map[string][]string{"p1": {"dep1", "tgi", "llamacpp", "gemini-2"}})
+			map[string][]string{"p1": {"dep1", "tgi", "llama-3.3-70b", "gemini-2"}})
+		g.Tiers = []TierRule{{Match: "llama", Tier: 2}} // auto routing needs a named tier, like the real defaults
 		return g
 	}
 	post := func(g *Gateway, path, body string) *httptest.ResponseRecorder {

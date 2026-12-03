@@ -471,6 +471,7 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 			extra = "ملحوظة: التبديل بين حسابات " + p.Name + " مقفول، الحساب ده مش هيتستخدم غير لما تفعله."
 		}
 	}
+	g.logDecision("account", "إضافة حساب "+p.ID+" ("+acc.Label+")", msg)
 	jsonOut(w, map[string]any{"id": acc.ID, "message": msg, "free_models": count, "note": extra})
 }
 

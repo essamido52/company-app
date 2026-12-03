@@ -41,13 +41,9 @@ func defaultProviders() []Provider {
 			Terms: "allowed", TermsURL: "https://huggingface.co/terms-of-service", TermsDate: "2025-12",
 			Note: "فيه رصيد مجاني شهري صغير. هيشتغل بس لو حسابك فيه رصيد.", Signup: "https://huggingface.co/settings/tokens",
 			Steps: "سجّل على huggingface.co، افتح Settings ثم Access Tokens، اعمل token بصلاحية Inference، والصقه هنا.", Unlocks: "رصيد مجاني شهري لموديلات كتير منها Llama وQwen."},
-		{ID: "github", Name: "GitHub Models", BaseURL: "https://models.github.ai/inference", Enabled: true, LimitScope: "model", RotateAccounts: false, FreeFilter: "all", CooldownSec: 300,
-			Terms: "allowed", TermsURL: "https://docs.github.com/en/github-models/github-models-at-scale/prototyping-with-ai-models", TermsDate: "2025-12",
-			Note: "مجاني بحساب GitHub (المفتاح = personal access token). حدود يومية لكل موديل.", Signup: "https://github.com/settings/tokens",
-			Steps: "بأي حساب GitHub افتح github.com/settings/tokens، اعمل Generate new token (classic) من غير ما تعلم على أي صلاحية، والصقه كمفتاح هنا.", Unlocks: "GPT-4o وo3-mini من OpenAI وموديلات Llama وMistral الكبيرة مجانا بحدود يومية لكل موديل."},
 		{ID: "custom", Name: "أي بوابة OpenAI-compatible (مثلا 9Router على جهازك)", BaseURL: "{base_url}", Enabled: true, LimitScope: "model", RotateAccounts: false, FreeFilter: "all", ExtraFields: []string{"base_url"}, CooldownSec: 60,
 			Terms: "unknown",
-			Note: "حط عنوان البوابة (مثلا http://localhost:20128/v1) والمفتاح. نفس مفاتيح كل المزودين: البرنامج بيعامل الموديلات اللي فيها زي أي مزود."},
+			Note:  "حط عنوان البوابة (مثلا http://localhost:20128/v1) والمفتاح. نفس مفاتيح كل المزودين: البرنامج بيعامل الموديلات اللي فيها زي أي مزود."},
 		// GitHub Models: GitHub's own docs say it was fully retired on 2026-07-30, so it is NOT shipped.
 	}
 }

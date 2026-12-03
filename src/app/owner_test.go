@@ -62,9 +62,16 @@ func TestOwnerLifecycle(t *testing.T) {
 	if _, err := g.unlockOwner("N3w!passw#rd9"); err != nil {
 		t.Fatal("new password refused:", err)
 	}
-	// wrong phrase refused
+	// wrong phrase refused: swap is not enough (16 random words from 256 can
+	// repeat, making a swap a no-op), so replace word 0 with a different valid
+	// list word; the seed then differs and the pubkey check must reject it.
 	bad := append([]string{}, phrase...)
-	bad[0], bad[1] = bad[1], bad[0]
+	for _, w := range phraseWords {
+		if w != phrase[0] {
+			bad[0] = w
+			break
+		}
+	}
 	if err := g.resealWithPhrase(recovery[1], bad, "An0ther!pass#1"); err == nil {
 		t.Fatal("wrong phrase accepted in reseal")
 	}
