@@ -39,7 +39,11 @@ func call(g *Gateway, path string, body any) *httptest.ResponseRecorder {
 
 func waitStatus(t *testing.T, e *Engine, p string, want ...string) RunState {
 	t.Helper()
-	for i := 0; i < 600; i++ {
+	// a run builds, runs the gates (go build, vet, test) and reviews; on a loaded
+	// Windows runner that takes far longer than on a laptop, so wait on a deadline
+	// and say what the run was doing when it ran out
+	deadline := time.Now().Add(120 * time.Second)
+	for time.Now().Before(deadline) {
 		s := e.State(p)
 		for _, w := range want {
 			if s.Status == w {
@@ -48,7 +52,11 @@ func waitStatus(t *testing.T, e *Engine, p string, want ...string) RunState {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("status never reached %v, last %+v", want, e.State(p))
+	evs, _ := e.Events(p, 0, 400)
+	for i := len(evs) - 1; i >= 0 && i >= len(evs)-15; i-- {
+		t.Logf("last event: %s %s %s", evs[i].Kind, evs[i].Role, evs[i].Text)
+	}
+	t.Fatalf("status never reached %v within 120s, last %+v", want, e.State(p))
 	return RunState{}
 }
 

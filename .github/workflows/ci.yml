@@ -29,10 +29,11 @@ jobs:
         run: |
           # the interpreter setup-python put first on PATH; its own path is handed to the
           # tests, because on the Windows runners "python3" is a Store stub that cannot run
-          PY="$(python -c 'import sys; print(sys.executable)')"
-          echo "ZAYNOX_PYTHON=$PY" >> "$GITHUB_ENV"
-          "$PY" -m pip install pypdf
-          "$PY" -c "import pypdf; print('pypdf', pypdf.__version__, 'in', '$PY')"
+          # Python writes the path itself: bash would eat the backslashes of a Windows path.
+          # Forward slashes are accepted by every exec call on Windows.
+          python -c "import sys,os; open(os.environ['GITHUB_ENV'],'a').write('ZAYNOX_PYTHON='+sys.executable.replace(chr(92),'/')+'\n')"
+          python -m pip install pypdf
+          python -c "import sys, pypdf; print('pypdf', pypdf.__version__, 'in', sys.executable)"
       - name: Release gate (vet, all tests, e2e against the built binary, matrix check)
         shell: bash
         env:

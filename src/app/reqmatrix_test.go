@@ -297,7 +297,7 @@ func TestRealGatewayWaitsForTheLimitThenContinues(t *testing.T) {
 	g.Mem.ImportPlan("w", "# p\n1. اعمل Add\n")
 	e.Start("w")
 	sawWait := false
-	for i := 0; i < 800 && e.State("w").Status != "done"; i++ {
+	for end := time.Now().Add(120 * time.Second); time.Now().Before(end) && e.State("w").Status != "done"; {
 		st := e.State("w").Status
 		if st == "waiting" || st == "paused" {
 			sawWait = true
@@ -369,11 +369,15 @@ func TestCheckpointSavedWhenTheRunStops(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".spec-approved"), []byte(specHash([]byte("spec"))), 0o644)
 	g.Mem.ImportPlan("w", "# p\n1. اعمل Add\n2. اعمل Sub\n")
 	e.Start("w")
-	for i := 0; i < 600; i++ {
+	// the run is over when it is neither running nor waiting; item 1 builds, runs the
+	// gates and a review first, which is slow on a loaded Windows runner
+	for end := time.Now().Add(120 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if st := e.State("w").Status; st != "running" && st != "waiting" {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+	}
+	if st := e.State("w").Status; st == "running" || st == "waiting" {
+		t.Fatalf("the run did not stop within 120s: %+v", e.State("w"))
 	}
 	cp, err := g.Mem.LatestCheckpoint("w")
 	if err != nil || cp == nil {
