@@ -281,4 +281,8 @@ func (g *Gateway) registerExtras(mux *http.ServeMux) {
 	g.regAPI(mux, "/api/insights", g.handleInsights)
 	g.regAPI(mux, "/api/decisions", g.handleDecisions)
 	g.registerWave2(mux)
+	g.registerStream2(mux)
+	g.registerStream3(mux)
+	g.registerStream4(mux)
+	g.registerStream5(mux)
 }

@@ -22,6 +22,9 @@ type appSettings struct {
 	DiagRepo     string `json:"diag_repo,omitempty"`      // owner/repo للتشخيص (private بس)
 	DiagAutoSend bool   `json:"diag_auto_send,omitempty"` // opt-in بس
 	DiagTokenEnc string `json:"diag_token_enc,omitempty"` // مشفر بمفتاح الجهاز، مش plaintext أبدا
+	// GhSyncTokenEnc is a SEPARATE optional token the owner enters himself for
+	// project import/export to GitHub. It is never shared with diagnostics.
+	GhSyncTokenEnc string `json:"gh_sync_token_enc,omitempty"`
 }
 
 func defaultSettings() appSettings {

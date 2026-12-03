@@ -15,6 +15,7 @@ import sys
 import time
 import tempfile
 import threading
+import urllib.parse
 import urllib.request
 import urllib.error
 
@@ -2475,6 +2476,12 @@ class OpsPage(QWidget):
 
         self.on_run = None
         self.on_project = None
+        self.on_review = None
+        self.on_search = None
+        self.on_pkg = None
+        self.on_ghsave = None
+        self.on_ghimport = None
+        self.on_ghexport = None
         self.on_file = None
         self.on_open_folder = None
         self.folderBtn.clicked.connect(lambda: self.on_open_folder and self.on_open_folder())
@@ -2631,6 +2638,107 @@ class OpsPage(QWidget):
             dl.setWordWrap(True)
             dl2.addWidget(dl)
         self.listLay.insertWidget(3, dc)
+
+        # project tools: self-review, word search, export package, GitHub sync
+        tc = QFrame()
+        tc.setObjectName("card")
+        tl = QVBoxLayout(tc)
+        tl.setContentsMargins(18, 14, 18, 14)
+        tl.setSpacing(6)
+        tt = QLabel("أدوات المشروع")
+        tt.setObjectName("cardTitle")
+        tl.addWidget(tt)
+        revRow = QHBoxLayout()
+        revRow.setSpacing(8)
+        self.revBtn = QPushButton("راجع الكود")
+        self.revBtn.setObjectName("ghostBtn")
+        self.revLbl = QLabel("")
+        self.revLbl.setObjectName("projMeta")
+        self.revLbl.setWordWrap(True)
+        revRow.addWidget(self.revBtn)
+        revRow.addWidget(self.revLbl, 1)
+        tl.addLayout(revRow)
+        srchRow = QHBoxLayout()
+        srchRow.setSpacing(8)
+        self.projSearch = QLineEdit()
+        self.projSearch.setPlaceholderText("بحث بالكلمات في ملفات المشروع…")
+        self.srchBtn = QPushButton("دوّر")
+        self.srchBtn.setObjectName("ghostBtn")
+        srchRow.addWidget(self.projSearch, 1)
+        srchRow.addWidget(self.srchBtn)
+        tl.addLayout(srchRow)
+        self.srchLbl = QLabel("")
+        self.srchLbl.setObjectName("projMeta")
+        self.srchLbl.setWordWrap(True)
+        tl.addWidget(self.srchLbl)
+        expRow = QHBoxLayout()
+        expRow.setSpacing(8)
+        self.pkgBtn = QPushButton("تصدير حزمة المشروع")
+        self.pkgBtn.setObjectName("ghostBtn")
+        self.ghTokenIn = QLineEdit()
+        self.ghTokenIn.setPlaceholderText("توكن GitHub لمزامنة المشاريع (اختياري)…")
+        self.ghTokenIn.setEchoMode(QLineEdit.Password)
+        self.ghSaveBtn = QPushButton("حفظ التوكن")
+        self.ghSaveBtn.setObjectName("ghostBtn")
+        expRow.addWidget(self.pkgBtn)
+        expRow.addWidget(self.ghTokenIn, 1)
+        expRow.addWidget(self.ghSaveBtn)
+        tl.addLayout(expRow)
+        ghRow = QHBoxLayout()
+        ghRow.setSpacing(8)
+        self.ghRepo = QLineEdit()
+        self.ghRepo.setPlaceholderText("owner/repo")
+        self.ghImportBtn = QPushButton("استورد من GitHub")
+        self.ghImportBtn.setObjectName("ghostBtn")
+        self.ghExportBtn = QPushButton("صدّر لـ GitHub")
+        self.ghExportBtn.setObjectName("ghostBtn")
+        self.ghLbl = QLabel("")
+        self.ghLbl.setObjectName("projMeta")
+        self.ghLbl.setWordWrap(True)
+        ghRow.addWidget(self.ghRepo, 1)
+        ghRow.addWidget(self.ghImportBtn)
+        ghRow.addWidget(self.ghExportBtn)
+        tl.addLayout(ghRow)
+        tl.addWidget(self.ghLbl)
+        abRow = QHBoxLayout()
+        abRow.setSpacing(8)
+        self.abA = QLineEdit(); self.abA.setPlaceholderText("موديل A (auto)")
+        self.abB = QLineEdit(); self.abB.setPlaceholderText("موديل B (auto-light)")
+        self.abPrompt = QLineEdit(); self.abPrompt.setPlaceholderText("اكتب سؤال المقارنة…")
+        self.abBtn = QPushButton("قارن A/B")
+        self.abBtn.setObjectName("ghostBtn")
+        abRow.addWidget(self.abA); abRow.addWidget(self.abB); abRow.addWidget(self.abPrompt, 1); abRow.addWidget(self.abBtn)
+        tl.addLayout(abRow)
+        self.abLbl = QLabel("")
+        self.abLbl.setObjectName("projMeta")
+        self.abLbl.setWordWrap(True)
+        tl.addWidget(self.abLbl)
+        prioRow = QHBoxLayout()
+        prioRow.setSpacing(8)
+        prioLbl = QLabel("أولوية المشروع:")
+        prioLbl.setObjectName("projMeta")
+        self.prioBox = QComboBox()
+        self.prioBox.addItems(["1 (الأعلى)", "2", "3 (الأقل)"])
+        self.prioBox.setFixedWidth(110)
+        self.prioBtn = QPushButton("حدد الأولوية")
+        self.prioBtn.setObjectName("ghostBtn")
+        self.prioLbl = QLabel("")
+        self.prioLbl.setObjectName("projMeta")
+        self.prioLbl.setWordWrap(True)
+        prioRow.addWidget(prioLbl); prioRow.addWidget(self.prioBox); prioRow.addWidget(self.prioBtn); prioRow.addWidget(self.prioLbl, 1)
+        tl.addLayout(prioRow)
+        self.listLay.insertWidget(4, tc)
+        self.revBtn.clicked.connect(lambda: self.on_review and self.on_review())
+        self.srchBtn.clicked.connect(lambda: self.on_search and self.on_search(self.projSearch.text().strip()))
+        self.projSearch.returnPressed.connect(lambda: self.on_search and self.on_search(self.projSearch.text().strip()))
+        self.pkgBtn.clicked.connect(lambda: self.on_pkg and self.on_pkg())
+        self.ghSaveBtn.clicked.connect(lambda: self.on_ghsave and self.on_ghsave(self.ghTokenIn.text().strip()))
+        self.ghImportBtn.clicked.connect(lambda: self.on_ghimport and self.on_ghimport(self.ghRepo.text().strip()))
+        self.ghExportBtn.clicked.connect(lambda: self.on_ghexport and self.on_ghexport(self.ghRepo.text().strip()))
+        self.on_ab = None
+        self.on_prio = None
+        self.abBtn.clicked.connect(lambda: self.on_ab and self.on_ab(self.abA.text().strip(), self.abB.text().strip(), self.abPrompt.text().strip()))
+        self.prioBtn.clicked.connect(lambda: self.on_prio and self.on_prio(int(self.prioBox.currentText().split()[0])))
 
         fc = QFrame()
         fc.setObjectName("card")
@@ -3013,6 +3121,9 @@ class StatusPage(QWidget):
         self.weekBtn = QPushButton("ملخص الأسبوع")
         self.weekBtn.setObjectName("ghostBtn")
         head.addWidget(self.weekBtn)
+        self.flushBtn = QPushButton("نفّذ الطابور")
+        self.flushBtn.setObjectName("ghostBtn")
+        head.addWidget(self.flushBtn)
         lay.addLayout(head)
         self.summary = QLabel("بيقرأ آخر تقرير…")
         self.summary.setObjectName("projMeta")
@@ -3030,9 +3141,26 @@ class StatusPage(QWidget):
         self.on_run = None
         self.on_weekly = None
         self.weekBtn.clicked.connect(lambda: self.on_weekly and self.on_weekly())
+        self.queueLbl = QLabel("")
+        self.queueLbl.setObjectName("projMeta")
+        self.queueLbl.setWordWrap(True)
+        lay.insertWidget(1, self.queueLbl)
+        self.on_flush = None
+        self.flushBtn.clicked.connect(lambda: self.on_flush and self.on_flush())
         self.runBtn.clicked.connect(lambda: self.on_run and self.on_run())
 
     def render(self, rep, running=False):
+        q = rep.get("queue") if isinstance(rep, dict) else None
+        if isinstance(q, dict):
+            counts = q.get("counts") or {}
+            queued = counts.get("queued", 0) + counts.get("pending", 0)
+            online = "متصل" if q.get("online") else "مفيش إنترنت"
+            if queued:
+                self.queueLbl.setText("طابور بدون إنترنت: %d طلب مستني، %s" % (queued, online))
+            else:
+                self.queueLbl.setText("الطابور فاضي (%s)" % online)
+        else:
+            self.queueLbl.setText("")
         self.runBtn.setEnabled(not running)
         if running:
             self.summary.setText("الفحص شغال… بيختبر كل ميزة فعلا، ممكن ياخد دقيقة.")
@@ -3131,6 +3259,15 @@ class MainWindow(QMainWindow):
         self.home.on_create = self.create_project
         self.chat.on_send = self.send_msg
         self.chat.on_rate = self.send_feedback
+        self.ops.on_review = self.project_review
+        self.ops.on_search = self.project_search
+        self.ops.on_pkg = self.export_package
+        self.ops.on_ghsave = self.github_save_token
+        self.ops.on_ghimport = self.github_import
+        self.ops.on_ghexport = self.github_export
+        self.ops.on_ab = self.run_ab
+        self.ops.on_prio = self.set_priority
+        self.status.on_flush = self.flush_queue
         self.chat.on_export = self.chat_export
         self.chat.on_project = self.pick_project
         self.spec.on_generate = self.spec_generate
@@ -3349,6 +3486,132 @@ class MainWindow(QMainWindow):
             self.rules.msg.setText("الاستيراد فشل: " + str((r or {}).get("error", ""))[:120])
         self._last_refresh_sig = None
         self.refresh()
+
+    def project_review(self):
+        p = self.current_project or ""
+        r = api("/api/selfreview?project=" + p, timeout=60) if p else api("/api/selfreview", timeout=60)
+        if not r:
+            self.ops.revLbl.setText("المراجعة فشلت")
+            return
+        props = r.get("proposals") or []
+        n = r.get("count") or len(props)
+        note = r.get("note") or ""
+        first = ""
+        for pr in props[:3]:
+            first += "\n• " + str(pr.get("title") or pr.get("kind") or "")[:90]
+        self.ops.revLbl.setText(("لقيت %d اقتراح" % n) + ((" — " + note) if note else "") + first)
+
+    def project_search(self, q):
+        if not q:
+            self.ops.srchLbl.setText("اكتب كلمة الأول")
+            return
+        p = self.current_project or ""
+        if not p:
+            self.ops.srchLbl.setText("اختار مشروع الأول")
+            return
+        r = api("/api/semsearch?project=" + p + "&q=" + urllib.parse.quote(q) + "&limit=8", timeout=30)
+        if not r or r.get("error"):
+            self.ops.srchLbl.setText("البحث فشل: " + str((r or {}).get("error", ""))[:80])
+            return
+        hits = r.get("results") or r.get("hits") or []
+        if not hits:
+            self.ops.srchLbl.setText("مفيش نتائج للكلمة دي")
+            return
+        out = ""
+        for h in hits[:6]:
+            out += "\n• " + str(h.get("path") or h.get("file") or "")[:60] + " — " + str(h.get("snippet") or "")[:90]
+        self.ops.srchLbl.setText(out.strip())
+
+    def export_package(self):
+        p = self.current_project or ""
+        if not p:
+            self.ops.ghLbl.setText("اختار مشروع الأول")
+            return
+        try:
+            with urllib.request.urlopen(BASE + "/api/project/export-package?project=" + p, timeout=120) as r:
+                data = r.read()
+        except Exception as e:
+            self.ops.ghLbl.setText("التصدير فشل: " + str(e)[:80])
+            return
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getSaveFileName(self, "احفظ حزمة المشروع", p + "-package.zip", "ZIP (*.zip)")
+        if not path:
+            return
+        with open(path, "wb") as f:
+            f.write(data)
+        self.ops.ghLbl.setText("اتحفظت: " + path + " (" + str(len(data) // 1024) + " كيلو)")
+
+    def github_save_token(self, tok):
+        if not tok:
+            self.ops.ghLbl.setText("اكتب التوكن الأول")
+            return
+        r = api("/api/github/token", {"token": tok}, timeout=15)
+        if r and r.get("ok"):
+            self.ops.ghTokenIn.clear()
+            self.ops.ghLbl.setText("التوكن اتحفظ مشفر ✓")
+        else:
+            self.ops.ghLbl.setText("حفظ التوكن فشل")
+
+    def github_import(self, repo):
+        if not repo:
+            self.ops.ghLbl.setText("اكتب owner/repo")
+            return
+        r = api("/api/github/import", {"repo": repo, "project": self.current_project or repo.split("/")[-1], "overwrite": False}, timeout=180)
+        if r and r.get("ok"):
+            self.ops.ghLbl.setText("اتسحب %s ملف للمشروع %s" % (r.get("files"), r.get("project")))
+        else:
+            self.ops.ghLbl.setText("الاستيراد فشل: " + str((r or {}).get("error", ""))[:100])
+
+    def github_export(self, repo):
+        if not repo:
+            self.ops.ghLbl.setText("اكتب owner/repo")
+            return
+        if not self.current_project:
+            self.ops.ghLbl.setText("اختار مشروع الأول")
+            return
+        r = api("/api/github/export", {"repo": repo, "project": self.current_project, "message": "تحديث من زينوكس", "allow_public": False}, timeout=180)
+        if r and (r.get("ok") or r.get("commit")):
+            self.ops.ghLbl.setText("اتصدّر ✓ " + str(r.get("commit") or "")[:40])
+        else:
+            self.ops.ghLbl.setText("التصدير فشل: " + str((r or {}).get("error", ""))[:120])
+
+    def run_ab(self, a, b, prompt):
+        if not prompt:
+            self.ops.abLbl.setText("اكتب سؤال المقارنة الأول")
+            return
+        self.ops.abLbl.setText("بجرب الموديلين…")
+        r = api("/api/ab/run", {"project": self.current_project or "", "prompt": prompt,
+                                "model_a": a or "auto", "model_b": b or "auto-light"}, timeout=180)
+        if not r or r.get("error"):
+            self.ops.abLbl.setText("المقارنة فشلت: " + str((r or {}).get("error", ""))[:100])
+            return
+        rec = r.get("record") or {}
+        ra, rb = rec.get("a") or {}, rec.get("b") or {}
+        self.ops.abLbl.setText("A: %s (%s ms) — B: %s (%s ms). الفايز: %s" % (
+            str(ra.get("requested") or a)[:30], ra.get("ms", "?"),
+            str(rb.get("requested") or b)[:30], rb.get("ms", "?"),
+            str(rec.get("verdict") or "متعادل")))
+
+    def set_priority(self, n):
+        if not self.current_project:
+            self.ops.prioLbl.setText("اختار مشروع الأول")
+            return
+        r = api("/api/priority/set", {"project": self.current_project, "priority": n}, timeout=15)
+        if r and (r.get("ok") or r.get("project")):
+            self.ops.prioLbl.setText("أولوية %s اتحفظت" % n)
+        else:
+            self.ops.prioLbl.setText("الحفظ فشل: " + str((r or {}).get("error", ""))[:80])
+
+    def flush_queue(self):
+        r = api("/api/queue/flush", {}, timeout=60)
+        if r and r.get("sent") is not None:
+            if not r.get("online"):
+                self.status.queueLbl.setText("مفيش إنترنت دلوقتي، الطابور مستني")
+            else:
+                self.status.queueLbl.setText("اتنفذ من الطابور: %s طلب" % r.get("sent"))
+        else:
+            self.status.queueLbl.setText("تنفيذ الطابور فشل")
+        self.refresh_all() if hasattr(self, "refresh_all") else None
 
     def weekly_report(self):
         r = api("/api/report/weekly", timeout=20)
@@ -3722,7 +3985,11 @@ class MainWindow(QMainWindow):
         sc = data.get("selfcheck") or {}
         if sc.get("items"):
             self._status_report = sc
-        self.status.render(self._status_report)
+        qdata = api("/api/queue/status") or {}
+        rep = dict(self._status_report or {})
+        if isinstance(qdata, dict) and qdata:
+            rep["queue"] = qdata
+        self.status.render(rep)
         owner_status = api("/api/owner/status") or {}
         self.friends.render(owner_status, (api("/api/friends/list") or {}).get("friends") or [])
         ops_data = api("/api/ops") or {}

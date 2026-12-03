@@ -122,6 +122,7 @@ func (g *Gateway) candidates(req string) []candidate {
 		wantProv, want = req[:i], req[i+1:]
 	}
 	auto := req == "" || req == "auto" || req == "auto-build" || req == "auto-strong"
+	quality := g.modelQuality()
 	light := req == "auto-light"
 	for pi, p := range provs {
 		if !p.Enabled || (wantProv != "" && p.ID != wantProv) {
@@ -171,6 +172,10 @@ func (g *Gateway) candidates(req string) []candidate {
 					if sp > 9 {
 						sp = 9
 					}
+				}
+				// real-run quality: a model that keeps failing drops behind one that works
+				if q, known := quality[m]; known {
+					sc += int((1 - q) * 5)
 				}
 				out = append(out, candidate{Prov: p, Acc: a, Model: m, Tier: rank*1000000 + sc*100000 + sp*10000 + pi*100 + ai})
 			}
@@ -346,6 +351,8 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		g.injectRules(req, proj)
 	}
 	cs := g.candidates(reqModel)
+	prompt := promptText(req)
+	cs = g.applySpecialization(prompt, cs)
 	if len(cs) == 0 {
 		writeErr(w, 503, "مفيش أي موديل متاح لطلبك. ضيف حساب أو مفتاح من الواجهة، أو حدّث قائمة الموديلات.")
 		return
@@ -353,11 +360,16 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 	var tried []attemptLog
 	clientErrs := 0
 	start := g.now()
+	chosen, doneOK := "", false
+	if prompt != "" {
+		defer func() { g.recordSpec(prompt, chosen, doneOK, g.now().Sub(start).Milliseconds()) }()
+	}
 	for _, c := range cs {
 		if g.now().Before(g.coolUntil(c.Prov, c.Acc, c.Model)) {
 			continue
 		}
 		req["model"] = c.Model
+		chosen = c.Model
 		nb, _ := json.Marshal(req)
 		ctx := r.Context()
 		if !stream {
@@ -410,6 +422,7 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 					g.saveSemCache()
 					w.Write(body)
 					tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, ""})
+					doneOK = true
 					g.logRequest(reqModel, tried, g.now().Sub(start), "ok")
 					return
 				}
@@ -417,6 +430,7 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			copyFlush(w, resp.Body)
 			resp.Body.Close()
 			tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, ""})
+			doneOK = true
 			g.logRequest(reqModel, tried, g.now().Sub(start), "ok")
 			return
 		}
@@ -440,7 +454,11 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// everything exhausted
+	// everything exhausted: with no internet at all, park the request instead of losing it
+	if g.queueIfOffline(w, r.URL.Path, body, tried, stream) {
+		g.logRequest(reqModel, tried, g.now().Sub(start), "queued")
+		return
+	}
 	g.logRequest(reqModel, tried, g.now().Sub(start), "paused")
 	ready := g.earliestReady(cs)
 	wait := time.Until(ready)

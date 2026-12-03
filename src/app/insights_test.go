@@ -83,3 +83,50 @@ func TestInsightsFromRealLogs(t *testing.T) {
 		t.Fatalf("model stats missing: %+v", res.Models)
 	}
 }
+
+// Real-run quality feeds routing: a model that keeps failing drops behind one
+// that works, but only after enough real runs to mean something.
+func TestQualityDemotesFailingModel(t *testing.T) {
+	g, _, _ := extrasGW(t)
+	setup(g,
+		[]Provider{{ID: "p1", Name: "P1", BaseURL: "http://127.0.0.1:1", Enabled: true, FreeFilter: "all"}},
+		[]Account{{ID: "a1", Provider: "p1", Label: "a", Key: "k", Enabled: true}},
+		map[string][]string{"p1": {"bad-model", "good-model"}})
+	g.Tiers = []TierRule{{Match: "bad-model|good-model", Tier: 2}}
+	day := g.now().Format("2006-01-02")
+	var lines []string
+	add := func(model string, status int) {
+		e := logEntry{Time: g.now().Format(time.RFC3339), Requested: "auto", Result: "ok", Ms: 10,
+			Attempts: []attemptLog{{Provider: "p1", Model: model, Status: status}}}
+		b, _ := json.Marshal(e)
+		lines = append(lines, string(b))
+	}
+	for i := 0; i < 6; i++ {
+		add("bad-model", 500)
+	}
+	for i := 0; i < 6; i++ {
+		add("good-model", 200)
+	}
+	os.MkdirAll(g.P.Logs(), 0o755)
+	if err := os.WriteFile(filepath.Join(g.P.Logs(), "gateway-"+day+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	qualityMu.Lock()
+	qualityRate = nil // drop any cached snapshot from another test
+	qualityMu.Unlock()
+	cs := g.candidates("auto")
+	if len(cs) < 2 {
+		t.Fatalf("expected 2 candidates, got %d", len(cs))
+	}
+	if cs[0].Model != "good-model" {
+		t.Fatalf("failing model ranked first: %s then %s", cs[0].Model, cs[1].Model)
+	}
+	// thin evidence must not demote: wipe logs, model stays in normal order
+	os.Remove(filepath.Join(g.P.Logs(), "gateway-"+day+".jsonl"))
+	qualityMu.Lock()
+	qualityRate = nil
+	qualityMu.Unlock()
+	if q := g.modelQuality(); len(q) != 0 {
+		t.Fatalf("quality from removed logs: %v", q)
+	}
+}

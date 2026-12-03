@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -180,4 +181,53 @@ func pct(f float64) string {
 
 func (g *Gateway) handleInsights(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, g.computeInsights())
+}
+
+// Quality scoring fed back into routing: models that keep failing in real runs
+// are ranked behind models that keep working. Only models with enough real
+// runs count, so a single bad night never demotes a model.
+var (
+	qualityMu   sync.Mutex
+	qualityKey  string
+	qualityAt   time.Time
+	qualityRate map[string]float64
+)
+
+const qualityMinRuns = 5
+
+// modelQuality returns model -> success rate from real gateway logs (cached 5m).
+func (g *Gateway) modelQuality() map[string]float64 {
+	key := g.P.Logs()
+	qualityMu.Lock()
+	defer qualityMu.Unlock()
+	if qualityKey == key && time.Since(qualityAt) < 5*time.Minute && qualityRate != nil {
+		return qualityRate
+	}
+	ok, fail := map[string]int{}, map[string]int{}
+	for _, e := range g.readRecentLogs(7) {
+		for _, a := range e.Attempts {
+			if a.Model == "" {
+				continue
+			}
+			if a.Status == 200 {
+				ok[a.Model]++
+			} else {
+				fail[a.Model]++
+			}
+		}
+	}
+	rate := map[string]float64{}
+	for m, n := range ok {
+		total := n + fail[m]
+		if total >= qualityMinRuns {
+			rate[m] = float64(n) / float64(total)
+		}
+	}
+	for m, n := range fail {
+		if _, seen := rate[m]; !seen && n >= qualityMinRuns {
+			rate[m] = 0
+		}
+	}
+	qualityKey, qualityAt, qualityRate = key, g.now(), rate
+	return rate
 }
