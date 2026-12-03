@@ -138,6 +138,8 @@ type Engine struct {
 	// Nil means the real one (g.selfReviewRun); tests replace it to watch the call.
 	SelfReview func(target, dir string) ([]selfProposal, int, error)
 	MinPass    int
+	// loops counts the running project loops, so teardown can wait for them.
+	loops sync.WaitGroup
 }
 
 func (g *Gateway) engine() *Engine {
@@ -393,7 +395,11 @@ func (e *Engine) Start(project string) error {
 	// a "start" event marks where a real run begins, so the UI can tell old
 	// persisted events (which looked like live state) from the current run
 	e.emit(project, "start", "النظام", "", 0, "بدأ تشغيل حقيقي جديد")
-	go e.loop(ctx, r, project, string(spec))
+	e.loops.Add(1)
+	go func() {
+		defer e.loops.Done()
+		e.loop(ctx, r, project, string(spec))
+	}()
 	return nil
 }
 
@@ -426,7 +432,9 @@ func (e *Engine) StopAll() {
 	}
 	e.mu.Unlock()
 	for _, r := range rs {
-		r.cancel()
+		if r != nil && r.cancel != nil {
+			r.cancel()
+		}
 	}
 }
 

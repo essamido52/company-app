@@ -19,7 +19,7 @@ func TestImportOpenCode(t *testing.T) {
 	defer srv.Close()
 
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 	// the importer checks UserConfigDir()/opencode first, which is %AppData% on

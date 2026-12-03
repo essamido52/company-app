@@ -491,7 +491,7 @@ func (g *Gateway) registerMCP(mux *http.ServeMux) {
 		stale := st.At.IsZero() || time.Since(st.At) > 5*time.Minute
 		st.mu.Unlock()
 		if stale {
-			go g.mcpRefresh()
+			g.async(g.mcpRefresh)
 		}
 		servers = append(servers, g.scoutRemote()...) // vetted remote add-ons from the scout
 		if len(servers) == 0 {

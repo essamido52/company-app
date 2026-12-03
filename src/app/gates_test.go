@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -178,7 +179,7 @@ func TestPlanMapGate(t *testing.T) {
 }
 
 func TestBootGate(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/node"); err != nil {
+	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
 	}
 	dir := t.TempDir()
@@ -202,7 +203,7 @@ func TestVulnGateNotApplicable(t *testing.T) {
 }
 
 func TestPerfAndIntegrationGates(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/node"); err != nil {
+	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
 	}
 	dir := t.TempDir()

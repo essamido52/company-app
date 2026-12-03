@@ -104,6 +104,7 @@ func newGateway(root string) (*Gateway, error) {
 	g.loadScout()
 	if mem, err := OpenMemory(root); err == nil {
 		g.Mem = mem
+		g.ownMem = mem
 	}
 	return g, nil
 }
@@ -144,13 +145,28 @@ func (g *Gateway) waitBackground() {
 // Close stops background writers, then closes the project store. The store is a
 // sqlite pool the gateway opened itself, so the gateway is its only owner.
 func (g *Gateway) Close() error {
-	g.waitBackground()
-	if g.Mem != nil {
-		m := g.Mem
-		g.Mem = nil
-		return m.Close()
+	// project loops first: they write events and files through the store
+	g.mu.Lock()
+	eng := g.Eng
+	g.mu.Unlock()
+	if eng != nil {
+		eng.StopAll()
+		eng.loops.Wait()
 	}
-	return nil
+	g.waitBackground()
+	var first error
+	// g.Mem can have been replaced after construction (a restore, a test swapping in
+	// its own store): the store newGateway opened is closed too, so no handle is left.
+	for _, m := range []*Memory{g.Mem, g.ownMem} {
+		if m == nil {
+			continue
+		}
+		if err := m.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	g.Mem, g.ownMem = nil, nil
+	return first
 }
 
 func (g *Gateway) saveState() {

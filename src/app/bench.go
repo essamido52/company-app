@@ -1070,7 +1070,7 @@ func (g *Gateway) registerBench(mux *http.ServeMux) {
 			}
 			bs.Running = true
 			bs.mu.Unlock()
-			go g.BenchAll(bs)
+			g.async(func() { g.BenchAll(bs) })
 		}
 		if r.Method == "DELETE" {
 			bs.mu.Lock()

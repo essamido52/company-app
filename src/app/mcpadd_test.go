@@ -35,7 +35,7 @@ func readOwnConfig(t *testing.T, g *Gateway) ownMCPConfig {
 func TestMCPAddAndDeleteFromInterface(t *testing.T) {
 	g := testGW(t)
 	// a command that never answers: saved, and the card is told it did not reply
-	w := call(g, "/api/mcp/add", map[string]any{"name": "docs", "command": "/bin/false", "args": "-y some-server", "confirm": true})
+	w := call(g, "/api/mcp/add", map[string]any{"name": "docs", "command": mcpTouchCmd, "args": "-y some-server", "confirm": true})
 	if w.Code != 200 {
 		t.Fatalf("add: %d %s", w.Code, w.Body)
 	}
@@ -51,7 +51,7 @@ func TestMCPAddAndDeleteFromInterface(t *testing.T) {
 	}
 	doc := readOwnConfig(t, g)
 	d, ok := doc.Servers["docs"]
-	if !ok || d.Command != "/bin/false" || len(d.Args) != 2 {
+	if !ok || d.Command != mcpTouchCmd || len(d.Args) != 2 {
 		t.Fatalf("config entry wrong: %+v", doc.Servers)
 	}
 	// delete takes it out again

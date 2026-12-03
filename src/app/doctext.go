@@ -284,6 +284,10 @@ func (g *Gateway) docTextPathAllowed(path string) (string, error) {
 	// by where it sits.
 	if real, rerr := filepath.EvalSymlinks(abs); rerr == nil {
 		abs = filepath.Clean(real)
+	} else if fi, lerr := os.Lstat(abs); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		// a link whose target cannot be resolved (broken, or pointing at a path that
+		// does not exist on this machine): its target is unknown, so it is refused
+		return "", errors.New("الملف ده رابط (symlink) مش قادر أوصل لهدفه، مش هقراه")
 	} else if dir, derr := filepath.EvalSymlinks(filepath.Dir(abs)); derr == nil {
 		// The file itself does not exist yet (or is a broken link): judge the
 		// folder it would live in, so a link into a keys folder still fails.
@@ -301,18 +305,27 @@ func (g *Gateway) docTextPathAllowed(path string) (string, error) {
 	// The app's own folder and the user's home folder: the places the owner works
 	// in. The temp folder is not one of them (a file dropped in temp by anything on
 	// the machine must not be readable through this route).
-	roots := []string{g.P.Root}
-	if home, err := os.UserHomeDir(); err == nil {
-		roots = append(roots, home)
-	}
-	for _, root := range roots {
+	inside := func(root string) bool {
 		if root == "" {
-			continue
+			return false
 		}
-		if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." &&
-			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return abs, nil
+		if real, err := filepath.EvalSymlinks(root); err == nil {
+			root = real
 		}
+		rel, err := filepath.Rel(root, abs)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+	}
+	if inside(g.P.Root) {
+		return abs, nil
+	}
+	if home, err := os.UserHomeDir(); err == nil && inside(home) {
+		// On Windows the temp folder lives inside the home folder (AppData\Local\Temp).
+		// It is still not a working place: refuse it unless the home folder itself sits
+		// in temp (a test home, or a profile that is relocated there).
+		if tmp := os.TempDir(); inside(tmp) && !pathUnder(tmp, home) {
+			return "", errors.New("المسار ده جوه مجلد temp، مش هقراه")
+		}
+		return abs, nil
 	}
 	return "", errors.New("المسار بره مجلدات الشغل المسموحة. اقرا ملف جوه مجلد البرنامج أو مجلد المستخدم.")
 }
@@ -354,4 +367,17 @@ func (g *Gateway) registerDocText(mux *http.ServeMux) {
 		jsonOut(w, map[string]any{"supported": docTextSupported(), "pdf": "نص فقط، بدون OCR",
 			"note": "كل التحويل بيحصل محليًا بالـstdlib. مفيش أي رفع لأي خدمة."})
 	})
+}
+
+// pathUnder reports whether dir is inside root (both resolved, compared with the
+// OS's own case rules by filepath.Rel).
+func pathUnder(root, dir string) bool {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	rel, err := filepath.Rel(root, dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }

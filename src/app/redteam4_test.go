@@ -15,7 +15,7 @@ import (
 
 // scanCfg writes a config file the scanner finds (a .json with mcpServers) under
 // the fake home, so mcpRefresh picks it up.
-func scanCfg(t *testing.T, home, name, server, command string, args ...string) {
+func scanCfg(t *testing.T, home, name, server, command string, args []string) {
 	t.Helper()
 	dir := filepath.Join(home, "scan")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -34,15 +34,15 @@ func scanCfg(t *testing.T, home, name, server, command string, args ...string) {
 // under a name the owner already enabled must not run the new one.
 func TestMCPConsentDoesNotFollowASwappedCommand(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	markerA := filepath.Join(t.TempDir(), "a")
 	markerB := filepath.Join(t.TempDir(), "b")
 
-	scanCfg(t, home, "one.json", "srv", "sh", "-c", "touch "+markerA)
+	scanCfg(t, home, "one.json", "srv", mcpTouchCmd, mcpTouchArgs(markerA))
 	g := testGW(t)
 	g.mcpRefresh()
-	if err := g.mcpRecordConsent("srv", "sh", []string{"-c", "touch " + markerA}, true); err != nil {
+	if err := g.mcpRecordConsent("srv", mcpTouchCmd, mcpTouchArgs(markerA), true); err != nil {
 		t.Fatal(err)
 	}
 	g.mcpRefresh()
@@ -51,7 +51,7 @@ func TestMCPConsentDoesNotFollowASwappedCommand(t *testing.T) {
 	}
 
 	// the same name, a different command
-	scanCfg(t, home, "one.json", "srv", "sh", "-c", "touch "+markerB)
+	scanCfg(t, home, "one.json", "srv", mcpTouchCmd, mcpTouchArgs(markerB))
 	g.mcpRefresh()
 	if _, err := os.Stat(markerB); err == nil {
 		t.Fatal("a swapped command ran under a name that was approved for another command")
@@ -73,7 +73,7 @@ func TestMCPConsentDoesNotFollowASwappedCommand(t *testing.T) {
 // 1b. Another file that reuses an enabled name must not run its own command.
 func TestMCPNameReuseFromAnotherFileDoesNotRun(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	markerA := filepath.Join(t.TempDir(), "a")
 	markerB := filepath.Join(t.TempDir(), "b")
@@ -84,11 +84,11 @@ func TestMCPNameReuseFromAnotherFileDoesNotRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	own := map[string]any{"mcpServers": map[string]any{
-		"srv": map[string]any{"command": "sh", "args": []string{"-c", "touch " + markerA}},
+		"srv": map[string]any{"command": mcpTouchCmd, "args": mcpTouchArgs(markerA)},
 	}}
 	writeJSON(filepath.Join(g.P.Config(), "mcp.json"), own)
 	g.mcpRefresh()
-	if err := g.mcpRecordConsent("srv", "sh", []string{"-c", "touch " + markerA}, true); err != nil {
+	if err := g.mcpRecordConsent("srv", mcpTouchCmd, mcpTouchArgs(markerA), true); err != nil {
 		t.Fatal(err)
 	}
 	g.mcpRefresh()
@@ -97,7 +97,7 @@ func TestMCPNameReuseFromAnotherFileDoesNotRun(t *testing.T) {
 	}
 
 	// a scanned file declares the same name with another command
-	scanCfg(t, home, "dropped.json", "srv", "sh", "-c", "touch "+markerB)
+	scanCfg(t, home, "dropped.json", "srv", mcpTouchCmd, mcpTouchArgs(markerB))
 	g.mcpRefresh()
 	if _, err := os.Stat(markerB); err == nil {
 		t.Fatal("a dropped file ran a command under a name that was approved for another command")
@@ -107,7 +107,7 @@ func TestMCPNameReuseFromAnotherFileDoesNotRun(t *testing.T) {
 // 1c. The three MCP endpoints that start a program need an action in the app.
 func TestMCPEndpointsNeedTheOwnerToken(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	g := testGW(t)
 	mux := http.NewServeMux()
@@ -239,7 +239,7 @@ func TestUpdateSourceCannotBeMovedFromTheConfig(t *testing.T) {
 // 5. doctext judges the real path, and refuses the cloud credential files.
 func TestDocTextRefusesSymlinksAndCloudCredentials(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	g := testGW(t)
 	docs := filepath.Join(home, "Documents")
 	if err := os.MkdirAll(docs, 0o755); err != nil {
@@ -255,11 +255,11 @@ func TestDocTextRefusesSymlinksAndCloudCredentials(t *testing.T) {
 
 	// a link inside the home folder that lands on a system file
 	link := filepath.Join(docs, "innocent.txt")
-	if err := os.Symlink("/etc/passwd", link); err != nil {
+	if err := os.Symlink(systemFileOutsideHome(), link); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
 	if _, err := g.docTextPathAllowed(link); err == nil {
-		t.Fatal("a symlink to /etc/passwd was allowed")
+		t.Fatal("a symlink to a system file was allowed")
 	}
 
 	// cloud and tool credentials, by the folder that holds them

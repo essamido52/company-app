@@ -112,7 +112,7 @@ func TestProbeLocalServicesFoundVsNot(t *testing.T) {
 // TestDiscoverExtensions: installed editor extensions are listed by name, version stripped.
 func TestDiscoverExtensions(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	if runtime.GOOS == "windows" {
 		t.Setenv("USERPROFILE", home)
 	}

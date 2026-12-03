@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -154,10 +155,10 @@ func TestAssetZipPerOS(t *testing.T) {
 	if !strings.HasPrefix(got, "Zaynox-") || !strings.HasSuffix(got, "-amd64.zip") {
 		t.Fatalf("asset name must name the OS: %s", got)
 	}
-	if assetNames()[1] != "CompanyApp-linux-amd64.zip" { // pre-rebrand fallback stays during the transition
+	if assetNames()[1] != "CompanyApp-"+runtime.GOOS+"-amd64.zip" { // pre-rebrand fallback stays during the transition
 		t.Fatalf("legacy asset must stay accepted: %v", assetNames())
 	}
-	if !strings.Contains(got, "linux") { // tests run on linux
+	if !strings.Contains(got, runtime.GOOS) {
 		t.Fatalf("asset must match the current OS here: %s", got)
 	}
 }

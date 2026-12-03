@@ -43,7 +43,7 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	}
 
 	// build the two real binaries from this exact source tree
-	oldExe := filepath.Join(bindir, "CompanyApp")
+	oldExe := filepath.Join(bindir, exeName("CompanyApp"))
 	newBin := filepath.Join(dir, "newbin")
 	for out, ver := range map[string]string{oldExe: "9.9.8", newBin: "9.9.9"} {
 		cmd := exec.Command("go", "build", "-ldflags", "-X companyapp/app.Version="+ver, "-o", out, "../cmd/zaynox")

@@ -216,7 +216,7 @@ func (g *Gateway) registerProbe(mux *http.ServeMux) {
 			} else {
 				ps.Running = true
 				ps.mu.Unlock()
-				go g.ProbeAll(ps)
+				g.async(func() { g.ProbeAll(ps) })
 			}
 		}
 		ps.mu.Lock()

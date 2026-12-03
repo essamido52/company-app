@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func TestEndToEndBadUpdateRollsBack(t *testing.T) {
 	bindir, home := filepath.Join(dir, "bin"), filepath.Join(dir, "home")
 	os.MkdirAll(filepath.Join(home, "config"), 0o755)
 	os.MkdirAll(bindir, 0o755)
-	oldExe := filepath.Join(bindir, "CompanyApp")
+	oldExe := filepath.Join(bindir, exeName("CompanyApp"))
 	if out, err := exec.Command("go", "build", "-ldflags", "-X companyapp/app.Version=9.9.8", "-o", oldExe, "../cmd/zaynox").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
@@ -40,7 +41,7 @@ func TestEndToEndBadUpdateRollsBack(t *testing.T) {
 import ("fmt";"os")
 func main(){ if len(os.Args)>1 && os.Args[1]=="--version" {fmt.Println("CompanyApp 9.9.9");return}; os.Exit(1) }
 `), 0o644)
-	badBin := filepath.Join(dir, "badbin")
+	badBin := filepath.Join(dir, exeName("badbin"))
 	c := exec.Command("go", "build", "-o", badBin, ".")
 	c.Dir = bad
 	if out, err := c.CombinedOutput(); err != nil {
@@ -76,8 +77,10 @@ func main(){ if len(os.Args)>1 && os.Args[1]=="--version" {fmt.Println("CompanyA
 	}
 	t.Cleanup(func() {
 		proc.Process.Kill()
-		out, _ := exec.Command("pkill", "-f", oldExe).CombinedOutput()
-		_ = out
+		if runtime.GOOS != "windows" {
+			out, _ := exec.Command("pkill", "-f", oldExe).CombinedOutput()
+			_ = out
+		}
 	})
 	rlogPath := filepath.Join(home, "data", "logs", "restart.log")
 	hc := &http.Client{Timeout: 3 * time.Second}

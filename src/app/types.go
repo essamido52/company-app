@@ -115,7 +115,9 @@ type Gateway struct {
 	// writer that is still running.
 	bg sync.WaitGroup
 	// closing stops new background writes once the gateway is being torn down.
-	closing        atomic.Bool
+	closing atomic.Bool
+	// ownMem is the store newGateway opened; Close releases it even if Mem was swapped.
+	ownMem         *Memory
 	Providers      []Provider
 	apiRoutes      []string
 	Accounts       []Account

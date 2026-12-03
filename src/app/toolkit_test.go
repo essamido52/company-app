@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net"
 	"net/http/httptest"
+	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -173,8 +175,11 @@ func TestInstallerRegistry(t *testing.T) {
 	}
 	// on this linux container with no apt, resolution must fail cleanly, not crash
 	argv, ok := installerRegistry[0].installArgv()
-	if linuxPM() == "" && ok {
+	if runtime.GOOS == "linux" && linuxPM() == "" && ok {
 		t.Fatalf("no package manager means not available: %v", argv)
+	}
+	if _, err := exec.LookPath("winget"); runtime.GOOS == "windows" && err != nil && ok {
+		t.Fatalf("no winget means not available: %v", argv)
 	}
 }
 

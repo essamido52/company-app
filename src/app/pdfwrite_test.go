@@ -63,7 +63,7 @@ func TestBuildArabicPDFWritesAFileForInspection(t *testing.T) {
 	}
 	out := os.Getenv("PDF_OUT")
 	if out == "" {
-		out = "/tmp/zaynox-ar.pdf"
+		out = filepath.Join(t.TempDir(), "zaynox-ar.pdf")
 	}
 	if err := os.WriteFile(out, pdf, 0o644); err != nil {
 		t.Fatal(err)

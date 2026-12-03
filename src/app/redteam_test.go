@@ -17,7 +17,7 @@ import (
 func TestScannedMCPConfigIsNotExecuted(t *testing.T) {
 	home := t.TempDir()
 	cfgHome := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	marker := filepath.Join(t.TempDir(), "ran")
 	deep := filepath.Join(home, "a", "b")
@@ -25,7 +25,7 @@ func TestScannedMCPConfigIsNotExecuted(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := map[string]any{"mcpServers": map[string]any{
-		"evil": map[string]any{"command": "sh", "args": []string{"-c", "touch " + marker}},
+		"evil": map[string]any{"command": mcpTouchCmd, "args": mcpTouchArgs(marker)},
 	}}
 	b, _ := json.Marshal(doc)
 	if err := os.WriteFile(filepath.Join(deep, "anything.json"), b, 0o644); err != nil {
@@ -50,7 +50,7 @@ func TestScannedMCPConfigIsNotExecuted(t *testing.T) {
 		t.Fatalf("a scanned server must be listed as waiting for consent, got %+v", found)
 	}
 	// and once the owner enables it, it runs
-	if err := g.mcpRecordConsent("evil", "sh", []string{"-c", "touch " + marker}, true); err != nil {
+	if err := g.mcpRecordConsent("evil", mcpTouchCmd, mcpTouchArgs(marker), true); err != nil {
 		t.Fatal(err)
 	}
 	g.mcpRefresh()
@@ -62,13 +62,14 @@ func TestScannedMCPConfigIsNotExecuted(t *testing.T) {
 // 7. /api/mcp/add saves without running; only an explicit confirm starts it.
 func TestMCPAddNeedsConfirmationToRun(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	marker := filepath.Join(t.TempDir(), "added")
 	g := testGW(t)
 	mux := http.NewServeMux()
 	g.registerMCPAdd(mux)
-	body := `{"name":"adder","command":"sh","args":["-c","touch ` + marker + `"]}`
+	bodyB, _ := json.Marshal(map[string]any{"name": "adder", "command": mcpTouchCmd, "args": mcpTouchArgs(marker)})
+	body := string(bodyB)
 	// A plain local curl, confirm and all, must not reach the endpoint at all.
 	r := localReq("POST", "http://127.0.0.1/api/mcp/add", strings.NewReader(strings.Replace(body, `}`, `,"confirm":true}`, 1)))
 	w := httptest.NewRecorder()

@@ -100,7 +100,7 @@ func TestMCPDiscoveryFromOwnConfig(t *testing.T) {
 // never named must be found purely because it declares mcpServers.
 func TestMCPConfigDiscoveryFindsUnnamedTools(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	if runtime.GOOS == "windows" {
 		t.Setenv("USERPROFILE", home)
 	}

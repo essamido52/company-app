@@ -50,7 +50,7 @@ func TestScanEndpointsCountsEveryRegistrationForm(t *testing.T) {
 }
 
 func TestEndpointCountUsesManifestWhenNoSource(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "zaynox")
+	exe := filepath.Join(t.TempDir(), exeName("zaynox"))
 	if err := os.WriteFile(exe, []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestEndpointCountFallsBackToMinimum(t *testing.T) {
 	saved := routesManifest
 	routesManifest = ""
 	defer func() { routesManifest = saved }()
-	exe := filepath.Join(t.TempDir(), "zaynox")
+	exe := filepath.Join(t.TempDir(), exeName("zaynox"))
 	if err := os.WriteFile(exe, []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestEndpointCountUsesSourceWhenPresent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "routes.go"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	exe := filepath.Join(dir, "zaynox")
+	exe := filepath.Join(dir, exeName("zaynox"))
 	if err := os.WriteFile(exe, []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
