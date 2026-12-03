@@ -49,6 +49,17 @@ func (g *Gateway) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "محتاج input (نص أو قائمة نصوص)")
 		return
 	}
+	// embeddings are a proxied request like any other: the owner's budget applies
+	projName := quotaDefaultProject
+	if proj := r.Header.Get("X-Project"); proj != "" && projectNameRe.MatchString(proj) {
+		projName = proj
+	}
+	if blocked, qs := g.quotaBlock(projName); blocked {
+		w.Header().Set("X-Quota", "full")
+		writeErr(w, 429, qs.Message)
+		return
+	}
+	defer g.quotaAddRequest(projName, 0)
 	g.mu.Lock()
 	provs := append([]Provider(nil), g.Providers...)
 	g.mu.Unlock()

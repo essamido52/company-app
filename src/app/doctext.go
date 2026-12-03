@@ -267,6 +267,56 @@ func parseSmallInt(s string) (int, error) {
 	return n, nil
 }
 
+// docTextPathAllowed keeps /api/doctext inside the owner's own working places:
+// the app's folder, the home folder and the temp folder. System paths and the
+// files that hold keys or credentials are refused, so the endpoint cannot be
+// turned into a reader for /etc/shadow or ~/.ssh/id_rsa.
+// It returns the resolved real path, so the caller reads the very file that was
+// checked instead of the link that was checked.
+func (g *Gateway) docTextPathAllowed(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", errors.New("مسار مش مفهوم")
+	}
+	abs = filepath.Clean(abs)
+	// Resolve the real path first: a symlink inside the home folder that points at
+	// /etc/passwd or at a credential file has to be judged by where it lands, not
+	// by where it sits.
+	if real, rerr := filepath.EvalSymlinks(abs); rerr == nil {
+		abs = filepath.Clean(real)
+	} else if dir, derr := filepath.EvalSymlinks(filepath.Dir(abs)); derr == nil {
+		// The file itself does not exist yet (or is a broken link): judge the
+		// folder it would live in, so a link into a keys folder still fails.
+		abs = filepath.Join(dir, filepath.Base(abs))
+	}
+	low := strings.ToLower(filepath.ToSlash(abs))
+	for _, bad := range []string{"/.ssh/", "/.aws/", "/.gnupg/", "/.docker/", "/.kube/", "/.config/gh/"} {
+		if strings.Contains(low+"/", bad) {
+			return "", errors.New("المسار ده جوه مجلد مفاتيح، مش هقراه")
+		}
+	}
+	if secretName(abs) {
+		return "", errors.New("الملف ده شكله ملف سر (مفتاح أو بيانات دخول)، مش هقراه")
+	}
+	// The app's own folder and the user's home folder: the places the owner works
+	// in. The temp folder is not one of them (a file dropped in temp by anything on
+	// the machine must not be readable through this route).
+	roots := []string{g.P.Root}
+	if home, err := os.UserHomeDir(); err == nil {
+		roots = append(roots, home)
+	}
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		if rel, err := filepath.Rel(root, abs); err == nil && rel != ".." &&
+			!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return abs, nil
+		}
+	}
+	return "", errors.New("المسار بره مجلدات الشغل المسموحة. اقرا ملف جوه مجلد البرنامج أو مجلد المستخدم.")
+}
+
 func (g *Gateway) registerDocText(mux *http.ServeMux) {
 	g.regAPI(mux, "/api/doctext", func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimSpace(r.URL.Query().Get("path"))
@@ -282,7 +332,14 @@ func (g *Gateway) registerDocText(mux *http.ServeMux) {
 			jsonOut(w, map[string]any{"ok": false, "hint": "ابعت مسار الملف في path. المدعوم: " + strings.Join(docTextSupported(), ", ")})
 			return
 		}
-		text, kind, err := docTextFromFile(path)
+		// The endpoint reads a file for the owner, so it stays inside the places the
+		// owner works in and away from the files that hold credentials.
+		real, err := g.docTextPathAllowed(path)
+		if err != nil {
+			jsonOut(w, map[string]any{"ok": false, "hint": err.Error()})
+			return
+		}
+		text, kind, err := docTextFromFile(real)
 		if err != nil {
 			jsonOut(w, map[string]any{"ok": false, "kind": kind, "hint": err.Error()})
 			return

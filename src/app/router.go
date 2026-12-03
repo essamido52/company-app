@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -184,18 +185,22 @@ func (g *Gateway) bandCandidates(req string) []candidate {
 	if len(entries) == 0 {
 		return nil
 	}
+	// A band is a window on the measured ranking, strongest first: rank 1 is the
+	// maestro, ranks 7-12 are the builders. A window past the end is empty and
+	// stays empty; it never falls back to the weakest model, because that is how
+	// the builder and the reviewer ended up on a weak model with few models.
 	from, to := lo-1, hi
-	if from >= len(entries) { // the band is past the end: the weakest model answers, not the strongest
-		from = len(entries) - 1
-	}
 	if from < 0 {
 		from = 0
+	}
+	if from >= len(entries) {
+		return nil
 	}
 	if to > len(entries) {
 		to = len(entries)
 	}
 	if to <= from {
-		to = from + 1
+		return nil
 	}
 	out := make([]candidate, 0, to-from)
 	for _, e := range entries[from:to] {
@@ -486,7 +491,10 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	projName := ""
+	// The budget belongs to the owner, so a request cannot dodge it by leaving the
+	// project name out or by inventing a new one: no name means the default
+	// project, and a name with no rule of its own falls under the default rule.
+	projName := quotaDefaultProject
 	if proj := r.Header.Get("X-Project"); proj != "" {
 		if !projectNameRe.MatchString(proj) {
 			writeErr(w, 400, "اسم المشروع غير سليم")
@@ -495,16 +503,12 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		projName = proj
 		g.injectRules(req, proj)
 	}
-	// the owner's per-project budget: refuse before anything leaves the machine,
-	// and count every request that does go out
-	if projName != "" {
-		if blocked, qs := g.quotaBlock(projName); blocked {
-			w.Header().Set("X-Quota", "full")
-			writeErr(w, 429, qs.Message)
-			return
-		}
-		defer g.quotaAddRequest(projName, 0)
+	if blocked, qs := g.quotaBlock(projName); blocked {
+		w.Header().Set("X-Quota", "full")
+		writeErr(w, 429, qs.Message)
+		return
 	}
+	defer g.quotaAddRequest(projName, 0)
 	routeBegin := time.Now()
 	cs := g.candidates(reqModel)
 	prompt := promptText(req)
@@ -564,6 +568,25 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 				aerr = fmt.Errorf("status %d", resp.StatusCode)
 			}
 			tr.Span("attempt", attemptBegin, aerr, map[string]string{"provider": c.Prov.ID, "model": c.Model, "status": strconv.Itoa(resp.StatusCode)})
+		}
+		if resp.StatusCode == 200 && !stream {
+			// A gateway can answer 200 with an HTML error page or a plain text
+			// sentence. That is a failed attempt, not a success: check the first
+			// bytes before anything is written to the client.
+			br := bufio.NewReader(resp.Body)
+			head, _ := br.Peek(512)
+			trimmed := bytes.TrimSpace(head)
+			if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+				resp.Body.Close()
+				g.setCooldown(c.Prov, c.Acc, c.Model, time.Minute, c.Prov.LimitScope == "model")
+				g.markFail(c.Acc, "رد مش JSON (200)", false)
+				tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, "bad_body"})
+				continue
+			}
+			resp.Body = struct {
+				io.Reader
+				io.Closer
+			}{br, resp.Body}
 		}
 		if resp.StatusCode == 200 {
 			g.markOK(c.Acc, c.Prov, c.Model)
@@ -647,6 +670,38 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.logRequest(reqModel, tried, g.now().Sub(start), "paused")
+	// Say what actually happened. A rejected key or a server error is not a limit,
+	// and telling the owner to wait for a limit to reset would hide the real fault.
+	limitOnly, authFails, otherFails := true, 0, 0
+	for _, t := range tried {
+		switch t.Reason {
+		case "limit", "credits", "model_gone":
+		case "auth":
+			authFails++
+			limitOnly = false
+		case "network", "bad_body":
+			otherFails++
+			limitOnly = false
+		default:
+			if t.Reason != "" {
+				otherFails++
+				limitOnly = false
+			}
+		}
+	}
+	if !limitOnly {
+		msg := "كل المحاولات فشلت لأسباب مش حد استخدام."
+		if authFails > 0 {
+			msg += " المفتاح مرفوض (" + strconv.Itoa(authFails) + " محاولة 401/403)."
+		}
+		if otherFails > 0 {
+			msg += " وفي " + strconv.Itoa(otherFails) + " محاولة المزود رجّع خطأ أو رد مش JSON."
+		}
+		msg += " الشغل واقف، وبص على الحسابات أو المزود."
+		w.Header().Set("Retry-After", "30")
+		writeJSONType(w, 503, "all_attempts_failed", msg, tried)
+		return
+	}
 	ready := g.earliestReady(cs)
 	wait := time.Until(ready)
 	if wait < 0 {
@@ -786,6 +841,14 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": msg, "type": "gateway_error"}})
+}
+
+// writeJSONType is writeJSON503 with the failure named, so the caller can tell a
+// real limit from a rejected key or a broken provider.
+func writeJSONType(w http.ResponseWriter, code int, kind, msg string, tried []attemptLog) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": msg, "type": kind, "attempts": tried}})
 }
 
 func writeJSON503(w http.ResponseWriter, msg string, tried []attemptLog) {

@@ -35,7 +35,7 @@ func readOwnConfig(t *testing.T, g *Gateway) ownMCPConfig {
 func TestMCPAddAndDeleteFromInterface(t *testing.T) {
 	g := testGW(t)
 	// a command that never answers: saved, and the card is told it did not reply
-	w := call(g, "/api/mcp/add", map[string]any{"name": "docs", "command": "/bin/false", "args": "-y some-server"})
+	w := call(g, "/api/mcp/add", map[string]any{"name": "docs", "command": "/bin/false", "args": "-y some-server", "confirm": true})
 	if w.Code != 200 {
 		t.Fatalf("add: %d %s", w.Code, w.Body)
 	}
@@ -92,6 +92,7 @@ func TestMCPAddShowsToolsOfARealServer(t *testing.T) {
 		"name":    "helper",
 		"command": "sh",
 		"args":    []any{"-c", "GO_MCP_HELPER=1 exec \"$0\" -test.run=TestMCPHelperProcess", os.Args[0]},
+		"confirm": true,
 	})
 	if w.Code != 200 {
 		t.Fatalf("add: %d %s", w.Code, w.Body)

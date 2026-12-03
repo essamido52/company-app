@@ -100,7 +100,9 @@ func TestDocTextPDFIsHonest(t *testing.T) {
 
 func TestDocTextEndpoint(t *testing.T) {
 	g := testGW(t)
-	dir := t.TempDir()
+	// a file in the app's own folder: the only place this route reads from besides home
+	dir := filepath.Join(g.P.Root, "uploads")
+	os.MkdirAll(dir, 0o755)
 	p := filepath.Join(dir, "a.txt")
 	os.WriteFile(p, []byte("نص عادي"), 0o644)
 	mux := http.NewServeMux()

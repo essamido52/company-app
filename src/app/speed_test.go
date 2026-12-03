@@ -41,6 +41,10 @@ func TestMCPServersProbedInParallel(t *testing.T) {
 	g := testGW(t)
 	const n = 3
 	slowMCPConfig(t, g, n, "0.5")
+	for i := 0; i < n; i++ { // the owner turned them on: discovery alone never runs a server
+		g.mcpRecordConsent("slow"+string(rune('a'+i)), "sh",
+			[]string{"-c", "sleep 0.5; GO_MCP_HELPER=1 exec \"$0\" -test.run=TestMCPHelperProcess", os.Args[0]}, true)
+	}
 	t0 := time.Now()
 	g.mcpRefresh()
 	took := time.Since(t0)

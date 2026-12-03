@@ -52,6 +52,16 @@ func scSafeRel(root, rel string) (string, error) {
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", errors.New("مسار خارج المشروع: " + rel)
 	}
+	// .git and the other version-control folders are not project source: writing
+	// there rewrites hooks and remotes, which runs code on the next git command.
+	first := clean
+	if i := strings.IndexAny(first, `\/`); i > 0 {
+		first = first[:i]
+	}
+	switch strings.ToLower(first) {
+	case ".git", ".hg", ".svn":
+		return "", errors.New("مش مسموح نكتب جوه " + first + ": ده مش كود المشروع")
+	}
 	full := filepath.Join(root, clean)
 	r, err := filepath.Rel(root, full)
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {

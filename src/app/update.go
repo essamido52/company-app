@@ -60,6 +60,29 @@ func exeEntryNames() []string {
 	return []string{"Zaynox.exe", "Zaynox", "Rafeeq.exe", "Rafeeq", "CompanyApp.exe", "CompanyApp"}
 }
 
+// The update source is part of the build. A config file or a request body must
+// not be able to move it: whoever can edit update.json could otherwise serve
+// their own binary as an update. Tests and Enterprise builds set these before
+// tests set the gateway's updateSrcOverride so a check can point at its own
+// httptest server; a real build never does.
+var (
+	pinnedAPIBase = "https://api.github.com"
+	pinnedWebBase = "https://github.com"
+)
+
+// pinUpdateBase returns the pinned base unless this gateway is a test one and the
+// saved value is a real http(s) URL.
+func (g *Gateway) pinUpdateBase(saved, pinned string) string {
+	if !g.updateSrcOverride || saved == "" {
+		return pinned
+	}
+	u, err := url.Parse(strings.TrimSpace(saved))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return pinned
+	}
+	return saved
+}
+
 type UpdateConfig struct {
 	Repo       string `json:"repo"`
 	Auto       bool   `json:"auto"`
@@ -87,7 +110,7 @@ type UpdateInfo struct {
 func (g *Gateway) updateCfgPath() string { return filepath.Join(g.P.Config(), "update.json") }
 
 func (g *Gateway) loadUpdateCfg() UpdateConfig {
-	c := UpdateConfig{Repo: DefaultRepo, APIBase: "https://api.github.com", WebBase: "https://github.com", Auto: true}
+	c := UpdateConfig{Repo: DefaultRepo, APIBase: pinnedAPIBase, WebBase: pinnedWebBase, Auto: true}
 	if b, err := os.ReadFile(g.updateCfgPath()); err == nil {
 		var f struct {
 			Repo       string `json:"repo"`
@@ -100,15 +123,15 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 		if json.Unmarshal(b, &f) == nil {
 			if r := strings.TrimSpace(f.Repo); r != "" {
 				if parts := strings.Split(r, "/"); len(parts) == 2 && parts[0] != "" && parts[1] != "" {
-					c.Repo = r
+					if DefaultRepo == "" || r == DefaultRepo {
+						c.Repo = r
+					} // a hand-edited config cannot move the update source away from the pinned repo
 				} // a malformed saved repo (old UI, typo) must not break updates: keep the build default
 			}
-			if f.APIBase != "" {
-				c.APIBase = f.APIBase
-			}
-			if f.WebBase != "" {
-				c.WebBase = f.WebBase
-			}
+			// Pinned, like the repo above: a hand-edited update.json cannot point
+			// the updater at another host. Only a test override gets through.
+			c.APIBase = g.pinUpdateBase(f.APIBase, pinnedAPIBase)
+			c.WebBase = g.pinUpdateBase(f.WebBase, pinnedWebBase)
 			if f.ETagNative != "" {
 				c.ETagNative = f.ETagNative
 			}
@@ -121,6 +144,11 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 }
 
 func (g *Gateway) saveUpdateCfg(c UpdateConfig) error {
+	// The source never goes into the file in a real build, so it cannot be
+	// rewritten there either.
+	if !g.updateSrcOverride {
+		c.APIBase, c.WebBase = "", ""
+	}
 	os.MkdirAll(g.P.Config(), 0o755)
 	b, _ := json.MarshalIndent(c, "", " ")
 	return os.WriteFile(g.updateCfgPath(), b, 0o644)
@@ -942,7 +970,10 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 			continue
 		}
 		dst := filepath.Join(staging, filepath.FromSlash(name))
-		if !strings.HasPrefix(dst, staging) {
+		// HasPrefix alone let ../Zaynox.new-evil/x through, and a sibling folder that
+		// merely starts with the same letters: compare the real relationship.
+		if rel, err := filepath.Rel(staging, dst); err != nil || rel == ".." ||
+			strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 			return "", errors.New("ملف التحديث فيه مسار مش أمن")
 		}
 		if f.FileInfo().IsDir() || strings.HasSuffix(name, "/") { // dir entry, either separator style
@@ -1146,6 +1177,13 @@ func (g *Gateway) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		if in.Repo != "" {
 			if !repoRe.MatchString(in.Repo) {
 				writeErr(w, 400, "الاسم لازم يبقى بالشكل owner/repo")
+				return
+			}
+			// The update source is part of the build, not a setting: pointing the
+			// updater at another repo would let anyone who can reach this page ship
+			// their own binary as an update.
+			if in.Repo != c.Repo {
+				writeErr(w, 400, "مصدر التحديث مثبت ("+c.Repo+") ومش بيتغير من الواجهة. التغيير بيتم في البناء بس.")
 				return
 			}
 			c.Repo = in.Repo

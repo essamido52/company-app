@@ -1,0 +1,79 @@
+# id	kind	area	requirement (Arabic)	tests (go:Name | e2e:Id, separated by ;)	strength (real|weak|none)	note
+# kind: agreed = in the decisions file or the workstream file | scope = Mo's end-to-end scope message (Dec 3 18:37) | redteam = red-team finding | unclear = not counted
+# strength: real = test drives the real code path; weak = only a stub/mock or part of the sentence is proved (counts as NOT covered); none = no test
+A01	agreed	حسابات	المستخدم بيعمل كل الحسابات بإيده من جهازه وشبكته، والبرنامج مفيهوش proxy ولا VPN ولا توليد حسابات		none	negative requirement, no test exists
+A02	agreed	حسابات	تبديل تلقائي بين مفاتيح وحسابات المستخدم لما حساب يخلص	go:TestAccountLimitSwitchesToNextAccount;e2e:E13-account-limit-switches-account	real	real upstream server and real proxy
+A02b	agreed	حسابات	التبديل التلقائي بين الحسابات يشمل Puter	go:TestPuterAccountsRotate	real	defaults turn rotation on for Puter; a limited account hands over to the next
+A03	agreed	حسابات	Groq: الحسابات المتعددة اختيار يدوي، والافتراضي أول حساب بس	go:TestOptInProviderUsesOnlyFirstAccount	real	
+A04	agreed	تبديل	لو الحد على الحساب: الحساب التالي لنفس المزود	go:TestAccountLimitSwitchesToNextAccount;go:TestPerAccountOrderExhaustsThisAccountFirst;e2e:E13-account-limit-switches-account	real	
+A04b	agreed	تبديل	لما كل حسابات المزود تخلص: المزود التالي	go:TestEveryAccountLimitedMovesToTheNextProvider	real	every account of provider A limited, provider B serves
+A05	agreed	تبديل	لو الحد على الموديل: أقوى موديل تاني على نفس الحساب	go:TestModelLimitSwitchesModelInSameAccount;go:TestPerModelOrderPrefersNextModelOnSameAccount;go:TestPerModelLimitCoolsOnlyThatModel	real	
+A05b	agreed	تبديل	بعد موديلات الحساب: الحساب التالي ثم المزود التالي	go:TestModelLimitWalksAccountThenProvider	real	model limit walks the accounts then the next provider
+A06	agreed	حدود	مفيش نزول لموديل ضعيف للكود أبدا	go:TestAllStrongExhaustedPausesAndNeverFallsToWeak;go:TestNoDowngradeForStrongRequests	real	
+A06b	agreed	حدود	لما كل القوي يخلص: الشغل يقف برسالة عربي صريحة	go:TestStopMessageNamesTheMissingCapability;e2e:E14-all-limited-stops-honestly	real	
+A06c	agreed	حدود	الشغل يكمل لوحده لما الليميت يتجدد	go:TestWaitsWhenNoModelsThenContinues	weak	engine test stubs the whole model call; no real-gateway wait-and-resume test
+A07	agreed	استمرار	نقطة حفظ (checkpoint) بتتحفظ عند الوقوف	go:TestCheckpointResume	weak	store-level only, and the engine only saves a checkpoint when an item is accepted; LatestCheckpoint is never read outside tests
+A08	agreed	استمرار	الرجوع من آخر نقطة بعد أي قطع من غير هدر توكنز	e2e:E24-restart-mid-run-resumes-without-redoing	real	covers a process kill; resumes on the next Start, not by itself (see U05); internet-drop case not covered
+A09	agreed	استمرار	مفيش حد توكنز لكل خطوة	go:TestQuotaNoRuleChangesNothing	weak	proves the gateway quota is off by default, not that the engine has no per-step cap
+A10	agreed	شركة	هيكل الشركة: مايسترو، مشرف عام، مشرف لكل فريق، فرق بناء ومراجعة، موديلات صغيرة للنقل	go:TestLadderHasTheAgreedStructure;go:TestEngineWalksTheLadderOnRepeatedFailures;e2e:E12-ladder-escalates-on-forced-failure	real	
+A11	agreed	شركة	الخطأ يتصلح في أقل مستوى قادر ويتصعد	go:TestLadderFixesAtLowestCapableLevel;go:TestLadderEscalatesOneRungAtATime;go:TestEngineWalksTheLadderOnRepeatedFailures;e2e:E12-ladder-escalates-on-forced-failure	real	
+A12	agreed	شركة	ترتيب الموديلات بالقوة المقاسة	go:TestLadderPicksModelByMeasuredStrength;go:TestLadderStepGivesEachLevelItsOwnModel;go:TestQualityDemotesFailingModel	real	
+A13	agreed	قواعد	القواعد العامة وقواعد المشروع بتتطبق في كل خطوة	go:TestLadderRulesCarryGeneralAndProjectRules;go:TestRulesAndLessonsInjected;go:TestEnginePromptCarriesTeamRoles	real	
+A14	agreed	قواعد	ممنوع mock وقيم افتراضية وhardcoded	go:TestGatesCatchFakeCode;go:TestAcceptNeedsRealGatesAndSkipDetection;go:TestEngineGateRunIncludesLintGate	real	
+A15	agreed	تعلم	قاعدة أخطاء ودروس محلية في فولدر البرنامج عشان الموديلات متكررش الغلط	go:TestLessonsInjectOnlyRelevant;go:TestRulesAndLessonsInjected;go:TestFullFlowWithRetriesReviewAndLessons	real	
+A16	agreed	نطاق	كل لغات المشاريع	-	none	"all languages" has no definition; see U01
+A17	agreed	نطاق	كل الفحوصات (20 وأكتر)	go:TestGateCountMatchesRegistry	weak	proves the count equals the registry, not that it is at least 20
+A18	agreed	نطاق	كل الإضافات اللي الـassistant اقترحها	-	none	see U02
+A19	agreed	نطاق	كل المزودين اللي بحد مجاني	go:TestProvidersHaveSignupSteps	weak	see U03
+A20	agreed	جهاز	وضعين للوصول: فولدرات المشروع بس، أو الجهاز كله	-	none	no code found for a project-only vs whole-machine switch
+A21	agreed	جهاز	الأوامر الخطرة محتاجة موافقته	go:TestRolepermAutoapproveTiers;go:TestAutoApproveGatesWritesWhenConfigured	real	
+A22	agreed	عربي	الأخطاء والشروحات بعربي سليم من غير نص معكوس أو مكسور	go:TestShapeLineEndToEnd;go:TestBidiOrderKeepsNumbersReadable;go:TestStreamCMarkdownDirection;e2e:E17-pdf-export-and-extraction	weak	proved for PDF and markdown; the browser UI rendering is not tested
+A23	agreed	عربي	البرنامج يفهم العامية المصرية ويحولها لتعليمات تقنية	e2e:E09-full-run-to-done	weak	proves the intake prompt is sent; understanding needs a real model, not a fake
+A24	agreed	تحسين	البرنامج يستخدم الموديلات يحدّث ويوسّع نفسه	go:TestSelfReviewFindsRealProblems	weak	SelfReviewDecisionIsRecordedNotApplied: findings are recorded, nothing is applied; see U04
+A25	agreed	معاينة	معاينة حية لما بيتبني	go:TestEditAppendsItemAndPreviewInjectsPicker;e2e:E11-live-preview-route	weak	E11 accepts a 404 for a project with no index.html
+A26	agreed	معاينة	يختار عنصر بالضغط ويطلب تعديل بالعربي	go:TestEditAppendsItemAndPreviewInjectsPicker	real	
+A27	agreed	تخزين	تخزين مضغوط على القرص	go:TestPackViewRestoreAndSizes;go:TestZstdBeatsStdlibGzip	real	
+A28	agreed	تخزين	زرار يرجّع القراءة	go:TestPackViewRestoreAndSizes	weak	API restore tested; the button is not
+A29	agreed	واجهة	تصميم 1: قايمة جانبية	e2e:E02-ui-loads	weak	E02 proves the page loads, not the layout
+A30	agreed	واجهة	ألوان تصميم 2: داكن أخضر وأزرق على أسود	-	none	visual, needs a screenshot or CSS assertion test
+A31	agreed	واجهة	حركة ونبض	-	none	visual, needs a test
+A32	agreed	صوت	إدخال صوتي عن طريق Chrome	-	none	runs in the browser; no test
+A33	agreed	تحديث	تحديث تلقائي من GitHub Releases	go:TestEndToEndSelfUpdate;go:TestUpdateAppliesAndKeepsData;go:TestUpdateRefusedOnBadChecksumOrBrokenBinary;go:TestEndToEndBadUpdateRollsBack	real	two real binaries built and swapped
+A34	agreed	تحديث	مفيش تحميل يدوي كل مرة: بيتثبت ويعيد التشغيل لوحده	go:TestAutoUpdatePassInstallsAndRestartsByItself;go:TestEndToEndSelfUpdate	real	
+A35	agreed	تحديث	إعادة التشغيل بعد التحديث بتشتغل (إصلاح 0.2.2)	go:TestEndToEndSelfUpdate	real	
+B01	agreed	شاشات	الشاشات: الدردشة، التشغيل الحي، الفريق، الأخطاء، القواعد	go:TestAuditDashboardPage;go:TestAuditProjectFlowPages;e2e:E09-full-run-to-done	real	
+B02	agreed	شاشات	شاشة الحسابات تقبل مفتاح رسمي وتفحصه	go:TestAddBadKeyMarksInvalid;go:TestAccountCheckEndpoint;e2e:E04-bad-key-flagged;e2e:E05-model-discovery	real	
+S01	scope	تشغيل	دبل كليك والواجهة تظهر	e2e:E01-launch;e2e:E02-ui-loads	real	e2e runs the binary; the double-click itself (window opening) is not simulated
+S02	scope	حسابات	إضافة حساب واكتشاف الموديلات	e2e:E04-bad-key-flagged;e2e:E05-model-discovery;e2e:E06-gateway-lists-models	real	
+S03	scope	تشغيل	تشغيل كامل لحد النهاية	e2e:E09-full-run-to-done;e2e:E10-run-has-independent-review	real	
+S04	scope	شركة	السلم يتصعد عند فشل مفروض	e2e:E12-ladder-escalates-on-forced-failure	real	
+S05	scope	بحث	بحث عربي (توحيد الهمزة والتاء المربوطة)	e2e:E16-arabic-search-folds-hamza-and-taa;go:TestSemHamzaOnWawAndYaaFolds;go:TestChatSearchPrefixFindsWord	real	
+S06	scope	PDF	تصدير PDF واستخراج نصه	e2e:E17-pdf-export-and-extraction;go:TestPDFExtractArabicRoundTrip	real	
+S07	scope	ملفات	فحص التعارض مع تعديل خارجي	e2e:E18-conflict-check-keeps-external-edit;go:TestConflictCheckBlocksExternalEdit	real	
+S08	scope	ملفات	استيراد zip آمن	e2e:E19-zip-import-safe;go:TestImportZipRefusesSecretsAndEscapes	real	
+S09	scope	تحديث	تنزيل التحديث وتبديل الملف	go:TestEndToEndSelfUpdate;go:TestUpdateSelfTestDownloadsVerifiesAndStages;go:TestStageNativeUpdate	real	
+S10	scope	أمان	حارس الشبكة المحلية (LAN)	go:TestHostGuardLocalhostOnlyByDefault;go:TestHostGuardLANGetsPrivateRangesOnly;e2e:E21-guard-api	real	COMPANYAPP_ALLOW_LAN has no effect on the normal build (red-team finding 2)
+S11	scope	استمرار	التعافي بعد إعادة تشغيل في نص التشغيل	e2e:E24-restart-mid-run-resumes-without-redoing	real	
+S12	scope	تشغيل	العملية بتقفل وتفضي البورت	e2e:E25-process-exit-frees-port	real	
+S13	scope	مزود	رد المزود ويحسب الاستهلاك (سترّيم وusage)	e2e:E07-completion-plain-and-stream;e2e:E08-usage-counted	real	
+R01	redteam	أمان	ملف json بـ mcpServers لا يُنفَّذ أمره تلقائيا	go:TestRT01_ScannedMCPConfigIsNeverExecuted	real	finding 1
+R02	redteam	أمان	/v1 يرفض أي Host أو Origin غريب	go:TestRT02_V1RejectsForeignHostAndOrigin;e2e:E22-guard-v1	real	finding 2
+R03	redteam	حدود	إضافة حساب لا تطلق طلبات bench لوحدها	e2e:E23-add-account-does-not-burn-quota	real	finding 3
+R04	redteam	حدود	الميزانية تتحسب على كل طلب خارج، بما فيه embeddings وبدون X-Project	go:TestQuotaCountsInventedProjectUnderDefault	real	rule decided by Mo: an unknown project counts under default and is counted
+R05	redteam	تحديث	مصدر التحديث مثبت ولا يتغير بطلب API	go:TestRT05_UpdateSourceCannotBeChangedByRequest	real	finding 5 (signature check is a separate, larger item)
+R06	redteam	أمان	ممنوع الكتابة جوه .git	go:TestRT06_GitInternalsAreNotWritable	real	finding 6
+R07	redteam	أمان	/api/mcp/add لا ينفذ قبل تأكيد	go:TestRT07_MCPAddDoesNotRunWithoutConfirmation	real	finding 7; the test encodes "no execution at add time", the builder may choose a confirm step instead
+R08	redteam	أمان	/api/doctext لا يقرأ خارج فولدرات البرنامج	go:TestRT08_DoctextRefusesFilesOutsideTheApp	real	finding 8
+R09	redteam	ملفات	import-zip يقبل لحد الحد المعلن	go:TestRT09_ImportZipHonoursTheAdvertisedLimit	real	finding 9
+R10	redteam	مزود	رد 200 مش JSON فشل، و401 و500 مش limit بيتجدد	go:TestRT10_NonJSON200IsNotSuccess;go:TestRT10_RejectedKeyIsNotShownAsRenewingLimit;e2e:E15-401-not-reported-as-limit	real	finding 10
+R11	redteam	تحديث	حارس مسار التحديث ما يكتبش برا فولدر التجهيز	go:TestRT11_UpdateStagingRejectsSiblingFolderEscape	real	finding 11
+R12	redteam	أمان	قايمة الملفات السرية كاملة	go:TestRT12_SecretFileListIsComplete;e2e:E20-zip-import-skips-all-secret-files	real	finding 12
+U01	unclear	نطاق	"كل لغات المشاريع" بدون تعريف	-	none	
+U02	unclear	نطاق	"كل الإضافات اللي اقترحها" بدون قائمة محفوظة	-	none	
+U03	unclear	نطاق	"كل المزودين بحد مجاني" بدون قائمة نهائية	-	none	
+U04	unclear	تحسين	هل "يحدّث نفسه" معناها يطبق التعديلات بنفسه ولا يقترح بس؟ الكود الحالي بيسجل القرار ومبيطبقش	-	none	
+U05	unclear	استمرار	هل بعد إعادة التشغيل التشغيل يكمل لوحده، ولا المستخدم يضغط تشغيل؟ الكود الحالي يحتاج ضغطة	-	none	
+U06	unclear	حسابات	ملف الـ todo بيقول "مفيش تبديل تلقائي بين حسابات Puter" وملف القرارات (أحدث) بيقول التبديل يشمل Puter: اتبع ملف القرارات (A02b) لكن القرار النهائي ليه	-	none	
+U07	unclear	عام	"كل حاجة أوتوماتيك من غير خطوات يدوية متعددة" تفضيل عام مش سلوك قابل للاختبار	-	none	
+U08	unclear	تسليم	"مفيش تسليم على Google Drive" قرار عن قناة تسليم الـassistant، مش سلوك في البرنامج (البرنامج ما فيهوش تكامل Google في الكود المفحوص)	-	none	
+U09	unclear	من ملف الكيان	ملف company-app.md فيه: تحديث بيستبدل الـexe بس ويحتفظ بـprev.exe ومتغيرش config/data/projects. مش في الملفين المصدر، لكن TestUpdateAppliesAndKeepsData بتغطيه	go:TestUpdateAppliesAndKeepsData	real	listed, not counted

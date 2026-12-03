@@ -183,7 +183,7 @@ func TestUpdateNetErrorIsFriendly(t *testing.T) {
 	old := dohEndpoints
 	dohEndpoints = []string{"http://127.0.0.1:1/dns-query"} // dead: the dial retry fails fast
 	defer func() { dohEndpoints = old }()
-	g := &Gateway{P: Paths{Root: t.TempDir()}}
+	g := &Gateway{P: Paths{Root: t.TempDir()}, updateSrcOverride: true}
 	writeJSON(g.updateCfgPath(), UpdateConfig{Repo: "x/y", APIBase: "http://nonexistent.invalid", WebBase: "http://127.0.0.1", Auto: true})
 	info := g.checkUpdateNet()
 	if info.Error != updateNetMsg {

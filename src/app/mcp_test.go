@@ -71,6 +71,9 @@ func TestMCPDiscoveryFromOwnConfig(t *testing.T) {
 	os.MkdirAll(g.P.Config(), 0o755)
 	cfg := fmt.Sprintf(`{"mcpServers":{"files":{"command":%q,"args":["-test.run=^TestMCPFakeServer$"],"env":{"MCP_FAKE":"1"}},"broken":{"command":"no-such-command-xyz"}}}`, os.Args[0])
 	os.WriteFile(filepath.Join(g.P.Config(), "mcp.json"), []byte(cfg), 0o644)
+	// a server runs only after the owner turns it on, even one from our own config
+	g.mcpRecordConsent("files", os.Args[0], []string{"-test.run=^TestMCPFakeServer$"}, true)
+	g.mcpRecordConsent("broken", "no-such-command-xyz", nil, true)
 	g.mcpRefresh()
 	g.mcp.mu.Lock()
 	servers := g.mcp.Servers

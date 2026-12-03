@@ -379,6 +379,8 @@ func TestAuditMCPAndScoutDiscovery(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(g.P.Config(), "mcp.json"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// the consent is bound to the command the config declares
+	g.mcpRecordConsent("audit-stdio", os.Args[0], []string{"-test.run=TestMCPHelperProcess"}, true)
 	g.mcpRefresh()
 	_, tl := ac.call("GET", "/api/tools", nil)
 	servers, _ := tl["servers"].([]any)

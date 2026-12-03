@@ -8,6 +8,8 @@ package app
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -35,6 +37,11 @@ type mcpServer struct {
 	Source  string            `json:"source"` // which config file declared it
 	Tools   []mcpTool         `json:"tools,omitempty"`
 	Error   string            `json:"error,omitempty"`
+	// Enabled says the owner turned this server on. A server that was only found
+	// by scanning is listed and never run: running a command that a file on the
+	// disk asked for is exactly the hole an attacker would use.
+	Enabled      bool `json:"enabled"`
+	NeedsConsent bool `json:"needs_consent,omitempty"`
 }
 
 // mcpCacheEntry is one server's last answer, kept so a refresh does not query a
@@ -236,6 +243,102 @@ func mcpQuery(command string, args []string, env map[string]string, timeout time
 	return list.Tools, nil
 }
 
+// mcpEnabledPath is the owner's own list of MCP servers they turned on. Nothing
+// outside this list is ever started, however it was discovered.
+func (g *Gateway) mcpEnabledPath() string { return filepath.Join(g.P.Data(), "mcp-enabled.json") }
+
+// mcpConsentKey binds a consent to the exact command that was approved: the name
+// alone would let a swapped command, or another file that reuses the name, run
+// without a fresh decision. Any change to the command or its arguments changes
+// the key, so the server goes back to waiting for consent.
+func mcpConsentKey(name, command string, args []string) string {
+	h := sha256.Sum256([]byte(name + "\x00" + command + "\x00" + strings.Join(args, "\x00")))
+	return hex.EncodeToString(h[:])
+}
+
+func (g *Gateway) mcpEnabledSet() map[string]bool {
+	out := map[string]bool{}
+	readJSON(g.mcpEnabledPath(), &out)
+	if out == nil {
+		out = map[string]bool{}
+	}
+	return out
+}
+
+// mcpIsEnabled answers whether the owner approved this exact command.
+func (g *Gateway) mcpIsEnabled(name, command string, args []string) bool {
+	return g.mcpEnabledSet()[mcpConsentKey(name, command, args)]
+}
+
+// mcpEnabledNames maps each consent key back to the server name that was approved,
+// so a name can be revoked without knowing its old command.
+func (g *Gateway) mcpEnabledNames() map[string]string {
+	out := map[string]string{}
+	readJSON(g.mcpEnabledNamePath(), &out)
+	if out == nil {
+		out = map[string]string{}
+	}
+	return out
+}
+
+func (g *Gateway) mcpEnabledNamePath() string {
+	return filepath.Join(g.P.Data(), "mcp-enabled-names.json")
+}
+
+// mcpRevokeName drops every consent recorded for a server name.
+func (g *Gateway) mcpRevokeName(name string) error {
+	set := g.mcpEnabledSet()
+	names := g.mcpEnabledNames()
+	for k, byName := range names {
+		if byName == name {
+			delete(set, k)
+			delete(names, k)
+		}
+	}
+	if err := os.MkdirAll(g.P.Data(), 0o755); err != nil {
+		return err
+	}
+	if err := writeJSON(g.mcpEnabledNamePath(), names); err != nil {
+		return err
+	}
+	return writeJSON(g.mcpEnabledPath(), set)
+}
+
+// mcpDefOf finds the command of a server in the last scan, so a consent is
+// recorded against the command that will really run.
+func (g *Gateway) mcpDefOf(name string) (mcpServer, bool) {
+	st := g.mcp
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, s := range st.Servers {
+		if s.Name == name && s.Command != "" {
+			return s, true
+		}
+	}
+	return mcpServer{}, false
+}
+
+// mcpRecordConsent stores the approval and the name it belongs to.
+func (g *Gateway) mcpRecordConsent(name, command string, args []string, on bool) error {
+	set := g.mcpEnabledSet()
+	names := g.mcpEnabledNames()
+	key := mcpConsentKey(name, command, args)
+	if on {
+		set[key] = true
+		names[key] = name
+	} else {
+		delete(set, key)
+		delete(names, key)
+	}
+	if err := os.MkdirAll(g.P.Data(), 0o755); err != nil {
+		return err
+	}
+	if err := writeJSON(g.mcpEnabledNamePath(), names); err != nil {
+		return err
+	}
+	return writeJSON(g.mcpEnabledPath(), set)
+}
+
 // mcpRefresh scans every known config file and queries every declared server.
 func (g *Gateway) mcpRefresh() {
 	st := g.mcp
@@ -291,6 +394,15 @@ func (g *Gateway) mcpRefresh() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			srv := defs[i]
+			if !g.mcpIsEnabled(srv.Name, srv.Command, srv.Args) {
+				// found by scanning, never enabled: list it, do not run it
+				srv.Enabled = false
+				srv.NeedsConsent = true
+				srv.Error = ""
+				servers[i] = srv
+				return
+			}
+			srv.Enabled = true
 			key := srv.Command + "\x00" + strings.Join(srv.Args, "\x00")
 			st.mu.Lock()
 			ent, cached := st.Cache[key]

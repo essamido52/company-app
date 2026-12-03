@@ -54,7 +54,8 @@ func TestLadderStepGivesEachLevelItsOwnModel(t *testing.T) {
 	}
 
 	picked := map[string]int{}
-	for _, lv := range []int{lvlMaestro, lvlGeneralSupervisor, lvlTeamSupervisor, lvlReviewer, lvlBuilder, lvlCourier} {
+	// The five rungs that own a band each get their own model, strongest first.
+	for _, lv := range []int{lvlMaestro, lvlGeneralSupervisor, lvlTeamSupervisor, lvlReviewer, lvlBuilder} {
 		role, hint := e.ladderStep(lv)
 		if !strings.HasPrefix(hint, "auto-band:") {
 			t.Fatalf("level %d (%s) hint = %q, want an auto-band", lv, role, hint)
@@ -70,12 +71,19 @@ func TestLadderStepGivesEachLevelItsOwnModel(t *testing.T) {
 		if lv == lvlMaestro && cs[0].Model != "m01" {
 			t.Fatalf("the maestro picked %s, want the strongest measured model m01", cs[0].Model)
 		}
-		if lv == lvlCourier && cs[0].Model != "m12" {
-			t.Fatalf("the courier picked %s, want the weakest measured model m12", cs[0].Model)
-		}
 	}
-	if len(picked) != 6 {
-		t.Fatalf("the six rungs only used %d different models", len(picked))
+	// The courier asks for ranks 13+ and there are only twelve models, so it runs
+	// on the builder's model: one rung stronger, never a weaker one.
+	_, ch := e.ladderStep(lvlCourier)
+	cc := g.candidates(ch)
+	if len(cc) == 0 {
+		t.Fatal("the courier must borrow a stronger rung instead of stopping when no cheap model exists")
+	}
+	if picked[cc[0].Model] != lvlBuilder {
+		t.Fatalf("the courier picked %s, want the builder's model", cc[0].Model)
+	}
+	if len(picked) != 5 {
+		t.Fatalf("the rungs used %d different models, want 5 with twelve models", len(picked))
 	}
 }
 

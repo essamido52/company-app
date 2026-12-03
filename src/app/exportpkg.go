@@ -35,10 +35,37 @@ func secretName(name string) bool {
 	if n == ".env" || strings.HasPrefix(n, ".env.") || n == "master.key" || n == "id_rsa" || n == "id_ed25519" {
 		return true
 	}
+	// the rest of the files that carry a credential, by their real names
+	switch n {
+	case "id_ecdsa", "id_dsa", "credentials", ".npmrc", ".netrc", ".git-credentials",
+		"keystore", ".keystore", ".pgpass", ".htpasswd", "secrets.json", "service-account.json":
+		return true
+	}
+	if strings.HasSuffix(n, ".keystore") || strings.HasSuffix(n, ".jks") || strings.HasSuffix(n, ".kdbx") {
+		return true
+	}
 	for _, ext := range []string{".pem", ".key", ".p12", ".pfx", ".enc"} {
 		if strings.HasSuffix(n, ext) {
 			return true
 		}
+	}
+	// Cloud and tool credential files: some names are too common to judge alone
+	// (config, config.json), so the folder that holds them decides. token.json is
+	// also refused on its own name, the way Google's OAuth client names it.
+	p := "/" + strings.ToLower(filepath.ToSlash(name))
+	for _, suf := range []string{
+		"/.kube/config",
+		"/.docker/config.json",
+		"/.config/gcloud/application_default_credentials.json",
+		"/.azure/accessTokens.json",
+		"/.oci/config",
+	} {
+		if strings.HasSuffix(p, suf) {
+			return true
+		}
+	}
+	if n == "token.json" {
+		return true
 	}
 	return false
 }

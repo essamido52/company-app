@@ -114,10 +114,17 @@ func (g *Gateway) registerMCPAdd(mux *http.ServeMux) {
 			writeErr(w, 405, "POST only")
 			return
 		}
+		if !g.ownerActionOK(r) {
+			// starting a program on this machine needs an action in the app itself,
+			// not a request from anything that can reach the port
+			writeErr(w, 403, "التأكيد لازم ييجي من واجهة البرنامج نفسها")
+			return
+		}
 		var in struct {
 			Name    string `json:"name"`
 			Command string `json:"command"`
 			Args    any    `json:"args"`
+			Confirm bool   `json:"confirm"` // the owner pressed the button: run it
 		}
 		if !readJSONBody(w, r, &in) {
 			return
@@ -143,6 +150,17 @@ func (g *Gateway) registerMCPAdd(mux *http.ServeMux) {
 			jsonOut(w, map[string]any{"ok": false, "hint": "مقدرناش نحفظ ملف الإعدادات: " + err.Error()})
 			return
 		}
+		if !in.Confirm {
+			// Saved, but nothing runs until the owner says so. Adding a server is a
+			// decision, not a side effect of filling a form.
+			jsonOut(w, map[string]any{"ok": true, "saved": true, "enabled": false, "name": name,
+				"hint": "اتحفظ السيرفر " + name + " بس لسه مش شغال. اضغط تأكيد التشغيل عشان نبدأه ونقرا أدواته."})
+			return
+		}
+		if err := g.mcpRecordConsent(name, cmd, mcpArgsFrom(in.Args), true); err != nil {
+			jsonOut(w, map[string]any{"ok": false, "hint": "مقدرناش نحفظ قرار التشغيل: " + err.Error()})
+			return
+		}
 		g.mcpRefresh()
 		srv := g.mcpServerAfterRefresh(name)
 		if srv.Error != "" {
@@ -154,10 +172,71 @@ func (g *Gateway) registerMCPAdd(mux *http.ServeMux) {
 			"summary": "اتحفظ السيرفر " + name + " وظهر " + itoa(len(srv.Tools)) + " أداة."})
 	})
 
+	// POST /api/mcp/enable {name, enabled} -> the owner's decision to run a server
+	// or stop it. This is the only way a discovered server ever starts.
+	mux.HandleFunc("/api/mcp/enable", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			writeErr(w, 405, "POST only")
+			return
+		}
+		if !g.ownerActionOK(r) {
+			// starting a program on this machine needs an action in the app itself,
+			// not a request from anything that can reach the port
+			writeErr(w, 403, "التأكيد لازم ييجي من واجهة البرنامج نفسها")
+			return
+		}
+		var in struct {
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		name := strings.TrimSpace(in.Name)
+		if !mcpAddNameRe.MatchString(name) {
+			jsonOut(w, map[string]any{"ok": false, "hint": "اسم السيرفر مش صالح."})
+			return
+		}
+		if !in.Enabled {
+			if err := g.mcpRevokeName(name); err != nil {
+				jsonOut(w, map[string]any{"ok": false, "hint": "مقدرناش نحفظ القرار: " + err.Error()})
+				return
+			}
+			g.mcpRefresh()
+			jsonOut(w, map[string]any{"ok": true, "enabled": false, "name": name, "summary": "اتوقف السيرفر " + name + "."})
+			return
+		}
+		// the consent is bound to the exact command that will run
+		def, ok := g.mcpDefOf(name)
+		if !ok {
+			jsonOut(w, map[string]any{"ok": false, "hint": "مش لاقي السيرفر " + name + " في الإعدادات المفحوصة. ضيفه الأول."})
+			return
+		}
+		if err := g.mcpRecordConsent(name, def.Command, def.Args, true); err != nil {
+			jsonOut(w, map[string]any{"ok": false, "hint": "مقدرناش نحفظ القرار: " + err.Error()})
+			return
+		}
+		if in.Enabled {
+			g.mcpRefresh()
+			srv := g.mcpServerAfterRefresh(name)
+			jsonOut(w, map[string]any{"ok": true, "enabled": true, "name": name, "tools": srv.Tools,
+				"summary": "اتشغّل السيرفر " + name + " وظهر " + itoa(len(srv.Tools)) + " أداة."})
+			return
+		}
+		g.mcpRefresh()
+		jsonOut(w, map[string]any{"ok": true, "enabled": false, "name": name, "summary": "اتوقف السيرفر " + name + "."})
+	})
+
 	// POST /api/mcp/delete {name} -> removes it from the app's own config and rescans
 	mux.HandleFunc("/api/mcp/delete", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			writeErr(w, 405, "POST only")
+			return
+		}
+		if !g.ownerActionOK(r) {
+			// starting a program on this machine needs an action in the app itself,
+			// not a request from anything that can reach the port
+			writeErr(w, 403, "التأكيد لازم ييجي من واجهة البرنامج نفسها")
 			return
 		}
 		var in struct {
@@ -179,6 +258,7 @@ func (g *Gateway) registerMCPAdd(mux *http.ServeMux) {
 			return
 		}
 		g.mcpForgetKnown(name)
+		g.mcpRevokeName(name)
 		g.mcpRefresh()
 		jsonOut(w, map[string]any{"ok": true, "removed": name, "summary": "اتمسح السيرفر " + name + "."})
 	})

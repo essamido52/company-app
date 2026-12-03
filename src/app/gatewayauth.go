@@ -126,19 +126,78 @@ func boolWord(b bool) string {
 // has already checked the gateway key.
 func (g *Gateway) secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		remote := strings.HasPrefix(r.URL.Path, "/v1/")
-		if !isLocalHost(r.Host) && !remote {
+		// Every route, /v1 included: a foreign Host is a DNS-rebinding attempt and
+		// a foreign Origin is another page in the browser talking to us.
+		if !isAllowedHost(r.Host) {
 			http.Error(w, "forbidden", 403)
 			return
 		}
-		if !remote {
-			if o := r.Header.Get("Origin"); o != "" {
-				if u, err := url.Parse(o); err != nil || !isLocalHost(u.Host) {
-					http.Error(w, "forbidden origin", 403)
-					return
-				}
+		if o := r.Header.Get("Origin"); o != "" {
+			// The whole origin, port included: http://localhost:3000 is another
+			// program on this machine, not our own page.
+			if !sameOrigin(o, r.Host) {
+				http.Error(w, "forbidden origin", 403)
+				return
 			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// sameOrigin reports whether an Origin header names this very server: same scheme
+// family (http on loopback), same host and the same port.
+func sameOrigin(origin, host string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if !isAllowedHost(u.Host) || !isAllowedHost(host) {
+		return false
+	}
+	oh, op := splitHostPortLoose(u.Host)
+	sh, sp := splitHostPortLoose(host)
+	if oh != sh {
+		return false
+	}
+	if op == "" {
+		op = "80"
+	}
+	if sp == "" {
+		sp = "80"
+	}
+	return op == sp
+}
+
+// splitHostPortLoose splits a host into host and port, leaving the port empty
+// when the address carries none.
+func splitHostPortLoose(h string) (string, string) {
+	if host, port, err := net.SplitHostPort(h); err == nil {
+		return strings.Trim(host, "[]"), port
+	}
+	return strings.Trim(h, "[]"), ""
+}
+
+// ownerActionOK is the gate in front of the actions that start a program on this
+// machine. The app's own page carries a per-process token in a SameSite cookie and
+// echoes it in a header; a request without it did not come from the app's window.
+func (g *Gateway) ownerActionOK(r *http.Request) bool {
+	if g.ownerToken == "" {
+		return false
+	}
+	if r.Header.Get("X-Owner-Token") != g.ownerToken {
+		return false
+	}
+	if o := r.Header.Get("Origin"); o != "" && !sameOrigin(o, r.Host) {
+		return false
+	}
+	return true
+}
+
+// ownerTokenCookie hands the token to the app's own page. SameSite=Strict keeps
+// another site from riding along, and the page echoes it back in a header.
+func (g *Gateway) ownerTokenCookie(w http.ResponseWriter) {
+	if g.ownerToken == "" {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "zx_owner", Value: g.ownerToken, Path: "/", SameSite: http.SameSiteStrictMode})
 }

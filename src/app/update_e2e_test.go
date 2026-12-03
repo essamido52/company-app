@@ -111,6 +111,7 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 		"COMPANYAPP_HOME="+home,
 		"COMPANYAPP_PORT="+port,
 		"COMPANYAPP_NOBROWSER=1",
+		"COMPANYAPP_UPDATE_SRC_OVERRIDE=1",
 	)
 	proc.Stdout, proc.Stderr = os.Stdout, os.Stderr
 	if err := proc.Start(); err != nil {

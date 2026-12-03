@@ -33,6 +33,8 @@ func engGW(t *testing.T, llm LLM) (*Gateway, *Engine) {
 func call(g *Gateway, path string, body any) *httptest.ResponseRecorder {
 	b, _ := json.Marshal(body)
 	r := localReq("POST", "http://127.0.0.1"+path, bytes.NewReader(b))
+	// the app's own page carries the per-process owner token
+	r.Header.Set("X-Owner-Token", g.ownerToken)
 	w := httptest.NewRecorder()
 	g.Handler().ServeHTTP(w, r)
 	return w

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"crypto/rand"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -27,8 +29,23 @@ var chat2HTML []byte
 //go:embed ui/icon.png
 var iconPNG []byte
 
+// randomToken mints the per-process token that proves an action came from the
+// app's own page. It is never written to disk.
+func randomToken() string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
+}
+
 func newGateway(root string) (*Gateway, error) {
 	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}, dropped: map[string]bool{}}
+	g.ownerToken = randomToken()
+	// The update source is pinned in a real build. Only a test harness that starts
+	// this binary itself (and can therefore already run any code as this user) may
+	// point it at a local server; a config file or a request never can.
+	g.updateSrcOverride = os.Getenv("COMPANYAPP_UPDATE_SRC_OVERRIDE") == "1"
 	g.loadSettings()
 	g.loadSemCache()
 	g.client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
@@ -205,6 +222,7 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		g.ownerTokenCookie(w) // the page echoes this back when it starts something
 		w.Write(indexHTML)
 	})
 	g.regAPI(mux, "/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {

@@ -24,47 +24,13 @@ func (g *Gateway) autoSetup() {
 		g.mu.Unlock()
 		g.tryDetectGateway()    // always: new local gateways get added by themselves
 		g.maybeImportOpenCode() // absorb OpenCode providers/keys/models when its config changes
-		if nAcc > 0 {
-			g.probe.mu.Lock()
-			running := g.probe.Running
-			g.mu.Lock()
-			stale := g.lastProbe.IsZero() || time.Since(g.lastProbe) > 24*time.Hour
-			g.mu.Unlock()
-			g.probe.mu.Unlock()
-			if !running && stale {
-				g.probe.mu.Lock()
-				g.probe.Running = true
-				g.probe.mu.Unlock()
-				g.mu.Lock()
-				g.lastProbe = time.Now()
-				g.mu.Unlock()
-				g.saveState()
-				go func() {
-					g.ProbeAll(g.probe)
-					g.maybeBench()
-				}()
-			}
-		}
+		// No automatic probing. Adding a key must cost the provider zero requests
+		// until the owner asks: the probe sends one real chat request per model, and
+		// that is the owner's spending, not a background chore. /api/probe still
+		// runs it on demand.
+		_ = nAcc
 		time.Sleep(time.Minute)
 	}
-}
-
-// maybeBench starts the quality benchmark once results are stale, after a successful probe.
-func (g *Gateway) maybeBench() {
-	if _, _, ran := run(os.TempDir(), 5*time.Second, "node", "--version"); !ran {
-		return // the benchmark needs Node.js; the env card already asks for it
-	}
-	stale := true
-	if fi, err := os.Stat(g.benchPath()); err == nil && time.Since(fi.ModTime()) < 24*time.Hour {
-		stale = false
-	}
-	g.benchSt.mu.Lock()
-	defer g.benchSt.mu.Unlock()
-	if g.benchSt.Running || !stale {
-		return
-	}
-	g.benchSt.Running = true
-	go g.BenchAll(g.benchSt)
 }
 
 var keyRe = regexp.MustCompile(`(?i)["']?(?:api[-_]?key|api[-_]?token|auth[-_]?token|access[-_]?token|key|token|secret)["']?\s*[:=]\s*["']?([A-Za-z0-9_\-]{8,})`)

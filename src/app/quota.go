@@ -106,8 +106,35 @@ type quotaState struct {
 	Message     string `json:"message,omitempty"`
 }
 
-// quotaFor returns the project's rule (nil when the project has no budget).
+// quotaDefaultProject is the budget a request falls under when it names no
+// project: without it, leaving the header out would skip the counter entirely.
+const quotaDefaultProject = "default"
+
+// quotaFor returns the project's rule (nil when the project has no budget). A
+// project with no rule of its own falls under the default rule, so inventing a
+// name cannot open a hole in the owner's budget.
 func (g *Gateway) quotaFor(project string) *quotaRule {
+	return g.quotaRuleFor(project)
+}
+
+// quotaProject resolves the name a request is counted under: its own project when
+// that project has a rule, otherwise the default project. Checking an invented
+// name against the default rule is not enough, the request has to be counted
+// against it too.
+func (g *Gateway) quotaProject(project string) string {
+	s := g.quotaS()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.rules[project]; ok {
+		return project
+	}
+	if _, ok := s.rules[quotaDefaultProject]; ok {
+		return quotaDefaultProject
+	}
+	return project
+}
+
+func (g *Gateway) quotaRuleFor(project string) *quotaRule {
 	if project == "" {
 		return nil
 	}
@@ -115,6 +142,9 @@ func (g *Gateway) quotaFor(project string) *quotaRule {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.rules[project]
+	if r == nil && project != quotaDefaultProject {
+		r = s.rules[quotaDefaultProject]
+	}
 	if r == nil {
 		return nil
 	}
@@ -159,7 +189,7 @@ func (r *quotaRule) state() quotaState {
 
 // quotaBlock answers whether a request for this project may go out now.
 func (g *Gateway) quotaBlock(project string) (bool, quotaState) {
-	r := g.quotaFor(project)
+	r := g.quotaRuleFor(g.quotaProject(project))
 	if r == nil {
 		return false, quotaState{}
 	}
@@ -172,6 +202,7 @@ func (g *Gateway) quotaBlock(project string) (bool, quotaState) {
 
 // quotaAddRequest counts one proxied request. It returns the fresh state.
 func (g *Gateway) quotaAddRequest(project string, tokens int) quotaState {
+	project = g.quotaProject(project)
 	s := g.quotaS()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -202,6 +233,7 @@ func (g *Gateway) quotaAddTokens(project string, tokens int) {
 	if tokens <= 0 {
 		return
 	}
+	project = g.quotaProject(project)
 	s := g.quotaS()
 	s.mu.Lock()
 	defer s.mu.Unlock()

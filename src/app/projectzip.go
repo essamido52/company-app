@@ -10,6 +10,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -133,7 +134,13 @@ func (g *Gateway) registerProjectZip(mux *http.ServeMux) {
 			ContentBase64 string `json:"content_base64"`
 			Overwrite     bool   `json:"overwrite"`
 		}
-		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
+		// 200MB of zip is about 267MB once base64 encoded, so the small default body
+		// limit would reject a legal upload at roughly 750KB compressed
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, zipImportMax*4/3+(1<<20))).Decode(&in) != nil {
+			writeErr(w, 400, "الطلب مش JSON سليم أو أكبر من الحد (200 ميجا للـzip)")
+			return
+		}
+		if !g.okProject(w, in.Project) {
 			return
 		}
 		if strings.TrimSpace(in.ContentBase64) == "" {

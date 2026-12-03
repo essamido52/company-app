@@ -1,0 +1,95 @@
+name: build-and-gate
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  gate:
+    # the build is run on real Windows and real Linux, never simulated
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Release gate (vet, all tests, e2e against the built binary, matrix check)
+        shell: bash
+        env:
+          # on this OS the matrix check needs only this OS's e2e results; the next job requires both
+          RELEASE_GATE_E2E: ""
+        run: |
+          # per-OS run: the matrix job below judges both OS results together
+          cd src
+          go vet ./...
+          go test -count=1 -json ./... > ../go-test.json || echo "GOTEST_FAILED=1" >> "$GITHUB_ENV"
+          EXE=zaynox; [ "$RUNNER_OS" = "Windows" ] && EXE=zaynox.exe
+          go build -o "../$EXE" ./cmd/zaynox
+          go run ./cmd/e2e -bin "../$EXE" -out ../e2e-results.json | tee ../e2e.txt
+      - name: Launch the built binary and prove it really runs
+        shell: bash
+        # a green build is not proof the program starts. On Windows this starts the
+        # real exe (the same one the release ships) and waits for its own port.
+        run: |
+          EXE=zaynox; [ "$RUNNER_OS" = "Windows" ] && EXE=zaynox.exe
+          PORT=8899
+          mkdir -p "$RUNNER_TEMP/zxhome"
+          COMPANYAPP_PORT=$PORT COMPANYAPP_HOME="$RUNNER_TEMP/zxhome" COMPANYAPP_NOBROWSER=1 "./$EXE" > app-launch.log 2>&1 &
+          ok=0
+          for i in $(seq 1 60); do
+            sleep 1
+            if curl -fsS "http://127.0.0.1:$PORT/api/version" > version.json; then ok=1; break; fi
+          done
+          if [ "$ok" != "1" ]; then
+            echo "the built binary did not answer /api/version within 60s on ${{ matrix.os }}"
+            cat app-launch.log
+            exit 1
+          fi
+          cat version.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-${{ matrix.os }}
+          path: |
+            go-test.json
+            e2e-results.json
+            e2e.txt
+            version.json
+            app-launch.log
+      - name: Fail this OS if tests failed
+        shell: bash
+        run: '[ -z "$GOTEST_FAILED" ] || { echo "go test failed on ${{ matrix.os }}"; exit 1; }'
+
+  matrix:
+    # one verdict over both operating systems; this is the job that must be green before a release
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - name: Requirement matrix over Windows and Linux results
+        shell: bash
+        run: |
+          cd src
+          go run ./cmd/matrixcheck -gojson ../results/gate-ubuntu-latest/go-test.json \
+            -e2e ../results/gate-ubuntu-latest/e2e-results.json,../results/gate-windows-latest/e2e-results.json \
+            -tsv ../docs/requirements.tsv -out ../docs/REQUIREMENTS-MATRIX.md -app app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: requirements-matrix
+          path: docs/REQUIREMENTS-MATRIX.md

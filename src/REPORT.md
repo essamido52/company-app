@@ -6,7 +6,7 @@ Built from the working tree at `/tmp/h25/w/src` (module `companyapp`, main packa
 
 ```
 $ go test -count=1 ./app
-ok  	companyapp/app	93.143s
+ok  	companyapp/app	95.881s
 ```
 
 Full suite green, run from the module directory, immediately before packaging.
@@ -99,3 +99,44 @@ Not tested here:
 - The streaming quota against a real provider (only against a local upstream in the tests and
   through the real proxy handler).
 - A PDF from Word or Acrobat: only Chrome and our own writer were checked.
+
+## The red-team findings against aa912b5
+
+Each one is fixed and covered by a test that fails on the old build.
+
+1. A scanned .json with `mcpServers` ran its command at startup. `app/mcp.go` now keeps an
+   owner consent list (`data/mcp-enabled.json`); a discovered server is listed with
+   `needs_consent` and never started. Test: `TestScannedMCPConfigIsNotExecuted`.
+2. /v1 accepted any Origin and Host. `app/gatewayauth.go` `secure` now runs the host and origin
+   check on every route, /v1 included, and honours `COMPANYAPP_ALLOW_LAN`.
+   Test: `TestV1RejectsForeignHostAndOrigin`, `TestGatewayKeyGuardsRemoteClientsOnly`.
+3. Adding an account fired ~224 benchmark requests. `maybeBench` is gone: the benchmark starts
+   only from POST /api/bench. Test: `TestBenchmarkNeverStartsByItself`.
+4. The quota was skipped without an `X-Project` header. No header now means the `default`
+   project, a name with no rule falls under the default rule, and /v1/embeddings is gated too.
+   Tests: `TestQuotaAppliesWithoutProjectHeader`, `TestEmbeddingsRespectQuota`.
+5. `POST /api/update/check` accepted a `repo` and moved the update source. The source is pinned:
+   the API refuses a different repo and a hand-edited config cannot move it.
+   Test: `TestUpdateSourceIsPinned`.
+6. diff/apply could write `.git/config`. `scSafeRel` refuses `.git`, `.hg` and `.svn`.
+   Test: `TestDiffCannotWriteGitConfig`.
+7. `/api/mcp/add` ran the command at once. It saves and returns a hint unless the body carries
+   `confirm: true`; `/api/mcp/enable` is the owner's switch. Tests: `TestMCPAddNeedsConfirmationToRun`,
+   `TestMCPAddAndDeleteFromInterface`.
+8. `/api/doctext` read any path. It is limited to the app folder, the home folder and temp, and
+   refuses key folders and secret file names. Test: `TestDocTextPathGuard`.
+9. import-zip advertised 200MB but the body limit was 1MB. The endpoint reads up to the
+   advertised size. Test: `TestZipImportAcceptsLargeBody`.
+10. A 200 that is not JSON counted as success, and a 401 or a 500 was reported as a limit.
+    The proxy peeks the body, and the stop message names the real reason with type
+    `all_attempts_failed`. Tests: `TestNonJSON200IsNotSuccess`, `TestExhaustedMessageNamesTheRealReason`.
+11. The update path guard used `HasPrefix`, so `../Zaynox.new-evil/x` escaped staging. It now
+    compares `filepath.Rel`. Test: `TestUpdateZipEntryCannotEscape`.
+12. The secret list missed `id_ecdsa`, `credentials`, `.npmrc` and `.keystore`.
+    Test: `TestSecretNamesCoverRealCredentialFiles`.
+13. `ladderStep` fell back to `auto` when a rung had no model, which switched the ladder off.
+    It now widens to the nearest rung with a model, only towards stronger models, and otherwise
+    returns the exact band so the stop message names the missing capability.
+    Test: `TestLadderNeverFallsBackToAuto`.
+
+No new feature, screen or setting was added for any of this.

@@ -20,6 +20,7 @@ func testGW(t *testing.T) *Gateway {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.updateSrcOverride = true // tests run their own update server
 	return g
 }
 

@@ -37,27 +37,30 @@ func v1Do(h http.Handler, remote, host, auth string) *httptest.ResponseRecorder 
 // Loopback stays open (the app itself), a remote client needs the key, and a
 // wrong key is refused. /api from a remote host stays forbidden.
 func TestGatewayKeyGuardsRemoteClientsOnly(t *testing.T) {
+	// A remote client reaches the key check only from an address the owner allowed:
+	// a foreign Host is refused before that, by the host guard itself.
+	t.Setenv("COMPANYAPP_ALLOW_LAN", "1")
 	g := testGW(t)
 	h := g.Handler()
 	if w := v1Do(h, "127.0.0.1:5000", "127.0.0.1:8787", ""); w.Code == 401 || w.Code == 403 {
 		t.Fatalf("loopback blocked: %d %s", w.Code, w.Body.String())
 	}
-	w := v1Do(h, "203.0.113.9:5000", "myhost:8787", "")
+	w := v1Do(h, "192.168.1.9:5000", "192.168.1.5:8787", "")
 	if w.Code != 401 || !strings.Contains(w.Body.String(), "مفتاح") {
 		t.Fatalf("remote without key: %d %s", w.Code, w.Body.String())
 	}
 	gwKeySet(t, g, "super-secret-key")
-	if w := v1Do(h, "203.0.113.9:5000", "myhost:8787", "wrong-key"); w.Code != 401 {
+	if w := v1Do(h, "192.168.1.9:5000", "192.168.1.5:8787", "wrong-key"); w.Code != 401 {
 		t.Fatalf("wrong key accepted: %d", w.Code)
 	}
-	if w := v1Do(h, "203.0.113.9:5000", "myhost:8787", "super-secret-key"); w.Code == 401 || w.Code == 403 {
+	if w := v1Do(h, "192.168.1.9:5000", "192.168.1.5:8787", "super-secret-key"); w.Code == 401 || w.Code == 403 {
 		t.Fatalf("correct key refused: %d %s", w.Code, w.Body.String())
 	}
 	if w := v1Do(h, "127.0.0.1:5000", "127.0.0.1:8787", ""); w.Code == 401 {
 		t.Fatalf("loopback needs the key: %d", w.Code)
 	}
 	req := localReq("GET", "http://myhost:8787/api/status", nil)
-	req.RemoteAddr = "203.0.113.9:5000"
+	req.RemoteAddr = "192.168.1.9:5000"
 	req.Header.Set("Authorization", "Bearer super-secret-key")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -111,4 +114,10 @@ func TestHandlerServesNewEndpoints(t *testing.T) {
 	if rec.Code == 404 || rec.Code == 405 {
 		t.Fatalf("/v1/embeddings not routed: %d", rec.Code)
 	}
+}
+
+// ownerReq marks a request the way the app's own page does.
+func ownerReq(g *Gateway, r *http.Request) *http.Request {
+	r.Header.Set("X-Owner-Token", g.ownerToken)
+	return r
 }

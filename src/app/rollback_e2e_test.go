@@ -68,7 +68,7 @@ func main(){ if len(os.Args)>1 && os.Args[1]=="--version" {fmt.Println("CompanyA
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	ln.Close()
-	env := append(os.Environ(), "COMPANYAPP_HOME="+home, "COMPANYAPP_PORT="+port, "COMPANYAPP_NOBROWSER=1", "COMPANYAPP_WATCH_SECONDS=6")
+	env := append(os.Environ(), "COMPANYAPP_HOME="+home, "COMPANYAPP_PORT="+port, "COMPANYAPP_NOBROWSER=1", "COMPANYAPP_WATCH_SECONDS=6", "COMPANYAPP_UPDATE_SRC_OVERRIDE=1")
 	proc := exec.Command(oldExe)
 	proc.Dir, proc.Env = bindir, env
 	if err := proc.Start(); err != nil {

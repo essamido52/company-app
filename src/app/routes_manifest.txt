@@ -143,6 +143,7 @@
 /api/marketing/stats
 /api/mcp/add
 /api/mcp/delete
+/api/mcp/enable
 /api/md/render
 /api/mentions/parse
 /api/models/probe

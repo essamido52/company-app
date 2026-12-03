@@ -40,6 +40,19 @@ func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg
 	rec := httptest.NewRecorder()
 	g.Proxy(rec, req)
 	if rec.Code == 503 {
+		// only a real budget stop is "no models". A rejected key or a broken
+		// provider is an error the run has to show, not a wait for a reset.
+		var e struct {
+			Error struct {
+				Message string `json:"message"`
+				Type    string `json:"type"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &e) == nil {
+			if e.Error.Type == "all_attempts_failed" {
+				return "", "", errors.New(e.Error.Message)
+			}
+		}
 		return "", "", errNoModels
 	}
 	if rec.Code == 429 {

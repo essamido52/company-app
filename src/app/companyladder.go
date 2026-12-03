@@ -219,6 +219,16 @@ func ladderRules(general, project string) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// ladderBandFor returns the band of one level as a pair, so a caller can ask the
+// router about it without building a hint string twice.
+func ladderBandFor(level int) ([2]int, bool) {
+	lo, hi := ladderBand(level)
+	if lo <= 0 || hi < lo {
+		return [2]int{}, false
+	}
+	return [2]int{lo, hi}, true
+}
+
 // ladderStep is what the engine asks for before an attempt: the role name to show
 // and the model hint the router understands. The router knows three strengths
 // (light, build, strong), so the rungs map onto those; a courier with no light
@@ -227,8 +237,19 @@ func (e *Engine) ladderStep(level int) (string, string) {
 	role := defaultLadder().ladderRoleAt(level)
 	lo, hi := ladderBand(level)
 	hint := "auto-band:" + itoa(lo) + ":" + itoa(hi)
-	if len(e.g.bandCandidates(hint)) == 0 { // no usable model at all: say nothing and let the router pick
-		return role.Arabic, "auto"
+	if len(e.g.bandCandidates(hint)) > 0 {
+		return role.Arabic, hint
+	}
+	// This rung has no model right now. Widening to "auto" would hand the step to
+	// whatever the router likes and quietly switch the ladder off, so the search
+	// moves to the nearest rung with a model, and only towards stronger models:
+	// a rung never borrows a weaker one. Higher level numbers are the stronger
+	// rungs (the courier is 0, the maestro is the top). When nothing is found the
+	// exact band is returned anyway, so the stop message names what is missing.
+	for lv := level + 1; lv <= lvlMaestro; lv++ {
+		if band, ok := ladderBandFor(lv); ok && len(e.g.bandCandidates("auto-band:"+itoa(band[0])+":"+itoa(band[1]))) > 0 {
+			return role.Arabic, "auto-band:" + itoa(band[0]) + ":" + itoa(band[1])
+		}
 	}
 	return role.Arabic, hint
 }

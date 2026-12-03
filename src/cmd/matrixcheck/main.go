@@ -1,0 +1,309 @@
+// Command matrixcheck turns docs/requirements.tsv into docs/REQUIREMENTS-MATRIX.md and
+// fails (exit 1) if any counted requirement is uncovered, any referenced test is
+// missing, did not run, was skipped or failed, or any test failed at all.
+//
+//	go run ./cmd/matrixcheck -gojson go-test.json -e2e e2e-results.json[,other.json] -out ../docs/REQUIREMENTS-MATRIX.md
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+type req struct {
+	ID, Kind, Area, Text, Tests, Strength, Note string
+	Status                                      string
+	Why                                         []string
+}
+
+// skips that are expected: one needs a child process, one needs the unwrapped mux.
+var allowedSkips = map[string]bool{"TestMCPFakeServer": true, "TestFeaturesCatalogPathsExist": true}
+
+func main() {
+	tsv := flag.String("tsv", "../docs/requirements.tsv", "requirements table")
+	gojson := flag.String("gojson", "", "go test -json output")
+	e2e := flag.String("e2e", "", "comma separated e2e result files (one per OS)")
+	out := flag.String("out", "../docs/REQUIREMENTS-MATRIX.md", "markdown output")
+	appdir := flag.String("app", "app", "directory with the Go tests")
+	flag.Parse()
+
+	// 1. requirements
+	var reqs []*req
+	f, err := os.Open(*tsv)
+	if err != nil {
+		fmt.Println("cannot read", *tsv, err)
+		os.Exit(2)
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		ln := sc.Text()
+		if strings.HasPrefix(ln, "#") || strings.TrimSpace(ln) == "" {
+			continue
+		}
+		c := strings.Split(ln, "\t")
+		for len(c) < 7 {
+			c = append(c, "")
+		}
+		reqs = append(reqs, &req{ID: c[0], Kind: c[1], Area: c[2], Text: c[3], Tests: c[4], Strength: c[5], Note: c[6]})
+	}
+	f.Close()
+
+	// 2. which test functions exist
+	exists := map[string]bool{}
+	files, _ := filepath.Glob(filepath.Join(*appdir, "*_test.go"))
+	re := regexp.MustCompile(`(?m)^func (Test\w+)\(`)
+	for _, p := range files {
+		b, _ := os.ReadFile(p)
+		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+			exists[m[1]] = true
+		}
+	}
+
+	// 3. go test results
+	goRes := map[string]string{}
+	failedTests := 0
+	unexpectedSkips := []string{}
+	if *gojson != "" {
+		gf, err := os.Open(*gojson)
+		if err != nil {
+			fmt.Println("cannot read", *gojson)
+			os.Exit(2)
+		}
+		s2 := bufio.NewScanner(gf)
+		s2.Buffer(make([]byte, 1<<22), 1<<22)
+		for s2.Scan() {
+			var e struct{ Action, Test string }
+			if json.Unmarshal(s2.Bytes(), &e) != nil || e.Test == "" || strings.Contains(e.Test, "/") {
+				continue
+			}
+			switch e.Action {
+			case "pass", "fail", "skip":
+				goRes[e.Test] = e.Action
+				if e.Action == "fail" {
+					failedTests++
+				}
+				if e.Action == "skip" && !allowedSkips[e.Test] {
+					unexpectedSkips = append(unexpectedSkips, e.Test)
+				}
+			}
+		}
+		gf.Close()
+	}
+
+	// 4. e2e results, per OS
+	e2eRes := map[string]map[string]bool{} // id -> os -> pass
+	e2eOS := []string{}
+	for _, p := range strings.Split(*e2e, ",") {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		b, err := os.ReadFile(strings.TrimSpace(p))
+		if err != nil {
+			fmt.Println("cannot read e2e results", p)
+			os.Exit(2)
+		}
+		var r struct {
+			OS      string
+			Results []struct {
+				ID   string
+				Pass bool
+			}
+		}
+		json.Unmarshal(b, &r)
+		if !contains(e2eOS, r.OS) {
+			e2eOS = append(e2eOS, r.OS)
+		}
+		for _, x := range r.Results {
+			if e2eRes[x.ID] == nil {
+				e2eRes[x.ID] = map[string]bool{}
+			}
+			e2eRes[x.ID][r.OS] = x.Pass
+		}
+	}
+
+	// 5. judge
+	counted, covered := 0, 0
+	for _, r := range reqs {
+		if r.Kind == "unclear" {
+			r.Status = "UNCLEAR"
+			continue
+		}
+		counted++
+		if r.Strength != "real" || strings.TrimSpace(r.Tests) == "" || r.Tests == "-" {
+			r.Status = "UNCOVERED"
+			if r.Strength == "weak" {
+				r.Status = "UNCOVERED (weak test)"
+			}
+			continue
+		}
+		ok := true
+		for _, t := range strings.Split(r.Tests, ";") {
+			t = strings.TrimSpace(t)
+			switch {
+			case strings.HasPrefix(t, "go:"):
+				n := strings.TrimPrefix(t, "go:")
+				if !exists[n] {
+					ok = false
+					r.Why = append(r.Why, "missing test "+n)
+				} else if goRes[n] != "pass" {
+					ok = false
+					r.Why = append(r.Why, n+" result="+orNone(goRes[n]))
+				}
+			case strings.HasPrefix(t, "e2e:"):
+				id := strings.TrimPrefix(t, "e2e:")
+				m := e2eRes[id]
+				if len(m) == 0 {
+					ok = false
+					r.Why = append(r.Why, "e2e "+id+" has no result")
+					continue
+				}
+				for _, o := range e2eOS {
+					if !m[o] {
+						ok = false
+						r.Why = append(r.Why, "e2e "+id+" failed or missing on "+o)
+					}
+				}
+			default:
+				ok = false
+				r.Why = append(r.Why, "bad reference "+t)
+			}
+		}
+		if ok {
+			r.Status = "COVERED"
+			covered++
+		} else {
+			r.Status = "UNCOVERED (test missing/failing)"
+		}
+	}
+
+	// 6. routes
+	routes := scanRoutes(*appdir)
+	var testText strings.Builder
+	for _, p := range files {
+		b, _ := os.ReadFile(p)
+		testText.Write(b)
+	}
+	if b, err := os.ReadFile("cmd/e2e/main.go"); err == nil {
+		testText.Write(b)
+	}
+	tt := testText.String()
+	mentioned := 0
+	for _, rt := range routes {
+		if strings.Contains(tt, rt) {
+			mentioned++
+		}
+	}
+
+	// 7. write markdown
+	pct := 0.0
+	if counted > 0 {
+		pct = 100 * float64(covered) / float64(counted)
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "# Requirement to test matrix\n\n")
+	fmt.Fprintf(&sb, "**Summary: %d requirements, %d covered, %d uncovered, %.1f%% covered.**  Unclear (not counted): %d.\n\n", counted, covered, counted-covered, pct, countKind(reqs, "unclear"))
+	fmt.Fprintf(&sb, "Whole go test run: %d tests with a result, %d failed, %d unexpected skips. e2e OS runs: %s.\n\n", len(goRes), failedTests, len(unexpectedSkips), strings.Join(e2eOS, ", "))
+	fmt.Fprintf(&sb, "Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).\n\n")
+	for _, k := range []string{"agreed", "scope", "redteam", "unclear"} {
+		fmt.Fprintf(&sb, "## %s\n\n| id | area | requirement | status | tests | note |\n|---|---|---|---|---|---|\n", k)
+		for _, r := range reqs {
+			if r.Kind != k {
+				continue
+			}
+			t := strings.ReplaceAll(r.Tests, ";", "<br>")
+			note := r.Note
+			if len(r.Why) > 0 {
+				note += " | " + strings.Join(r.Why, "; ")
+			}
+			fmt.Fprintf(&sb, "| %s | %s | %s | %s | %s | %s |\n", r.ID, r.Area, r.Text, r.Status, t, strings.ReplaceAll(note, "|", "/"))
+		}
+		sb.WriteString("\n")
+	}
+	fmt.Fprintf(&sb, "## Routes\n\n%d routes are registered in the source. %d of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.\n\n", len(routes), mentioned)
+	sb.WriteString("| route | named in a test |\n|---|---|\n")
+	for _, rt := range routes {
+		fmt.Fprintf(&sb, "| %s | %v |\n", rt, strings.Contains(tt, rt))
+	}
+	os.MkdirAll(filepath.Dir(*out), 0o755)
+	os.WriteFile(*out, []byte(sb.String()), 0o644)
+
+	fmt.Printf("MATRIX: %d requirements, %d covered, %d uncovered, %.1f%% (unclear %d, go tests failed %d, unexpected skips %d)\n", counted, covered, counted-covered, pct, countKind(reqs, "unclear"), failedTests, len(unexpectedSkips))
+	bad := false
+	for _, r := range reqs {
+		if r.Kind != "unclear" && r.Status != "COVERED" {
+			fmt.Printf("  UNCOVERED %s %s %s\n", r.ID, r.Status, strings.Join(r.Why, "; "))
+			bad = true
+		}
+	}
+	for _, s := range unexpectedSkips {
+		fmt.Println("  UNEXPECTED SKIP", s)
+		bad = true
+	}
+	if failedTests > 0 {
+		fmt.Println("  go tests failed:", failedTests)
+		bad = true
+	}
+	if *gojson == "" {
+		fmt.Println("  no go test results given")
+		bad = true
+	}
+	if bad {
+		os.Exit(1)
+	}
+}
+
+func contains(a []string, s string) bool {
+	for _, x := range a {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "not run"
+	}
+	return s
+}
+
+func countKind(rs []*req, k string) int {
+	n := 0
+	for _, r := range rs {
+		if r.Kind == k {
+			n++
+		}
+	}
+	return n
+}
+
+var routeRe = regexp.MustCompile(`(?:regAPI\(mux, |HandleFunc\()"(/[^"]*)"`)
+
+func scanRoutes(dir string) []string {
+	seen := map[string]bool{}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, p := range files {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		b, _ := os.ReadFile(p)
+		for _, m := range routeRe.FindAllStringSubmatch(string(b), -1) {
+			seen[m[1]] = true
+		}
+	}
+	var out []string
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
