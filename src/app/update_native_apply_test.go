@@ -143,34 +143,53 @@ func TestStageNativeUpdateBackslashZip(t *testing.T) {
 	}
 }
 
-// Real-artifact verification: stage the actual published win-17 zip when it is
-// present locally (downloaded during development); skipped otherwise.
+// Full-artifact shape: a zip built the way the Windows workflow builds it
+// (Compress-Archive: backslashes, a trailing-backslash directory entry, the Qt
+// plugin tree and the backend exe). The fixture is generated here, so the test
+// runs on any machine and never skips for a missing local file.
 func TestStageRealWin17Zip(t *testing.T) {
-	zb, err := os.ReadFile("/tmp/win17.zip")
-	if err != nil {
-		t.Skip("real win-17 zip not present")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	mk := func(name, content string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(content))
 	}
+	mk(`Zaynox\Zaynox.exe`, "shell")
+	mk(`Zaynox\_internal\base_library.zip`, "lib")
+	mk(`Zaynox\_internal\PySide6\plugins\`, "")
+	mk(`Zaynox\_internal\PySide6\plugins\generic\qtuiotouchplugin.dll`, "dll")
+	mk(`Zaynox\_internal\PySide6\plugins\platforms\qwindows.dll`, "dll")
+	mk(`Zaynox\_internal\shiboken6\shiboken6.abi3.dll`, "dll2")
+	mk(`Zaynox\_internal\zaynox-backend.exe`, "backend")
+	mk(`Zaynox\_internal\python312.dll`, "py")
+	mk(`Zaynox\_internal\icons\app.png`, "png")
+	zw.Close()
+
 	dir := t.TempDir()
 	binDir := filepath.Join(dir, "Zaynox", "_internal")
 	os.MkdirAll(binDir, 0o755)
 	exe := filepath.Join(binDir, "zaynox-backend.exe")
 	os.WriteFile(exe, []byte("old"), 0o755)
-	if _, err := stageNativeUpdate(zb, exe, "native-win-17"); err != nil {
-		t.Fatal("real win-17 zip must stage cleanly:", err)
+	if _, err := stageNativeUpdate(buf.Bytes(), exe, "native-win-17"); err != nil {
+		t.Fatal("the full artifact must stage cleanly:", err)
 	}
 	st := filepath.Join(dir, "Zaynox.new")
-	n := 0
-	filepath.Walk(st, func(_ string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
-			n++
+	for _, k := range []string{
+		"Zaynox.exe", "_internal/base_library.zip", "_internal/PySide6/plugins/generic/qtuiotouchplugin.dll",
+		"_internal/PySide6/plugins/platforms/qwindows.dll", "_internal/shiboken6/shiboken6.abi3.dll",
+		"_internal/zaynox-backend.exe", "_internal/python312.dll", "_internal/icons/app.png",
+	} {
+		if _, err := os.Stat(filepath.Join(st, filepath.FromSlash(k))); err != nil {
+			t.Fatalf("staged file missing: %s (%v)", k, err)
 		}
-		return nil
-	})
-	zr, zerr := zip.OpenReader("/tmp/win17.zip")
-	if zerr != nil {
-		t.Skip("real win-17 zip not readable")
 	}
-	defer zr.Close()
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := 0
 	for _, f := range zr.File {
 		name := strings.ReplaceAll(f.Name, `\`, "/")
@@ -178,7 +197,14 @@ func TestStageRealWin17Zip(t *testing.T) {
 			want++
 		}
 	}
+	n := 0
+	filepath.Walk(st, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			n++
+		}
+		return nil
+	})
 	if n != want {
-		t.Fatalf("expected %d staged files from the real zip, got %d", want, n)
+		t.Fatalf("expected %d staged files from the artifact, got %d", want, n)
 	}
 }

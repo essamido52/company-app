@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -120,7 +119,7 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	newPid := 0
 	t.Cleanup(func() {
 		if newPid != 0 {
-			syscall.Kill(newPid, syscall.SIGKILL)
+			killPID(newPid)
 		}
 		if proc.Process != nil {
 			proc.Process.Kill()
