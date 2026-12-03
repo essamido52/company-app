@@ -21,9 +21,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pypdf (the Arabic PDF copy-back proof needs a real PDF reader)
+        shell: bash
+        run: python -m pip install pypdf
       - name: Release gate (vet, all tests, e2e against the built binary, matrix check)
         shell: bash
         env:
+          ZAYNOX_REQUIRE_PYPDF: "1"
           # on this OS the matrix check needs only this OS's e2e results; the next job requires both
           RELEASE_GATE_E2E: ""
         run: |

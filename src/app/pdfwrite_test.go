@@ -126,12 +126,24 @@ func TestPDFHasToUnicodeForCopiedText(t *testing.T) {
 // pdftotext/mutool print Arabic in visual order and flip the two letters inside
 // the lam-alef ligature, so they are not the reference here.
 func TestPDFTextCopiesBackAsArabic(t *testing.T) {
-	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("no python3 here; the ToUnicode map is covered by TestPDFHasToUnicodeForCopiedText")
+	// CI installs pypdf and sets ZAYNOX_REQUIRE_PYPDF=1: there a missing tool is a
+	// failure, not a skip, so the gate cannot go green without running this proof.
+	missing := func(why string) {
+		if os.Getenv("ZAYNOX_REQUIRE_PYPDF") != "" {
+			t.Fatal(why)
+		}
+		t.Skip(why + "; the ToUnicode map is covered by TestPDFHasToUnicodeForCopiedText")
 	}
-	if err := exec.Command(py, "-c", "import pypdf").Run(); err != nil {
-		t.Skip("no pypdf here; the ToUnicode map is covered by TestPDFHasToUnicodeForCopiedText")
+	py := ""
+	for _, name := range []string{"python3", "python"} {
+		p, err := exec.LookPath(name)
+		if err == nil && exec.Command(p, "-c", "import pypdf").Run() == nil {
+			py = p
+			break
+		}
+	}
+	if py == "" {
+		missing("no python with pypdf here")
 	}
 	body := []string{"سلام عليكم", "لا إله إلا الله", "تقرير عربي"}
 	pdf, err := buildArabicPDF("تقرير", body)
