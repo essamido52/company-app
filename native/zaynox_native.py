@@ -4035,7 +4035,17 @@ class MainWindow(QMainWindow):
         online = v is not None
         version = (v or {}).get("version", "")
         self.backend_state = "online" if online else "offline"
-        self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
+        # The footer used to say "offline" whenever /api/version came back empty,
+        # which read as "no account" or "no internet" while the app was fine.
+        # Say what is actually true: backend down, or no provider account yet.
+        _st = data.get("status") or {}
+        _accounts = _st.get("accounts") or []
+        if not online:
+            self.sidebar.verLbl.setText("Zaynox — الخلفية مش بترد")
+        elif not _accounts:
+            self.sidebar.verLbl.setText("Zaynox — مفيش حساب مزود مضاف")
+        else:
+            self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — شغال")
         self.home.render(projects, online, version)
         names = [p.get("name", "") for p in projects]
         self.chat.projBox.blockSignals(True)

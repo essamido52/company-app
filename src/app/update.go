@@ -678,7 +678,13 @@ func (g *Gateway) autoUpdatePass(lastApplyFail time.Time) (UpdateInfo, time.Time
 	}
 	switch {
 	case NativeUI == "1" && g.isBadVersion(info.Latest):
+		// This used to be a log line only: the check kept reporting "new version"
+		// while every apply was skipped forever, with nothing on screen saying why.
 		g.logCheckLine("apply skipped " + info.Latest + ": it failed to start before and was rolled back")
+		g.setUpdateState("التحديث متوقف: النسخة " + info.Latest + " اتجربت قبل كده وفشلت في التشغيل فاترجعت. اضغط «جرّب النسخة دي تاني» لو عايز تحاول تاني.")
+		g.mu.Lock()
+		g.lastUpdate.Error = "النسخة " + info.Latest + " معلّمة إنها فشلت قبل كده، والتحديث التلقائي واقف عليها. جرّبها تاني من الزرار تحت."
+		g.mu.Unlock()
 	case NativeUI == "1" && g.engine().BusyForUpdate():
 		g.updateLog("apply skipped " + info.Latest + ": a build is running right now")
 	case NativeUI == "1" && time.Since(lastApplyFail) <= applyFailRetry:
@@ -1216,3 +1222,25 @@ func (g *Gateway) handleUpdateRollback(w http.ResponseWriter, r *http.Request) {
 }
 
 var _ = url.Parse
+
+// handleUpdateRetry clears the "this version failed to start" mark so the
+// auto-updater stops skipping it, then runs one pass immediately. Without this,
+// a single bad start froze updates for good with only a log line explaining it.
+func (g *Gateway) handleUpdateRetry(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return
+	}
+	p := badVersionPath(g.P.Data())
+	cleared := ""
+	if b, err := os.ReadFile(p); err == nil {
+		cleared = strings.TrimSpace(string(b))
+		os.Remove(p)
+	}
+	g.mu.Lock()
+	g.lastUpdate.Error = ""
+	g.mu.Unlock()
+	g.setUpdateState("اتشالت العلامة عن النسخة " + cleared + "، بيفحص ويحاول تاني دلوقتي…")
+	info, _ := g.autoUpdatePass(time.Time{})
+	jsonOut(w, map[string]any{"ok": true, "cleared": cleared, "available": info.Available, "latest": info.Latest})
+}

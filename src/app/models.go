@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -176,6 +177,9 @@ func (g *Gateway) fetchModels(p Provider, a Account) ([]string, error) {
 		return g.puterModels(a.Key)
 	}
 	req, _ := http.NewRequest("GET", baseURL(p, a)+"/models", nil)
+	if os.Getenv("ZAYNOX_DEBUG_HTTP") != "" {
+		fmt.Fprintf(os.Stderr, "DEBUG fetchModels provider=%s base=%s account=%s\n", p.ID, baseURL(p, a), a.ID)
+	}
 	req.Header.Set("Authorization", "Bearer "+a.Key)
 	cl := g.client
 	resp, err := cl.Do(req)

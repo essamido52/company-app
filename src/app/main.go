@@ -219,6 +219,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.regAPI(mux, "/api/update/check", g.handleUpdateCheck)
 	g.regAPI(mux, "/api/update/apply", g.handleUpdateApply)
 	g.regAPI(mux, "/api/update/rollback", g.handleUpdateRollback)
+	g.regAPI(mux, "/api/update/retry", g.handleUpdateRetry)
 	g.regAPI(mux, "/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })
 	g.regAPI(mux, "/api/diag", g.handleDiag)
 	g.regAPI(mux, "/api/selfcheck", g.handleSelfCheck)
@@ -545,6 +546,18 @@ func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]str
 			g.mu.Unlock()
 			count = len(ids)
 		}
+	} else {
+		// A provider that lists its models in providers.json still needs them in
+		// the model cache, otherwise the account looks ready and the chat says
+		// "no model available". Say plainly that no connection was checked.
+		g.mu.Lock()
+		g.Models[p.ID] = mergeModels(g.Models[p.ID], p.StaticModels)
+		g.DesignModels[p.ID] = mergeModels(g.DesignModels[p.ID], p.StaticModels)
+		writeJSON(g.P.ModelCache(), g.Models)
+		writeJSON(g.designPath(), g.DesignModels)
+		g.mu.Unlock()
+		count = len(p.StaticModels)
+		msg = "اتحفظ. الموديلات من القائمة الثابتة بتاعة المزود، والاتصال نفسه لسه مش مفحوص."
 	}
 	return acc, msg, count, nil
 }
