@@ -166,7 +166,8 @@ func (g *Gateway) backupConfig() (string, error) {
 	defer f.Close()
 	zw := zip.NewWriter(f)
 	defer zw.Close()
-	for _, src := range []string{g.P.Providers(), g.P.Tiers(), g.P.Accounts(), g.P.Settings()} {
+	for _, src := range []string{g.P.Providers(), g.P.Tiers(), g.P.Accounts(), g.P.Settings(),
+		filepath.Join(g.P.Root, "config", "rules", "core-rules.md")} {
 		b, err := os.ReadFile(src)
 		if err != nil {
 			continue

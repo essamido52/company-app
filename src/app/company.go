@@ -176,6 +176,9 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		defer cancel()
 		txt, model, err := e().llm(ctx, "auto", in.Project, msgs)
 		if err != nil {
+			// the failure must be visible in the chat itself, not vanish:
+			// a silent send reads exactly like "the program doesn't work"
+			g.addChat(in.Project, "company", "⚠ "+err.Error())
 			writeErr(w, 503, err.Error())
 			return
 		}

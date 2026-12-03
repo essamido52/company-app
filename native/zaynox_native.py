@@ -657,6 +657,15 @@ class ChatPage(QWidget):
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
+        self.searchIn = QLineEdit()
+        self.searchIn.setPlaceholderText("دوّر في المحادثة…")
+        self.searchIn.setMinimumWidth(180)
+        self.searchIn.textChanged.connect(self._research)
+        head.addWidget(self.searchIn)
+        expBtn = QPushButton("صدّر المحادثة")
+        expBtn.setObjectName("ghostBtn")
+        expBtn.clicked.connect(lambda: self.on_export and self.on_export())
+        head.addWidget(expBtn)
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(220)
         head.addWidget(self.projBox)
@@ -690,7 +699,12 @@ class ChatPage(QWidget):
 
         self.on_send = None
         self.on_project = None
+        self.on_export = None
+        self._all_msgs = []
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def _research(self):
+        self.render(self._all_msgs, True)
 
     def _send(self):
         text = self.input.text().strip()
@@ -699,6 +713,10 @@ class ChatPage(QWidget):
             self.on_send(text)
 
     def render(self, msgs, online):
+        self._all_msgs = msgs
+        q = self.searchIn.text().strip() if hasattr(self, "searchIn") else ""
+        if q:
+            msgs = [m for m in msgs if q in str(m.get("text", ""))]
         while self.msgLay.count() > 1:
             it = self.msgLay.takeAt(0)
             if it.widget():
@@ -1004,10 +1022,76 @@ class ModelsPage(QWidget):
         self.scroll.setWidget(body)
         lay.addWidget(self.scroll, 1)
 
+        # add-account form: fixed at the bottom, NEVER rebuilt by render(), so a
+        # background refresh can never wipe a half-typed key (that silent wipe is
+        # why adding an account looked broken)
+        addCard = QFrame()
+        addCard.setObjectName("card")
+        al = QVBoxLayout(addCard)
+        al.setContentsMargins(18, 14, 18, 14)
+        al.setSpacing(8)
+        at = QLabel("ضيف حساب جديد")
+        at.setObjectName("section")
+        al.addWidget(at)
+        self.stepsLbl = QLabel("")
+        self.stepsLbl.setObjectName("projMeta")
+        self.stepsLbl.setWordWrap(True)
+        al.addWidget(self.stepsLbl)
+        self.provBox = QComboBox()
+        al.addWidget(self.provBox)
+        self.labelIn = QLineEdit()
+        self.labelIn.setPlaceholderText("اسم الحساب (اختياري)")
+        al.addWidget(self.labelIn)
+        self.keyIn = QLineEdit()
+        self.keyIn.setEchoMode(QLineEdit.Password)
+        self.keyIn.setPlaceholderText("مفتاح الـ API — API key")
+        al.addWidget(self.keyIn)
+        self.extraIn = QLineEdit()
+        self.extraIn.hide()
+        al.addWidget(self.extraIn)
+        abrow = QHBoxLayout()
+        abrow.setSpacing(10)
+        addBtn = QPushButton("ضيف الحساب +")
+        addBtn.setObjectName("primaryBtn")
+        addBtn.clicked.connect(self._add)
+        abrow.addWidget(addBtn)
+        testBtn = QPushButton("جرّب المفتاح الأول")
+        testBtn.setObjectName("ghostBtn")
+        testBtn.clicked.connect(self._test)
+        abrow.addWidget(testBtn)
+        abrow.addStretch(1)
+        al.addLayout(abrow)
+        self.addMsg = QLabel("")
+        self.addMsg.setObjectName("projMeta")
+        self.addMsg.setWordWrap(True)
+        al.addWidget(self.addMsg)
+        lay.addWidget(addCard)
+        self.provBox.currentTextChanged.connect(self._prov_changed)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(10)
+        discBtn = QPushButton("اكتشف المجاني من OpenRouter")
+        discBtn.setObjectName("ghostBtn")
+        discBtn.clicked.connect(lambda: self.on_discover and self.on_discover())
+        row2.addWidget(discBtn)
+        chkBtn = QPushButton("افحص كل الحسابات")
+        chkBtn.setObjectName("ghostBtn")
+        chkBtn.clicked.connect(lambda: self.on_check_all and self.on_check_all())
+        row2.addWidget(chkBtn)
+        row2.addStretch(1)
+        al.addLayout(row2)
+
+        self._prov_data = []
+        self._discover = None
+        self._check_all = None
         self.on_add = None
         self.on_delete = None
         self.on_probe = None
+        self.on_test = None
+        self.on_discover = None
+        self.on_check_all = None
         self.suggest_data = []
+        self.keyIn.textChanged.connect(self._guess_provider)
 
     def render(self, data, probe=None, suggest=None):
         if suggest is not None:
@@ -1100,6 +1184,10 @@ class ModelsPage(QWidget):
                 cl.addWidget(Pill("متوقف", "warn"))
             else:
                 cl.addWidget(Pill("شغال ✓", "ok"))
+            if a.get("CooldownUntil"):
+                cu = QLabel("موقوف لحد " + str(a["CooldownUntil"]).replace("T", " ")[:16])
+                cu.setObjectName("projMeta")
+                cl.addWidget(cu)
             delBtn = QPushButton("مسح")
             delBtn.setObjectName("ghostBtn")
             aid = a.get("ID", a.get("id", ""))
@@ -1158,6 +1246,78 @@ class ModelsPage(QWidget):
         pbtn.clicked.connect(lambda: self.on_probe and self.on_probe())
         pl.addWidget(pbtn)
         self.bodyLay.addWidget(pcard)
+
+        # today's request counter (parsed from today's real gateway log)
+        ut = data.get("_usage_today") or {}
+        if ut:
+            ucard = QFrame()
+            ucard.setObjectName("card")
+            ul = QVBoxLayout(ucard)
+            ul.setContentsMargins(18, 14, 18, 14)
+            ul.setSpacing(4)
+            utitle = QLabel("طلبات النهارده: " + str(ut.get("total", 0)))
+            utitle.setObjectName("section")
+            ul.addWidget(utitle)
+            for prov, n in sorted((ut.get("per_provider") or {}).items()):
+                pl2 = QLabel(prov + ": " + str(n))
+                pl2.setObjectName("projMeta")
+                ul.addWidget(pl2)
+            self.bodyLay.addWidget(ucard)
+
+        # active cooldowns with return times
+        cds = (data.get("_cooldowns") or {}).get("items") or []
+        if cds:
+            ccard = QFrame()
+            ccard.setObjectName("card")
+            cl2 = QVBoxLayout(ccard)
+            cl2.setContentsMargins(18, 14, 18, 14)
+            cl2.setSpacing(4)
+            ct = QLabel("موديلات موقوفة مؤقتا")
+            ct.setObjectName("section")
+            cl2.addWidget(ct)
+            for it in cds[:20]:
+                nm = str(it.get("key", "")).split("|")[-1]
+                lb = QLabel(nm + " — يرجع " + str(it.get("until", "")))
+                lb.setObjectName("projMeta")
+                cl2.addWidget(lb)
+            self.bodyLay.addWidget(ccard)
+
+        # batch account check results
+        if self._check_all:
+            for r0 in self._check_all:
+                card0 = QFrame()
+                card0.setObjectName("card")
+                hl = QHBoxLayout(card0)
+                hl.setContentsMargins(18, 10, 18, 10)
+                nm = QLabel(str(r0.get("label", "")) + " (" + str(r0.get("provider", "")) + ")")
+                nm.setObjectName("cellText")
+                hl.addWidget(nm, 1)
+                if r0.get("ok"):
+                    hl.addWidget(Pill("شغال ✓ " + str(r0.get("models", 0)) + " موديل", "ok"))
+                else:
+                    hl.addWidget(Pill("فشل: " + str(r0.get("error", ""))[:60], "err"))
+                self.bodyLay.addWidget(card0)
+
+        # discovered free models (live from OpenRouter's public catalog)
+        if self._discover is not None:
+            dcard2 = QFrame()
+            dcard2.setObjectName("card")
+            dv = QVBoxLayout(dcard2)
+            dv.setContentsMargins(18, 14, 18, 14)
+            dv.setSpacing(4)
+            if not self._discover:
+                dt2 = QLabel("مفيش موديلات مجانية معلنة دلوقتي")
+                dt2.setObjectName("projMeta")
+                dv.addWidget(dt2)
+            else:
+                dt2 = QLabel("موديلات مجانية مكتشفة دلوقتي من OpenRouter (قائمتهم العامة): " + str(len(self._discover)))
+                dt2.setObjectName("section")
+                dv.addWidget(dt2)
+                for m in self._discover[:25]:
+                    lb = QLabel(str(m.get("id", "")) + " — " + str(m.get("context", 0) // 1000) + "k سياق")
+                    lb.setObjectName("projMeta")
+                    dv.addWidget(lb)
+            self.bodyLay.addWidget(dcard2)
 
         dcard = QFrame()
         dcard.setObjectName("card")
@@ -1267,37 +1427,63 @@ class ModelsPage(QWidget):
             sl.addWidget(noteS)
             self.bodyLay.addWidget(scard)
 
-        addCard = QFrame()
-        addCard.setObjectName("card")
-        al = QVBoxLayout(addCard)
-        al.setContentsMargins(18, 14, 18, 14)
-        al.setSpacing(8)
-        at = QLabel("ضيف حساب جديد")
-        at.setObjectName("section")
-        al.addWidget(at)
-        self.provBox = QComboBox()
-        self.provBox.addItems([p.get("id", "") for p in provs])
-        al.addWidget(self.provBox)
-        self.labelIn = QLineEdit()
-        self.labelIn.setPlaceholderText("اسم الحساب (اختياري)")
-        al.addWidget(self.labelIn)
-        self.keyIn = QLineEdit()
-        self.keyIn.setEchoMode(QLineEdit.Password)
-        self.keyIn.setPlaceholderText("مفتاح الـ API — API key")
-        al.addWidget(self.keyIn)
-        addBtn = QPushButton("ضيف الحساب +")
-        addBtn.setObjectName("primaryBtn")
-        addBtn.clicked.connect(self._add)
-        al.addWidget(addBtn)
-        self.addMsg = QLabel("")
-        self.addMsg.setObjectName("projMeta")
-        al.addWidget(self.addMsg)
-        self.bodyLay.addWidget(addCard)
+        # refresh the fixed add-form's provider list without wiping typed text
+        self._prov_data = provs
+        ids = [p.get("id", "") for p in provs]
+        cur = self.provBox.currentText()
+        self.provBox.blockSignals(True)
+        self.provBox.clear()
+        self.provBox.addItems(ids)
+        if cur in ids:
+            self.provBox.setCurrentText(cur)
+        self.provBox.blockSignals(False)
+        self._prov_changed(self.provBox.currentText())
         self.bodyLay.addStretch(1)
+
+    # key shapes are hints only: the user can always override the dropdown
+    KEY_PREFIXES = (("sk-or-", "openrouter"), ("nvapi-", "nvidia"), ("gsk_", "groq"),
+                    ("AIza", "google"), ("hf_", "huggingface"))
+
+    def _guess_provider(self, text):
+        t = text.strip()
+        for pref, pid in self.KEY_PREFIXES:
+            if t.startswith(pref):
+                ids = [p.get("id", "") for p in self._prov_data]
+                if pid in ids and self.provBox.currentText() != pid:
+                    self.provBox.setCurrentText(pid)
+                return
+
+    def _prov_changed(self, pid):
+        prov = next((p for p in self._prov_data if p.get("id") == pid), {})
+        fields = prov.get("extra_fields") or []
+        if fields:
+            self.extraIn.setPlaceholderText(fields[0] + " — مطلوب للمزود ده")
+            self.extraIn.show()
+        else:
+            self.extraIn.hide()
+            self.extraIn.clear()
+        steps = str(prov.get("steps") or "")
+        signup = str(prov.get("signup") or "")
+        txt = steps
+        if signup:
+            txt += ("\n" if txt else "") + "التسجيل: " + signup
+        self.stepsLbl.setText(txt)
+
+    def _extra(self):
+        prov = next((p for p in self._prov_data if p.get("id") == self.provBox.currentText()), {})
+        fields = prov.get("extra_fields") or []
+        ex = {}
+        if fields and self.extraIn.text().strip():
+            ex[fields[0]] = self.extraIn.text().strip()
+        return ex
 
     def _add(self):
         if self.on_add:
-            self.on_add(self.provBox.currentText(), self.labelIn.text().strip(), self.keyIn.text().strip())
+            self.on_add(self.provBox.currentText(), self.labelIn.text().strip(), self.keyIn.text().strip(), self._extra())
+
+    def _test(self):
+        if self.on_test:
+            self.on_test(self.provBox.currentText(), self.keyIn.text().strip(), self._extra())
 
 
 class GatesPage(QWidget):
@@ -1468,12 +1654,26 @@ class RulesPage(QWidget):
         self.msg = QLabel("")
         self.msg.setObjectName("projMeta")
         bl.addWidget(self.msg)
+        er = QHBoxLayout()
+        er.setSpacing(10)
+        self.expRulesBtn = QPushButton("صدّر كل القواعد")
+        self.expRulesBtn.setObjectName("ghostBtn")
+        self.expRulesBtn.clicked.connect(lambda: self.on_export_rules and self.on_export_rules())
+        er.addWidget(self.expRulesBtn)
+        self.impRulesBtn = QPushButton("استورد من آخر تصدير")
+        self.impRulesBtn.setObjectName("ghostBtn")
+        self.impRulesBtn.clicked.connect(lambda: self.on_import_rules and self.on_import_rules())
+        er.addWidget(self.impRulesBtn)
+        er.addStretch(1)
+        bl.addLayout(er)
         bl.addStretch(1)
         scroll.setWidget(body)
         lay.addWidget(scroll, 1)
 
         self.on_save = None
         self.on_project = None
+        self.on_export_rules = None
+        self.on_import_rules = None
         self.coreBtn.clicked.connect(lambda: self.on_save and self.on_save("core"))
         self.projBtn.clicked.connect(lambda: self.on_save and self.on_save("project"))
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
@@ -1865,12 +2065,19 @@ class ResultsPage(QWidget):
         self.packBtn.clicked.connect(lambda: self.on_pack and self.on_pack())
         self.expBtn.clicked.connect(lambda: self.on_export and self.on_export())
 
-    def render(self, stats, files):
+    def render(self, stats, files, warn_mb=2048):
+        total_b = int(stats.get("PlainBytes", stats.get("plain_bytes", 0)) or 0) + int(stats.get("PackedBytes", stats.get("packed_bytes", 0)) or 0)
+        stats = dict(stats)
+        stats["_over_limit"] = total_b > warn_mb * 1024 * 1024
+        stats["_total_b"] = total_b
         stats = stats or {}
         self.stFiles.setText("ملفات: " + str(stats.get("files", 0)) + " (مضغوط " + str(stats.get("packed_files", 0)) + ")")
         self.stSize.setText("الحجم دلوقتي: " + fmt_bytes((stats.get("plain_bytes") or 0) + (stats.get("packed_bytes") or 0)))
         self.stSaved.setText("اتوفر بالضغط: " + fmt_bytes(max(0, stats.get("saved_bytes") or 0)))
         self.stNote.setText(str(stats.get("note", "")))
+        if stats.get("_over_limit"):
+            self.stNote.setText((self.stNote.text() + "  " if self.stNote.text() else "") +
+                "تحذير: المساحة عدّت " + str(warn_mb) + " ميجا (" + fmt_bytes(stats.get("_total_b")) + ") — دوس «اضغط القديم دلوقتي» عشان توفر مساحة")
         while self.listLay.count() > 1:
             it = self.listLay.takeAt(0)
             if it.widget():
@@ -2187,6 +2394,9 @@ class OpsPage(QWidget):
         self.stopAllBtn = QPushButton("وقف كل حاجة")
         self.stopAllBtn.setObjectName("ghostBtn")
         brow.addWidget(self.stopAllBtn)
+        self.folderBtn = QPushButton("افتح فولدر المشروع")
+        self.folderBtn.setObjectName("ghostBtn")
+        brow.addWidget(self.folderBtn)
         brow.addStretch(1)
         cl.addLayout(brow)
         state_row = QHBoxLayout()
@@ -2234,6 +2444,8 @@ class OpsPage(QWidget):
         self.on_run = None
         self.on_project = None
         self.on_file = None
+        self.on_open_folder = None
+        self.folderBtn.clicked.connect(lambda: self.on_open_folder and self.on_open_folder())
         self.startBtn.clicked.connect(lambda: self.on_run and self.on_run("start"))
         self.pauseBtn.clicked.connect(lambda: self.on_run and self.on_run("pause"))
         self.resumeBtn.clicked.connect(lambda: self.on_run and self.on_run("resume"))
@@ -2241,7 +2453,7 @@ class OpsPage(QWidget):
         self.stopAllBtn.clicked.connect(lambda: self.on_run and self.on_run("stopall"))
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
-    def render(self, ops, now, run_state, events, files):
+    def render(self, ops, now, run_state, events, files, routing=None):
         st = (run_state or {}).get("state") or {}
         acc = (run_state or {}).get("accepted", 0)
         tot = (run_state or {}).get("total", 0)
@@ -2299,6 +2511,33 @@ class OpsPage(QWidget):
             l.setWordWrap(True)
             el.addWidget(l)
         self.listLay.insertWidget(0, ec)
+
+        # recent routing decisions: which provider/model was tried and why it moved on
+        routing = routing or {}
+        ritems = routing.get("items") or []
+        rc = QFrame()
+        rc.setObjectName("card")
+        rl2 = QVBoxLayout(rc)
+        rl2.setContentsMargins(18, 14, 18, 14)
+        rl2.setSpacing(4)
+        rt = QLabel("ليه الموديل ده؟ (آخر قرارات التوجيه)")
+        rt.setObjectName("cardTitle")
+        rl2.addWidget(rt)
+        if not ritems:
+            e0 = QLabel("لسه مفيش طلبات النهارده")
+            e0.setObjectName("emptyTitle")
+            rl2.addWidget(e0)
+        for it in ritems[:10]:
+            head = str(it.get("Time", ""))[11:19] + " — " + str(it.get("Requested", "")) + " → " + str(it.get("Result", ""))
+            hl = QLabel(head)
+            hl.setObjectName("cellText")
+            rl2.addWidget(hl)
+            for a in (it.get("Attempts") or [])[:4]:
+                al2 = QLabel("   " + str(a.get("provider", "")) + " / " + str(a.get("model", "")) + ": " +
+                             ("نجح ✓" if a.get("status") == 200 else str(a.get("status", "")) + " " + str(a.get("reason", ""))))
+                al2.setObjectName("projMeta")
+                rl2.addWidget(al2)
+        self.listLay.insertWidget(1, rc)
 
         fc = QFrame()
         fc.setObjectName("card")
@@ -2784,12 +3023,16 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(pg)
         self.plan.on_project = self.pick_project
         self.models.on_add = self.account_add
+        self.models.on_test = self.account_test
+        self.models.on_discover = self.discover_free
+        self.models.on_check_all = self.check_all_accounts
         self.models.on_delete = self.account_delete
 
         self.current_project = None
         self.home.on_open = self.open_project
         self.home.on_create = self.create_project
         self.chat.on_send = self.send_msg
+        self.chat.on_export = self.chat_export
         self.chat.on_project = self.pick_project
         self.spec.on_generate = self.spec_generate
         self.spec.on_approve = self.spec_approve
@@ -2799,6 +3042,8 @@ class MainWindow(QMainWindow):
         self.gates.on_run = self.run_gates
         self.rules.on_project = self.pick_project
         self.rules.on_save = self.save_rules
+        self.rules.on_export_rules = self.rules_export
+        self.rules.on_import_rules = self.rules_import
         self.mkt.on_project = self.pick_project
         self.err.on_project = self.pick_project
         self.res.on_view = self.store_view
@@ -2813,6 +3058,7 @@ class MainWindow(QMainWindow):
         self.sett.on_diag = self.diag_download
         self.sett.on_linux_install = self.linux_install
         self.ops.on_run = self.run_action
+        self.ops.on_open_folder = self.open_project_folder
         self.ops.on_project = self.pick_project
         self.ops.on_file = self.run_file_view
         self.models.on_probe = self.models_probe
@@ -2895,16 +3141,25 @@ class MainWindow(QMainWindow):
             self.spec.actMsg.setText("اعمل مشروع الأول من «الشات» أو «الرئيسية»")
             return
         self.spec.actMsg.setText("بولّد المواصفات…")
-        api("/api/spec/generate", {"Project": self.current_project}, timeout=280)
-        self.spec.actMsg.setText("")
+        QApplication.processEvents()
+        r = api("/api/spec/generate", {"Project": self.current_project}, timeout=280)
+        if not r or r.get("error"):
+            self.spec.actMsg.setText("فشل التوليد: " + str((r or {}).get("error", "مفيش رد من الموديل"))[:200])
+        else:
+            self.spec.actMsg.setText("اتولّدت ✓")
+        self._last_refresh_sig = None
         self.refresh()
 
     def spec_approve(self):
         if not self.current_project:
             self.spec.actMsg.setText("اختار مشروع الأول")
             return
-        self.spec.actMsg.setText("")
-        api("/api/spec/approve", {"Project": self.current_project}, timeout=10)
+        r = api("/api/spec/approve", {"Project": self.current_project}, timeout=10)
+        if not r or r.get("error"):
+            self.spec.actMsg.setText("فشلت الموافقة: " + str((r or {}).get("error", "مفيش رد"))[:200])
+        else:
+            self.spec.actMsg.setText("اتوافق عليها ✓")
+        self._last_refresh_sig = None
         self.refresh()
 
     def spec_plan(self):
@@ -2912,20 +3167,118 @@ class MainWindow(QMainWindow):
             self.spec.actMsg.setText("اختار مشروع الأول")
             return
         self.spec.actMsg.setText("بولّد الخطة…")
-        api("/api/plan/generate", {"Project": self.current_project}, timeout=280)
-        self.spec.actMsg.setText("")
+        QApplication.processEvents()
+        r = api("/api/plan/generate", {"Project": self.current_project}, timeout=280)
+        if not r or r.get("error"):
+            self.spec.actMsg.setText("فشل توليد الخطة: " + str((r or {}).get("error", "مفيش رد من الموديل"))[:200])
+        elif not r.get("added"):
+            self.spec.actMsg.setText("الخطة طلعت فاضية (0 نقطة) — رد الموديل مش مفهوم، جرب تاني")
+        else:
+            self.spec.actMsg.setText("الخطة اتولّدت ✓ (" + str(r["added"]) + " نقطة)")
+        self._last_refresh_sig = None
         self.refresh()
 
-    def account_add(self, provider, label, key):
+    def account_add(self, provider, label, key, extra=None):
         if not provider or not key:
-            if hasattr(self.models, "addMsg") and self.models.addMsg is not None:
-                self.models.addMsg.setText("اكتب اسم المزود والمفتاح الأول")
+            self.models.addMsg.setText("اكتب المزود والمفتاح الأول")
             return
-        r = api("/api/account/add", {"Provider": provider, "Label": label, "Key": key}, timeout=15)
+        self.models.addMsg.setText("بيحفظ ويفحص المفتاح…")
+        QApplication.processEvents()
+        r = api("/api/account/add", {"Provider": provider, "Label": label, "Key": key, "Extra": extra or {}}, timeout=30)
         ok = bool(r and not r.get("error"))
-        if hasattr(self.models, "addMsg") and self.models.addMsg is not None:
-            self.models.addMsg.setText("اتضاف ✓" if ok else "فشل: " + str((r or {}).get("error", "")))
+        if ok:
+            m = str(r.get("message") or "اتضاف ✓")
+            if r.get("free_models"):
+                m += " — " + str(r["free_models"]) + " موديل اتلاقى"
+            if r.get("note"):
+                m += "\n" + str(r["note"])
+            self.models.addMsg.setText(m)
+            self.models.keyIn.clear()
+            self.models.labelIn.clear()
+        else:
+            self.models.addMsg.setText("فشل: " + str((r or {}).get("error", "مفيش رد")))
+        self._last_refresh_sig = None
         self.refresh()
+
+    def discover_free(self):
+        self.models.addMsg.setText("بيكتشف الموديلات المجانية من OpenRouter…")
+        QApplication.processEvents()
+        r = api("/api/discover/free-models", timeout=30)
+        if not r or r.get("error"):
+            self.models.addMsg.setText("الاكتشاف فشل: " + str((r or {}).get("error", "مفيش رد"))[:150])
+            return
+        self.models._discover = r.get("models") or []
+        self.models.addMsg.setText("اتلاقى " + str(r.get("count", 0)) + " موديل مجاني من " + str(r.get("total_catalog", "?")) + " في الكتالوج العام")
+        self._last_refresh_sig = None
+        self.refresh()
+
+    def check_all_accounts(self):
+        self.models.addMsg.setText("بيفحص كل الحسابات…")
+        QApplication.processEvents()
+        r = api("/api/accounts/check-all", {}, timeout=120)
+        if not r or r.get("error"):
+            self.models.addMsg.setText("الفحص فشل: " + str((r or {}).get("error", "مفيش رد"))[:150])
+            return
+        self.models._check_all = r.get("rows") or []
+        ok = sum(1 for x in self.models._check_all if x.get("ok"))
+        self.models.addMsg.setText("الفحص خلص: " + str(ok) + "/" + str(r.get("count", 0)) + " حساب شغال")
+        self._last_refresh_sig = None
+        self.refresh()
+
+    def chat_export(self):
+        if not self.current_project:
+            return
+        r = api("/api/chat/export?project=" + self.current_project, timeout=15)
+        if r and r.get("path"):
+            self.chat.input.setPlaceholderText("اتصدّرت: " + str(r["path"]))
+        else:
+            self.chat.input.setPlaceholderText("التصدير فشل: " + str((r or {}).get("error", ""))[:100])
+
+    def rules_export(self):
+        r = api("/api/rules/export", timeout=15)
+        if r and r.get("path"):
+            self.rules.msg.setText("اتصدّرت في: " + str(r["path"]))
+        else:
+            self.rules.msg.setText("التصدير فشل")
+
+    def rules_import(self):
+        r = api("/api/rules/import", {}, timeout=15)
+        if r and not r.get("error"):
+            self.rules.msg.setText("اتستوردت " + str(r.get("imported", 0)) + " قاعدة ✓")
+        else:
+            self.rules.msg.setText("الاستيراد فشل: " + str((r or {}).get("error", ""))[:120])
+        self._last_refresh_sig = None
+        self.refresh()
+
+    def open_project_folder(self):
+        if not self.current_project:
+            self.ops.stateLbl.setText("اختار مشروع الأول")
+            return
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self._project_dir()))
+        self.ops.stateLbl.setText("اتفتح فولدر المشروع في مدير الملفات")
+
+    def _project_dir(self):
+        # the backend knows the real root: chat export returns a path inside it
+        r = api("/api/chat/export?project=" + (self.current_project or ""), timeout=15)
+        p = str((r or {}).get("path", ""))
+        if p:
+            import os as _os
+            return _os.path.dirname(p)
+        return "."
+
+    def account_test(self, provider, key, extra=None):
+        if not provider or not key:
+            self.models.addMsg.setText("اكتب المزود والمفتاح الأول")
+            return
+        self.models.addMsg.setText("بيجرب الاتصال بالمزود…")
+        QApplication.processEvents()
+        r = api("/api/account/check", {"Provider": provider, "Key": key, "Extra": extra or {}}, timeout=30)
+        if r and r.get("ok"):
+            self.models.addMsg.setText("الاتصال تمام ✓ — " + str(r.get("models", 0)) + " موديل (" + str(r.get("useful", 0)) + " نافع). دوس «ضيف الحساب +» عشان يتحفظ.")
+        else:
+            self.models.addMsg.setText("الفحص فشل: " + str((r or {}).get("error", "مفيش رد")))
 
     def account_delete(self, acc_id):
         api("/api/account/delete?id=" + acc_id, timeout=10)
@@ -2976,7 +3329,12 @@ class MainWindow(QMainWindow):
         if not self.current_project:
             v = api("/api/projects/create", {"Name": "demoapp"})
             self.current_project = "demoapp"
-        api("/api/chat/send", {"Project": self.current_project, "Text": text}, timeout=30)
+        r = api("/api/chat/send", {"Project": self.current_project, "Text": text}, timeout=300)
+        if r is None:
+            self.chat.input.setPlaceholderText("مفيش رد من الموديل — جرب تاني")
+        elif r.get("error"):
+            self.chat.input.setPlaceholderText("فشل الإرسال: " + str(r["error"])[:120])
+        self._last_refresh_sig = None
         self.refresh()
 
     def store_view(self, path):
@@ -3079,6 +3437,9 @@ class MainWindow(QMainWindow):
             self.ops.stateLbl.setText("اختار مشروع الأول")
             return
         r = api("/api/run/" + action, {"Project": self.current_project}, timeout=30)
+        if not r or r.get("error"):
+            self.ops.stateLbl.setText("فشل: " + str((r or {}).get("error", "مفيش رد"))[:200])
+        self._last_refresh_sig = None
         self.refresh()
 
     def run_file_view(self, path):
@@ -3163,6 +3524,9 @@ class MainWindow(QMainWindow):
         data["run_state"] = api("/api/run/state?project=" + proj) if proj else {}
         data["run_events"] = api("/api/run/events?project=" + proj + "&after=0") if proj else []
         data["run_files"] = api("/api/run/files?project=" + proj) if proj else []
+        data["usage_today"] = api("/api/usage/today") or {}
+        data["cooldowns"] = api("/api/cooldowns") or {}
+        data["routing"] = api("/api/routing/recent") or {}
         data["project"] = proj
         return data
 
@@ -3212,7 +3576,10 @@ class MainWindow(QMainWindow):
         self.plan.projBox.blockSignals(False)
         ledger = api("/api/ledger?project=" + self.current_project) if self.current_project else []
         self.plan.render(ledger or [])
-        self.models.render(api("/api/status") or {}, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
+        st_models = api("/api/status") or {}
+        st_models["_usage_today"] = data.get("usage_today") or {}
+        st_models["_cooldowns"] = data.get("cooldowns") or {}
+        self.models.render(st_models, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
         for pg in (self.gates, self.rules, self.mkt, self.err, self.ops):
             pg.projBox.blockSignals(True)
             pg.projBox.clear()
@@ -3244,7 +3611,7 @@ class MainWindow(QMainWindow):
         run_state = api("/api/run/state?project=" + self.current_project) if self.current_project else {}
         run_events = api("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
         run_files = api("/api/run/files?project=" + self.current_project) if self.current_project else []
-        self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [])
+        self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {})
         self.owner.render(api("/api/owner/status") or {})
 
 

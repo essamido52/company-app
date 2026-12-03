@@ -274,6 +274,8 @@ func (g *Gateway) Handler() http.Handler {
 		jsonOut(w, map[string]string{"message": msg})
 	})
 	g.regAPI(mux, "/api/account/add", g.handleAdd)
+	g.regAPI(mux, "/api/account/check", g.handleAccountCheck)
+	g.registerExtras(mux)
 	g.registerProtocols(mux)
 	g.registerDiscovery(mux)
 	g.registerSettings(mux)
@@ -472,6 +474,36 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, map[string]any{"id": acc.ID, "message": msg, "free_models": count, "note": extra})
 }
 
+// handleAccountCheck tests a key against the provider's real model list WITHOUT
+// saving anything: the Models page "test" button. The key is never logged.
+func (g *Gateway) handleAccountCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return
+	}
+	var in struct {
+		Provider, Label, Key string
+		Extra                map[string]string
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	in.Key = strings.TrimSpace(in.Key)
+	p, ok := g.provByID(in.Provider)
+	if !ok || in.Key == "" {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	ids, err := g.fetchModels(p, Account{Provider: p.ID, Key: in.Key, Extra: in.Extra})
+	if err != nil {
+		jsonOut(w, map[string]any{"ok": false, "error": redact(err.Error())})
+		return
+	}
+	u, _ := g.filterUseful(ids)
+	jsonOut(w, map[string]any{"ok": true, "models": len(ids), "useful": len(u)})
+}
+
 // addAccount stores a provider account and validates it with a real call to its model list.
 func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]string) (Account, string, int, error) {
 	g.mu.Lock()
@@ -497,6 +529,9 @@ func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]str
 		ids, ferr := g.fetchModels(p, acc)
 		if ferr != nil {
 			msg = "اتحفظ، بس الفحص فشل: " + redact(ferr.Error())
+			// a rejected key marks the account invalid right away so the Models
+			// page shows it clearly instead of a dead-but-normal-looking account
+			g.markFail(acc, redact(ferr.Error()), strings.Contains(ferr.Error(), "مرفوض"))
 		} else {
 			u, d := g.filterUseful(ids)
 			g.mu.Lock()
