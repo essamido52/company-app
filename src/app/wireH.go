@@ -132,3 +132,37 @@ func (g *Gateway) startTriggerWatch() {
 		}()
 	})
 }
+
+// teamPrompt turns the project's team.json into a short Arabic section for the
+// builder prompt: the order the roles work in, what each one owns, and any
+// problem in the file. No team file means no section, so nothing changes.
+func (g *Gateway) teamPrompt(project string) string {
+	tf, found, err := g.TeamLoad(project)
+	if err != nil || !found || len(tf.Roles) == 0 {
+		return ""
+	}
+	plan := TeamPlan(tf)
+	var b strings.Builder
+	b.WriteString("فريق المشروع (من team.json):\n")
+	for i, name := range plan.RoleOrder {
+		duty := ""
+		tier := 0
+		for _, r := range tf.Roles {
+			if r.Name == name {
+				duty, tier = r.Duty, r.Tier
+			}
+		}
+		b.WriteString(itoaSD(i+1) + ". " + name)
+		if duty != "" {
+			b.WriteString(": " + duty)
+		}
+		if tier > 0 {
+			b.WriteString(" (tier " + itoaSD(tier) + ")")
+		}
+		b.WriteString("\n")
+	}
+	for _, p := range plan.Problems {
+		b.WriteString("ملاحظة على الملف: " + p + "\n")
+	}
+	return b.String()
+}

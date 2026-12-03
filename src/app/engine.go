@@ -549,6 +549,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		if tp := e.g.mcpToolsPrompt(); tp != "" {
 			prompt += "\n\n" + tp
 		}
+		if tp := e.g.teamPrompt(project); tp != "" {
+			prompt += "\n\n" + tp
+		}
 		if feedback != "" {
 			sig := trunc(feedback, 80)
 			if sig == lastSig {

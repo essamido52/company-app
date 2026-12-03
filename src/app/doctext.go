@@ -37,7 +37,7 @@ func docTextKind(name string) string {
 }
 
 // docTextSupported lists what the converter can read, for the UI hint.
-func docTextSupported() []string { return []string{"docx", "xlsx", "pptx", "text"} }
+func docTextSupported() []string { return []string{"docx", "xlsx", "pptx", "pdf", "text"} }
 
 // docTextFromFile returns the plain text of a supported document.
 func docTextFromFile(path string) (string, string, error) {
@@ -46,7 +46,8 @@ func docTextFromFile(path string) (string, string, error) {
 		return "", "", errors.New("نوع الملف ده مش مدعوم. المدعوم: docx و xlsx و pptx والملفات النصية")
 	}
 	if kind == "pdf" {
-		return "", kind, errors.New("PDF محتاج قارئ متخصص ومش مدعوم هنا. حوّله لنص أو استخدم صيغة تانية")
+		text, err := pdfTextFromFile(path)
+		return text, kind, err
 	}
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -293,7 +294,7 @@ func (g *Gateway) registerDocText(mux *http.ServeMux) {
 		jsonOut(w, res)
 	})
 	g.regAPI(mux, "/api/doctext/status", func(w http.ResponseWriter, r *http.Request) {
-		jsonOut(w, map[string]any{"supported": docTextSupported(), "pdf": "not supported",
+		jsonOut(w, map[string]any{"supported": docTextSupported(), "pdf": "نص فقط، بدون OCR",
 			"note": "كل التحويل بيحصل محليًا بالـstdlib. مفيش أي رفع لأي خدمة."})
 	})
 }

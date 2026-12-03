@@ -91,10 +91,10 @@ func TestDocTextPptx(t *testing.T) {
 func TestDocTextPDFIsHonest(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "a.pdf")
-	os.WriteFile(p, []byte("%PDF-1.4"), 0o644)
+	os.WriteFile(p, []byte("%PDF-1.4 no streams here"), 0o644)
 	_, kind, err := docTextFromFile(p)
-	if err == nil || kind != "pdf" || !strings.Contains(err.Error(), "PDF") {
-		t.Fatalf("pdf should be refused with a clear message, got kind=%q err=%v", kind, err)
+	if err == nil || kind != "pdf" || !strings.Contains(err.Error(), "OCR") {
+		t.Fatalf("a pdf with no text must be refused with a clear message, got kind=%q err=%v", kind, err)
 	}
 }
 
