@@ -284,6 +284,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerGatewayAuth(mux)
 	g.registerQuota(mux)
 	g.registerProjectZip(mux)
+	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
 	g.registerProviderTerms(mux)
 	g.regAPI(mux, "/api/account/delete", g.handleDelete)
