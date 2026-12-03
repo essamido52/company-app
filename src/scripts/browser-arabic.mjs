@@ -1,0 +1,149 @@
+// A22: Arabic is rendered correctly in a real browser.
+// Usage: node scripts/browser-arabic.mjs <base-url> <out-dir> [e2e-results.json]
+// With the third argument the verdict is merged into that e2e results file as
+// B22-browser-arabic-rendering, so the requirements matrix reads it like any e2e check.
+// Env: CHROME_PATH (optional) runs an installed Chrome instead of Playwright's Chromium.
+// Loads the app's page in headless Chromium, then proves with measurements, not by eye:
+//   1. the page really contains Arabic text
+//   2. the font the browser picked covers Arabic: every letter draws ink and none is
+//      pixel-identical to the browser's "missing glyph" box (tofu)
+//   3. the text is shaped: a joined word is not the sum of its isolated letters, and
+//      the lam-alef pair becomes one ligature glyph
+//   4. the width of an Arabic string is sane against a Latin baseline of the same length
+//   5. direction: the first letter of an Arabic line sits to the right of its last one
+// It saves screenshots and a JSON report into <out-dir> (a CI artifact).
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const base = process.argv[2];
+const out = process.argv[3] || 'browser-arabic-out';
+if (process.argv[4] && !process.argv[4].endsWith('.json')) { console.error('third argument must be an e2e results .json'); process.exit(2); }
+if (!base) { console.error('usage: browser-arabic.mjs <base-url> <out-dir>'); process.exit(2); }
+fs.mkdirSync(out, { recursive: true });
+
+const report = { base, checks: [], fonts: [] };
+let failed = 0;
+function check(id, ok, detail) {
+  report.checks.push({ id, ok: !!ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${detail}`);
+  if (!ok) failed++;
+}
+
+const launch = { headless: true };
+if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
+const browser = await chromium.launch(launch);
+report.browser = browser.version();
+const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 2 });
+await page.goto(base, { waitUntil: 'load' });
+await page.waitForTimeout(1500); // the page fills itself from /api after load
+await page.evaluate(() => document.fonts.ready);
+
+// 1. the page has Arabic text, and keep one visible Arabic element for the later checks
+const arabicRe = '[\\u0600-\\u06FF]';
+const found = await page.evaluate((re) => {
+  const rx = new RegExp(re);
+  const els = [...document.querySelectorAll('body *')].filter((e) => {
+    if (!e.childNodes.length) return false;
+    const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('');
+    const r = e.getBoundingClientRect();
+    return rx.test(own) && own.trim().length >= 6 && r.width > 0 && r.height > 0;
+  });
+  return { count: els.length, sample: els[0] ? [...els[0].childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim().slice(0, 80) : '' };
+}, arabicRe);
+check('page-has-arabic-text', found.count > 0, `${found.count} visible elements carry Arabic, first: ${JSON.stringify(found.sample)}`);
+await page.screenshot({ path: path.join(out, 'page.png'), fullPage: false });
+
+// a probe that uses the page's own body font, so the measurement is of what users see
+const bodyFont = await page.evaluate(() => {
+  const cs = getComputedStyle(document.body);
+  const probe = document.createElement('div');
+  probe.id = 'zx-probe';
+  probe.setAttribute('dir', 'rtl');
+  probe.style.cssText = 'position:fixed;top:20px;right:20px;z-index:99999;background:#fff;color:#000;padding:16px;font-size:28px;line-height:1.6;border:2px solid #000';
+  probe.innerHTML = '<div id="zx-a">السلام عليكم ورحمة الله</div><div id="zx-b">لا إله إلا الله</div><div id="zx-c">Peace be upon you</div>';
+  document.body.appendChild(probe);
+  return cs.fontFamily;
+});
+report.bodyFontFamily = bodyFont;
+
+// the platform fonts Chromium actually used for the Arabic probe line
+try {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const doc = await cdp.send('DOM.getDocument');
+  const node = await cdp.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#zx-a' });
+  const fonts = await cdp.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId });
+  report.fonts = fonts.fonts.map((f) => ({ family: f.familyName, glyphs: f.glyphCount, custom: f.isCustomFont }));
+} catch (e) {
+  report.fontsError = String(e);
+}
+check('font-in-use-reported', report.fonts.length > 0, `platform fonts used for the Arabic line: ${JSON.stringify(report.fonts)}`);
+
+const m = await page.evaluate(() => {
+  const font = getComputedStyle(document.getElementById('zx-a')).font;
+  const c = document.createElement('canvas');
+  c.width = 120; c.height = 120;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.font = font.replace(/\d+(\.\d+)?px/, '64px');
+  ctx.textBaseline = 'alphabetic';
+  const width = (s) => ctx.measureText(s).width;
+  const ink = (s) => {
+    ctx.clearRect(0, 0, 120, 120);
+    ctx.fillStyle = '#000';
+    ctx.fillText(s, 20, 80);
+    return ctx.getImageData(0, 0, 120, 120).data;
+  };
+  const alpha = (d) => { const a = new Uint8Array(d.length / 4); for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3]; return a; };
+  const same = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+
+  const notdef = alpha(ink('\uFFFF'));
+  const letters = [...new Set('ابتثجحخدذرزسشصضطظعغفقكلمنهوي')];
+  const bad = [];
+  for (const l of letters) {
+    const px = alpha(ink(l));
+    if (sum(px) === 0 || same(px, notdef)) bad.push(l);
+  }
+  const word = 'سلام';
+  const joined = width(word);
+  const isolated = [...word].reduce((s, l) => s + width(l), 0);
+  const lamAlef = width('لا');
+  const lamPlusAlef = width('ل') + width('ا');
+  const sentence = 'السلام عليكم ورحمة الله';
+  const latin = 'Peace be upon you and mercy';
+  const aw = width(sentence);
+  const lw = width(latin.slice(0, [...sentence].length));
+  const notdefRow = width('\uFFFF') * [...sentence].length;
+  // direction on the real probe: first letter right of last letter
+  const el = document.getElementById('zx-a');
+  const tn = el.firstChild;
+  const rng = document.createRange();
+  rng.setStart(tn, 0); rng.setEnd(tn, 1);
+  const first = rng.getBoundingClientRect();
+  rng.setStart(tn, tn.length - 1); rng.setEnd(tn, tn.length);
+  const last = rng.getBoundingClientRect();
+  return { font: ctx.font, bad, letters: letters.length, joined, isolated, lamAlef, lamPlusAlef, aw, lw, notdefRow, firstLeft: first.left, lastLeft: last.left };
+});
+report.measure = m;
+
+check('every-arabic-letter-draws-and-is-not-tofu', m.bad.length === 0, `${m.letters} base letters checked in "${m.font}", missing or tofu: ${JSON.stringify(m.bad)}`);
+check('joined-word-is-shaped', Math.abs(m.joined - m.isolated) / m.isolated > 0.01, `"سلام" joined=${m.joined.toFixed(1)}px, sum of isolated letters=${m.isolated.toFixed(1)}px`);
+check('lam-alef-is-one-ligature', Math.abs(m.lamAlef - m.lamPlusAlef) > 0.5, `"لا"=${m.lamAlef.toFixed(1)}px vs "ل"+"ا"=${m.lamPlusAlef.toFixed(1)}px`);
+check('width-sane-against-latin-baseline', m.aw > 0 && m.aw / m.lw > 0.3 && m.aw / m.lw < 2.5, `Arabic ${m.aw.toFixed(1)}px vs Latin of equal length ${m.lw.toFixed(1)}px, ratio ${(m.aw / m.lw).toFixed(2)}`);
+check('width-is-not-a-row-of-missing-glyph-boxes', Math.abs(m.aw - m.notdefRow) / m.notdefRow > 0.03, `Arabic ${m.aw.toFixed(1)}px vs same count of missing-glyph boxes ${m.notdefRow.toFixed(1)}px`);
+check('direction-is-right-to-left', m.firstLeft > m.lastLeft, `first letter left=${m.firstLeft.toFixed(1)}px, last letter left=${m.lastLeft.toFixed(1)}px`);
+
+await page.locator('#zx-probe').screenshot({ path: path.join(out, 'arabic-probe.png') });
+fs.writeFileSync(path.join(out, 'browser-arabic.json'), JSON.stringify(report, null, 2));
+await browser.close();
+if (process.argv[4]) {
+  const f = process.argv[4];
+  const doc = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
+  doc.results = (doc.results || []).filter((r) => r.id !== 'B22-browser-arabic-rendering');
+  doc.results.push({ id: 'B22-browser-arabic-rendering', pass: failed === 0 && report.checks.length >= 8, detail: `${report.checks.length} measured checks, ${failed} failed, browser ${report.browser}, fonts ${JSON.stringify(report.fonts)}` });
+  fs.writeFileSync(f, JSON.stringify(doc, null, 1));
+}
+console.log(`BROWSER-ARABIC SUMMARY ${report.checks.length} checks, ${failed} failed, browser=${report.browser}`);
+process.exit(failed ? 1 : 0);
