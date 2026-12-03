@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -151,3 +152,7 @@ func sdSortedStrings(s []string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// itoaSD was defined in projectsecrets.go, which was dropped as a duplicate of
+// stream F secretscan. The small helper stays here for the files that use it.
+func itoaSD(n int) string { return strconv.Itoa(n) }

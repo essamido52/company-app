@@ -9,31 +9,55 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 )
 
+// masterKeyMu serializes master key creation. Without it two callers can race on
+// a fresh data folder: one reads the file while the other is still writing it,
+// the decrypt then fails and callers see an empty key (the intermittent
+// "key not stored" flake in the suite).
+var masterKeyMu sync.Mutex
+
 func loadMasterKey(p Paths) ([]byte, error) {
-	b, err := os.ReadFile(p.MasterKey())
-	if err == nil {
-		k, derr := hex.DecodeString(string(b))
-		if derr == nil && len(k) == 32 {
-			return k, nil
+	masterKeyMu.Lock()
+	defer masterKeyMu.Unlock()
+	// A partial file from an older crash or a non-atomic writer must not look
+	// like a corrupt key forever: try once more before giving up.
+	for attempt := 0; attempt < 2; attempt++ {
+		b, err := os.ReadFile(p.MasterKey())
+		if err == nil {
+			k, derr := hex.DecodeString(string(b))
+			if derr == nil && len(k) == 32 {
+				return k, nil
+			}
+			if attempt == 0 {
+				time.Sleep(5 * time.Millisecond)
+				continue
+			}
+			return nil, errors.New("master.key تالف")
 		}
-		return nil, errors.New("master.key تالف")
+		if !os.IsNotExist(err) {
+			return nil, err
+		}
+		k := make([]byte, 32)
+		if _, err := rand.Read(k); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(filepath.Dir(p.MasterKey()), 0o700); err != nil {
+			return nil, err
+		}
+		// Write to a temp file and rename, so no reader ever sees a half-written key.
+		tmp := p.MasterKey() + ".tmp"
+		if err := os.WriteFile(tmp, []byte(hex.EncodeToString(k)), 0o600); err != nil {
+			return nil, err
+		}
+		if err := os.Rename(tmp, p.MasterKey()); err != nil {
+			return nil, err
+		}
+		return k, nil
 	}
-	if !os.IsNotExist(err) {
-		return nil, err
-	}
-	k := make([]byte, 32)
-	if _, err := rand.Read(k); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(filepath.Dir(p.MasterKey()), 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(p.MasterKey(), []byte(hex.EncodeToString(k)), 0o600); err != nil {
-		return nil, err
-	}
-	return k, nil
+	return nil, errors.New("master.key غير متاح")
 }
 
 func encrypt(key, plain []byte) ([]byte, error) {
