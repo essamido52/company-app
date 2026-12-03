@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Mo's rule: discovery adds on top, it never replaces or removes working items.
+// Discovery adds on top: it never replaces or removes working items.
 // A refresh that returns fewer (or zero) models must keep every model we already have.
 func TestRefreshModelsIsStrictlyAdditive(t *testing.T) {
 	g := testGW(t)

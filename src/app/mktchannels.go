@@ -32,16 +32,22 @@ type mcSpec struct {
 	Unit     string   `json:"unit"`     // chars | bytes
 	MaxTitle int      `json:"max_title,omitempty"`
 	MaxTags  int      `json:"max_hashtags,omitempty"`
+	// OwnGuard marks a limit we set ourselves, not one the platform publishes.
+	OwnGuard bool     `json:"own_guard,omitempty"`
 	Notes    []string `json:"notes"`
 }
 
 var mcSpecs = []mcSpec{
 	{ID: "facebook", Name: "فيسبوك (صفحة)", Needs: []string{"page_id", "access_token"}, Media: "اختياري (بوست نص مع رابط)",
-		MaxText: 63206, Unit: "chars",
-		Notes: []string{"التوكن لازم يكون Page access token بصلاحية pages_manage_posts", "النشر على صفحة مش على حساب شخصي"}},
+		// Meta does not publish a character limit for a Page feed post (checked on
+		// developers.facebook.com/docs/pages-api/posts and the Page Feed reference).
+		// 63206 is our own guard so a paste of a whole document is refused early,
+		// not a platform limit, and the message says so.
+		MaxText: 63206, Unit: "chars", OwnGuard: true,
+		Notes: []string{"التوكن لازم يكون Page access token بصلاحية pages_manage_posts", "النشر على صفحة مش على حساب شخصي", "مفيش حد حروف رسمي منشور لبوست الصفحة؛ الرقم ده حد أمان عندنا مش حد من فيسبوك"}},
 	{ID: "youtube", Name: "يوتيوب", Needs: []string{"access_token"}, Media: "ملف فيديو إجباري (video_path)",
 		MaxText: 5000, Unit: "bytes", MaxTitle: 100,
-		Notes: []string{"التوكن OAuth بصلاحية youtube.upload", "مفيش بوست نصي على يوتيوب: النشر رفع فيديو", "العنوان لا يحتوي < أو >", "الفيديو بيترفع Private لحد ما صاحب الحساب يغيّره (قيد المنصة على التطبيقات غير الموثقة)", "الرفع بياكل جزء كبير من الحصة اليومية لـ API"}},
+		Notes: []string{"التوكن OAuth بصلاحية youtube.upload", "مفيش بوست نصي على يوتيوب: النشر رفع فيديو", "العنوان لا يحتوي < أو >", "بنرفع الفيديو Private كافتراضي عندنا عشان تراجعه قبل النشر، ومش قيد من يوتيوب: المستند الرسمي بيقول الافتراضي public لو ما حددتش، وإن مشاريع API غير الموثقة مش محصورة على private", "الرفع بياكل جزء كبير من الحصة اليومية لـ API"}},
 	{ID: "instagram", Name: "إنستجرام", Needs: []string{"ig_user_id", "access_token"}, Media: "صورة إجباري (image_url رابط https عام)",
 		MaxText: 2200, Unit: "chars", MaxTags: 30,
 		Notes: []string{"حساب Business أو Creator مربوط بصفحة فيسبوك", "صلاحية instagram_content_publish", "مفيش بوست نصي بدون صورة أو فيديو", "الروابط في الكابشن مش بتتفتح: الرابط يتحط في البايو"}},
@@ -164,7 +170,11 @@ func mcCheck(channel string, p mcPost) []string {
 		if s.Unit == "bytes" {
 			u = "بايت"
 		}
-		errs = append(errs, fmt.Sprintf("النص %d %s وحد %s هو %d", n, u, s.Name, s.MaxText))
+		if s.OwnGuard {
+			errs = append(errs, fmt.Sprintf("النص %d %s، وأكتر من %d %s مش بنبعته: ده حد أمان عندنا مش حد من %s", n, u, s.MaxText, u, s.Name))
+		} else {
+			errs = append(errs, fmt.Sprintf("النص %d %s وحد %s هو %d", n, u, s.Name, s.MaxText))
+		}
 	}
 	if s.MaxTitle > 0 {
 		t := strings.TrimSpace(p.Title)
@@ -191,9 +201,19 @@ func mcCheck(channel string, p mcPost) []string {
 	return errs
 }
 
+// mcGraphVersion is the Graph API version to call. Meta's changelog page states
+// v25.0 as the latest (a November 2026 Meta post announces v27.0), so the default
+// is v25.0 and an owner can override it without a rebuild.
+func mcGraphVersion() string {
+	if v := strings.TrimSpace(os.Getenv("COMPANYAPP_GRAPH_VERSION")); v != "" {
+		return v
+	}
+	return "v25.0"
+}
+
 // mcEndpoints are the API base URLs; tests point them at httptest servers.
 var mcEndpoints = struct{ Graph, Telegram, YouTubeUpload string }{
-	Graph:         "https://graph.facebook.com/v21.0",
+	Graph:         "https://graph.facebook.com/" + mcGraphVersion(),
 	Telegram:      "https://api.telegram.org",
 	YouTubeUpload: "https://www.googleapis.com/upload/youtube/v3/videos",
 }

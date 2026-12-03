@@ -38,8 +38,14 @@ var semStop = map[string]bool{
 }
 
 // semNormRune folds the Arabic letter shapes that people type differently, so a
-// search for "ميزه" still finds "ميزة" and "احمد" finds "أحمد".
+// search for "ميزه" still finds "ميزة" and "احمد" finds "أحمد". It also folds the
+// Arabic-Indic digits to ASCII and turns any presentation form (the shaped letters
+// a PDF or a copied page carries) back into its base letter, so pasted text
+// searches like typed text.
 func semNormRune(r rune) rune {
+	if b, ok := semFormBase[r]; ok { // a shaped letter stands for its base letter
+		r = b
+	}
 	switch r {
 	case 'أ', 'إ', 'آ', 'ٱ':
 		return 'ا'
@@ -48,8 +54,50 @@ func semNormRune(r rune) rune {
 	case 'ة':
 		return 'ه'
 	}
+	if r >= 0x0660 && r <= 0x0669 { // ٠-٩
+		return '0' + (r - 0x0660)
+	}
+	if r >= 0x06F0 && r <= 0x06F9 { // ۰-۹
+		return '0' + (r - 0x06F0)
+	}
 	return r
 }
+
+// semFormBase is the inverse of the shaping table: every presentation form points
+// back at the base letter it came from, built from arabicForms so there is no
+// second list to keep in sync. Lam-alef ligatures point at lam, and semTokens
+// inserts the alef after them.
+var semFormBase = func() map[rune]rune {
+	m := map[rune]rune{}
+	for base, forms := range arabicForms {
+		for _, f := range forms {
+			if f != 0 {
+				m[f] = base
+			}
+		}
+	}
+	for _, lig := range lamAlef {
+		for _, f := range lig {
+			if f != 0 {
+				m[f] = 'ل'
+			}
+		}
+	}
+	return m
+}()
+
+// semLamAlefForms are the ligature forms that stand for lam + alef.
+var semLamAlefForms = func() map[rune]bool {
+	m := map[rune]bool{}
+	for _, lig := range lamAlef {
+		for _, f := range lig {
+			if f != 0 {
+				m[f] = true
+			}
+		}
+	}
+	return m
+}()
 
 // semTokens splits text into comparable words: lowercase, Arabic letters folded,
 // diacritics dropped, stop words and one-letter noise removed.
@@ -68,8 +116,29 @@ func semTokens(s string) []string {
 		out = append(out, t)
 	}
 	prevLower := false
-	for _, r := range s {
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
 		if r >= 0x064B && r <= 0x0652 { // tashkeel
+			continue
+		}
+		if semInvisible(r) {
+			// A mark inside a word is noise and must not split it. A mark between
+			// two scripts is where the extractor dropped a space, so it separates.
+			if i > 0 && i+1 < len(rs) && semSameScript(rs[i-1], rs[i+1]) {
+				continue
+			}
+			flush()
+			prevLower = false
+			continue
+		}
+		if r == 0x0640 { // tatweel: a stretch mark, not a letter
+			continue
+		}
+		if semLamAlefForms[r] { // lam-alef ligature stands for two letters
+			b.WriteRune('ل')
+			b.WriteRune('ا')
+			prevLower = false
 			continue
 		}
 		lr := unicode.ToLower(semNormRune(r))
@@ -89,13 +158,63 @@ func semTokens(s string) []string {
 }
 
 type semDoc struct {
-	path    string
-	lines   []string
-	tf      map[string]int
-	symTF   map[string]int
-	pathSet map[string]bool
-	body    string // normalized text of the whole file, for the phrase bonus
-	symbols []Symbol
+	path     string
+	lines    []string
+	tf       map[string]int
+	symTF    map[string]int
+	symNames map[string]int // exact symbol names in this file, so a typed identifier matches exactly
+	fileBase string         // file name without extension, for a search by file name
+	pathSet  map[string]bool
+	body     string // normalized text of the whole file, for the phrase bonus
+	symbols  []Symbol
+}
+
+// semPrefixMin is the shortest query word allowed to match as a prefix. Two
+// letters match too much to be useful.
+const semPrefixMin = 3
+
+// semArticleForms lists the spellings a query word can take against a word in the
+// text: as typed, with the definite article in front, and with it taken off. The
+// first form is the word itself, the later ones are alternative spellings, so a
+// token that equals them exactly still counts.
+func semArticleForms(term string) []string {
+	forms := []string{term, "ال" + term}
+	if strings.HasPrefix(term, "ال") && len([]rune(term)) > 4 {
+		forms = append(forms, strings.TrimPrefix(term, "ال"))
+	}
+	return forms
+}
+
+// prefixHits counts how often words in this file start with the query word, and
+// also with the word behind a definite article, so "فاتورة" finds "الفاتورة" and
+// "الفات" finds it too. Identifiers never take this path: a typed function name
+// has to match exactly.
+func (d semDoc) prefixHits(term string) (int, bool) {
+	if len([]rune(term)) < semPrefixMin {
+		return 0, false
+	}
+	forms := semArticleForms(term)
+	total := 0
+	for tok, n := range d.tf {
+		for i, f := range forms {
+			if strings.HasPrefix(tok, f) && (tok != f || i > 0) {
+				total += n
+				break
+			}
+		}
+		if total > 200 {
+			break
+		}
+	}
+	for tok, n := range d.symTF {
+		for i, f := range forms {
+			if strings.HasPrefix(tok, f) && (tok != f || i > 0) {
+				total += n
+				break
+			}
+		}
+	}
+	return total, total > 0
 }
 
 type semHit struct {
@@ -105,6 +224,7 @@ type semHit struct {
 	Kind     string   `json:"kind,omitempty"`
 	Score    float64  `json:"score"`
 	Matched  []string `json:"matched_terms"`
+	Exact    []string `json:"exact_matches,omitempty"` // identifiers or file names that matched exactly, not by word
 	Snippet  string   `json:"snippet"`
 	FileLine int      `json:"file_lines"`
 }
@@ -113,6 +233,7 @@ type semResponse struct {
 	Project     string   `json:"project"`
 	Query       string   `json:"query"`
 	Terms       []string `json:"terms"`
+	Identifiers []string `json:"identifiers,omitempty"` // query words treated as code identifiers or file names
 	Results     []semHit `json:"results"`
 	Files       int      `json:"files_searched"`
 	Indexed     int      `json:"indexed_files"`
@@ -192,7 +313,7 @@ func (g *Gateway) semLoadDocs(project, dir, prefix string) (docs []semDoc, index
 		if i < len(hashes) && sha(b) != hashes[i] {
 			stale++
 		}
-		d := semDoc{path: p, lines: strings.Split(string(b), "\n"), tf: map[string]int{}, symTF: map[string]int{}, pathSet: map[string]bool{}}
+		d := semDoc{path: p, lines: strings.Split(string(b), "\n"), tf: map[string]int{}, symTF: map[string]int{}, symNames: map[string]int{}, fileBase: semBaseName(p), pathSet: map[string]bool{}}
 		for _, t := range semTokens(string(b)) {
 			d.tf[t]++
 		}
@@ -200,6 +321,8 @@ func (g *Gateway) semLoadDocs(project, dir, prefix string) (docs []semDoc, index
 			for _, t := range semTokens(s.Name) {
 				d.symTF[t]++
 			}
+			d.symNames[s.Name]++
+			d.symNames[strings.ToLower(s.Name)]++
 		}
 		for _, t := range semTokens(strings.ReplaceAll(p, "/", " ")) {
 			d.pathSet[t] = true
@@ -249,6 +372,96 @@ func semBestSnippet(d semDoc, terms []string, phrase string) (int, string) {
 	return bestLine, trunc(strings.TrimSpace(snip), semSnippet)
 }
 
+// semSameScript reports whether two characters belong to the same writing system,
+// which is what tells an invisible mark inside a word from one standing in for a
+// space between an Arabic and a Latin word.
+func semSameScript(a, b rune) bool {
+	ar := func(r rune) bool {
+		return r >= 0x0600 && r <= 0x06FF || r >= 0x0750 && r <= 0x077F ||
+			r >= 0xFB50 && r <= 0xFDFF || r >= 0xFE70 && r <= 0xFEFF
+	}
+	if ar(a) != ar(b) {
+		return false
+	}
+	return unicode.IsLetter(a) || unicode.IsDigit(a)
+}
+
+// semInvisible reports the characters that carry no sound but break a word when
+// text is copied out of a PDF: bidi controls, zero-width joiners and the byte
+// order mark. They are dropped without splitting the word, because the letters on
+// either side belong together.
+func semInvisible(r rune) bool {
+	switch r {
+	case 0x061C, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0xFEFF:
+		return true
+	}
+	return r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069
+}
+
+// semBaseName is the file name without its extension, so a search for
+// "chatsearch" finds chatsearch.go.
+func semBaseName(p string) string {
+	b := filepath.Base(p)
+	return strings.TrimSuffix(b, filepath.Ext(b))
+}
+
+// semExactBonus is what an exact identifier or file name match is worth. It sits
+// above any tf-idf score a file can reach, because when somebody types a function
+// name they want that function, not a file that talks about it.
+const semExactBonus = 25.0
+
+// semIdentifiers picks the query words that are code identifiers or file names
+// rather than ordinary words: they carry an underscore, a dot, a slash, a dash or
+// a digit, they are camelCase, they are ALLCAPS, or they are exactly the name of a
+// symbol or file in the project. Those get matched exactly instead of by word, so
+// "refundChargeTotal" cannot be satisfied by a file that only says "refund".
+func semIdentifiers(docs []semDoc, query string) []string {
+	syms := map[string]bool{}
+	for _, d := range docs {
+		for _, s := range d.symbols {
+			syms[strings.ToLower(s.Name)] = true
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range strings.Fields(query) {
+		if seen[w] || !semIdentShaped(w) && !syms[strings.ToLower(w)] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	return out
+}
+
+// semIdentShaped reports whether a word looks like a code identifier rather than a
+// natural-language word.
+func semIdentShaped(w string) bool {
+	if w == "" {
+		return false
+	}
+	if strings.ContainsAny(w, "_./\\-#$@:") {
+		return true
+	}
+	rs := []rune(w)
+	upper, digit := 0, 0
+	for i, r := range rs {
+		if unicode.IsDigit(r) {
+			digit++
+		}
+		if unicode.IsUpper(r) {
+			upper++
+			if i > 0 {
+				return true // camelCase
+			}
+		}
+	}
+	if digit > 0 && len(rs) > 2 {
+		return true
+	}
+	return upper == len(rs) && len(rs) >= 3 // ALLCAPS constant
+}
+
 func semScore(docs []semDoc, query string) ([]semHit, []string, string) {
 	terms := semTokens(query)
 	if len(terms) == 0 {
@@ -272,17 +485,27 @@ func semScore(docs []semDoc, query string) ([]semHit, []string, string) {
 	}
 	n := float64(len(docs))
 	phrase := strings.Join(terms, " ")
+	idents := semIdentifiers(docs, query)
 
 	hits := []semHit{}
 	for _, d := range docs {
 		score := 0.0
 		matched := []string{}
+		identSet := map[string]bool{}
+		for _, w := range idents {
+			identSet[strings.ToLower(w)] = true
+		}
 		for _, t := range uniq {
 			idf := math.Log(1 + n/(1+float64(df[t])))
 			got := false
 			if tf := d.tf[t]; tf > 0 {
 				score += idf * (1 + math.Log(float64(tf)))
 				got = true
+			} else if !identSet[t] {
+				if ph, ok := d.prefixHits(t); ok { // a typed beginning of a word still finds it
+					score += 0.35 * idf * (1 + math.Log(float64(ph)))
+					got = true
+				}
 			}
 			if tf := d.symTF[t]; tf > 0 { // a word in a function name says more than the same word in a comment
 				score += 2 * idf * (1 + math.Log(float64(tf)))
@@ -296,6 +519,21 @@ func semScore(docs []semDoc, query string) ([]semHit, []string, string) {
 				matched = append(matched, t)
 			}
 		}
+		exact := []string{}
+		for _, w := range idents {
+			switch {
+			case d.symNames[w] > 0: // the exact symbol lives here
+				score += semExactBonus
+				exact = append(exact, w)
+			case d.symNames[strings.ToLower(w)] > 0: // same name, typed in another case
+				score += semExactBonus / 2
+				exact = append(exact, strings.ToLower(w))
+			}
+			if d.fileBase != "" && (w == d.fileBase || strings.EqualFold(w, d.fileBase)) {
+				score += semExactBonus / 2
+				exact = append(exact, d.fileBase)
+			}
+		}
 		if score <= 0 {
 			continue
 		}
@@ -304,7 +542,7 @@ func semScore(docs []semDoc, query string) ([]semHit, []string, string) {
 			score *= 1.5
 		}
 		line, snip := semBestSnippet(d, uniq, phrase)
-		h := semHit{Path: d.path, Line: line, Score: math.Round(score*10000) / 10000, Matched: matched, Snippet: snip, FileLine: len(d.lines)}
+		h := semHit{Path: d.path, Line: line, Score: math.Round(score*10000) / 10000, Matched: matched, Exact: exact, Snippet: snip, FileLine: len(d.lines)}
 		for _, s := range d.symbols {
 			if line >= s.Start && line <= s.End {
 				h.Symbol, h.Kind = s.Name, s.Kind
@@ -322,6 +560,12 @@ func semScore(docs []semDoc, query string) ([]semHit, []string, string) {
 		hits = append(hits, h)
 	}
 	sort.Slice(hits, func(i, j int) bool {
+		if len(idents) > 0 { // a file that holds the exact name outranks a file that mentions it
+			ei, ej := len(hits[i].Exact) > 0, len(hits[j].Exact) > 0
+			if ei != ej {
+				return ei
+			}
+		}
 		if hits[i].Score != hits[j].Score {
 			return hits[i].Score > hits[j].Score
 		}
@@ -366,11 +610,12 @@ func (g *Gateway) handleSemSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hits, terms, note := semScore(docs, query)
+	idents := semIdentifiers(docs, query)
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
 	out := semResponse{
-		Project: project, Query: query, Terms: terms, Results: hits,
+		Project: project, Query: query, Terms: terms, Identifiers: idents, Results: hits,
 		Files: len(docs), Indexed: indexed, Stale: stale, AutoIndexed: auto,
 		Method: semSearchMethod, Note: note,
 		Ms: time.Since(start).Milliseconds(),

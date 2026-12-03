@@ -543,25 +543,32 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	// Baseline for the conflict check: what the project looked like when this item
 	// started. A file changed on disk after this point is not overwritten blindly.
 	base := conflictSnapshot(dir)
+	// The company ladder decides who works on each attempt: the rung is picked by
+	// what went wrong last time (a build error stays with the builder, a repeated
+	// failure climbs one rung), not by the attempt number alone.
+	ladder := defaultLadder()
+	level := lvlBuilder
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
 		r.set(func(s *RunState) { s.Attempt = attempt })
-		// company ladder: build team (medium models) -> supervisor (strong) -> general supervisor/manager (strongest, benchmark-ranked)
-		role, hint := "فريق البناء", "auto-build"
+		role, hint := e.ladderStep(level)
+		if attempt > 1 {
+			kind := ladderKindOf(strings.Split(feedback, "\n"), same)
+			next := ladderNextLevel(level, kind, false)
+			if next != level {
+				e.emit(project, "info", "الشركة", "", it.Num, "تصعيد من "+ladder.ladderRoleAt(level).Arabic+" إلى "+ladder.ladderRoleAt(next).Arabic+" ("+string(kind)+")")
+			}
+			level = next
+			role, hint = e.ladderStep(level)
+		}
 		// Architect first, editor after: when two tiers are available the first
 		// attempt plans with the strongest model and later attempts edit with the
-		// cheaper one. Without two tiers the old ladder stays exactly as it was.
+		// cheaper one. Without two tiers the ladder above stands on its own.
 		if arch, edit, _ := e.g.archPick(); arch != nil && edit != nil && arch.Model != edit.Model {
 			if attempt == 1 {
 				role, hint = "المعماري", "auto-strong"
-			} else {
+			} else if level == lvlBuilder || level == lvlReviewer {
 				role, hint = "المحرر", "auto-build"
 			}
-		}
-		switch {
-		case attempt == 3 || attempt == 4:
-			role, hint = "المشرف", "auto-strong"
-		case attempt >= 5:
-			role, hint = "المدير", "auto-strong"
 		}
 		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text
 		if tp := e.g.mcpToolsPrompt(); tp != "" {

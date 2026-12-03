@@ -45,7 +45,7 @@ func keepModel(p Provider, id string, pr *struct {
 }
 
 // blockPaid permanently excludes a model whose provider billed it (402 or
-// billing keywords in the body). Mo's rule: paid models are treated as
+// billing keywords in the body). Paid models are treated as
 // nonexistent — never listed, never probed, never routed to.
 // dropModel permanently excludes a model the provider says does not exist or is not
 // usable by this key (404/410, per-provider "no such model"/"no access" codes). Mo's

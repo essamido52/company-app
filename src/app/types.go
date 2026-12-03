@@ -118,6 +118,13 @@ type Gateway struct {
 	lastHousekeep  string
 	semMu          sync.Mutex
 	semCache       semCacheStore
+	chatIdxMu      sync.Mutex // chat search index cache, so a search does not rebuild from disk
+	chatIdxSig     string
+	chatIdxDocs    []chatSearchDoc
+	chatIdxSess    int
+	chatIdxAt      time.Time
+	chatIdxHits    int
+	chatIdxBuilds  int
 	acc            map[string]*accState
 	Now            func() time.Time
 	client         httpDoer

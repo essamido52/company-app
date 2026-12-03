@@ -60,6 +60,7 @@ func (g *Gateway) rafeeqHandler() http.Handler {
 	g.registerBench(mux)   // model ranking
 	g.registerOps(mux)     // live status card
 	g.registerRafeeqGate(mux)
+	g.registerRafeeqOwnerAPI(mux) // Rafeeq serves its own owner registration too
 	g.registerChat2(mux)
 	return g.rafeeqGate(guard(mux))
 }

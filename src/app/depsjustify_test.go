@@ -1,7 +1,7 @@
 package app
 
 // Why this program keeps two outside libraries: zstd for compression and sqlite
-// for memory. Mo's rule is to write it ourselves unless ours would be worse, so
+// for memory. The rule here is to write it ourselves unless ours would be worse, so
 // these tests put the real numbers next to the alternative we would have written
 // with the standard library only. If a future change makes the alternative win,
 // the test fails and the decision has to be looked at again.

@@ -78,48 +78,35 @@ func TestMCPServerNotAskedAgainWhenUnchanged(t *testing.T) {
 	t.Logf("rescan of unchanged servers: %v", again)
 }
 
-// items2Env keeps the shape the handler stores.
-func items2Env(g *Gateway) []EnvItem {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.envCache
-}
-
+// The cache path only: the probe itself is exercised elsewhere, and this test
+// must never wait on it.
 func TestEnvEndpointAnswersFromCache(t *testing.T) {
 	g := testGW(t)
+	g.mu.Lock()
+	g.envCache = []EnvItem{{Name: "seed", Found: true, Version: "1"}}
+	g.envAt = time.Now()
+	g.mu.Unlock()
 	t0 := time.Now()
 	w := call(g, "/api/env", map[string]string{})
-	first := time.Since(t0)
-	if w.Code != 200 {
-		t.Fatalf("env: %d %s", w.Code, w.Body)
+	fresh := time.Since(t0)
+	if w.Code != 200 || fresh > 100*time.Millisecond {
+		t.Fatalf("a warm cache took %v (%d)", fresh, w.Code)
 	}
 	var items []map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
-		t.Fatalf("env is not a JSON list: %v (%s)", err, w.Body)
+	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil || len(items) != 1 {
+		t.Fatalf("env body: %v %s", err, w.Body)
 	}
-	// the first call ever does the probe once so the card is never empty; after
-	// that every call is answered from the cache
-	if first > 3*time.Second {
-		t.Fatalf("the cold /api/env call took %v", first)
-	}
-	for i := 0; i < 100; i++ {
-		g.mu.Lock()
-		ready := g.envCache != nil
-		g.mu.Unlock()
-		if ready {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	// an old cache must not make the page wait: answer from it and refresh behind
 	g.mu.Lock()
-	g.envCache, g.envAt = items2Env(g), time.Now().Add(-time.Hour)
+	g.envAt = time.Now().Add(-time.Hour)
 	g.mu.Unlock()
 	t0 = time.Now()
 	w = call(g, "/api/env", map[string]string{})
-	staleAnswer := time.Since(t0)
-	if w.Code != 200 || staleAnswer > 100*time.Millisecond {
-		t.Fatalf("a stale cache still made /api/env take %v (%d)", staleAnswer, w.Code)
+	stale := time.Since(t0)
+	if w.Code != 200 || stale > 100*time.Millisecond {
+		t.Fatalf("a stale cache still made /api/env take %v (%d)", stale, w.Code)
 	}
-	t.Logf("env cold %v, stale-cache answer %v", first, staleAnswer)
+	if !json.Valid(w.Body.Bytes()) {
+		t.Fatalf("stale answer is not JSON: %s", w.Body)
+	}
+	t.Logf("env warm %v, stale %v", fresh, stale)
 }

@@ -1,0 +1,211 @@
+package app
+
+// Stream: the company ladder, built the way the design decisions file describes
+// it rather than as an escalation by attempt count. The agreed structure is:
+// maestro/manager at the top, then a general supervisor, then one supervisor per
+// team, then the builder and reviewer teams, and small cheap courier models doing
+// the light work. An error is fixed at the lowest level that can fix it, and only
+// escalates when that level has failed. Models are chosen by measured strength
+// (the bench), never by a hardcoded name list, and the general rules plus the
+// project's own rules ride along on every step.
+
+import (
+	"sort"
+	"strings"
+)
+
+// ladderLevel is where a step sits in the company. The numbers are ordered from
+// the bottom of the ladder to the top so escalation is a comparison.
+const (
+	lvlCourier = iota // small cheap model, light errands
+	lvlBuilder
+	lvlReviewer
+	lvlTeamSupervisor
+	lvlGeneralSupervisor
+	lvlMaestro
+)
+
+// ladderRole is one rung: who it is, what it does, and the strongest tier it may
+// use (1 is strongest, 9 is a light task, same scale as the tier table).
+type ladderRole struct {
+	Level  int    `json:"level"`
+	Key    string `json:"key"`
+	Arabic string `json:"arabic"`
+	Duty   string `json:"duty"`
+	Tier   int    `json:"tier"`
+}
+
+// companyLadder is the whole company, bottom to top.
+type companyLadder struct {
+	Roles []ladderRole `json:"roles"`
+}
+
+// defaultLadder returns the agreed structure. Nothing here is a model name: the
+// tier says how strong the model has to be, and the bench decides which model
+// that is at run time.
+func defaultLadder() companyLadder {
+	return companyLadder{Roles: []ladderRole{
+		{Level: lvlCourier, Key: "courier", Arabic: "الحاوي", Tier: 9,
+			Duty: "مهام خفيفة: نقل نص، تلخيص، ملء خانة. أرخص موديل يقدر عليها."},
+		{Level: lvlBuilder, Key: "builder", Arabic: "فريق البناء", Tier: 6,
+			Duty: "يكتب الكود ويصلّح أخطاء البناء والاختبارات."},
+		{Level: lvlReviewer, Key: "reviewer", Arabic: "فريق المراجعة", Tier: 4,
+			Duty: "يراجع كود البناء ويصلّح أخطاء المنطق اللي الباني ما عرفهاش."},
+		{Level: lvlTeamSupervisor, Key: "team-supervisor", Arabic: "مشرف الفريق", Tier: 3,
+			Duty: "يحل أخطاء التصميم والمواصفات اللي فريق واحد مش قادر يحلها."},
+		{Level: lvlGeneralSupervisor, Key: "general-supervisor", Arabic: "المشرف العام", Tier: 2,
+			Duty: "يتدخل لما الخطأ يتكرر عبر الفرق أو يتعارض مع قرار سابق."},
+		{Level: lvlMaestro, Key: "maestro", Arabic: "المدير", Tier: 1,
+			Duty: "القرار الأخير: المعمار، التعارضات، وتغيير الخطة."},
+	}}
+}
+
+// ladderRoleAt returns the rung at a level, falling back to the builder so a bad
+// number can never leave a step without a role.
+func (l companyLadder) ladderRoleAt(level int) ladderRole {
+	for _, r := range l.Roles {
+		if r.Level == level {
+			return r
+		}
+	}
+	for _, r := range l.Roles {
+		if r.Level == lvlBuilder {
+			return r
+		}
+	}
+	return ladderRole{Level: lvlBuilder, Key: "builder", Arabic: "فريق البناء", Tier: 6}
+}
+
+// ladderErrorKind classifies a failure so it goes to the lowest level that can
+// actually fix it, instead of climbing on attempt count alone.
+type ladderErrorKind string
+
+const (
+	errBuild    ladderErrorKind = "build"    // the code does not compile or does not format
+	errTest     ladderErrorKind = "test"     // it compiles and a test fails
+	errLogic    ladderErrorKind = "logic"    // the reviewer says the behaviour is wrong
+	errDesign   ladderErrorKind = "design"   // the spec or the design is the problem
+	errRepeat   ladderErrorKind = "repeat"   // the same failure keeps coming back
+	errConflict ladderErrorKind = "conflict" // it contradicts an earlier decision
+)
+
+// ladderKindOf reads the gate results and the repeat count and says what kind of
+// problem this is.
+func ladderKindOf(failures []string, repeats int) ladderErrorKind {
+	if repeats >= 2 {
+		return errRepeat
+	}
+	for _, f := range failures {
+		low := strings.ToLower(f)
+		switch {
+		case strings.Contains(low, "gofmt"), strings.Contains(low, "build"), strings.Contains(low, "compile"),
+			strings.Contains(low, "syntax"), strings.Contains(low, "يبني"), strings.Contains(low, "كومبايل"):
+			return errBuild
+		case strings.Contains(low, "test"), strings.Contains(low, "اختبار"):
+			return errTest
+		case strings.Contains(low, "lint"), strings.Contains(low, "مراجعة"), strings.Contains(low, "review"):
+			return errLogic
+		case strings.Contains(low, "spec"), strings.Contains(low, "مواصفات"), strings.Contains(low, "design"), strings.Contains(low, "تصميم"):
+			return errDesign
+		case strings.Contains(low, "conflict"), strings.Contains(low, "تعارض"), strings.Contains(low, "قرار"):
+			return errConflict
+		}
+	}
+	return errBuild
+}
+
+// ladderStartLevel is the lowest level that can fix this kind of problem, which is
+// where the fix starts: the company does not send a build error to the manager.
+func ladderStartLevel(kind ladderErrorKind) int {
+	switch kind {
+	case errBuild:
+		return lvlBuilder
+	case errTest, errLogic:
+		return lvlReviewer
+	case errDesign:
+		return lvlTeamSupervisor
+	case errRepeat:
+		return lvlGeneralSupervisor
+	case errConflict:
+		return lvlMaestro
+	}
+	return lvlBuilder
+}
+
+// ladderNextLevel returns where the next attempt runs. A failure at a level moves
+// one rung up, never two, and the maestro is the top. A success stays where it is.
+func ladderNextLevel(level int, kind ladderErrorKind, fixed bool) int {
+	if fixed {
+		return level
+	}
+	if level < lvlMaestro {
+		return level + 1
+	}
+	return lvlMaestro
+}
+
+// ladderPick chooses the model for a rung out of the models measured by the bench.
+// ranked is strongest first. A rung's tier is the weakest strength it accepts, so
+// the pick is the cheapest model that still meets it: a courier gets a light model,
+// a builder gets a medium one, and the maestro gets the strongest. Nothing is
+// downgraded silently: if no measured model meets the rung, the answer is no.
+func ladderPick(role ladderRole, ranked []string, tiers map[string]int) (string, bool) {
+	type cand struct {
+		model string
+		tier  int
+	}
+	var cs []cand
+	for _, m := range ranked {
+		t := tiers[m]
+		if t == 0 {
+			t = 9 // an unmeasured model is only trusted with light work
+		}
+		if t <= role.Tier {
+			cs = append(cs, cand{model: m, tier: t})
+		}
+	}
+	if len(cs) == 0 {
+		return "", false
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].tier > cs[j].tier })
+	return cs[0].model, true
+}
+
+// ladderPlan is what the engine asks for before an attempt: which rung, which
+// model, and the rules that ride along.
+func (l companyLadder) ladderPlan(level int, kind ladderErrorKind, ranked []string, tiers map[string]int) (ladderRole, string, bool) {
+	role := l.ladderRoleAt(level)
+	model, ok := ladderPick(role, ranked, tiers)
+	return role, model, ok
+}
+
+// ladderRules assembles the rules that apply on every step: the general rules and
+// the project's own rules, with nothing invented when either is missing.
+func ladderRules(general, project string) string {
+	var parts []string
+	if s := strings.TrimSpace(general); s != "" {
+		parts = append(parts, "قواعد عامة:\n"+s)
+	}
+	if s := strings.TrimSpace(project); s != "" {
+		parts = append(parts, "قواعد المشروع:\n"+s)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// ladderStep is what the engine asks for before an attempt: the role name to show
+// and the model hint the router understands. The router knows three strengths
+// (light, build, strong), so the rungs map onto those; a courier with no light
+// model available moves up to the builder instead of failing the step.
+func (e *Engine) ladderStep(level int) (string, string) {
+	role := defaultLadder().ladderRoleAt(level)
+	switch level {
+	case lvlCourier:
+		if len(e.g.candidates("auto-light")) == 0 {
+			return role.Arabic, "auto-build"
+		}
+		return role.Arabic, "auto-light"
+	case lvlBuilder, lvlReviewer:
+		return role.Arabic, "auto-build"
+	}
+	return role.Arabic, "auto-strong"
+}

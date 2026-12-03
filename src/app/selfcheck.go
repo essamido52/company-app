@@ -1,6 +1,6 @@
 package app
 
-// Comprehensive self-test ("الفحص الذاتي الشامل"). Mo's rules:
+// Comprehensive self-test ("الفحص الذاتي الشامل"). The rules it enforces:
 //   - every functional feature is tested FOR REAL, no fixed static list: features
 //     register their own check here via registerSelfCheck, so the list grows with
 //     the program; plus an automatic sweep hits every registered API endpoint.

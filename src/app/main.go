@@ -153,14 +153,33 @@ func isLocalHost(h string) bool {
 }
 
 // guard blocks DNS-rebinding (non-local Host) and cross-site browser requests.
+// isAllowedHost is isLocalHost plus, only when the owner turns it on with
+// COMPANYAPP_ALLOW_LAN=1, the private LAN ranges. Public addresses are refused
+// either way, so one machine on the same network can reach Rafeeq but the
+// program is never exposed to the internet by a typo.
+func isAllowedHost(h string) bool {
+	if isLocalHost(h) {
+		return true
+	}
+	if os.Getenv("COMPANYAPP_ALLOW_LAN") != "1" {
+		return false
+	}
+	host := h
+	if hp, _, err := net.SplitHostPort(h); err == nil {
+		host = hp
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
+}
+
 func guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLocalHost(r.Host) {
+		if !isAllowedHost(r.Host) {
 			http.Error(w, "forbidden", 403)
 			return
 		}
 		if o := r.Header.Get("Origin"); o != "" {
-			if u, err := url.Parse(o); err != nil || !isLocalHost(u.Host) {
+			if u, err := url.Parse(o); err != nil || !isAllowedHost(u.Host) {
 				http.Error(w, "forbidden origin", 403)
 				return
 			}

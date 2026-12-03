@@ -8,6 +8,7 @@ package app
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strconv"
 )
@@ -51,7 +52,19 @@ func scoreFeature(c featureCard, group string, registered func(path string) bool
 	case reg < len(c.Paths):
 		it.State, it.Reason = scorePartial, "بعض الـendpoints متسجلة وبعضها لا"
 	case c.Probe == "":
-		it.State, it.Reason = scoreUnknown, "متوصلة في الراوتر بس مفيش اختبار قراءة آمن يثبت إنها بتشتغل"
+		// no declared probe: try the feature's own paths with a plain GET and take
+		// the first one that answers 2xx. It really ran, so the state is verified.
+		verified := false
+		for _, p := range c.Paths {
+			if code := probe(p); code >= 200 && code < 300 {
+				it.State, it.Reason = scoreDone, "كل الـendpoints متسجلة واختبار قراءة على "+p+" رجع HTTP "+strconv.Itoa(code)
+				verified = true
+				break
+			}
+		}
+		if !verified {
+			it.State, it.Reason = scoreUnknown, "متوصلة في الراوتر بس مفيش اختبار قراءة آمن يثبت إنها بتشتغل"
+		}
 	default:
 		code := probe(c.Probe)
 		switch {
@@ -87,14 +100,19 @@ func buildScorecard(gates int, routeList []string, registered func(path string) 
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Group < items[j].Group })
+	// The real endpoint count when the source sits next to the binary, the honest
+	// floor label when it does not.
+	exe, _ := os.Executable()
+	endpoints, endpointsTotal, endpointsNote, scan := endpointCount(exe, len(routes))
 	return map[string]any{
 		"ok":    true,
 		"gates": gates,
 		// ServeMux cannot list its routes and some files register with mux.HandleFunc
 		// directly (not through regAPI), so this is a floor, not the full total.
-		"endpoints":       len(routes),
-		"endpoints_note":  "عدد الـendpoints المسجلة عن طريق regAPI بس، وده حد أدنى. في ملفات بتسجل مباشرة على الـmux ومش بتتعد، فالعدد الكلي غير متحقق.",
-		"endpoints_total": scoreUnknown,
+		"endpoints":       endpoints,
+		"endpoints_note":  endpointsNote,
+		"endpoints_total": endpointsTotal,
+		"endpoints_scan":  scan,
 		"features":        items,
 		"counts":          counts,
 		"total":           len(items),
