@@ -104,27 +104,14 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	ln.Close()
 
 	// start the OLD binary as a real process
-	proc := exec.Command(oldExe)
-	proc.Dir = bindir
-	proc.Env = append(os.Environ(),
+	_, exited := startTestProcess(t, oldExe, bindir, append(os.Environ(),
 		"COMPANYAPP_HOME="+home,
 		"COMPANYAPP_PORT="+port,
 		"COMPANYAPP_NOBROWSER=1",
 		"COMPANYAPP_UPDATE_SRC_OVERRIDE=1",
-	)
-	proc.Stdout, proc.Stderr = os.Stdout, os.Stderr
-	if err := proc.Start(); err != nil {
-		t.Fatal(err)
-	}
+	), func(c *exec.Cmd) { c.Stdout, c.Stderr = os.Stdout, os.Stderr })
 	newPid := 0
-	t.Cleanup(func() {
-		if newPid != 0 {
-			killPID(newPid)
-		}
-		if proc.Process != nil {
-			proc.Process.Kill()
-		}
-	})
+	t.Cleanup(func() { killPID(newPid) })
 
 	// wait for the whole thing: exe swapped to 9.9.9 AND a process serving the port
 	hc := &http.Client{Timeout: 5 * time.Second}
@@ -155,10 +142,8 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	resp.Body.Close()
 
 	// the old process must have exited by itself
-	done := make(chan error, 1)
-	go func() { done <- proc.Wait() }()
 	select {
-	case <-done:
+	case <-exited:
 	case <-time.After(10 * time.Second):
 		t.Fatal("old process did not exit after the update")
 	}

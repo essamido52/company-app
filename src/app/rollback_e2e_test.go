@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -70,18 +69,7 @@ func main(){ if len(os.Args)>1 && os.Args[1]=="--version" {fmt.Println("CompanyA
 	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	ln.Close()
 	env := append(os.Environ(), "COMPANYAPP_HOME="+home, "COMPANYAPP_PORT="+port, "COMPANYAPP_NOBROWSER=1", "COMPANYAPP_WATCH_SECONDS=6", "COMPANYAPP_UPDATE_SRC_OVERRIDE=1")
-	proc := exec.Command(oldExe)
-	proc.Dir, proc.Env = bindir, env
-	if err := proc.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		proc.Process.Kill()
-		if runtime.GOOS != "windows" {
-			out, _ := exec.Command("pkill", "-f", oldExe).CombinedOutput()
-			_ = out
-		}
-	})
+	startTestProcess(t, oldExe, bindir, env)
 	rlogPath := filepath.Join(home, "data", "logs", "restart.log")
 	hc := &http.Client{Timeout: 3 * time.Second}
 	deadline := time.Now().Add(100 * time.Second)

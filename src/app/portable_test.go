@@ -6,9 +6,11 @@ package app
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 // setHome points every variable the OS uses for the home and config folders at dir.
@@ -62,4 +64,44 @@ func TestUpdateTmpNameKeepsExeLast(t *testing.T) {
 			t.Errorf("updateTmpName(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// startTestProcess starts a built program and owns its end: the cleanup kills it and
+// every restart of it, waits for it to exit and for the OS to let go of the exe file,
+// before the temp folder is removed (Windows refuses to delete a running exe).
+// The returned channel closes when the first process has exited.
+func startTestProcess(t *testing.T, exe, dir string, env []string, extra ...func(*exec.Cmd)) (*exec.Cmd, <-chan struct{}) {
+	t.Helper()
+	cmd := exec.Command(exe)
+	cmd.Dir, cmd.Env = dir, env
+	for _, f := range extra {
+		f(cmd)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	t.Cleanup(func() {
+		killByExe(exe)
+		_ = cmd.Process.Kill()
+		select {
+		case <-exited:
+		case <-time.After(15 * time.Second):
+			t.Logf("process %d did not exit after kill", cmd.Process.Pid)
+		}
+		// the exe is free once it can be opened for writing
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			f, err := os.OpenFile(exe, os.O_WRONLY, 0)
+			if err == nil {
+				f.Close()
+				return
+			}
+			if os.IsNotExist(err) {
+				return
+			}
+		}
+		t.Logf("%s is still locked after the kill", exe)
+	})
+	return cmd, exited
 }
