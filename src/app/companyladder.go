@@ -132,16 +132,43 @@ func ladderStartLevel(kind ladderErrorKind) int {
 	return lvlBuilder
 }
 
-// ladderNextLevel returns where the next attempt runs. A failure at a level moves
-// one rung up, never two, and the maestro is the top. A success stays where it is.
+// ladderNextLevel returns where the next attempt runs. The error kind decides who
+// can fix it: if the level that can fix this kind sits above the current one, the
+// work moves straight there (a spec problem is not a build problem), and if it sits
+// at or below, the rung climbs one at a time. A success stays where it is.
 func ladderNextLevel(level int, kind ladderErrorKind, fixed bool) int {
 	if fixed {
 		return level
+	}
+	if need := ladderStartLevel(kind); need > level {
+		return need
 	}
 	if level < lvlMaestro {
 		return level + 1
 	}
 	return lvlMaestro
+}
+
+// ladderBand is the slice of the measured strength order a rung may use, as
+// 1-based positions: the maestro gets the single strongest measured model, the
+// general supervisor the next one, the team supervisor the one after, and so on
+// down to the courier, who takes whatever is left. Six rungs, six different
+// model choices, all read from the benchmark rather than from a name list.
+func ladderBand(level int) (int, int) {
+	switch level {
+	case lvlMaestro:
+		return 1, 1
+	case lvlGeneralSupervisor:
+		return 2, 2
+	case lvlTeamSupervisor:
+		return 3, 3
+	case lvlReviewer:
+		return 4, 6
+	case lvlBuilder:
+		return 7, 12
+	default: // courier: everything that is left
+		return 13, 1 << 20
+	}
 }
 
 // ladderPick chooses the model for a rung out of the models measured by the bench.
@@ -198,14 +225,10 @@ func ladderRules(general, project string) string {
 // model available moves up to the builder instead of failing the step.
 func (e *Engine) ladderStep(level int) (string, string) {
 	role := defaultLadder().ladderRoleAt(level)
-	switch level {
-	case lvlCourier:
-		if len(e.g.candidates("auto-light")) == 0 {
-			return role.Arabic, "auto-build"
-		}
-		return role.Arabic, "auto-light"
-	case lvlBuilder, lvlReviewer:
-		return role.Arabic, "auto-build"
+	lo, hi := ladderBand(level)
+	hint := "auto-band:" + itoa(lo) + ":" + itoa(hi)
+	if len(e.g.bandCandidates(hint)) == 0 { // no usable model at all: say nothing and let the router pick
+		return role.Arabic, "auto"
 	}
-	return role.Arabic, "auto-strong"
+	return role.Arabic, hint
 }

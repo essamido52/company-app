@@ -108,7 +108,125 @@ func (g *Gateway) coolUntil(p Provider, a Account, model string) time.Time {
 //	"auto-light"    weak models only (light tasks, never code)
 //	"prov|model"    that exact model on that provider
 //	anything else   that exact model id on any provider
+
+// bandCandidates answers a ladder rung: "auto-band:lo:hi" asks for the models that
+// sit between position lo and hi in the measured strength order, best first. The
+// order comes from the benchmark (a real measured score), then from how the model
+// did in real runs, and only then from the name-based tier. A model that was never
+// measured sorts after every measured one, so a top rung can never land on a model
+// nobody tested.
+func (g *Gateway) bandCandidates(req string) []candidate {
+	parts := strings.Split(strings.TrimPrefix(req, "auto-band:"), ":")
+	if len(parts) != 2 {
+		return nil
+	}
+	lo, err1 := strconv.Atoi(parts[0])
+	hi, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || lo < 1 || hi < lo {
+		return nil
+	}
+	type entry struct {
+		cand     candidate
+		score    float64
+		measured bool
+		quality  float64
+		tier     int
+	}
+	g.mu.Lock()
+	provs := append([]Provider(nil), g.Providers...)
+	g.mu.Unlock()
+	quality := g.modelQuality()
+	var entries []entry
+	for _, p := range provs {
+		if !p.Enabled {
+			continue
+		}
+		for _, a := range g.usableAccounts(p) {
+			g.mu.Lock()
+			models := append([]string(nil), g.Models[p.ID]...)
+			blocked := map[string]bool{}
+			for _, m := range models {
+				if g.paidBlocked[p.ID+"/"+m] || g.dropped[p.ID+"/"+m] {
+					blocked[m] = true
+				}
+			}
+			g.mu.Unlock()
+			for _, m := range models {
+				if blocked[m] {
+					continue
+				}
+				g.benchMu.RLock()
+				b, has := g.bench[m]
+				g.benchMu.RUnlock()
+				e := entry{cand: candidate{Prov: p, Acc: a, Model: m}, tier: g.tierOf(m)}
+				if has && b.Total > 0 {
+					e.measured = true
+					e.score = benchRate(b)
+				}
+				e.quality = quality[m]
+				entries = append(entries, e)
+			}
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if a.measured != b.measured {
+			return a.measured // a measured model always outranks an unmeasured one
+		}
+		if a.measured && a.score != b.score {
+			return a.score > b.score
+		}
+		if a.quality != b.quality {
+			return a.quality > b.quality
+		}
+		return a.tier < b.tier
+	})
+	if len(entries) == 0 {
+		return nil
+	}
+	from, to := lo-1, hi
+	if from >= len(entries) { // the band is past the end: the weakest model answers, not the strongest
+		from = len(entries) - 1
+	}
+	if from < 0 {
+		from = 0
+	}
+	if to > len(entries) {
+		to = len(entries)
+	}
+	if to <= from {
+		to = from + 1
+	}
+	out := make([]candidate, 0, to-from)
+	for _, e := range entries[from:to] {
+		out = append(out, e.cand)
+	}
+	return out
+}
+
+// capabilityAr names, in Arabic, the capability a request asked for, so a stop
+// message can say what is missing instead of blaming the accounts.
+func capabilityAr(req string) string {
+	switch {
+	case req == "auto-strong":
+		return "موديل قوي للمهمة دي"
+	case req == "auto-light":
+		return "موديل خفيف للمهمة دي"
+	case req == "auto-build":
+		return "موديل متوسط لشغل البناء"
+	case strings.HasPrefix(req, "auto-band:"):
+		rng := strings.TrimPrefix(req, "auto-band:")
+		return "موديل في درجة القوة " + rng
+	case req == "auto" || req == "":
+		return "موديل قوي متاح"
+	}
+	return "الموديل " + req
+}
+
 func (g *Gateway) candidates(req string) []candidate {
+	if strings.HasPrefix(req, "auto-band:") {
+		return g.bandCandidates(req)
+	}
 	g.mu.Lock()
 	provs := append([]Provider(nil), g.Providers...)
 	g.mu.Unlock()
@@ -145,7 +263,13 @@ func (g *Gateway) candidates(req string) []candidate {
 				}
 				switch {
 				case auto:
-					if t < 1 || t > 3 || (req == "auto-strong" && t != 1) {
+					// strong work runs on a strong model or not at all: tier 3 is the
+					// medium band the build team uses on purpose, never a fallback
+					if req == "auto-build" {
+						if t < 1 || t > 3 {
+							continue
+						}
+					} else if t < 1 || t > 2 {
 						continue
 					}
 				case light:
@@ -177,17 +301,23 @@ func (g *Gateway) candidates(req string) []candidate {
 				if q, known := quality[m]; known {
 					sc += int((1 - q) * 5)
 				}
-				out = append(out, candidate{Prov: p, Acc: a, Model: m, Tier: rank*1000000 + sc*100000 + sp*10000 + pi*100 + ai})
+				// The two agreed rules share one order: provider, then account,
+				// then the strongest model of that account. What makes them
+				// different is the scope of the cooldown set on a limit:
+				//   limit per model   -> only that model cools, so the next attempt
+				//                        is the next model on the same account
+				//   limit per account -> the whole account cools, so the next attempt
+				//                        is the next account, then the next provider
+				// Before this the model rank dominated the key, which jumped to
+				// another account before trying the same account's next model.
+				key := pi*10000000 + ai*1000000 + rank*10000 + sc*100 + sp
+				out = append(out, candidate{Prov: p, Acc: a, Model: m, Tier: key})
 			}
 		}
 	}
-	if len(out) == 0 && req == "auto-strong" { // no ranked-strong model exists: use any usable ranked model
-		fb := "auto"
-		if avoid != "" {
-			fb += "!avoid=" + avoid
-		}
-		return g.candidates(fb)
-	}
+	// No silent downgrade: when nothing meets the capability the task needs, the
+	// list stays empty and the caller says which capability is missing. Running the
+	// work on a weaker model is exactly what the owner ruled out.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Tier < out[j].Tier })
 	return out
 }
@@ -383,7 +513,8 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		tr.Span("routing", routeBegin, nil, map[string]string{"candidates": strconv.Itoa(len(cs)), "requested": reqModel})
 	}
 	if len(cs) == 0 {
-		writeErr(w, 503, "مفيش أي موديل متاح لطلبك. ضيف حساب أو مفتاح من الواجهة، أو حدّث قائمة الموديلات.")
+		// say what is actually missing: the capability, not a generic "no model"
+		writeErr(w, 503, "مفيش "+capabilityAr(reqModel)+" متاح دلوقتي. المشكلة مش في الحساب: الطلب محتاج قدرة معيّنة ومفيش موديل مطابق لها متاح أو مستنفد حده. جرّب تاني بعد شوية أو زوّد موديل بالدرجة المطلوبة.")
 		return
 	}
 	var tried []attemptLog
@@ -477,7 +608,13 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 				g.logRequest(reqModel, tried, g.now().Sub(start), "ok")
 				return
 			}
-			copyFlush(w, resp.Body)
+			if projName != "" && g.quotaHasTokenBudget(projName) {
+				// streaming counts too: the provider's usage chunk, when it sends
+				// one, lands in the stream and is added after the last byte
+				copyFlushTokens(w, resp.Body, func(n int) { g.quotaAddTokens(projName, n) })
+			} else {
+				copyFlush(w, resp.Body)
+			}
 			resp.Body.Close()
 			tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, ""})
 			doneOK = true
@@ -596,6 +733,36 @@ func truncate(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// copyFlushTokens streams the body to the client unchanged and watches the tail
+// for the usage object a provider reports, so a streamed request counts against
+// the project's token budget exactly like a non-streamed one. The stream is
+// never buffered whole: only the last 64KB is kept for the usage scan.
+func copyFlushTokens(w http.ResponseWriter, r io.Reader, onUsage func(int)) {
+	fl, _ := w.(http.Flusher)
+	buf := make([]byte, 8192)
+	var tail []byte
+	const keep = 64 << 10
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			w.Write(buf[:n])
+			if fl != nil {
+				fl.Flush()
+			}
+			tail = append(tail, buf[:n]...)
+			if len(tail) > keep {
+				tail = tail[len(tail)-keep:]
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if n := quotaTokensFromStream(tail); n > 0 && onUsage != nil {
+		onUsage(n)
+	}
 }
 
 func copyFlush(w http.ResponseWriter, r io.Reader) {

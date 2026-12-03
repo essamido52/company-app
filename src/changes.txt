@@ -1,152 +1,22 @@
-NEW app/absorb.go
-NEW app/absorb_test.go
-NEW app/abtest.go
-NEW app/abtest_test.go
-NEW app/autosetup.go
-NEW app/bench.go
-NEW app/bench3_test.go
-NEW app/bench_test.go
-NEW app/benchan.go
-NEW app/benchgen.go
-NEW app/capability.go
-NEW app/catalog.go
-NEW app/catalog_test.go
-NEW app/chat2.go
-NEW app/chat2_test.go
-CHANGED app/chatsearch.go
-NEW app/chatsearch_cache_test.go
-NEW app/chatsearch_prefix_test.go
-NEW app/companyladder.go
-NEW app/companyladder_engine_test.go
-NEW app/companyladder_test.go
-NEW app/decisions.go
-NEW app/defaults.go
-NEW app/defaults_test.go
-CHANGED app/depsjustify_test.go
-NEW app/desktop.go
-NEW app/desktop_test.go
-NEW app/diag.go
-NEW app/discover.go
-NEW app/discover_test.go
-NEW app/docscount_test.go
-CHANGED app/doctext_pdf.go
-NEW app/doctext_pdf2_test.go
-NEW app/embeddings.go
-NEW app/embeddings_test.go
-NEW app/endpointscan.go
-NEW app/endpointscan_test.go
-CHANGED app/engine.go
-NEW app/engine_test.go
-NEW app/env.go
-NEW app/env_test.go
-NEW app/exportpkg.go
-NEW app/extras_test.go
-NEW app/features8.go
-NEW app/features8_test.go
-NEW app/friends.go
-NEW app/gates.go
-NEW app/gates2.go
-NEW app/gates3.go
-NEW app/gates4.go
-NEW app/gates5.go
-NEW app/gates_test.go
-NEW app/gateway_test.go
-NEW app/githubsync_test.go
-NEW app/hostguard_test.go
-NEW app/insights.go
-NEW app/insights_test.go
-NEW app/installers.go
-NEW app/janitor.go
-NEW app/janitor_test.go
-NEW app/library.go
-NEW app/library/packs.json
-NEW app/logging.go
-NEW app/logging_test.go
-CHANGED app/main.go
-NEW app/marketing.go
-NEW app/marketing_test.go
-NEW app/mcp_test.go
-NEW app/mcp_tools.go
-NEW app/mcp_tools_test.go
-NEW app/memory.go
-NEW app/memory_test.go
-CHANGED app/mktchannels.go
-CHANGED app/models.go
-NEW app/models_test.go
-NEW app/ops.go
-NEW app/ops_fix_test.go
-NEW app/ops_test.go
-NEW app/owner.go
-NEW app/owner_test.go
-NEW app/parallelprojects.go
-NEW app/parallelprojects_test.go
-NEW app/pdflines.go
-NEW app/pdflines_test.go
-NEW app/pii.go
-NEW app/pii_test.go
-NEW app/priorities.go
-NEW app/priorities_test.go
-NEW app/probe.go
-NEW app/probe_test.go
-NEW app/proc_other.go
-NEW app/proc_windows.go
-NEW app/protocols.go
-NEW app/protocols2.go
-NEW app/protocols_test.go
-NEW app/puter.go
-NEW app/puter_test.go
-NEW app/queue.go
-NEW app/rafeeq.go
-NEW app/rafeeq_machine_linux.go
-NEW app/rafeeq_machine_other.go
-NEW app/rafeeq_machine_windows.go
-NEW app/rollback_e2e_test.go
-NEW app/rules.go
-NEW app/sandbox.go
-CHANGED app/scorecard.go
-NEW app/scout.go
-NEW app/scout_test.go
-NEW app/search_norm_test.go
-NEW app/search_prefix_test.go
-NEW app/searchexact_test.go
-NEW app/selfcheck.go
-NEW app/selfcheck_test.go
-NEW app/selfreview.go
-NEW app/selfreview_test.go
-NEW app/selftest.go
-NEW app/semsearch.go
-NEW app/semsearch_test.go
-NEW app/settings.go
-NEW app/settings_test.go
-NEW app/skills.go
-NEW app/skillsimport.go
-NEW app/skillslib_test.go
-NEW app/skillslog.go
-NEW app/specialize.go
-NEW app/specialize_test.go
-CHANGED app/speed_test.go
-NEW app/storage.go
-NEW app/storage_test.go
-NEW app/streamwiring.go
-NEW app/toolcompress.go
-NEW app/toolcompress_test.go
-NEW app/toolkit.go
-NEW app/toolkit_test.go
-CHANGED app/types.go
-NEW app/ui/chat2.html
-CHANGED app/ui/index.html
-NEW app/ui/rafeeq.html
-NEW app/ui_audit_test.go
-NEW app/update_e2e_test.go
-NEW app/update_native_apply_test.go
-NEW app/update_native_test.go
-NEW app/update_test.go
-NEW app/watchdog.go
-NEW app/watchdog_test.go
-NEW app/wave2.go
-NEW app/wave2_test.go
-NEW catalog/catalog.json
-NEW cmd/rafeeq/main.go
-NEW cmd/zaynox/main.go
-NEW go.mod
-NEW go.sum
+== counts
+     16 CHANGED
+    146 NEW
+== changed files
+app/archsplit_test.go
+app/chatsearch.go
+app/depsjustify_test.go
+app/doctext_pdf.go
+app/engine.go
+app/failover_test.go
+app/main.go
+app/mktchannels.go
+app/models.go
+app/quota.go
+app/quota_test.go
+app/router.go
+app/scorecard.go
+app/speed_test.go
+app/types.go
+app/ui/index.html
+== new files count: 146
+== removed: 0

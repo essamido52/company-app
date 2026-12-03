@@ -217,7 +217,17 @@ func pdfCMapLine(line string, m map[uint16]string) {
 	if !ok || hi < lo || hi-lo > 4096 {
 		return
 	}
-	for k, dest := range hexes[2:] {
+	if len(hexes) == 3 { // "<lo> <hi> <destStart>": destStart counts up with the code
+		start, ok := pdfHexUint(hexes[2])
+		if !ok {
+			return
+		}
+		for code := lo; code <= hi; code++ {
+			m[uint16(code)] = string(rune(start + (code - lo)))
+		}
+		return
+	}
+	for k, dest := range hexes[2:] { // "<lo> <hi> [<d1> <d2> ...]"
 		code := lo + uint32(k)
 		if code > hi {
 			break
@@ -382,6 +392,76 @@ func pdfDecodeHexText(h string, uni map[uint16]string) string {
 	return b.String()
 }
 
+// pdfArabicForms maps the Arabic presentation forms (U+FE70..U+FEFC), the shapes
+// a PDF font draws, back to the base letters a reader types and searches for.
+var pdfArabicForms = func() map[rune]rune {
+	m := map[rune]rune{0xFE70: 0x0621, 0xFE71: 0x0621, 0xFE72: 0x0621, 0xFE74: 0x0621, 0xFE76: 0x0621, 0xFE77: 0x0621, 0xFE78: 0x0621, 0xFE79: 0x0621, 0xFE7A: 0x0621, 0xFE7B: 0x0621, 0xFE7C: 0x0621, 0xFE7D: 0x0621, 0xFE7E: 0x0621, 0xFE7F: 0x0621}
+	// each letter below has up to four shapes: isolated, final, initial, medial
+	letters := []struct {
+		base rune
+		form rune // first presentation form of this letter
+		n    int
+	}{
+		{0x0622, 0xFE81, 2}, {0x0623, 0xFE83, 2}, {0x0624, 0xFE85, 2}, {0x0625, 0xFE87, 2},
+		{0x0626, 0xFE89, 4}, {0x0627, 0xFE8D, 2}, {0x0628, 0xFE8F, 4}, {0x0629, 0xFE93, 2},
+		{0x062A, 0xFE95, 4}, {0x062B, 0xFE99, 4}, {0x062C, 0xFE9D, 4}, {0x062D, 0xFEA1, 4},
+		{0x062E, 0xFEA5, 4}, {0x062F, 0xFEA9, 2}, {0x0630, 0xFEAB, 2}, {0x0631, 0xFEAD, 2},
+		{0x0632, 0xFEAF, 2}, {0x0633, 0xFEB1, 4}, {0x0634, 0xFEB5, 4}, {0x0635, 0xFEB9, 4},
+		{0x0636, 0xFEBD, 4}, {0x0637, 0xFEC1, 4}, {0x0638, 0xFEC5, 4}, {0x0639, 0xFEC9, 4},
+		{0x063A, 0xFECD, 4}, {0x0641, 0xFED1, 4}, {0x0642, 0xFED5, 4}, {0x0643, 0xFED9, 4},
+		{0x0644, 0xFEDD, 4}, {0x0645, 0xFEE1, 4}, {0x0646, 0xFEE5, 4}, {0x0647, 0xFEE9, 4},
+		{0x0648, 0xFEED, 2}, {0x0649, 0xFEEF, 2}, {0x064A, 0xFEF1, 4},
+	}
+	for _, l := range letters {
+		for i := 0; i < l.n; i++ {
+			m[l.form+rune(i)] = l.base
+		}
+	}
+	// lam-alef ligatures
+	for i, base := range []rune{0x0622, 0x0623, 0x0625, 0x0627} {
+		m[0xFEF5+rune(2*i)] = base
+		m[0xFEF6+rune(2*i)] = base
+	}
+	return m
+}()
+
+// hasArabicForms reports whether the text carries drawn Arabic shapes rather than
+// typed letters, which is what tells us the run order is visual.
+func hasArabicForms(s string) bool {
+	for _, r := range s {
+		if r >= 0xFE70 && r <= 0xFEFC {
+			return true
+		}
+	}
+	return false
+}
+
+// pdfNormalizeArabic turns drawn shapes into the letters they stand for, so
+// "ﺎﻟﻔﺎﺗﻮرة" reads and searches as "الفاتورة".
+func pdfNormalizeArabic(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r >= 0xFE70 && r <= 0xFEFF }) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0xFEF5 && r <= 0xFEFC { // lam-alef ligature: two letters, not one
+			b.WriteString("لا")
+			continue
+		}
+		if base, ok := pdfArabicForms[r]; ok {
+			b.WriteRune(base)
+			continue
+		}
+		if r >= 0xFE70 && r <= 0xFEFF { // an unmapped shape: drop the bidi marks, keep the rest
+			if r >= 0xFEFF {
+				continue
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // pdfFixArabicOrder repairs the one thing a reader cannot guess: our own PDF
 // writer draws Arabic the way it looks, right to left, so the glyphs come out of
 // the content stream in visual order. Reversing each run of Arabic letters puts
@@ -445,12 +525,30 @@ func pdfTextFromFile(path string) (string, error) {
 		if visual {
 			// our own writer has no line structure in the stream, so the lines are
 			// rebuilt from the baseline of every drawn run
-			if t := strings.TrimSpace(strings.Join(pdfLinesFromRuns(pdfDrawRuns(st.data, uni)), "\n")); t != "" {
+			if t := strings.TrimSpace(strings.Join(pdfLinesFromRunsVisual(pdfDrawRuns(st.data, uni)), "\n")); t != "" {
+				parts = append(parts, t)
+			}
+			continue
+		}
+		if !visual {
+			// another writer also positions every run, so the same builder puts its
+			// lines and words in reading order
+			if t := strings.TrimSpace(strings.Join(pdfLinesFromRunsPlain(pdfDrawRuns(st.data, uni)), "\n")); t != "" {
 				parts = append(parts, t)
 			}
 			continue
 		}
 		if t := pdfStrings(st.data, uni, visual); strings.TrimSpace(t) != "" {
+			// A writer that draws shaped Arabic glyphs (the presentation forms) is
+			// drawing them in visual order, right to left, so each Arabic run is
+			// reversed back into reading order and the shapes become base letters.
+			// A writer that stores base letters already stores reading order, and is
+			// left alone.
+			if hasArabicForms(t) {
+				t = pdfNormalizeArabic(pdfReverseArabic(t))
+			} else {
+				t = pdfNormalizeArabic(t)
+			}
 			parts = append(parts, t)
 		}
 	}

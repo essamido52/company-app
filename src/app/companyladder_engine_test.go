@@ -14,25 +14,68 @@ const brokenBuildCode = goMod + "=== FILE: calc.go ===\npackage x\n\nfunc Add(a,
 
 const failingTestCode = goMod + "=== FILE: calc.go ===\npackage x\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n=== END ===\n=== FILE: calc_test.go ===\npackage x\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != 6 {\n\t\tt.Fatal(\"bad\")\n\t}\n}\n=== END ===\n"
 
-func TestLadderStepRoles(t *testing.T) {
-	g, e := engGW(t, buildLLM(nil))
-	_ = g
-	cases := []struct {
-		level int
-		role  string
-		hint  string
-	}{
-		{lvlBuilder, "فريق البناء", "auto-build"},
-		{lvlReviewer, "فريق المراجعة", "auto-build"},
-		{lvlTeamSupervisor, "مشرف الفريق", "auto-strong"},
-		{lvlGeneralSupervisor, "المشرف العام", "auto-strong"},
-		{lvlMaestro, "المدير", "auto-strong"},
-	}
-	for _, c := range cases {
-		role, hint := e.ladderStep(c.level)
-		if role != c.role || hint != c.hint {
-			t.Fatalf("level %d: (%q,%q), want (%q,%q)", c.level, role, hint, c.role, c.hint)
+func TestLadderBandsAreDistinct(t *testing.T) {
+	levels := []int{lvlMaestro, lvlGeneralSupervisor, lvlTeamSupervisor, lvlReviewer, lvlBuilder, lvlCourier}
+	seen := map[[2]int]bool{}
+	prevHi := 0
+	for _, lv := range levels {
+		lo, hi := ladderBand(lv)
+		if lo > hi {
+			t.Fatalf("level %d: band %d..%d is empty", lv, lo, hi)
 		}
+		if lo <= prevHi {
+			t.Fatalf("level %d starts at %d, which overlaps the rung above (ended at %d)", lv, lo, prevHi)
+		}
+		prevHi = hi
+		key := [2]int{lo, hi}
+		if seen[key] {
+			t.Fatalf("level %d reuses the band %v", lv, key)
+		}
+		seen[key] = true
+	}
+}
+
+// TestLadderStepGivesEachLevelItsOwnModel proves the six rungs really get six
+// different models out of the measured ranking, not three collapsed hints.
+func TestLadderStepGivesEachLevelItsOwnModel(t *testing.T) {
+	g, e := engGW(t, buildLLM(nil))
+	models := []string{"m01", "m02", "m03", "m04", "m05", "m06", "m07", "m08", "m09", "m10", "m11", "m12"}
+	setup(g, []Provider{{ID: "p1", Enabled: true, BaseURL: "http://127.0.0.1:1", RotateAccounts: true}},
+		[]Account{{ID: "a1", Provider: "p1", Enabled: true, Key: "k"}},
+		map[string][]string{"p1": models})
+	// m01 is the strongest measured model, m12 the weakest
+	g.benchMu.Lock()
+	g.bench = map[string]BenchRes{}
+	g.benchMu.Unlock()
+	for i, m := range models {
+		g.benchMu.Lock()
+		g.bench[m] = BenchRes{Passed: len(models) - i, Total: len(models), Score: float64(len(models)-i) / float64(len(models))}
+		g.benchMu.Unlock()
+	}
+
+	picked := map[string]int{}
+	for _, lv := range []int{lvlMaestro, lvlGeneralSupervisor, lvlTeamSupervisor, lvlReviewer, lvlBuilder, lvlCourier} {
+		role, hint := e.ladderStep(lv)
+		if !strings.HasPrefix(hint, "auto-band:") {
+			t.Fatalf("level %d (%s) hint = %q, want an auto-band", lv, role, hint)
+		}
+		cs := g.candidates(hint)
+		if len(cs) == 0 {
+			t.Fatalf("level %d (%s) has no candidate model", lv, role)
+		}
+		if prev, dup := picked[cs[0].Model]; dup {
+			t.Fatalf("level %d picked %s, which level %d already had", lv, cs[0].Model, prev)
+		}
+		picked[cs[0].Model] = lv
+		if lv == lvlMaestro && cs[0].Model != "m01" {
+			t.Fatalf("the maestro picked %s, want the strongest measured model m01", cs[0].Model)
+		}
+		if lv == lvlCourier && cs[0].Model != "m12" {
+			t.Fatalf("the courier picked %s, want the weakest measured model m12", cs[0].Model)
+		}
+	}
+	if len(picked) != 6 {
+		t.Fatalf("the six rungs only used %d different models", len(picked))
 	}
 }
 

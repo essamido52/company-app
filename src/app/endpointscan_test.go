@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -48,14 +49,34 @@ func TestScanEndpointsCountsEveryRegistrationForm(t *testing.T) {
 	}
 }
 
+func TestEndpointCountUsesManifestWhenNoSource(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "zaynox")
+	if err := os.WriteFile(exe, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n, label, note, scan := endpointCount(exe, 213)
+	if scan.Root != "routes_manifest.txt" {
+		t.Fatalf("expected the embedded manifest to answer, got %+v", scan)
+	}
+	if n != len(manifestRoutes()) || label != "من قايمة مدمجة" {
+		t.Fatalf("count = %d label = %q, want %d and the manifest label", n, label, len(manifestRoutes()))
+	}
+	if note == "" {
+		t.Fatal("no note explaining where the number came from")
+	}
+}
+
 func TestEndpointCountFallsBackToMinimum(t *testing.T) {
+	saved := routesManifest
+	routesManifest = ""
+	defer func() { routesManifest = saved }()
 	exe := filepath.Join(t.TempDir(), "zaynox")
 	if err := os.WriteFile(exe, []byte("binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	n, label, note, scan := endpointCount(exe, 213)
 	if scan.Found {
-		t.Fatalf("scan claims to have found source next to a lone binary: %+v", scan)
+		t.Fatalf("scan claims to have found something with no source and no manifest: %+v", scan)
 	}
 	if n != 213 || label != scoreUnknown {
 		t.Fatalf("count = %d label = %q, want 213 and %q", n, label, scoreUnknown)
@@ -88,5 +109,60 @@ func TestEndpointCountUsesSourceWhenPresent(t *testing.T) {
 	}
 	if label != "من مسح السورس" {
 		t.Fatalf("label = %q", label)
+	}
+}
+
+// TestRoutesManifestMatchesSource keeps the embedded route list honest: it
+// regenerates the list from the source and fails when the two drift apart, so a
+// released build can never carry a stale endpoint count.
+func TestRoutesManifestMatchesSource(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
+		t.Skip("source not present next to the tests")
+	}
+	found := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, rerr := os.ReadFile(f)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		for _, m := range endpointRouteRe.FindAllStringSubmatch(string(b), -1) {
+			if len(m) > 1 {
+				found[m[1]] = true
+			}
+		}
+	}
+	embedded := map[string]bool{}
+	for _, p := range manifestRoutes() {
+		embedded[p] = true
+	}
+	var missing, extra []string
+	for p := range found {
+		if !embedded[p] {
+			missing = append(missing, p)
+		}
+	}
+	for p := range embedded {
+		if !found[p] {
+			extra = append(extra, p)
+		}
+	}
+	if len(missing) > 0 || len(extra) > 0 {
+		t.Fatalf("routes_manifest.txt is out of date: %d routes missing (%v), %d stale (%v)", len(missing), missing, len(extra), extra)
+	}
+}
+
+func TestManifestRoutesReadable(t *testing.T) {
+	list := manifestRoutes()
+	if len(list) < 100 {
+		t.Fatalf("embedded manifest has %d routes, want the real list", len(list))
+	}
+	for _, p := range list {
+		if !strings.HasPrefix(p, "/") {
+			t.Fatalf("bad route in the manifest: %q", p)
+		}
 	}
 }

@@ -79,3 +79,43 @@ func TestSemPrefixDoesNotBeatExactWord(t *testing.T) {
 		}
 	}
 }
+
+// TestSemArabicPrepositionsFindWord proves the prefixes people actually type,
+// و / ب / ل and their combinations with ال, still find the bare word.
+func TestSemArabicPrepositionsFindWord(t *testing.T) {
+	docs := prefixCorpus()
+	for _, q := range []string{"والفاتورة", "بالفاتورة", "للفاتورة", "وفاتورة", "فاتورة"} {
+		hits, _, _ := semScore(docs, q)
+		if len(hits) == 0 {
+			t.Fatalf("%q found nothing", q)
+		}
+		if hits[0].Path != "store/invoice.go" {
+			t.Fatalf("%q: top hit = %s, want store/invoice.go", q, hits[0].Path)
+		}
+	}
+}
+
+// TestSemHamzaOnWawAndYaaFolds proves ؤ and ئ fold the way أ and إ already did,
+// so مسؤول and مسوول are the same word for search.
+func TestSemHamzaOnWawAndYaaFolds(t *testing.T) {
+	cases := [][2]string{
+		{"مسؤول", "مسوول"},
+		{"مسئول", "مسيول"},
+		{"رئيس", "رييس"},
+		{"مؤسسة", "موسسه"},
+	}
+	for _, c := range cases {
+		if a, b := strings.Join(semTokens(c[0]), " "), strings.Join(semTokens(c[1]), " "); a != b {
+			t.Fatalf("%q -> %q but %q -> %q", c[0], a, c[1], b)
+		}
+	}
+	docs := []semDoc{
+		semTestDoc("a/org.go", "package a\n\n// المؤسسة المسؤولة عن المشروع\n"),
+	}
+	for _, q := range []string{"مؤسسة", "مسؤولة", "المسوولة"} {
+		hits, _, _ := semScore(docs, q)
+		if len(hits) == 0 {
+			t.Fatalf("%q did not find the file", q)
+		}
+	}
+}

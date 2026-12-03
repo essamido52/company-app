@@ -49,6 +49,10 @@ func semNormRune(r rune) rune {
 	switch r {
 	case 'أ', 'إ', 'آ', 'ٱ':
 		return 'ا'
+	case 'ؤ':
+		return 'و'
+	case 'ئ':
+		return 'ي'
 	case 'ى':
 		return 'ي'
 	case 'ة':
@@ -178,9 +182,29 @@ const semPrefixMin = 3
 // first form is the word itself, the later ones are alternative spellings, so a
 // token that equals them exactly still counts.
 func semArticleForms(term string) []string {
-	forms := []string{term, "ال" + term}
-	if strings.HasPrefix(term, "ال") && len([]rune(term)) > 4 {
-		forms = append(forms, strings.TrimPrefix(term, "ال"))
+	forms := []string{term}
+	seen := map[string]bool{term: true}
+	add := func(f string) bool {
+		if len([]rune(f)) < semPrefixMin || seen[f] {
+			return false
+		}
+		seen[f] = true
+		forms = append(forms, f)
+		return true
+	}
+	prefixes := []string{"وال", "بال", "لل", "فال", "كال", "ال", "و", "ب", "ل"}
+	// Two passes are enough to cover the shapes people type: the word with a
+	// preposition in front, and the word with one taken off, including ل + ال
+	// which becomes لل in writing.
+	for pass := 0; pass < 2; pass++ {
+		for _, t := range append([]string(nil), forms...) {
+			for _, pre := range prefixes {
+				add(pre + t)
+				if strings.HasPrefix(t, pre) {
+					add(strings.TrimPrefix(t, pre))
+				}
+			}
+		}
 	}
 	return forms
 }

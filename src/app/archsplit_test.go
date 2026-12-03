@@ -25,9 +25,11 @@ func archGW(t *testing.T, models []string) *Gateway {
 }
 
 func TestArchSplitPick(t *testing.T) {
+	// tier 3 is not a fallback for code any more: the editor is the cheapest
+	// strong model, so mid-1 (tier 2), never small-1 (tier 3)
 	g := archGW(t, []string{"small-1", "big-1", "mid-1"})
 	a, e, _ := g.archPick()
-	if a == nil || e == nil || a.Model != "big-1" || e.Model != "small-1" {
+	if a == nil || e == nil || a.Model != "big-1" || e.Model != "mid-1" {
 		t.Fatalf("%+v %+v", a, e)
 	}
 }
@@ -46,13 +48,13 @@ func TestArchSplitSingleAndNone(t *testing.T) {
 }
 
 func TestArchSplitHTTP(t *testing.T) {
-	g := archGW(t, []string{"big-1", "small-1"})
+	g := archGW(t, []string{"big-1", "mid-1"})
 	if archCall(g, "POST", "/api/archsplit/plan", `{"task":"  "}`).Code != 400 {
 		t.Fatal("empty task must be 400")
 	}
 	w := archCall(g, "POST", "/api/archsplit/plan", `{"task":"ضيف زرار تصدير"}`)
 	var p archPlan
-	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Architect.Model != "big-1" || p.Editor.Model != "small-1" {
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Architect.Model != "big-1" || p.Editor.Model != "mid-1" {
 		t.Fatalf("%v %s", err, w.Body.String())
 	}
 	if !strings.Contains(p.ArchitectPrompt, "ضيف زرار تصدير") || !strings.Contains(p.ArchitectPrompt, "معايير القبول") || !strings.Contains(p.EditorPrompt, "{{step}}") {

@@ -254,3 +254,106 @@ func TestQuotaDailyRollsOver(t *testing.T) {
 		t.Fatalf("a total budget must not reset: %+v", q)
 	}
 }
+
+// A streamed request counts exactly like a plain one: one request against the
+// budget, and the token count the provider sends inside the stream.
+func quotaStreamGW(t *testing.T) *Gateway {
+	t.Helper()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "alpha"}}})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl, _ := w.(http.Flusher)
+		for _, chunk := range []string{
+			`data: {"choices":[{"delta":{"content":"an"}}]}`,
+			`data: {"choices":[{"delta":{"content":"swer"}}]}`,
+			`data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":25,"total_tokens":45}}`,
+			`data: [DONE]`,
+		} {
+			w.Write([]byte(chunk + "\n\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+	}))
+	t.Cleanup(up.Close)
+	g := testGW(t)
+	setup(g,
+		[]Provider{{ID: "custom", Name: "custom", BaseURL: "{base_url}", Enabled: true, LimitScope: "model", RotateAccounts: true}},
+		[]Account{{ID: "a1", Provider: "custom", Label: "k1", Key: "good", Enabled: true, Extra: map[string]string{"base_url": up.URL + "/v1"}}},
+		map[string][]string{"custom": {"alpha"}})
+	mux := http.NewServeMux()
+	g.registerQuota(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	if _, out := qpost(t, srv.URL, "/api/quota/set", map[string]any{"project": "ps", "max_tokens": 100}); out["error"] != nil {
+		t.Fatalf("set failed: %v", out["error"])
+	}
+	return g
+}
+
+func proxyStream(t *testing.T, g *Gateway, project string) *httptest.ResponseRecorder {
+	t.Helper()
+	body := `{"model":"alpha","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Project", project)
+	rec := httptest.NewRecorder()
+	g.Proxy(rec, req)
+	return rec
+}
+
+func TestQuotaCountsStreamingRequests(t *testing.T) {
+	g := quotaStreamGW(t)
+	rec := proxyStream(t, g, "ps")
+	if rec.Code != 200 {
+		t.Fatalf("stream must pass: %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"an"`) || !strings.Contains(rec.Body.String(), `"swer"`) {
+		t.Fatalf("the stream must reach the client unchanged, got %q", rec.Body.String())
+	}
+	q := g.quotaFor("ps")
+	if q.UsedReq != 1 {
+		t.Fatalf("a streamed request must count against the request budget, got %+v", q)
+	}
+	if q.UsedTokens != 45 {
+		t.Fatalf("the usage chunk inside the stream must be counted, got %+v", q)
+	}
+	// and it must stop the project when the budget is spent
+	proxyStream(t, g, "ps")
+	proxyStream(t, g, "ps")
+	rec = proxyStream(t, g, "ps")
+	if rec.Code != 429 {
+		t.Fatalf("over budget must refuse a stream too: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestQuotaStreamWithoutUsageStillCountsTheRequest(t *testing.T) {
+	g := testGW(t)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "alpha"}}})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(up.Close)
+	setup(g,
+		[]Provider{{ID: "custom", Name: "custom", BaseURL: "{base_url}", Enabled: true, LimitScope: "model", RotateAccounts: true}},
+		[]Account{{ID: "a1", Provider: "custom", Label: "k1", Key: "good", Enabled: true, Extra: map[string]string{"base_url": up.URL + "/v1"}}},
+		map[string][]string{"custom": {"alpha"}})
+	mux := http.NewServeMux()
+	g.registerQuota(mux)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	qpost(t, srv.URL, "/api/quota/set", map[string]any{"project": "pn", "max_tokens": 100, "max_requests": 5})
+	proxyStream(t, g, "pn")
+	q := g.quotaFor("pn")
+	if q.UsedReq != 1 || q.UsedTokens != 0 {
+		t.Fatalf("no usage in the stream means tokens stay 0 but the request counts, got %+v", q)
+	}
+}

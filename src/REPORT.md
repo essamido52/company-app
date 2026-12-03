@@ -6,53 +6,96 @@ Built from the working tree at `/tmp/h25/w/src` (module `companyapp`, main packa
 
 ```
 $ go test -count=1 ./app
-ok  	companyapp/app	91.902s
+ok  	companyapp/app	93.143s
 ```
 
 Full suite green, run from the module directory, immediately before packaging.
 
-## What changed since handoff47
+## The six audit findings, in the order they were fixed
 
-11 files changed, 141 new, 0 removed. Full list in `changes.txt` inside this package.
+### 1. The company ladder is wired, and every level has its own model
+- `app/companyladder.go` — `ladderBand(level)` gives each of the six levels its own band
+  (maestro 1-1, general-supervisor 2-2, team-supervisor 3-3, reviewer 4-6, builder 7-12,
+  courier 13-huge), `ladderStep` returns `auto-band:<lo>:<hi>`, and `ladderNextLevel` picks
+  the rung from the error kind: a failing test jumps straight to the rung that fixes tests,
+  anything else climbs one level at a time.
+- `app/router.go` — `bandCandidates` orders a band by measured benchmark score, then real-run
+  quality, then tier. An unmeasured model sorts after every measured one; a band past the end
+  falls back to the weakest band, never the strongest.
+- `app/engine.go` — the attempt loop walks the ladder; the architect override applies to
+  attempt 1 only.
+- Tests: `TestLadderBandsAreDistinct`, `TestLadderStepGivesEachLevelItsOwnModel` (12 measured
+  models, 6 distinct picks), `TestEngineWalksTheLadderOnRepeatedFailures` (real engine: a broken
+  build stays with builder, a failing test escalates to reviewer).
 
-### Search (English / Arabic / mixed / code identifiers)
-- `app/semsearch.go` — Arabic normalisation (hamza, taa marbuta, alef maqsura, tashkeel, tatweel U+0640, Arabic-Indic digits U+0660-0669 and U+06F0-06F9, presentation forms U+FE70-U+FEFF, lam-alef ligature split, bidi/zero-width marks with a same-script rule); exact identifier matching (a typed symbol or file name ranks the file that holds it, exact case then case-insensitive); Arabic prefix matching with optional definite article.
-- `app/search_norm_test.go`, `app/searchexact_test.go`, `app/search_prefix_test.go` — 12 tests.
-- `app/chatsearch.go` — index cache keyed on a fingerprint of the session files (name, size, mtime) with a 5 minute ceiling; prefix matching with the same article rule as project search.
-- `app/chatsearch_cache_test.go`, `app/chatsearch_prefix_test.go` — 8 tests.
+### 2. PDF text from another program, and word order inside a line
+- `app/doctext_pdf.go` — `bfrange` in a ToUnicode CMap is `<lo> <hi> <destStart>` and the
+  destination counts up with the code; we used to read only the first value, which is why
+  Chrome's "123" came out "505". `pdfArabicForms` folds every Arabic presentation form back to
+  its base letter, and the lam-alef ligature becomes two letters.
+- `app/pdflines.go` — reading order is rebuilt from the x position of every drawn run, never
+  from the order it appears in the stream: a line that reads right to left has its words
+  reversed while each number keeps its digits, gaps come from the drawn x distances (a writer
+  that draws one glyph per run leaves no space characters at all), and a line is reversed only
+  when its Arabic was drawn as shaped glyphs, so a writer that stores base letters in reading
+  order is left alone.
+- Verified against a real Chrome PDF (`/tmp/h25/chrome-ar.pdf`, printed by headless Chrome):
+  "الفاتورة رقم 123 بتاريخ 2026-12-03", "Total amount: 1,250.75 EGP",
+  "مرحبا بك في زينوكس، هذا سطر عربي طويل للاختبار".
+- Verified against our own exported PDF (`/tmp/h25/live-report.pdf`): "التاريخ 03-12-2026: 23:14",
+  "1. اعمل ملف js.new/src فيه دالة جمع", "المشروع drydemo:".
+- Tests: `TestPDFRangeDestinationCountsUp`, `TestPDFPresentationFormsBecomeLetters`,
+  `TestPDFReverseArabicRun`, `TestPDFReadingOrderMixedLine`, `TestPDFReadingOrderKeepsNumbersIntact`.
 
-### PDF
-- `app/doctext_pdf.go` — ASCII85Decode, skipping embedded font programs and images, hex strings through the document's own ToUnicode CMaps, Arabic letter-order repair for documents written by our own writer.
-- `app/pdflines.go` — line rebuilding by baseline y from Td / Tm, reading order inside a line, the space the stream does not carry.
-- `app/doctext_pdf2_test.go`, `app/pdflines_test.go` — 10 tests.
+### 3. The endpoint source-scan count works in the shipped layout
+- `app/routes_manifest.txt` (302 routes) is generated from source and embedded with `//go:embed`
+  in `app/endpointscan.go`. `endpointCount` goes: source scan (source next to the binary) →
+  embedded manifest (only when `registered*2 >= len(list)`, so a small test mux keeps its own
+  count) → the honest minimum label.
+- Tests: `TestRoutesManifestMatchesSource` (fails on drift), `TestManifestRoutesReadable`,
+  `TestEndpointCountUsesManifestWhenNoSource`, `TestEndpointCountFallsBackToMinimum`.
 
-### Company ladder
-- `app/companyladder.go` — the structure from `company-app-design-decisions.md`: courier, builder team, reviewer team, per-team supervisor, general supervisor, maestro; an error is fixed at the lowest capable level and escalates one rung at a time; the model for a rung is the cheapest measured model that meets its strength; general and project rules ride along on every step.
-- `app/engine.go` — the attempt loop now walks the ladder (the old attempt-number switch is gone), and each escalation emits an Arabic event.
-- `app/companyladder_test.go`, `app/companyladder_engine_test.go` — 7 tests, one of which drives the real engine through a broken build and a failing test and reads the events table.
+### 4. Arabic search: و/ب/ل prefixes and ؤ/ئ folding
+- `app/semsearch.go` — `semNormRune` folds ؤ→و and ئ→ي; `semArticleForms` handles و/ب/ل and
+  their combinations with ال in both directions over two passes (ل+ال = لل), minimum 3 runes,
+  shared by project and chat search.
+- Tests: `TestSemArabicPrepositionsFindWord`, `TestSemHamzaOnWawAndYaaFolds`.
 
-### Scorecard
-- `app/endpointscan.go`, `app/scorecard.go` — when the source sits next to the binary the endpoint count comes from scanning the Go files (every `regAPI`, `mux.HandleFunc` and `mux.Handle` registration, deduplicated); when it does not, the old "minimum" label and note stay.
-- `app/endpointscan_test.go` — 3 tests.
+### 5. Router failover: the two agreed rules, no silent downgrade, an honest stop message
+- `app/router.go` — one explicit order, provider then account then the strongest model of that
+  account. What separates the two rules is the scope of the cooldown: a per-model limit cools
+  that model only, so the next attempt is the next model on the same account; a per-account
+  limit cools the whole account, so the next attempt is the next account, then the next
+  provider. Before this the model rank dominated the key and jumped to another account first.
+- The silent downgrade is gone: the `auto-strong` → `auto` fallback is removed, and tier 3 is no
+  longer accepted by `auto` or `auto-strong` (`auto-build` keeps the medium band on purpose).
+  When nothing meets the capability the candidate list stays empty.
+- The stop message names the missing capability in Arabic ("مفيش موديل قوي للمهمة دي متاح
+  دلوقتي...") instead of telling the owner to add an account.
+- `app/archsplit.go` now takes the editor from the cheapest strong model, not tier 3.
+- Tests: `TestPerAccountOrderExhaustsThisAccountFirst`,
+  `TestPerModelOrderPrefersNextModelOnSameAccount`, `TestNoDowngradeForStrongRequests`,
+  `TestStopMessageNamesTheMissingCapability`, `TestCoolUntilFollowsTheLimitScope`.
+- Verified on a running app: `POST /v1/chat/completions` with `model: auto-strong` and only a
+  medium model configured answers 503 with the capability message above.
 
-### Earlier in this release (already in handoff47 and before)
-ToUnicode CMap in the PDF writer, team roles proven in the engine, lint gate, self-review, MCP add/delete UI, speed work on `/api/tools` and `/api/env`, zstd/sqlite justification, marketing channel limits, Rafeeq owner card and host guard, docs and score pages.
+### 6. Quota counting includes streaming requests
+- `app/router.go` — `copyFlushTokens` passes the stream through unchanged and watches the last
+  64KB for the usage object a provider reports; `app/quota.go` gains `quotaTokensFromStream` and
+  `quotaTokensFromUsageObj`. Request counting already covered streams; token counting did not.
+- Tests: `TestQuotaCountsStreamingRequests` (one request, 45 tokens from the usage chunk, then
+  429 when the budget is spent), `TestQuotaStreamWithoutUsageStillCountsTheRequest`.
 
-## Verified
+## Verified vs not tested
 
-- `go test -count=1 ./app` green (91.902s) — 60+ tests including every test listed above.
-- Live on the running app (port 8795, `COMPANYAPP_HOME=/tmp/h25/homeC`):
-  - `/api/doctext` on a real PDF exported by the app returns readable Arabic, in reading order, line by line.
-  - `/api/scorecard` reports `endpoints: 302` with the label "من مسح السورس" (source scan over 188 Go files), instead of the old floor of 213.
-  - `/api/search/chat` returns hits for "تسجي" and "التسجيل" (both 2 hits), and the status endpoint shows `index_cache {builds: 1, reuses: 5}`.
-  - `/api/semsearch` returns hits for "الفات", "المشرو", "chatSearc", "semNorm".
-- Recall measurement on the unit corpus for the Arabic folds: 5/7 (71%) before, 7/7 (100%) after.
-- Live before/after measurement on the real corpus (app source + an Arabic document extracted from the app's own PDF): 9/9 top-10 hits and MRR 1.000 both before and after, so no regression; the run also caught a real regression in the invisible-mark rule which was fixed and covered by a test.
+Verified by a real run:
+- Full test suite green (93.143s).
+- Chrome-produced PDF extraction, both the digits and the Arabic reading order.
+- Our own exported PDF reading order.
+- The failover stop message on the running app.
 
-## Not verified
-
-- No run with real provider models: every engine test uses the fake provider. The ladder, failover and gates have not been exercised against a paid/real endpoint here.
-- Windows-only steps remain unproven: `.bat` swap execution, shell restart, rollback to `.prev`, real Windows asset download, sqlite/zstd numbers on Windows.
-- PDF extraction of documents from other writers: no ToUnicode means no way to map glyphs; such a file extracts what its stream says.
-- Mixed-direction lines in our own PDF: Arabic runs and their order are correct, but a line that mixes Latin and Arabic can still order the Latin segments the way the writer drew them ("- Zaynox تقرير drydemo" instead of "تقرير drydemo - Zaynox"). A full bidi reorder is not implemented.
-- Instagram 2200 characters / 30 hashtags: still not confirmed from the Instagram reference page itself.
+Not tested here:
+- Anything that needs a real Windows machine or the native PySide6 shell.
+- The streaming quota against a real provider (only against a local upstream in the tests and
+  through the real proxy handler).
+- A PDF from Word or Acrobat: only Chrome and our own writer were checked.

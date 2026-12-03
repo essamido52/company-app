@@ -320,3 +320,56 @@ func (g *Gateway) registerQuota(mux *http.ServeMux) {
 		jsonOut(w, map[string]any{"ok": "اتصفّر العدّاد", "quota": st})
 	})
 }
+
+// quotaTokensFromStream reads the token count out of a streamed response. It
+// takes the last usage object found, which is the one providers send at the end
+// of the stream, and answers 0 when the provider reported none.
+func quotaTokensFromStream(b []byte) int {
+	total := 0
+	for i := 0; i+7 <= len(b); i++ {
+		if b[i] != '"' || string(b[i:i+7]) != `"usage"` {
+			continue
+		}
+		j := i + 7
+		for j < len(b) && (b[j] == ' ' || b[j] == ':' || b[j] == '\t') {
+			j++
+		}
+		if j >= len(b) || b[j] != '{' {
+			continue
+		}
+		// take the balanced object that follows
+		depth := 0
+		for k := j; k < len(b); k++ {
+			switch b[k] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+			}
+			if depth == 0 {
+				if n := quotaTokensFromUsageObj(b[j : k+1]); n > 0 {
+					total = n
+				}
+				break
+			}
+		}
+	}
+	return total
+}
+
+// quotaTokensFromUsageObj reads one usage object, the shape a streamed response
+// carries inside a data line.
+func quotaTokensFromUsageObj(b []byte) int {
+	var out struct {
+		TotalTokens int `json:"total_tokens"`
+		Prompt      int `json:"prompt_tokens"`
+		Completion  int `json:"completion_tokens"`
+	}
+	if json.Unmarshal(b, &out) != nil {
+		return 0
+	}
+	if out.TotalTokens > 0 {
+		return out.TotalTokens
+	}
+	return out.Prompt + out.Completion
+}

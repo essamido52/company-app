@@ -7,6 +7,7 @@ package app
 // When the source is not there, the old honest label stays.
 
 import (
+	_ "embed"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,6 +15,14 @@ import (
 	"sort"
 	"strings"
 )
+
+// routesManifest is the list of routes this build registers, generated from the
+// source and carried inside the binary. A released build ships without the
+// source, so this is what makes the endpoint count real there instead of a floor.
+// A test regenerates it from the source and fails when the two drift apart.
+//
+//go:embed routes_manifest.txt
+var routesManifest string
 
 // endpointScan is what the source scan found.
 type endpointScan struct {
@@ -127,5 +136,27 @@ func endpointCount(exe string, registered int) (int, string, string, endpointSca
 	if scan.Found {
 		return len(scan.Paths), "من مسح السورس", "العدد مقروء من ملفات Go اللي جنب البرنامج (" + itoa(scan.Files) + " ملف).", scan
 	}
-	return registered, scoreUnknown, "عدد الـendpoints المسجلة عن طريق regAPI بس، وده حد أدنى. السورس مش جنب البرنامج فمقدرناش نعد الباقي.", scan
+	// The manifest describes the whole program. A tiny mux (a test, or a stripped
+	// build that wired almost nothing) is not that program, so its own count stands.
+	if list := manifestRoutes(); len(list) > 0 && registered*2 >= len(list) {
+		scan.Found = true
+		scan.Paths = list
+		scan.Root = "routes_manifest.txt"
+		scan.Note = "العدد من قايمة الـroutes المدمجة في البرنامج وقت البناء، فالعدد حقيقي حتى لو السورس مش موجود."
+		return len(list), "من قايمة مدمجة", "العدد مقروء من قايمة الـroutes اللي اتبنت مع البرنامج (" + itoa(len(list)) + " مسار)، ودي متولدة من السورس ومتحققة باختبار.", scan
+	}
+	return registered, scoreUnknown, "عدد الـendpoints المسجلة عن طريق regAPI بس، وده حد أدنى. مفيش سورس ولا قايمة مدمجة فمقدرناش نعد الباقي.", scan
+}
+
+// manifestRoutes reads the embedded route list. An empty or missing manifest
+// leaves the caller on the honest minimum label.
+func manifestRoutes() []string {
+	var out []string
+	for _, line := range strings.Split(routesManifest, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "/") {
+			out = append(out, line)
+		}
+	}
+	return out
 }

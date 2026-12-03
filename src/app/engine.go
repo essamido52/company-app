@@ -560,14 +560,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			level = next
 			role, hint = e.ladderStep(level)
 		}
-		// Architect first, editor after: when two tiers are available the first
-		// attempt plans with the strongest model and later attempts edit with the
-		// cheaper one. Without two tiers the ladder above stands on its own.
-		if arch, edit, _ := e.g.archPick(); arch != nil && edit != nil && arch.Model != edit.Model {
-			if attempt == 1 {
+		// The first attempt plans before it builds, and that plan is the architect's
+		// job. After that the ladder decides who works, not the architect split.
+		if attempt == 1 {
+			if arch, edit, _ := e.g.archPick(); arch != nil && edit != nil && arch.Model != edit.Model {
 				role, hint = "المعماري", "auto-strong"
-			} else if level == lvlBuilder || level == lvlReviewer {
-				role, hint = "المحرر", "auto-build"
 			}
 		}
 		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text
