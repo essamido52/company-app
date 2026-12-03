@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -273,7 +272,21 @@ func (g *Gateway) skillsInject(task, scope string) string {
 	if len(picks) == 0 {
 		return ""
 	}
-	sort.SliceStable(picks, func(i, j int) bool { return picks[i].score > picks[j].score })
+	// Stream B wiring: experience breaks ties between equally matching skills.
+	cs := make([]skillCandidate, 0, len(picks))
+	byName := map[string]libSkill{}
+	for _, p := range picks {
+		cs = append(cs, skillCandidate{Name: p.s.Name, Match: p.score})
+		byName[p.s.Name] = p.s
+	}
+	ranked := rankSkillCandidates(cs, skillExpFrom(g.skillsRecent(skillInjectionLogMax), g.skillsLoad()), g.now())
+	ordered := make([]pick, 0, len(ranked))
+	for _, c := range ranked {
+		if sk, ok := byName[c.Name]; ok {
+			ordered = append(ordered, pick{sk, c.Final})
+		}
+	}
+	picks = ordered
 	var b strings.Builder
 	var names []string
 	used := 0
