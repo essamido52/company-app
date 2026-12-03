@@ -293,5 +293,8 @@ func (g *Gateway) registerExtras(mux *http.ServeMux) {
 	g.registerStreamC(mux)
 	g.registerSkillsRank(mux)
 	g.registerSkillsRisk(mux)
+	g.registerChatSearch(mux)
+	g.registerDocText(mux)
+	g.registerRepoPack(mux)
 	g.registerCompress(mux)
 }

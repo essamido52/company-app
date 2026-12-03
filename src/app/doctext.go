@@ -1,0 +1,299 @@
+package app
+
+// Stream G3: turn an uploaded document into plain text for the model.
+// markitdown-inspired, but native: docx, xlsx and pptx are zip files with XML
+// inside, so the standard library is enough. PDF needs a real parser and is not
+// supported here (it says so plainly instead of guessing).
+
+import (
+	"archive/zip"
+	"encoding/xml"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const docTextMaxBytes = 8 << 20
+
+// docTextKind names the converter that will be used for a file name.
+func docTextKind(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".docx":
+		return "docx"
+	case ".xlsx":
+		return "xlsx"
+	case ".pptx":
+		return "pptx"
+	case ".pdf":
+		return "pdf"
+	case ".txt", ".md", ".json", ".go", ".py", ".js", ".csv", ".html", ".xml", ".yaml", ".yml":
+		return "text"
+	}
+	return ""
+}
+
+// docTextSupported lists what the converter can read, for the UI hint.
+func docTextSupported() []string { return []string{"docx", "xlsx", "pptx", "text"} }
+
+// docTextFromFile returns the plain text of a supported document.
+func docTextFromFile(path string) (string, string, error) {
+	kind := docTextKind(path)
+	if kind == "" {
+		return "", "", errors.New("نوع الملف ده مش مدعوم. المدعوم: docx و xlsx و pptx والملفات النصية")
+	}
+	if kind == "pdf" {
+		return "", kind, errors.New("PDF محتاج قارئ متخصص ومش مدعوم هنا. حوّله لنص أو استخدم صيغة تانية")
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", kind, errors.New("الملف مش موجود")
+	}
+	if fi.Size() > docTextMaxBytes {
+		return "", kind, errors.New("الملف كبير أكتر من 8 ميجا، قسّمه الأول")
+	}
+	if kind == "text" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return "", kind, errors.New("مقدرناش نقرا الملف")
+		}
+		return string(b), kind, nil
+	}
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return "", kind, errors.New("الملف تالف أو مش ملف Office سليم")
+	}
+	defer zr.Close()
+	switch kind {
+	case "docx":
+		return docxText(zr), kind, nil
+	case "xlsx":
+		return xlsxText(zr), kind, nil
+	case "pptx":
+		return pptxText(zr), kind, nil
+	}
+	return "", kind, nil
+}
+
+// zipFileText reads one member as text, capped.
+func zipFileText(zr *zip.ReadCloser, name string) string {
+	for _, f := range zr.File {
+		if f.Name != name {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return ""
+		}
+		defer rc.Close()
+		b, _ := io.ReadAll(io.LimitReader(rc, docTextMaxBytes))
+		return string(b)
+	}
+	return ""
+}
+
+// xmlText pulls the character data out of an XML fragment, putting a newline at
+// every element in newlineAt (paragraphs, rows, slides).
+func xmlText(raw string, newlineAt map[string]bool) string {
+	dec := xml.NewDecoder(strings.NewReader(raw))
+	var b strings.Builder
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.CharData:
+			b.Write(t)
+		case xml.StartElement:
+			if t.Name.Local == "tab" {
+				b.WriteString("\t")
+			}
+		case xml.EndElement:
+			if newlineAt[t.Name.Local] {
+				b.WriteString("\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+func tidyDocText(s string) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	blank := false
+	for _, l := range lines {
+		l = strings.Join(strings.Fields(l), " ")
+		if l == "" {
+			if blank {
+				continue
+			}
+			blank = true
+		} else {
+			blank = false
+		}
+		out = append(out, l)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func docxText(zr *zip.ReadCloser) string {
+	raw := zipFileText(zr, "word/document.xml")
+	return tidyDocText(xmlText(raw, map[string]bool{"p": true, "br": true, "tr": true, "tc": true}))
+}
+
+func pptxText(zr *zip.ReadCloser) string {
+	var slides []string
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "ppt/slides/slide") && strings.HasSuffix(f.Name, ".xml") {
+			slides = append(slides, f.Name)
+		}
+	}
+	sort.Strings(slides)
+	var b strings.Builder
+	for i, name := range slides {
+		b.WriteString("--- شريحة " + itoaSD(i+1) + " ---\n")
+		b.WriteString(tidyDocText(xmlText(zipFileText(zr, name), map[string]bool{"p": true, "br": true})))
+		b.WriteString("\n")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// xlsxText reads the shared strings and then every worksheet, row by row.
+func xlsxText(zr *zip.ReadCloser) string {
+	var shared []string
+	raw := zipFileText(zr, "xl/sharedStrings.xml")
+	if raw != "" {
+		dec := xml.NewDecoder(strings.NewReader(raw))
+		var cur strings.Builder
+		inSI := false
+		for {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			switch t := tok.(type) {
+			case xml.StartElement:
+				if t.Name.Local == "si" {
+					inSI = true
+					cur.Reset()
+				}
+			case xml.CharData:
+				if inSI {
+					cur.Write(t)
+				}
+			case xml.EndElement:
+				if t.Name.Local == "si" {
+					shared = append(shared, cur.String())
+					inSI = false
+				}
+			}
+		}
+	}
+	var sheets []string
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "xl/worksheets/sheet") && strings.HasSuffix(f.Name, ".xml") {
+			sheets = append(sheets, f.Name)
+		}
+	}
+	sort.Strings(sheets)
+	var out []string
+	for i, name := range sheets {
+		out = append(out, "--- شيت "+itoaSD(i+1)+" ---")
+		dec := xml.NewDecoder(strings.NewReader(zipFileText(zr, name)))
+		var row []string
+		cellType := ""
+		var cell strings.Builder
+		for {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			switch t := tok.(type) {
+			case xml.StartElement:
+				switch t.Name.Local {
+				case "c":
+					cellType = ""
+					cell.Reset()
+					for _, a := range t.Attr {
+						if a.Name.Local == "t" {
+							cellType = a.Value
+						}
+					}
+				case "v", "t":
+					// value text follows
+				}
+			case xml.CharData:
+				cell.Write(t)
+			case xml.EndElement:
+				switch t.Name.Local {
+				case "c":
+					v := strings.TrimSpace(cell.String())
+					if cellType == "s" {
+						if n, err := parseSmallInt(v); err == nil && n >= 0 && n < len(shared) {
+							v = shared[n]
+						}
+					}
+					row = append(row, v)
+				case "row":
+					out = append(out, strings.Join(row, " | "))
+					row = nil
+				}
+			}
+		}
+	}
+	return tidyDocText(strings.Join(out, "\n"))
+}
+
+// parseSmallInt keeps the xlsx shared-string lookup dependency free.
+func parseSmallInt(s string) (int, error) {
+	if s == "" {
+		return -1, errors.New("empty")
+	}
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return -1, errors.New("not a number")
+		}
+		n = n*10 + int(r-'0')
+		if n > 1<<20 {
+			return -1, errors.New("too big")
+		}
+	}
+	return n, nil
+}
+
+func (g *Gateway) registerDocText(mux *http.ServeMux) {
+	g.regAPI(mux, "/api/doctext", func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimSpace(r.URL.Query().Get("path"))
+		if path == "" && r.Method == http.MethodPost {
+			var in struct {
+				Path string `json:"path"`
+			}
+			if readJSONBody(w, r, &in) {
+				path = strings.TrimSpace(in.Path)
+			}
+		}
+		if path == "" {
+			jsonOut(w, map[string]any{"ok": false, "hint": "ابعت مسار الملف في path. المدعوم: " + strings.Join(docTextSupported(), ", ")})
+			return
+		}
+		text, kind, err := docTextFromFile(path)
+		if err != nil {
+			jsonOut(w, map[string]any{"ok": false, "kind": kind, "hint": err.Error()})
+			return
+		}
+		res := map[string]any{"ok": true, "kind": kind, "chars": len(text), "text": text, "local_only": true}
+		if text == "" {
+			res["hint"] = "الملف اتقرا بس مفيش نص جواه"
+		}
+		jsonOut(w, res)
+	})
+	g.regAPI(mux, "/api/doctext/status", func(w http.ResponseWriter, r *http.Request) {
+		jsonOut(w, map[string]any{"supported": docTextSupported(), "pdf": "not supported",
+			"note": "كل التحويل بيحصل محليًا بالـstdlib. مفيش أي رفع لأي خدمة."})
+	})
+}
