@@ -5,6 +5,8 @@ package app
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -20,5 +22,8 @@ func killPID(pid int) {
 
 // killByExe ends every process running this exe, restarts included.
 func killByExe(exe string) {
+	ext := filepath.Ext(exe)
+	prev := strings.TrimSuffix(exe, ext) + ".prev" + ext
 	_ = exec.Command("pkill", "-f", exe).Run()
+	_ = exec.Command("pkill", "-f", prev).Run()
 }

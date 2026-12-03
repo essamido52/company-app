@@ -24,7 +24,7 @@ func fakeRelease(t *testing.T, tag, script string, badSum bool) *httptest.Server
 	var zb bytes.Buffer
 	zw := zip.NewWriter(&zb)
 	f, _ := zw.Create("CompanyApp/CompanyApp.exe")
-	f.Write([]byte(script))
+	f.Write(fakeProgramBytes(t, script))
 	zw.Close()
 	sum := sha256.Sum256(zb.Bytes())
 	hexs := hex.EncodeToString(sum[:])

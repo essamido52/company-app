@@ -8,7 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -90,18 +93,65 @@ func startTestProcess(t *testing.T, exe, dir string, env []string, extra ...func
 		case <-time.After(15 * time.Second):
 			t.Logf("process %d did not exit after kill", cmd.Process.Pid)
 		}
-		// the exe is free once it can be opened for writing
-		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			f, err := os.OpenFile(exe, os.O_WRONLY, 0)
-			if err == nil {
-				f.Close()
-				return
+		// an exe is free once it can be opened for writing (or is gone); the updater's
+		// backup (<name>.prev.exe) is the image the old process ran from
+		ext := filepath.Ext(exe)
+		for _, p := range []string{exe, strings.TrimSuffix(exe, ext) + ".prev" + ext} {
+			free := false
+			for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+				f, err := os.OpenFile(p, os.O_WRONLY, 0)
+				if err == nil {
+					f.Close()
+					free = true
+					break
+				}
+				if os.IsNotExist(err) {
+					free = true
+					break
+				}
 			}
-			if os.IsNotExist(err) {
-				return
+			if !free {
+				t.Logf("%s is still locked after the kill", p)
 			}
 		}
-		t.Logf("%s is still locked after the kill", exe)
 	})
 	return cmd, exited
+}
+
+var fakeExeCache sync.Map
+
+var fakeVersionRe = regexp.MustCompile(`(?s)^#!/bin/sh\necho (\S+) (\S+)`)
+
+// fakeProgramBytes is the "downloaded binary" of an update test. On Unix a small
+// shell script is a real program. Windows cannot run one, so there the same script
+// text is turned into a real exe that prints the same --version line; text that is
+// not a script (garbage on purpose) stays as it is.
+func fakeProgramBytes(t *testing.T, script string) []byte {
+	t.Helper()
+	m := fakeVersionRe.FindStringSubmatch(script)
+	if (runtime.GOOS != "windows" && os.Getenv("ZAYNOX_FAKE_EXE") == "") || m == nil {
+		return []byte(script)
+	}
+	line := m[1] + " " + m[2]
+	if b, ok := fakeExeCache.Load(line); ok {
+		return b.([]byte)
+	}
+	dir := t.TempDir()
+	src := "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tif len(os.Args) > 1 && os.Args[1] == \"--version\" {\n\t\tfmt.Println(\"" + line + "\")\n\t\treturn\n\t}\n\tos.Exit(1)\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "fake.exe")
+	cmd := exec.Command("go", "build", "-o", out, "main.go")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GO111MODULE=off")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake program: %v %s", err, b)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeExeCache.Store(line, b)
+	return b
 }
