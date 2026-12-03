@@ -92,7 +92,6 @@ func (g *Gateway) registerStreamC(mux *http.ServeMux) {
 	g.regAPI(mux, "/api/diff/list", g.handleDiffList)
 	g.regAPI(mux, "/api/git/milestone", g.handleGitMilestone)
 	g.regAPI(mux, "/api/git/log", g.handleGitLog)
-	g.regAPI(mux, "/api/websearch", g.handleWebSearch)
 	g.regAPI(mux, "/api/websearch/settings", g.handleWebSearchSettings)
 	g.regAPI(mux, "/api/run/log", g.handleRunLog)
 	g.regAPI(mux, "/api/run/logs", g.handleRunLogs)

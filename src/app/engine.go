@@ -524,10 +524,21 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	var feedback, lastSig string
 	same := 0
 	var firstFail []GateResult
+	var hist []stuckStep
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
 		r.set(func(s *RunState) { s.Attempt = attempt })
 		// company ladder: build team (medium models) -> supervisor (strong) -> general supervisor/manager (strongest, benchmark-ranked)
 		role, hint := "فريق البناء", "auto-build"
+		// Architect first, editor after: when two tiers are available the first
+		// attempt plans with the strongest model and later attempts edit with the
+		// cheaper one. Without two tiers the old ladder stays exactly as it was.
+		if arch, edit, _ := e.g.archPick(); arch != nil && edit != nil && arch.Model != edit.Model {
+			if attempt == 1 {
+				role, hint = "المعماري", "auto-strong"
+			} else {
+				role, hint = "المحرر", "auto-build"
+			}
+		}
 		switch {
 		case attempt == 3 || attempt == 4:
 			role, hint = "المشرف", "auto-strong"
@@ -548,6 +559,12 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			if same >= 1 {
 				prompt += "\n\nتنبيه: نفس الخطأ اتكرر " + fmt.Sprint(same+1) + " مرات. الطريقة اللي بتجربها مش شغالة. غيّر الأسلوب بالكامل وماتكررش نفس الحل."
 				e.emit(project, "info", "الشركة", "", it.Num, "نفس الخطأ اتكرر، بطلب من الموديل يغيّر الأسلوب")
+			}
+			hist = append(hist, stuckStep{Action: "attempt", Target: it.Text, Error: sig})
+			if v := detectStuck(hist); v.Verdict == "stuck" && attempt >= 3 {
+				e.emit(project, "error", "الشركة", "", it.Num, "حلقة متكررة: "+v.Reason+" ("+v.Suggestion+")")
+				e.g.fireCheckFail(project, it.Num, v.Reason)
+				return false
 			}
 			prompt += "\n\nمحاولتك السابقة اترفضت للأسباب دي، صلّحها كلها:\n" + feedback
 			if attempt > 3 {
@@ -632,6 +649,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				bad += "مسار مرفوض: " + f.Path + "\n"
 				continue
 			}
+			if ok, why := e.g.writeGate(role, f.Path, len(files)); !ok {
+				bad += "مرفوض (" + f.Path + "): " + why + "\n"
+				e.emit(project, "info", role, "", it.Num, "الكتابة اتوقفت: "+why)
+				continue
+			}
 			e.g.Mem.BackupBeforeWrite(project, dir, f.Path)
 			os.MkdirAll(filepath.Dir(full), 0o755)
 			if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
@@ -662,6 +684,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				feedback = "عدد الفحوصات اللي اتطبقت قليل (" + fmt.Sprint(len(passed)) + "). لازم يبقى فيه كود وبناء واختبارات حقيقية."
 			}
 			e.emit(project, "error", "الفحوصات", "", it.Num, strings.TrimSpace(feedback))
+			e.g.fireCheckFail(project, it.Num, feedback)
 			continue
 		}
 		// independent review by a separate call

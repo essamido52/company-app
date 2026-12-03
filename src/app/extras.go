@@ -296,5 +296,13 @@ func (g *Gateway) registerExtras(mux *http.ServeMux) {
 	g.registerChatSearch(mux)
 	g.registerDocText(mux)
 	g.registerRepoPack(mux)
+	g.registerEventTrigger(mux)
+	g.registerRecipes(mux)
+	g.registerStuckDetect(mux)
+	g.registerArchSplit(mux)
+	g.registerRoleperm(mux)
+	g.registerAutoapprove(mux)
+	g.registerH4(mux)
+	g.startTriggerWatch()
 	g.registerCompress(mux)
 }
