@@ -828,7 +828,7 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 		return errors.New("مفيش exe جوه ملف التحديث")
 	}
 	dir := filepath.Dir(exePath)
-	tmp := filepath.Join(dir, exeName+".new")
+	tmp := filepath.Join(dir, updateTmpName(exeName))
 	if err := os.WriteFile(tmp, newExe, 0o755); err != nil {
 		return err
 	}
@@ -1353,4 +1353,15 @@ func (g *Gateway) handleUpdateSelfTest(w http.ResponseWriter, r *http.Request) {
 	steps = append(steps, step{"تجهيز النسخة في مجلد التحديث", true, "اتجهزت في " + filepath.Dir(script)})
 	steps = append(steps, step{"التبديل", false, "متوقف بالسؤال ده: الفحص بيسيب النسخة مجهزة ومابيبدلش حاجة. البرنامج الحالي زي ما هو."})
 	jsonOut(w, map[string]any{"ok": true, "steps": steps, "current": Version, "latest": info.Latest, "bytes": len(zb)})
+}
+
+// updateTmpName is the staging name for the downloaded exe. The version check starts
+// it as a program, and Windows decides what may start by the extension: a name that
+// ends in ".new" cannot be launched, so there the ".exe" stays last (App.new.exe).
+func updateTmpName(exeName string) string {
+	ext := filepath.Ext(exeName)
+	if strings.EqualFold(ext, ".exe") {
+		return strings.TrimSuffix(exeName, ext) + ".new" + ext
+	}
+	return exeName + ".new"
 }

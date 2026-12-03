@@ -37,9 +37,11 @@ func (g *Gateway) cleanupPass() cleanupResult {
 	// 1) update leftovers next to the exe: a dead .new download (>1h) and an old
 	// quarantined .bad (>7d). The .prev rollback backup is never touched.
 	if exe, err := exePathFn(); err == nil {
-		if st, err := os.Stat(exe + ".new"); err == nil && time.Since(st.ModTime()) > time.Hour {
-			rm(exe + ".new")
-			res.Notes = append(res.Notes, "بقايا تحميل تحديث قديم")
+		for _, staged := range []string{exe + ".new", filepath.Join(filepath.Dir(exe), updateTmpName(filepath.Base(exe)))} {
+			if st, err := os.Stat(staged); err == nil && time.Since(st.ModTime()) > time.Hour {
+				rm(staged)
+				res.Notes = append(res.Notes, "بقايا تحميل تحديث قديم")
+			}
 		}
 		if st, err := os.Stat(exe + ".bad"); err == nil && time.Since(st.ModTime()) > 7*24*time.Hour {
 			rm(exe + ".bad")

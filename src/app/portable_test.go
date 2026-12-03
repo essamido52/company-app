@@ -55,3 +55,11 @@ func exeName(base string) string {
 	}
 	return base
 }
+
+func TestUpdateTmpNameKeepsExeLast(t *testing.T) {
+	for in, want := range map[string]string{"CompanyApp.exe": "CompanyApp.new.exe", "Zaynox.EXE": "Zaynox.new.EXE", "CompanyApp": "CompanyApp.new"} {
+		if got := updateTmpName(in); got != want {
+			t.Errorf("updateTmpName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -506,7 +507,11 @@ func TestGitHubE2EExport(t *testing.T) {
 	if r.Refs["main"] != commit || c.Message != "e2e push" || c.Parent != e2eSHA("commit", "acme/priv", "seed") {
 		t.Fatalf("commit chain: ref=%s commit=%s %+v", r.Refs["main"], commit, c)
 	}
-	if m := r.Trees[c.Tree]["run.sh"].Mode; m != "100755" {
+	wantMode := "100755"
+	if runtime.GOOS == "windows" {
+		wantMode = "100644" // NTFS has no exec bit to read, so the app has none to record
+	}
+	if m := r.Trees[c.Tree]["run.sh"].Mode; m != wantMode {
 		t.Fatalf("exec bit lost: %s", m)
 	}
 	if m := r.Trees[c.Tree]["main.go"].Mode; m != "100644" {

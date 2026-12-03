@@ -371,7 +371,9 @@ func TestAuditMCPAndScoutDiscovery(t *testing.T) {
 	g, ac := auditGateway(t)
 
 	// local stdio MCP discovery: a config like Claude Desktop's, pointing at the helper
-	cfg := `{"mcpServers":{"audit-stdio":{"command":"` + os.Args[0] + `","args":["-test.run=TestMCPHelperProcess"],"env":{"GO_MCP_HELPER":"1"}}}}`
+	cfgB, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"audit-stdio": map[string]any{
+		"command": os.Args[0], "args": []string{"-test.run=TestMCPHelperProcess"}, "env": map[string]string{"GO_MCP_HELPER": "1"}}}})
+	cfg := string(cfgB) // marshalled: a Windows path has backslashes that raw text would break
 	os.MkdirAll(g.P.Config(), 0o755)
 	if err := os.WriteFile(filepath.Join(g.P.Config(), "mcp.json"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
