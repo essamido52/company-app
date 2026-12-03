@@ -145,8 +145,16 @@ func TestPDFTextCopiesBackAsArabic(t *testing.T) {
 	var tried []string
 	cands := []cand{{"python", nil}, {"py", []string{"-3"}}, {"python3", nil}}
 	if p := os.Getenv("ZAYNOX_PYTHON"); p != "" {
-		// CI names the exact interpreter it installed pypdf into: no guessing
-		cands = []cand{{p, nil}}
+		// CI names the interpreter it installed pypdf into: try it first, with the
+		// evidence of every step, then fall back to the search
+		native := filepath.FromSlash(p)
+		_, serr := os.Stat(native)
+		var so, se bytes.Buffer
+		direct := exec.Command(native, "-c", "print(1)")
+		direct.Stdout, direct.Stderr = &so, &se
+		derr := direct.Run()
+		tried = append(tried, fmt.Sprintf("ZAYNOX_PYTHON=%q -> FromSlash %q: stat err=%v; direct run of -c print(1) err=%v stdout=%q stderr=%q", p, native, serr, derr, strings.TrimSpace(so.String()), strings.TrimSpace(se.String())))
+		cands = append([]cand{{native, nil}, {p, nil}}, cands...)
 	}
 	for _, c := range cands {
 		p, err := exec.LookPath(c.name)
