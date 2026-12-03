@@ -278,6 +278,8 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 	mux.HandleFunc("/api/run/pause", run(func(p string) error { e().Pause(p, true); return nil }))
 	mux.HandleFunc("/api/run/resume", run(func(p string) error { e().Pause(p, false); return nil }))
 	mux.HandleFunc("/api/run/stop", run(func(p string) error { e().Stop(p); return nil }))
+	// preview the next item without writing anything (معاينة قبل الكتابة)
+	mux.HandleFunc("/api/run/dry", g.handleRunDry)
 	mux.HandleFunc("/api/run/stopall", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
 			writeErr(w, 405, "POST only")
