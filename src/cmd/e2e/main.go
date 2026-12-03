@@ -279,8 +279,10 @@ func main() {
 		}
 	}
 	report("E10-run-has-independent-review", sawReview && fake.Stats().ByRole["review"] >= 2, "review events=%v, reviewer calls=%d", sawReview, fake.Stats().ByRole["review"])
+	// E11 live preview really serves the project's own index.html
+	os.WriteFile(filepath.Join(home, "projects", "p1", "index.html"), []byte("<h1>preview-marker</h1>"), 0o644)
 	c, b, _ = get("/preview/p1/")
-	report("E11-live-preview-route", c < 500, "GET /preview/p1/ -> %d", c)
+	report("E11-live-preview-route", c == 200 && strings.Contains(string(b), "preview-marker"), "GET /preview/p1/ -> %d (serves the project index.html)", c)
 
 	// E12 ladder: forced failures escalate, the run still ends done
 	fake.Reset()

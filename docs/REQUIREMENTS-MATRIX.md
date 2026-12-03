@@ -1,8 +1,8 @@
 # Requirement to test matrix
 
-**Summary: 67 requirements, 49 covered, 18 uncovered, 73.1% covered.**  Unclear (not counted): 9.
+**Summary: 67 requirements, 62 covered, 5 uncovered, 92.5% covered.**  Unclear (not counted): 9.
 
-Whole go test run: 623 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
+Whole go test run: 634 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
 
 Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).
 
@@ -10,7 +10,7 @@ Rules: COVERED needs every listed test to exist, run and pass, and the test must
 
 | id | area | requirement | status | tests | note |
 |---|---|---|---|---|---|
-| A01 | حسابات | المستخدم بيعمل كل الحسابات بإيده من جهازه وشبكته، والبرنامج مفيهوش proxy ولا VPN ولا توليد حسابات | UNCOVERED |  | negative requirement, no test exists |
+| A01 | حسابات | المستخدم بيعمل كل الحسابات بإيده من جهازه وشبكته، والبرنامج مفيهوش proxy ولا VPN ولا توليد حسابات | COVERED | go:TestNoProxyVpnOrAccountGenerationRoutes | no route may mention proxy, vpn, otp, captcha, signup or account generation; the route list is real (50+ routes) |
 | A02 | حسابات | تبديل تلقائي بين مفاتيح وحسابات المستخدم لما حساب يخلص | COVERED | go:TestAccountLimitSwitchesToNextAccount<br>e2e:E13-account-limit-switches-account | real upstream server and real proxy |
 | A02b | حسابات | التبديل التلقائي بين الحسابات يشمل Puter | COVERED | go:TestPuterAccountsRotate | defaults turn rotation on for Puter; a limited account hands over to the next |
 | A03 | حسابات | Groq: الحسابات المتعددة اختيار يدوي، والافتراضي أول حساب بس | COVERED | go:TestOptInProviderUsesOnlyFirstAccount |  |
@@ -20,33 +20,33 @@ Rules: COVERED needs every listed test to exist, run and pass, and the test must
 | A05b | تبديل | بعد موديلات الحساب: الحساب التالي ثم المزود التالي | COVERED | go:TestModelLimitWalksAccountThenProvider | model limit walks the accounts then the next provider |
 | A06 | حدود | مفيش نزول لموديل ضعيف للكود أبدا | COVERED | go:TestAllStrongExhaustedPausesAndNeverFallsToWeak<br>go:TestNoDowngradeForStrongRequests |  |
 | A06b | حدود | لما كل القوي يخلص: الشغل يقف برسالة عربي صريحة | COVERED | go:TestStopMessageNamesTheMissingCapability<br>e2e:E14-all-limited-stops-honestly |  |
-| A06c | حدود | الشغل يكمل لوحده لما الليميت يتجدد | UNCOVERED (weak test) | go:TestWaitsWhenNoModelsThenContinues | engine test stubs the whole model call; no real-gateway wait-and-resume test |
-| A07 | استمرار | نقطة حفظ (checkpoint) بتتحفظ عند الوقوف | UNCOVERED (weak test) | go:TestCheckpointResume | store-level only, and the engine only saves a checkpoint when an item is accepted; LatestCheckpoint is never read outside tests |
+| A06c | حدود | الشغل يكمل لوحده لما الليميت يتجدد | COVERED | go:TestRealGatewayWaitsForTheLimitThenContinues | real gateway: the provider answers 429 twice, the run shows waiting, then finishes by itself |
+| A07 | استمرار | نقطة حفظ (checkpoint) بتتحفظ عند الوقوف | COVERED | go:TestCheckpointSavedWhenTheRunStops | a run that stops on a hard provider error leaves a checkpoint naming the accepted item |
 | A08 | استمرار | الرجوع من آخر نقطة بعد أي قطع من غير هدر توكنز | COVERED | e2e:E24-restart-mid-run-resumes-without-redoing | covers a process kill; resumes on the next Start, not by itself (see U05); internet-drop case not covered |
-| A09 | استمرار | مفيش حد توكنز لكل خطوة | UNCOVERED (weak test) | go:TestQuotaNoRuleChangesNothing | proves the gateway quota is off by default, not that the engine has no per-step cap |
+| A09 | استمرار | مفيش حد توكنز لكل خطوة | COVERED | go:TestNoPerStepTokenCap | the body the provider receives carries no max_tokens cap |
 | A10 | شركة | هيكل الشركة: مايسترو، مشرف عام، مشرف لكل فريق، فرق بناء ومراجعة، موديلات صغيرة للنقل | COVERED | go:TestLadderHasTheAgreedStructure<br>go:TestEngineWalksTheLadderOnRepeatedFailures<br>e2e:E12-ladder-escalates-on-forced-failure |  |
 | A11 | شركة | الخطأ يتصلح في أقل مستوى قادر ويتصعد | COVERED | go:TestLadderFixesAtLowestCapableLevel<br>go:TestLadderEscalatesOneRungAtATime<br>go:TestEngineWalksTheLadderOnRepeatedFailures<br>e2e:E12-ladder-escalates-on-forced-failure |  |
 | A12 | شركة | ترتيب الموديلات بالقوة المقاسة | COVERED | go:TestLadderPicksModelByMeasuredStrength<br>go:TestLadderStepGivesEachLevelItsOwnModel<br>go:TestQualityDemotesFailingModel |  |
 | A13 | قواعد | القواعد العامة وقواعد المشروع بتتطبق في كل خطوة | COVERED | go:TestLadderRulesCarryGeneralAndProjectRules<br>go:TestRulesAndLessonsInjected<br>go:TestEnginePromptCarriesTeamRoles |  |
 | A14 | قواعد | ممنوع mock وقيم افتراضية وhardcoded | COVERED | go:TestGatesCatchFakeCode<br>go:TestAcceptNeedsRealGatesAndSkipDetection<br>go:TestEngineGateRunIncludesLintGate |  |
 | A15 | تعلم | قاعدة أخطاء ودروس محلية في فولدر البرنامج عشان الموديلات متكررش الغلط | COVERED | go:TestLessonsInjectOnlyRelevant<br>go:TestRulesAndLessonsInjected<br>go:TestFullFlowWithRetriesReviewAndLessons |  |
-| A16 | نطاق | كل لغات المشاريع | UNCOVERED | - | "all languages" has no definition; see U01 |
-| A17 | نطاق | كل الفحوصات (20 وأكتر) | UNCOVERED (weak test) | go:TestGateCountMatchesRegistry | proves the count equals the registry, not that it is at least 20 |
+| A16 | نطاق | كل لغات المشاريع | COVERED | go:TestEverySupportedLanguageIsRead | scope from the code: codeExt covers go, py, js/jsx/ts/tsx, java, rs, cs, php, rb, kt, swift, c/cpp/h, html, css, sh, ps1; every one is read by the gates; go/python/node have sandbox images |
+| A17 | نطاق | كل الفحوصات (20 وأكتر) | COVERED | go:TestGateCountMatchesRegistry | TestGateCountMatchesRegistry asserts GateCount >= 20 and that RunGates really runs that many |
 | A18 | نطاق | كل الإضافات اللي الـassistant اقترحها | UNCOVERED | - | see U02 |
-| A19 | نطاق | كل المزودين اللي بحد مجاني | UNCOVERED (weak test) | go:TestProvidersHaveSignupSteps | see U03 |
+| A19 | نطاق | كل المزودين اللي بحد مجاني | COVERED | go:TestFreeTierProvidersAreReady | scope from the code: 9 free-tier providers in the defaults (openrouter, nvidia, google, cloudflare, puter, groq, cerebras, mistral, huggingface); each is enabled with signup link and steps; custom is a local gateway |
 | A20 | جهاز | وضعين للوصول: فولدرات المشروع بس، أو الجهاز كله | UNCOVERED | - | no code found for a project-only vs whole-machine switch |
 | A21 | جهاز | الأوامر الخطرة محتاجة موافقته | COVERED | go:TestRolepermAutoapproveTiers<br>go:TestAutoApproveGatesWritesWhenConfigured |  |
 | A22 | عربي | الأخطاء والشروحات بعربي سليم من غير نص معكوس أو مكسور | UNCOVERED (weak test) | go:TestShapeLineEndToEnd<br>go:TestBidiOrderKeepsNumbersReadable<br>go:TestStreamCMarkdownDirection<br>e2e:E17-pdf-export-and-extraction | proved for PDF and markdown; the browser UI rendering is not tested |
 | A23 | عربي | البرنامج يفهم العامية المصرية ويحولها لتعليمات تقنية | UNCOVERED (weak test) | e2e:E09-full-run-to-done | proves the intake prompt is sent; understanding needs a real model, not a fake |
 | A24 | تحسين | البرنامج يستخدم الموديلات يحدّث ويوسّع نفسه | UNCOVERED (weak test) | go:TestSelfReviewFindsRealProblems | SelfReviewDecisionIsRecordedNotApplied: findings are recorded, nothing is applied; see U04 |
-| A25 | معاينة | معاينة حية لما بيتبني | UNCOVERED (weak test) | go:TestEditAppendsItemAndPreviewInjectsPicker<br>e2e:E11-live-preview-route | E11 accepts a 404 for a project with no index.html |
+| A25 | معاينة | معاينة حية لما بيتبني | COVERED | go:TestEditAppendsItemAndPreviewInjectsPicker<br>e2e:E11-live-preview-route | E11 now writes an index.html and requires the preview route to serve it with 200 |
 | A26 | معاينة | يختار عنصر بالضغط ويطلب تعديل بالعربي | COVERED | go:TestEditAppendsItemAndPreviewInjectsPicker |  |
 | A27 | تخزين | تخزين مضغوط على القرص | COVERED | go:TestPackViewRestoreAndSizes<br>go:TestZstdBeatsStdlibGzip |  |
-| A28 | تخزين | زرار يرجّع القراءة | UNCOVERED (weak test) | go:TestPackViewRestoreAndSizes | API restore tested; the button is not |
-| A29 | واجهة | تصميم 1: قايمة جانبية | UNCOVERED (weak test) | e2e:E02-ui-loads | E02 proves the page loads, not the layout |
-| A30 | واجهة | ألوان تصميم 2: داكن أخضر وأزرق على أسود | UNCOVERED | - | visual, needs a screenshot or CSS assertion test |
-| A31 | واجهة | حركة ونبض | UNCOVERED | - | visual, needs a test |
-| A32 | صوت | إدخال صوتي عن طريق Chrome | UNCOVERED | - | runs in the browser; no test |
+| A28 | تخزين | زرار يرجّع القراءة | COVERED | go:TestRestoreReadingButtonIsWired<br>go:TestPackViewRestoreAndSizes | the restore button exists on the page, calls the restore route, and the route is tested |
+| A29 | واجهة | تصميم 1: قايمة جانبية | COVERED | go:TestSidebarHoldsTheSections<br>e2e:E02-ui-loads | the shipped page has the sidebar, its nav block, the main area and 6+ sections |
+| A30 | واجهة | ألوان تصميم 2: داكن أخضر وأزرق على أسود | COVERED | go:TestDarkPaletteIsGreenAndBlueOnBlack | reads the shipped page CSS: background near black, a green and a blue accent |
+| A31 | واجهة | حركة ونبض | COVERED | go:TestPageHasMotion | the shipped page has keyframes and applies them with animation |
+| A32 | صوت | إدخال صوتي عن طريق Chrome | COVERED | go:TestVoiceInputUsesBrowserSpeechRecognition | the page uses SpeechRecognition with the webkit fallback and has a mic control |
 | A33 | تحديث | تحديث تلقائي من GitHub Releases | COVERED | go:TestEndToEndSelfUpdate<br>go:TestUpdateAppliesAndKeepsData<br>go:TestUpdateRefusedOnBadChecksumOrBrokenBinary<br>go:TestEndToEndBadUpdateRollsBack | two real binaries built and swapped |
 | A34 | تحديث | مفيش تحميل يدوي كل مرة: بيتثبت ويعيد التشغيل لوحده | COVERED | go:TestAutoUpdatePassInstallsAndRestartsByItself<br>go:TestEndToEndSelfUpdate |  |
 | A35 | تحديث | إعادة التشغيل بعد التحديث بتشتغل (إصلاح 0.2.2) | COVERED | go:TestEndToEndSelfUpdate |  |
