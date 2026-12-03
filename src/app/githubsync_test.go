@@ -16,10 +16,7 @@ import (
 
 func s3GW(t *testing.T) *Gateway {
 	g := testGW(t)
-	m, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	t.Cleanup(func() { m.Close() })
 	return g

@@ -10,10 +10,7 @@ import (
 func testMem(t *testing.T) (*Memory, string) {
 	t.Helper()
 	root := t.TempDir()
-	m, err := OpenMemory(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, root)
 	t.Cleanup(func() { m.Close() })
 	return m, root
 }
@@ -96,7 +93,7 @@ func TestCheckpointResume(t *testing.T) {
 	m.SaveCheckpoint("p", 3, "قبل قطع النت", `{"step":"x"}`)
 	m.SaveCheckpoint("p", 4, "بعد", `{"step":"y"}`)
 	m.Close()
-	m2, _ := OpenMemory(root) // simulate restart
+	m2 := openTestStore(t, root) // simulate restart
 	defer m2.Close()
 	c, _ := m2.LatestCheckpoint("p")
 	if c == nil || c.Item != 4 || c.State != `{"step":"y"}` {

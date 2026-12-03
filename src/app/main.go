@@ -122,6 +122,25 @@ type persisted struct {
 	Dropped      map[string]bool      `json:"dropped,omitempty"`
 }
 
+// async runs a background write and keeps it counted, so teardown can wait.
+func (g *Gateway) async(f func()) {
+	if g.closing.Load() {
+		return
+	}
+	g.bg.Add(1)
+	go func() {
+		defer g.bg.Done()
+		f()
+	}()
+}
+
+// waitBackground blocks until every background write this gateway started has
+// finished. Tests call it before their temp folder is removed.
+func (g *Gateway) waitBackground() {
+	g.closing.Store(true)
+	g.bg.Wait()
+}
+
 func (g *Gateway) saveState() {
 	g.mu.Lock()
 	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}

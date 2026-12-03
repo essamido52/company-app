@@ -95,10 +95,7 @@ func auditGateway(t *testing.T) (*Gateway, *auditClient) {
 	t.Cleanup(up.Close)
 
 	g := testGW(t)
-	m, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	e := g.engine()
 	e.Retry = 20 * time.Millisecond
@@ -440,7 +437,7 @@ func TestAuditMCPAndScoutDiscovery(t *testing.T) {
 
 func TestBusyForUpdateOnlyRunningBlocks(t *testing.T) {
 	g := testGW(t)
-	m, _ := OpenMemory(g.P.Root)
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	e := g.engine()
 	for _, status := range []string{"waiting", "paused", "blocked", "done", "stopped"} {

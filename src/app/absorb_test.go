@@ -22,9 +22,20 @@ func TestImportOpenCode(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
-	cfgDir := filepath.Join(home, ".config", "opencode")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+	// the importer checks UserConfigDir()/opencode first, which is %AppData% on
+	// Windows: the fixture has to be where the importer looks on this OS, not only
+	// in the unix-style folder. Both are written, so the test means the same thing
+	// on every machine and never depends on a real OpenCode install.
+	cfgRoot, err := os.UserConfigDir()
+	if err != nil {
 		t.Fatal(err)
+	}
+	cfgDir := filepath.Join(cfgRoot, "opencode")
+	legacyDir := filepath.Join(home, ".config", "opencode")
+	for _, d := range []string{cfgDir, legacyDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg := `{
   // OpenCode allows comments
@@ -34,6 +45,9 @@ func TestImportOpenCode(t *testing.T) {
     "nokey": {"options": {}}
   }
 }`
+	if err := os.WriteFile(filepath.Join(legacyDir, "opencode.jsonc"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(cfgDir, "opencode.json"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}

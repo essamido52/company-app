@@ -376,7 +376,7 @@ func (g *Gateway) markOK(a Account, p Provider, model string) {
 	st.LastError = ""
 	g.lastUsed, g.lastUsedProv = model, p.ID
 	g.usage[p.ID+"/"+model]++
-	go g.saveState()
+	g.async(g.saveState)
 	delete(g.strikes, coolKey(p, a, model))
 }
 

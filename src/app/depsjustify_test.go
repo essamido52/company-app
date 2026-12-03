@@ -83,10 +83,7 @@ func TestZstdBeatsStdlibGzip(t *testing.T) {
 func TestSQLiteBeatsJSONStoreOnRealSizes(t *testing.T) {
 	const n = 2000
 	dir := t.TempDir()
-	m, err := OpenMemory(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, dir)
 	defer m.Close()
 	t0 := time.Now()
 	for i := 1; i <= n; i++ {

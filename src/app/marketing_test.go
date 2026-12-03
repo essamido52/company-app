@@ -15,10 +15,7 @@ import (
 // up as never-viewed, and the SEO check reads the real HTML files.
 func TestMarketingAnalyticsAndSEO(t *testing.T) {
 	g := testGW(t)
-	mem, err := OpenMemory(g.P.Data())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mem := openTestStore(t, g.P.Data())
 	g.Mem = mem
 	defer mem.Close()
 

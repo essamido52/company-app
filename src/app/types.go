@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -109,58 +110,64 @@ type Gateway struct {
 	// updateSrcOverride lets a test point the updater at its own server. A real
 	// build keeps the update source pinned (see update.go).
 	updateSrcOverride bool
-	Providers         []Provider
-	apiRoutes         []string
-	Accounts          []Account
-	Tiers             []TierRule
-	Models            map[string][]string // provider id -> model ids
-	DesignModels      map[string][]string // provider id -> image models, design phase only (never chat/code)
-	cool              map[string]time.Time
-	strikes           map[string]int
-	usage             map[string]int
-	paidBlocked       map[string]bool // provider/model permanently excluded (billing error seen)
-	dropped           map[string]bool
-	settings          appSettings
-	lastHousekeep     string
-	semMu             sync.Mutex
-	semCache          semCacheStore
-	chatIdxMu         sync.Mutex // chat search index cache, so a search does not rebuild from disk
-	chatIdxSig        string
-	chatIdxDocs       []chatSearchDoc
-	chatIdxSess       int
-	chatIdxAt         time.Time
-	chatIdxHits       int
-	chatIdxBuilds     int
-	acc               map[string]*accState
-	Now               func() time.Time
-	client            httpDoer
-	logMu             sync.Mutex
-	Mem               *Memory
-	lastUpdate        UpdateInfo
-	lastCheckAt       time.Time
-	lastApply         string // what the last auto-install attempt did (ok or the failure reason)
-	lastApplyAt       time.Time
-	updState          string // live update-apply step, shown in settings (see setUpdateState)
-	updStateAt        time.Time
-	probe             *probeState
-	benchSt           *benchState
-	lastProbe         time.Time
-	lastUsed          string // the model that last answered a real request (the active model)
-	lastUsedProv      string
-	needRouterKey     bool
-	envCache          []EnvItem
-	envAt             time.Time
-	envBusy           bool
-	lastCleanup       cleanupResult
-	lastCheckLine     string
-	lastCheckLogAt    time.Time
-	Eng               *Engine
-	bench             map[string]BenchRes
-	benchMu           sync.RWMutex
-	capDropped        capCounts
-	capMu             sync.Mutex
-	lastImport        importResult
-	importSig         string
-	mcp               *mcpState
-	scout             *scoutState
+	// bg tracks the writes the program starts in the background (state, view
+	// logs), so a test can wait for them instead of removing the folder under a
+	// writer that is still running.
+	bg sync.WaitGroup
+	// closing stops new background writes once the gateway is being torn down.
+	closing        atomic.Bool
+	Providers      []Provider
+	apiRoutes      []string
+	Accounts       []Account
+	Tiers          []TierRule
+	Models         map[string][]string // provider id -> model ids
+	DesignModels   map[string][]string // provider id -> image models, design phase only (never chat/code)
+	cool           map[string]time.Time
+	strikes        map[string]int
+	usage          map[string]int
+	paidBlocked    map[string]bool // provider/model permanently excluded (billing error seen)
+	dropped        map[string]bool
+	settings       appSettings
+	lastHousekeep  string
+	semMu          sync.Mutex
+	semCache       semCacheStore
+	chatIdxMu      sync.Mutex // chat search index cache, so a search does not rebuild from disk
+	chatIdxSig     string
+	chatIdxDocs    []chatSearchDoc
+	chatIdxSess    int
+	chatIdxAt      time.Time
+	chatIdxHits    int
+	chatIdxBuilds  int
+	acc            map[string]*accState
+	Now            func() time.Time
+	client         httpDoer
+	logMu          sync.Mutex
+	Mem            *Memory
+	lastUpdate     UpdateInfo
+	lastCheckAt    time.Time
+	lastApply      string // what the last auto-install attempt did (ok or the failure reason)
+	lastApplyAt    time.Time
+	updState       string // live update-apply step, shown in settings (see setUpdateState)
+	updStateAt     time.Time
+	probe          *probeState
+	benchSt        *benchState
+	lastProbe      time.Time
+	lastUsed       string // the model that last answered a real request (the active model)
+	lastUsedProv   string
+	needRouterKey  bool
+	envCache       []EnvItem
+	envAt          time.Time
+	envBusy        bool
+	lastCleanup    cleanupResult
+	lastCheckLine  string
+	lastCheckLogAt time.Time
+	Eng            *Engine
+	bench          map[string]BenchRes
+	benchMu        sync.RWMutex
+	capDropped     capCounts
+	capMu          sync.Mutex
+	lastImport     importResult
+	importSig      string
+	mcp            *mcpState
+	scout          *scoutState
 }

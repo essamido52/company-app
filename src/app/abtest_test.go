@@ -52,10 +52,7 @@ func s5ABGW(t *testing.T) (*Gateway, *httptest.Server) {
 		[]Provider{{ID: "custom", Name: "custom", BaseURL: "{base_url}", Enabled: true, LimitScope: "model", RotateAccounts: true}},
 		[]Account{{ID: "a1", Provider: "custom", Label: "k1", Key: "good", Enabled: true, Extra: map[string]string{"base_url": up.URL + "/v1"}}},
 		map[string][]string{"custom": {"alpha", "beta", "gamma"}})
-	m, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	mux := http.NewServeMux()
 	g.registerStream5(mux)

@@ -12,10 +12,7 @@ func TestStreamD_HealthAll(t *testing.T) {
 	g.Providers = []Provider{{ID: "p"}}
 	g.Accounts = []Account{{ID: "a", Provider: "p", Enabled: true}}
 	g.Models["p"] = []string{"m"}
-	mem, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mem := openTestStore(t, g.P.Root)
 	defer mem.Close()
 	g.Mem = mem
 	_, o = sdDo(t, m, "GET", "/api/d/health", nil)

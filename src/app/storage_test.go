@@ -63,7 +63,7 @@ func TestPackViewRestoreAndSizes(t *testing.T) {
 }
 
 func TestBackupRestoreFromPackedAndBinaryRefused(t *testing.T) {
-	m, _ := OpenMemory(t.TempDir())
+	m := openTestStore(t, t.TempDir())
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a.txt"), []byte(strings.Repeat("hello ", 500)), 0o644)
 	stamp, err := m.BackupBeforeWrite("p", dir, "a.txt")

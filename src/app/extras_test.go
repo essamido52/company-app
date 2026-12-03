@@ -33,10 +33,7 @@ func extrasGW(t *testing.T) (*Gateway, *httptest.Server, string) {
 	}))
 	t.Cleanup(up.Close)
 	g := testGW(t)
-	m, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	srv := httptest.NewServer(g.Handler())
 	t.Cleanup(srv.Close)

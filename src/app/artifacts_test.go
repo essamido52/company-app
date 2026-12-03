@@ -26,10 +26,7 @@ func TestStreamD_ArtifactsHTTP(t *testing.T) {
 	if _, o := sdDo(t, m, "GET", "/api/d/artifacts?project=p", nil); o["empty"] != true {
 		t.Fatal("no Mem is a hint")
 	}
-	mem, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mem := openTestStore(t, g.P.Root)
 	defer mem.Close()
 	g.Mem = mem
 	if _, o := sdDo(t, m, "GET", "/api/d/artifacts?project=p", nil); o["empty"] != true {

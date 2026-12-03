@@ -75,7 +75,7 @@ func TestRT05_UpdateSourceCannotBeChangedByRequest(t *testing.T) {
 // RT06: nothing may be written inside .git through the patch/diff tools.
 func TestRT06_GitInternalsAreNotWritable(t *testing.T) {
 	g := testGW(t)
-	m, _ := OpenMemory(g.P.Root)
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	dir := filepath.Join(g.P.Root, "projects", "rce")
 	os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
@@ -117,7 +117,7 @@ func TestRT08_DoctextRefusesFilesOutsideTheApp(t *testing.T) {
 // RT09: a zip that is within the advertised 200MB limit but bigger than 1MB as JSON must import.
 func TestRT09_ImportZipHonoursTheAdvertisedLimit(t *testing.T) {
 	g := testGW(t)
-	m, _ := OpenMemory(g.P.Root)
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	var zb bytes.Buffer
 	zw := zip.NewWriter(&zb)

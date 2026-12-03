@@ -19,10 +19,7 @@ const todoCode = goMod + "=== FILE: calc.go ===\npackage x\n\nfunc Add(a, b int)
 
 func engGW(t *testing.T, llm LLM) (*Gateway, *Engine) {
 	g := testGW(t)
-	m, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	e := g.engine()
 	e.llm = llm

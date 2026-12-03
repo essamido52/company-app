@@ -476,7 +476,8 @@ func (g *Gateway) handlePreview(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(ct, "text/html") {
 			kind = "page"
 		}
-		go g.Mem.LogView(parts[0], rel, kind)
+		mem := g.Mem
+		g.async(func() { mem.LogView(parts[0], rel, kind) })
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "no-store")

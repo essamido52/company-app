@@ -56,7 +56,7 @@ func (g *Gateway) dropModel(p Provider, model, reason string) {
 	g.dropped[p.ID+"/"+model] = true
 	g.mu.Unlock()
 	g.updateLog("model dropped as unusable: " + p.ID + "/" + model + " (" + reason + ")")
-	go g.saveState()
+	g.async(g.saveState)
 }
 
 // unusableModelSignal decides whether an upstream error means "this model does not
@@ -101,7 +101,7 @@ func (g *Gateway) blockPaid(p Provider, model, reason string) {
 	g.paidBlocked[p.ID+"/"+model] = true
 	g.mu.Unlock()
 	g.updateLog("model excluded as paid: " + p.ID + "/" + model + " (" + reason + ")")
-	go g.saveState()
+	g.async(g.saveState)
 }
 
 // mergeModels unions the known models with a fresh list: discovery is strictly

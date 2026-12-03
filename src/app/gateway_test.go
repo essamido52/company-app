@@ -21,6 +21,8 @@ func testGW(t *testing.T) *Gateway {
 		t.Fatal(err)
 	}
 	g.updateSrcOverride = true // tests run their own update server
+	// registered after t.TempDir(), so it runs before the folder is removed
+	t.Cleanup(g.waitBackground)
 	return g
 }
 
@@ -408,10 +410,7 @@ func TestHandleStatusNeverHangs(t *testing.T) {
 // stay on disk (their lessons and errors matter) but never appear in the user's UI.
 func TestProjectsHidesSelftestRuns(t *testing.T) {
 	g := testGW(t)
-	m, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, g.P.Root)
 	g.Mem = m
 	for _, name := range []string{"calc", "myshop", "selftest-20261201-213306"} {
 		if err := os.MkdirAll(filepath.Join(g.P.Root, "projects", name), 0o755); err != nil {

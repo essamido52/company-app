@@ -28,10 +28,7 @@ func s4server(t *testing.T, g *Gateway) *httptest.Server {
 func s4gw(t *testing.T) (*Gateway, *httptest.Server) {
 	t.Helper()
 	g := testGW(t)
-	m, err := OpenMemory(g.P.Root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := openTestStore(t, g.P.Root)
 	t.Cleanup(func() { m.Close() })
 	g.Mem = m
 	return g, s4server(t, g)
