@@ -29,7 +29,7 @@ func (g *Gateway) diagToken() string {
 	if err != nil {
 		return ""
 	}
-	b, err := decrypt(k, []byte(strings.TrimSpace(enc)))
+	b, err := decrypt(k, []byte(enc))
 	if err != nil {
 		return ""
 	}
