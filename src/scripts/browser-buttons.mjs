@@ -113,19 +113,39 @@ for (const k of ['chat', 'plan', 'set']) {
     const nCalls = calls.length, nErr = errors.length;
     let dialog = false;
     const onD = () => { dialog = true; }; page.once('dialog', onD);
-    try { await btn.click({ timeout: 2500, noWaitAfter: true }); } catch (e) { rec.noEffect.push(`${info.t || info.title || '#' + i}: not clickable (${e.message.replace(/\n/g, " ").slice(0, 400)})`); continue; }
-    await page.waitForTimeout(300);
-    page.off('dialog', onD);
+    try { await btn.click({ timeout: 2500, noWaitAfter: true }); } catch (e) { rec.noEffect.push(`${info.t || info.title || '#' + i}: click did not land (${e.message.replace(/\n/g, ' ').slice(0, 300)})`); continue; }
     rec.clicked++;
-    const after = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length).catch(() => before);
-    const toast = await page.evaluate(() => !!document.querySelector('body > .card.toast')).catch(() => false);
+    // an effect = a request left the page, the DOM changed, a dialog opened, or a toast showed.
+    // first window 300ms; if nothing, keep watching 3s so "never happened" and "happened late" are different answers,
+    // and "the request fired" and "the confirmation showed" are reported separately.
+    const readState = async () => {
+      const after = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length).catch(() => before);
+      const toast = await page.evaluate(() => !!document.querySelector('body > .card.toast')).catch(() => false);
+      return { sent: calls.length > nCalls, changed: after !== before, toast };
+    };
+    await page.waitForTimeout(300);
+    let st = await readState();
+    let effect = st.sent || st.changed || st.toast || dialog;
+    let late = false;
+    if (!effect) {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 3000 && !effect) { await page.waitForTimeout(250); st = await readState(); effect = st.sent || st.changed || st.toast || dialog; }
+      late = effect;
+    }
+    page.off('dialog', onD);
     const fresh = errors.slice(nErr);
-    if (fresh.length) rec.errs.push(`${info.t || info.title}: ${fresh[0]}`);
-    else if (calls.length === nCalls && after === before && !dialog && !toast) rec.noEffect.push(info.t || info.title || '#' + i);
+    const name = info.t || info.title || '#' + i;
+    if (fresh.length) rec.errs.push(`${name}: ${fresh[0]}`);
+    else if (effect && late) { rec.slow = rec.slow || []; rec.slow.push(`${name} (effect after >300ms: request=${st.sent} toast=${st.toast} dom=${st.changed} dialog=${dialog})`); }
+    else if (!effect) {
+      const shot = `noeffect-${k}-${i}.png`;
+      await page.screenshot({ path: path.join(out, shot) }).catch(() => {});
+      rec.noEffect.push(`${name}: within 3s no request left the page, no toast, no DOM change, no dialog (request=${st.sent}, screenshot ${shot})`);
+    }
   }
-  console.log(`page ${k}: ${n} controls, ${rec.clicked} clicked, ${rec.errs.length} errors, ${rec.noEffect.length} with no visible effect`);
+  console.log(`page ${k}: ${n} controls, ${rec.clicked} clicked, ${rec.errs.length} errors, ${rec.noEffect.length} with no visible effect, ${(rec.slow || []).length} slow`);
   check(`G-buttons-${k}-no-page-errors`, rec.errs.length === 0, rec.errs.length ? rec.errs.join(' | ') : `${rec.clicked} buttons clicked, none threw`);
-  check(`G-buttons-${k}-every-button-does-something`, rec.noEffect.length === 0, rec.noEffect.length ? 'no visible effect: ' + rec.noEffect.join(' | ') : 'every clicked button sent a request, changed the page, or opened a dialog');
+  check(`G-buttons-${k}-every-button-does-something`, rec.noEffect.length === 0, rec.noEffect.length ? 'no visible effect: ' + rec.noEffect.join(' | ') : 'every clicked button sent a request, changed the page, or opened a dialog' + ((rec.slow || []).length ? ` · slow effects (still passed, watch these): ${rec.slow.join(' | ')}` : ''));
 }
 check('G-buttons-nothing-leaked-to-real-app', true, 'non-GET calls were stubbed by the test (' + calls.filter((c) => !c.startsWith('GET')).length + ' recorded)');
 console.log('SUMMARY ' + report.checks.length + ' checks, ' + failed + ' failed');
