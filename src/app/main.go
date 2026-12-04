@@ -129,17 +129,19 @@ func newGateway(root string) (*Gateway, error) {
 }
 
 type persisted struct {
-	Cool         map[string]time.Time `json:"cool"`
-	Strikes      map[string]int       `json:"strikes"`
-	Acc          map[string]*accState `json:"acc"`
-	LastProbe    time.Time            `json:"last_probe,omitempty"`
-	LastUsed     string               `json:"last_used,omitempty"`
-	LastUsedProv string               `json:"last_used_prov,omitempty"`
-	LastApply    string               `json:"last_apply,omitempty"`
-	LastApplyAt  time.Time            `json:"last_apply_at,omitempty"`
-	Usage        map[string]int       `json:"usage,omitempty"`
-	PaidBlocked  map[string]bool      `json:"paid_blocked,omitempty"`
-	Dropped      map[string]bool      `json:"dropped,omitempty"`
+	Cool           map[string]time.Time `json:"cool"`
+	Strikes        map[string]int       `json:"strikes"`
+	Acc            map[string]*accState `json:"acc"`
+	LastProbe      time.Time            `json:"last_probe,omitempty"`
+	LastUsed       string               `json:"last_used,omitempty"`
+	LastUsedProv   string               `json:"last_used_prov,omitempty"`
+	LastApply      string               `json:"last_apply,omitempty"`
+	LastApplyAt    time.Time            `json:"last_apply_at,omitempty"`
+	AppliedVersion string               `json:"applied_version,omitempty"`
+	AppliedAt      time.Time            `json:"applied_at,omitempty"`
+	Usage          map[string]int       `json:"usage,omitempty"`
+	PaidBlocked    map[string]bool      `json:"paid_blocked,omitempty"`
+	Dropped        map[string]bool      `json:"dropped,omitempty"`
 }
 
 // async runs a background write and keeps it counted, so teardown can wait.
@@ -190,7 +192,7 @@ func (g *Gateway) Close() error {
 
 func (g *Gateway) saveState() {
 	g.mu.Lock()
-	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}
+	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, AppliedVersion: g.appliedVersion, AppliedAt: g.appliedAt, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}
 	err := writeJSON(g.P.State(), p)
 	g.mu.Unlock()
 	_ = err
@@ -225,6 +227,29 @@ func (g *Gateway) loadState() {
 	g.lastProbe = p.LastProbe
 	g.lastUsed, g.lastUsedProv = p.LastUsed, p.LastUsedProv
 	g.lastApply, g.lastApplyAt = p.LastApply, p.LastApplyAt
+	g.appliedVersion, g.appliedAt = p.AppliedVersion, p.AppliedAt
+	g.reconcileInstall()
+}
+
+// reconcileInstall turns a handed-off swap into a recorded success on the build that is
+// actually running. Without it the panel kept showing the failure from before the swap
+// long after the install had worked, which is the same lie in the other direction.
+func (g *Gateway) reconcileInstall() {
+	if g.appliedVersion == "" {
+		return
+	}
+	was, at := g.appliedVersion, g.appliedAt
+	g.appliedVersion, g.appliedAt = "", time.Time{}
+	if was == Version {
+		if at.IsZero() {
+			at = g.now()
+		}
+		g.lastApply, g.lastApplyAt = "اتثبت "+Version+" الساعة "+at.Format("15:04"), at
+		g.updateLog("install confirmed: running " + Version + " (handed off at " + at.Format("15:04") + ")")
+	} else {
+		g.updateLog("install did not take: handed off " + was + ", running " + Version)
+	}
+	g.saveState()
 }
 
 func isLocalHost(h string) bool {
@@ -1229,22 +1254,11 @@ func Main() {
 			g.saveState()
 		}
 	}()
-	go g.autoSetup()  // zero-click onboarding: detect the local gateway, probe, benchmark
-	go g.mcpRefresh() // discover MCP add-ons already on the machine
-	go g.scoutLoop()  // continuous discovery: new free models and vetted remote add-ons
-	go func() {       // check for updates at start and every updateCheckEvery; install by itself with zero clicks
-		time.Sleep(10 * time.Second)
-		g.surfaceSwapFailure() // a swap that failed last run says so now, instead of staying silent
-		var lastApplyFail time.Time
-		for {
-			info, fail := g.autoUpdatePass(lastApplyFail)
-			lastApplyFail = fail
-			g.refreshCatalog(g.loadUpdateCfg())
-			g.dailyHousekeeping()
-			// never faster than the floor, longer when the source asked us to wait
-			time.Sleep(g.nextCheckDelay(info))
-		}
-	}()
+	go g.autoSetup()                     // zero-click onboarding: detect the local gateway, probe, benchmark
+	go g.mcpRefresh()                    // discover MCP add-ons already on the machine
+	go g.scoutLoop()                     // continuous discovery: new free models and vetted remote add-ons
+	instanceReady := make(chan struct{}) // closed once this process owns the port
+	go g.updateLoop(instanceReady)
 	go func() {
 		for {
 			g.PackOld(24 * time.Hour)
@@ -1287,6 +1301,7 @@ func Main() {
 		}
 		return
 	}
+	close(instanceReady) // we own the port: from here this process is the one that updates
 	restartLogDir = g.P.Logs()
 	launchLogDir = g.P.Logs()
 	// background mode was switched on by the owner before: bring the tray icon back

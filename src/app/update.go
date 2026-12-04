@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -415,6 +416,12 @@ func rateLimitNote(until time.Time) string {
 func (g *Gateway) nextCheckDelay(info UpdateInfo) time.Duration {
 	if until := g.checksBlockedUntil(); !until.IsZero() {
 		if d := time.Until(until); d > 0 {
+			// a clock that jumped (or a reset header with a wild time) must not park the
+			// updater for hours or days: the owner would sit on an old build with nothing
+			// on screen explaining the wait
+			if d > rateLimitMax {
+				d = rateLimitMax
+			}
 			return d + 5*time.Second
 		}
 	}
@@ -433,6 +440,9 @@ func (g *Gateway) CheckUpdate() UpdateInfo {
 }
 
 func (g *Gateway) checkUpdate(force bool) UpdateInfo {
+	// one network check at a time: the automatic loop and a page (or two instances of it)
+	// can ask at the same instant, and two requests where one would do is how a 60/hour
+	// budget disappears
 	g.mu.Lock()
 	last, at := g.lastUpdate, g.lastCheckAt
 	g.mu.Unlock()
@@ -650,6 +660,37 @@ func (g *Gateway) pickNativeRelease(info UpdateInfo, rels []ghRelease) UpdateInf
 // skips prereleases) and reports the newest release that ships a -native asset. It never
 // points at the classic web-app zip: the native shell would not be able to apply it.
 func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) UpdateInfo {
+	// Single flight, not just a lock: the loop, a page and a second window can all ask at
+	// the same instant. A plain mutex would still send one request each, in a queue, and
+	// that is how the 60-per-hour unauthenticated budget disappears. A caller that arrives
+	// while a check is running waits for that check and reuses its answer.
+	g.checkMu.Lock()
+	if f := g.checkFlight; f != nil {
+		g.checkMu.Unlock()
+		<-f.done
+		return f.res
+	}
+	f := &updateCheckFlight{done: make(chan struct{})}
+	g.checkFlight = f
+	g.checkMu.Unlock()
+
+	res := g.checkUpdateNetOnce(cfg, info)
+
+	g.checkMu.Lock()
+	f.res = res
+	g.checkFlight = nil
+	g.checkMu.Unlock()
+	close(f.done)
+	return res
+}
+
+// updateCheckFlight is one in-progress network check that other callers can wait on.
+type updateCheckFlight struct {
+	done chan struct{}
+	res  UpdateInfo
+}
+
+func (g *Gateway) checkUpdateNetOnce(cfg UpdateConfig, info UpdateInfo) UpdateInfo {
 	req, _ := http.NewRequest("GET", cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=10", nil)
 	req.Header.Set("User-Agent", "CompanyApp-updater")
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -701,7 +742,18 @@ func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) Update
 		return info
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil || resp.StatusCode != 200 {
+	if err != nil {
+		// The owner saw this one: the status line arrives, then the body stalls and the old
+		// message said "the source replied 200 OK", which explains nothing. A body that
+		// times out or gets cut is a network problem, so say that and retry by itself.
+		if isNetErr(err) {
+			info.Error = updateNetMsg
+		} else {
+			info.Error = "الرد من مصدر التحديث اتقطع وأنا بقراه: " + redact(err.Error()) + " — هراجع لوحدي كل شوية"
+		}
+		return info
+	}
+	if resp.StatusCode != 200 {
 		info.Error = "مصدر التحديث رد " + resp.Status + " من " + cfg.APIBase + "/repos/" + cfg.Repo + "/releases"
 		return info
 	}
@@ -825,6 +877,25 @@ var exePathFn = os.Executable
 // applyFailRetry is how long the loop waits before retrying a failed install.
 // Short on purpose: most failures are transient network drops, not real blockers.
 const applyFailRetry = 3 * time.Minute
+
+// updateLoop checks for updates at start and then on the cadence the rate limiter allows,
+// and installs by itself with zero clicks. It waits for primary to be closed, which only
+// the process that owns the port does: a second copy of the app must never add its own
+// requests to a 60-per-hour budget, or its own swap, on top of the real instance.
+func (g *Gateway) updateLoop(primary <-chan struct{}) {
+	<-primary
+	time.Sleep(10 * time.Second)
+	g.surfaceSwapFailure() // a swap that failed last run says so now, instead of staying silent
+	var lastApplyFail time.Time
+	for {
+		info, fail := g.autoUpdatePass(lastApplyFail)
+		lastApplyFail = fail
+		g.refreshCatalog(g.loadUpdateCfg())
+		g.dailyHousekeeping()
+		// never faster than the floor, longer when the source asked us to wait
+		time.Sleep(g.nextCheckDelay(info))
+	}
+}
 
 // autoUpdatePass runs one zero-click update pass: check, install when newer, restart by itself.
 // The banner only informs; it never requires a click. Returns the info and the failure time.
@@ -1019,7 +1090,11 @@ func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 	g.setUpdateState("اتثبت — البرنامج هيقفل لحظة ويرجع يفتح على النسخة الجديدة")
 	g.mu.Lock()
 	g.lastApply, g.lastApplyAt = "اتثبت "+info.Latest+" وبيتعمل restart", time.Now()
+	// the helper swaps the files and restarts, so this process never sees the result:
+	// record the handoff and let the build that comes back confirm it
+	g.appliedVersion, g.appliedAt = info.Latest, time.Now()
 	g.mu.Unlock()
+	g.saveState()
 	exitFn(0)
 	return nil
 }
@@ -1105,12 +1180,12 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		}
 		if f.FileInfo().IsDir() || strings.HasSuffix(name, "/") { // dir entry, either separator style
 			if err := os.MkdirAll(dst, 0o755); err != nil {
-				return "", err
+				return "", stagingErr(err)
 			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "", err
+			return "", stagingErr(err)
 		}
 		rc, err := f.Open()
 		if err != nil {
@@ -1228,6 +1303,17 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		bat = alt
 	}
 	return bat, nil
+}
+
+func stagingErr(err error) error {
+	switch {
+	case errors.Is(err, os.ErrPermission):
+		return errors.New("مقدرتش أكتب في مجلد البرنامج (صلاحيات ويندوز أو antivirus بيمنع): " + err.Error() + " — النسخة الحالية شغالة زي ما هي")
+	case errors.Is(err, syscall.ENOSPC):
+		return errors.New("مفيش مساحة كفاية على القرص: " + err.Error() + " — النسخة الحالية شغالة زي ما هي")
+	default:
+		return errors.New("مقدرتش أجهّز مجلد التثبيت: " + err.Error() + " — النسخة الحالية شغالة زي ما هي")
+	}
 }
 
 // downloadVerifiedZip fetches the update zip and checks it against the .sha256 asset.
@@ -1565,6 +1651,17 @@ func (g *Gateway) surfaceSwapFailure() {
 		last = strings.TrimSpace(lines[len(lines)-1])
 	}
 	if last == "" {
+		return
+	}
+	// The running build was confirmed installed on this start (reconcileInstall). An old
+	// failure line in this log must not put the panel back to "the update failed".
+	g.mu.Lock()
+	applied := g.lastApply
+	g.mu.Unlock()
+	if strings.HasPrefix(applied, "اتثبت "+Version) {
+		if err := os.Rename(p, p+".1"); err != nil {
+			g.updateLog("could not archive the swap log: " + err.Error())
+		}
 		return
 	}
 	// A helper that finished leaves the success line as its last entry and then deletes

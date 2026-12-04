@@ -156,6 +156,10 @@ type Gateway struct {
 	lastCheckAt    time.Time
 	lastApply      string // what the last auto-install attempt did (ok or the failure reason)
 	lastApplyAt    time.Time
+	appliedVersion string
+	appliedAt      time.Time
+	checkMu        sync.Mutex // guards checkFlight
+	checkFlight    *updateCheckFlight
 	updState       string // live update-apply step, shown in settings (see setUpdateState)
 	updStateAt     time.Time
 	probe          *probeState

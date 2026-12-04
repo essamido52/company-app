@@ -2215,7 +2215,7 @@ class SettingsPage(QWidget):
         rrow.addWidget(self.repoIn)
         rrow.addStretch(1)
         l2.addLayout(rrow)
-        self.autoChk = QCheckBox("حدّث تلقائي (بيفحص كل دقيقة وبيثبّت فورا لو مفيش مشروع شغال)")
+        self.autoChk = QCheckBox("حدّث تلقائي (بيفحص كل ١٥ دقيقة تقريبًا وبيثبّت فورا لو مفيش مشروع شغال)")
         l2.addWidget(self.autoChk)
         brow = QHBoxLayout()
         brow.setSpacing(10)
