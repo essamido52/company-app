@@ -1028,6 +1028,7 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 	prev := installDir + ".prev"
 	shell := filepath.Join(installDir, "Zaynox.exe")
 	bat := installDir + "-swap.bat"
+	swapLog := swapLogPath(installDir)
 	// the moves retry (a virus scanner or indexer can hold a file briefly), a
 	// failed swap restores the old bundle and relaunches it, and the script only
 	// deletes itself after a SUCCESSFUL swap so a failure stays diagnosable
@@ -1036,7 +1037,11 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		"rem waits for the app to exit, swaps the bundle, relaunches; logs on failure",
 		"ping -n 4 127.0.0.1 >nul",
 		"taskkill /PID " + fmt.Sprint(os.Getpid()) + " /F >nul 2>&1",
-		"taskkill /PID " + fmt.Sprint(os.Getppid()) + " /F >nul 2>&1",
+		"taskkill /PID " + fmt.Sprint(os.Getppid()) + " /T /F >nul 2>&1",
+		// A pid is not enough: the native shell is the parent only while it is alive,
+		// and any process still running an exe from inside the folder keeps Windows
+		// from renaming it. Kill everything that runs from this install, and nothing else.
+		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('` + installDir + `\\') } | Stop-Process -Force" >nul 2>&1`,
 		"ping -n 2 127.0.0.1 >nul",
 		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\"",
 		"set TRIES=0",
@@ -1052,11 +1057,12 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		"exit /b 0",
 		":again",
 		"set /a TRIES+=1",
-		"if %TRIES% GEQ 10 goto failed",
+		"echo %DATE% %TIME% swap attempt %TRIES% failed, errorlevel %ERRORLEVEL%>>\"" + swapLog + "\"",
+		"if %TRIES% GEQ 20 goto failed",
 		"ping -n 3 127.0.0.1 >nul",
 		"goto swap",
 		":failed",
-		"echo %DATE% %TIME% swap failed after %TRIES% tries>>\"" + installDir + "-swap.log\"",
+		"echo %DATE% %TIME% swap failed after %TRIES% tries>>\"" + swapLog + "\"",
 		"if not exist \"" + installDir + "\" if exist \"" + prev + "\" move \"" + prev + "\" \"" + installDir + "\" >nul 2>&1",
 		"if exist \"" + shell + "\" start \"\" \"" + shell + "\"",
 	}
@@ -1364,4 +1370,47 @@ func updateTmpName(exeName string) string {
 		return strings.TrimSuffix(exeName, ext) + ".new" + ext
 	}
 	return exeName + ".new"
+}
+
+// swapLogPath is where the swap helper records a failed attempt: next to the install
+// folder, so it survives the swap and the restart.
+func swapLogPath(installDir string) string { return installDir + "-swap.log" }
+
+// nativeInstallDir is the folder the native bundle lives in: <install>/_internal holds
+// the backend, and everything above it is what an update replaces.
+func nativeInstallDir(exe string) string {
+	dir := filepath.Dir(exe)
+	if strings.EqualFold(filepath.Base(dir), "_internal") {
+		dir = filepath.Dir(dir)
+	}
+	return dir
+}
+
+// surfaceSwapFailure reports a swap that failed on a previous run. This is the case the
+// owner actually hit: the app came back on the old version, the screen said a new version
+// exists, nothing installed, and the only trace was a log file next to the install folder.
+// Now the next start says it in the settings page and in update.log.
+func (g *Gateway) surfaceSwapFailure() {
+	exe, err := exePathFn()
+	if err != nil {
+		return
+	}
+	p := swapLogPath(nativeInstallDir(exe))
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(strings.TrimRight(strings.TrimRight(string(b), "\r\n"), "\n"), "\n")
+	last := ""
+	if len(lines) > 0 {
+		last = strings.TrimSpace(lines[len(lines)-1])
+	}
+	if last == "" {
+		return
+	}
+	g.setUpdateState("التحديث اللي فات مكملش: " + last + " — النسخة الحالية شغالة، والبرنامج هيعيد المحاولة لوحده")
+	// keep the evidence as .1, but stop reporting the same old failure on every start
+	if err := os.Rename(p, p+".1"); err != nil {
+		g.updateLog("could not archive the swap log: " + err.Error())
+	}
 }

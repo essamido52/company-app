@@ -274,8 +274,11 @@ def win_toast(title, msg):
               "$n.Item(1).AppendChild($t.CreateTextNode('" + msg.replace("'", "''") + "')) | Out-Null;"
               "$toast = [Windows.UI.Notifications.ToastNotification]::new($t);"
               "$x.CreateToastNotifier('Zaynox').Show($toast)")
-        import subprocess
-        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+        import subprocess, base64
+        # -EncodedCommand carries the Arabic as UTF-16 base64: a plain -Command line goes
+        # through the Windows locale codec and mangles it
+        enc = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
+        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
                          creationflags=0x08000000)
     except Exception:
         pass
@@ -3905,7 +3908,9 @@ class MainWindow(QMainWindow):
             return
         try:
             path = os.path.expanduser("~/zaynox-diag.txt")
-            with open(path, "w") as f:
+            # the report is Arabic: never let the Windows locale codec decide (cp1256 blew up
+            # on the bullet characters with "'charmap' codec can't encode ... position 320-321")
+            with open(path, "w", encoding="utf-8", errors="backslashreplace", newline="\n") as f:
                 f.write(text)
             self.sett.updMsg.setText("التقرير اتحفظ في " + path)
         except Exception as e:
@@ -4035,17 +4040,7 @@ class MainWindow(QMainWindow):
         online = v is not None
         version = (v or {}).get("version", "")
         self.backend_state = "online" if online else "offline"
-        # The footer used to say "offline" whenever /api/version came back empty,
-        # which read as "no account" or "no internet" while the app was fine.
-        # Say what is actually true: backend down, or no provider account yet.
-        _st = data.get("status") or {}
-        _accounts = _st.get("accounts") or []
-        if not online:
-            self.sidebar.verLbl.setText("Zaynox — الخلفية مش بترد")
-        elif not _accounts:
-            self.sidebar.verLbl.setText("Zaynox — مفيش حساب مزود مضاف")
-        else:
-            self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — شغال")
+        self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
         self.home.render(projects, online, version)
         names = [p.get("name", "") for p in projects]
         self.chat.projBox.blockSignals(True)

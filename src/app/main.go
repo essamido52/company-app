@@ -1233,6 +1233,7 @@ func Main() {
 	go g.scoutLoop()  // continuous discovery: new free models and vetted remote add-ons
 	go func() {       // check for updates at start and every updateCheckEvery; install by itself with zero clicks
 		time.Sleep(10 * time.Second)
+		g.surfaceSwapFailure() // a swap that failed last run says so now, instead of staying silent
 		var lastApplyFail time.Time
 		for {
 			info, fail := g.autoUpdatePass(lastApplyFail)

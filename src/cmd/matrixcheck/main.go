@@ -115,6 +115,10 @@ func main() {
 	// 2. which test functions exist
 	exists := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join(*appdir, "*_test.go"))
+	// tool packages are tested too (the release zip writer, the native transition proof):
+	// their results are in the same go-test.json, so their names must resolve as well
+	cmdfiles, _ := filepath.Glob(filepath.Join(filepath.Dir(*appdir), "cmd", "*", "*_test.go"))
+	files = append(files, cmdfiles...)
 	re := regexp.MustCompile(`(?m)^func (Test\w+)\(`)
 	for _, p := range files {
 		b, _ := os.ReadFile(p)

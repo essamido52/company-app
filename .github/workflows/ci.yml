@@ -213,12 +213,29 @@ jobs:
 
   native:
     # the shipping Windows bundle, built only for a release tag and only after the
-    # gate is green on both operating systems
+    # gate is green on both operating systems.
+    # winbuild-* also publishes (the release job below). nativebuild-* only builds and
+    # uploads the artifact: the publisher takes it and cuts the native-win-N pre-release,
+    # so nothing can reach /releases/latest by accident.
     needs: gate
-    if: startsWith(github.ref, 'refs/tags/winbuild-')
+    if: startsWith(github.ref, 'refs/tags/winbuild-') || startsWith(github.ref, 'refs/tags/nativebuild-')
     runs-on: windows-latest
+    outputs:
+      ver: ${{ steps.ver.outputs.ver }}
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve the version stamped into the build
+        id: ver
+        shell: bash
+        run: |
+          ref="${{ github.ref_name }}"
+          case "$ref" in
+            nativebuild-*) v="native-win-${ref#nativebuild-}" ;;
+            winbuild-*)    v="native-win-${ref#winbuild-}" ;;
+            *)             v="$ref" ;;
+          esac
+          echo "ver=$v" >> "$GITHUB_OUTPUT"
+          echo "version stamped into this build: $v"
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
@@ -228,7 +245,7 @@ jobs:
       - name: Install PyInstaller and PySide6
         run: pip install pyinstaller PySide6-Essentials==6.12.1
       - name: Build Go backend (windows gui)
-        run: go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=${{ github.ref_name }}" -o build\zaynox-backend.exe .\cmd\zaynox
+        run: go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=${{ steps.ver.outputs.ver }}" -o build\zaynox-backend.exe .\cmd\zaynox
       - name: Build native bundle with PyInstaller
         run: |
           mkdir build
@@ -249,7 +266,12 @@ jobs:
           del /q libQt6Quick* libQt6Qml* libQt6Pdf* libQt6WebEngine* libQt6VirtualKeyboard* 2>nul
           rmdir /s /q PySide6\Qt\translations PySide6\Qt\qml 2>nul
           cd ..\..
-          powershell Compress-Archive -Path Zaynox -DestinationPath Zaynox-windows-amd64-native.zip
+          # NOT Compress-Archive: it writes backslash entry names plus a directory entry per
+          # folder, and the builds already installed in the field choke on that dir entry
+          # (they create it as an empty file and the next file under it fails). nativezip
+          # writes forward slashes and no directory entries, so every published build can
+          # install this one.
+          go -C ..\..\src run ./cmd/nativezip -dir Zaynox -out Zaynox-windows-amd64-native.zip -sum Zaynox-windows-amd64-native.zip.sha256
       - name: Launch the native bundle and prove the backend answers
         shell: bash
         run: |
@@ -270,7 +292,56 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Zaynox-windows-amd64-native
-          path: build/dist/Zaynox-windows-amd64-native.zip
+          path: |
+            build/dist/Zaynox-windows-amd64-native.zip
+            build/dist/Zaynox-windows-amd64-native.zip.sha256
+
+  native-transition:
+    # Proves the update path the owner actually uses, on a real Windows machine:
+    # install the published native-win-20 bundle (the one he runs), start it, let it find
+    # this build and install it BY ITSELF, then assert the installed version. It also
+    # does a second hop, so the shipped updater is proven updating itself. The run fails
+    # when the install does not happen.
+    needs: native
+    if: startsWith(github.ref, 'refs/tags/nativebuild-')
+    runs-on: windows-latest
+    env:
+      VER: ${{ needs.native.outputs.ver }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Zaynox-windows-amd64-native
+          path: dist
+      - name: Update a real native-win-20 install to ${{ needs.native.outputs.ver }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=$(find dist -name 'Zaynox-windows-amd64-native.zip' | head -1)
+          echo "new bundle: $zip"
+          next="native-win-$(( ${VER#native-win-} + 1 ))"
+          go -C src run ./cmd/nativeupd \
+            -work "$RUNNER_TEMP/nx" \
+            -old-url "https://github.com/essamido52/company-app/releases/download/native-win-20/Zaynox-windows-amd64-native.zip" \
+            -old-tag native-win-20 \
+            -new-zip "$zip" \
+            -new-tag "$VER" \
+            -bump "$next" \
+            -src src \
+            -wait 6m
+      - name: Collect the update logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-transition-logs
+          path: |
+            ${{ runner.temp }}/nx/**/update.log
+            ${{ runner.temp }}/nx/**/restart.log
+            ${{ runner.temp }}/nx/Zaynox-swap.log
+          if-no-files-found: ignore
 
   release:
     # the only path to a published release: both OS legs green, the matrix green,
@@ -291,5 +362,6 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             "dist/Zaynox-windows-amd64-native/Zaynox-windows-amd64-native.zip" \
+            "dist/Zaynox-windows-amd64-native/Zaynox-windows-amd64-native.zip.sha256" \
             --title "$GITHUB_REF_NAME" \
             --notes "release gate green on windows-latest and ubuntu-latest"

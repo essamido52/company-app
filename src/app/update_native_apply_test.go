@@ -208,3 +208,82 @@ func TestStageRealWin17Zip(t *testing.T) {
 		t.Fatalf("expected %d staged files from the artifact, got %d", want, n)
 	}
 }
+
+// Regression for the owner's silent "found the release, nothing happened": the swap
+// helper only killed two pids, so any other process still running an exe from inside the
+// install folder kept Windows from renaming it, every retry failed, the old bundle came
+// back and nothing was said. The helper must clear the whole install tree and leave a
+// trail when it still fails.
+func TestSwapScriptClearsTheInstallTree(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("Zaynox/_internal/zaynox-backend.exe")
+	w.Write([]byte("new"))
+	w2, _ := zw.Create("Zaynox/Zaynox.exe")
+	w2.Write([]byte("shell"))
+	zw.Close()
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "Zaynox", "_internal")
+	os.MkdirAll(binDir, 0o755)
+	exe := filepath.Join(binDir, "zaynox-backend.exe")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	script, err := stageNativeUpdate(buf.Bytes(), exe, "native-win-9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		"/T /F", // the whole tree under the shell, not just its pid
+		"StartsWith('" + filepath.Join(dir, "Zaynox") + `\\')`, // every process running from this install
+		"GEQ 20",          // a scanner may hold a DLL for longer than 20 seconds
+		"swap attempt",    // each failed attempt leaves a line
+		"Zaynox-swap.log", // and the final failure is named next to the install
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("swap script missing %q:\n%s", want, s)
+		}
+	}
+}
+
+// A swap that failed last run must be visible on the next start, not only in a log file.
+func TestSurfaceSwapFailureReportsIt(t *testing.T) {
+	g, err := newTestGateway(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(g.P.Root, "Zaynox", "_internal")
+	os.MkdirAll(binDir, 0o755)
+	exe := filepath.Join(binDir, "zaynox-backend.exe")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	oldExe := exePathFn
+	exePathFn = func() (string, error) { return exe, nil }
+	defer func() { exePathFn = oldExe }()
+
+	g.surfaceSwapFailure() // nothing to report: no state is written
+	g.mu.Lock()
+	before := g.updState
+	g.mu.Unlock()
+	if before != "" {
+		t.Fatalf("no swap log, yet the state changed to %q", before)
+	}
+
+	logp := swapLogPath(filepath.Join(g.P.Root, "Zaynox"))
+	os.WriteFile(logp, []byte("old line\r\n"+`06/12/2026 21:03:11.22 swap failed after 20 tries`+"\r\n"), 0o644)
+	g.surfaceSwapFailure()
+	g.mu.Lock()
+	got := g.updState
+	g.mu.Unlock()
+	if !strings.Contains(got, "مكملش") || !strings.Contains(got, "swap failed after 20 tries") {
+		t.Fatalf("the failed swap was not reported: %q", got)
+	}
+	if _, err := os.Stat(logp + ".1"); err != nil {
+		t.Fatal("the evidence must be kept as .1:", err)
+	}
+	if _, err := os.Stat(logp); err == nil {
+		t.Fatal("the same failure must not be reported again on every start")
+	}
+}

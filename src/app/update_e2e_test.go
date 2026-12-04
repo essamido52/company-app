@@ -29,6 +29,18 @@ import (
 // the same os.Rename pattern the code uses and is covered by TestAutoUpdatePass*,
 // but it is not exercised on a real Windows machine here.
 func TestEndToEndSelfUpdate(t *testing.T) {
+	runSelfUpdateE2E(t, "9.9.8", "9.9.9", false)
+}
+
+// TestEndToEndSelfUpdateReleaseShape runs the same real-process path with the exact shape the
+// published releases have: the installed build is 0.12.4 (what Mo runs), the release is the
+// stable v0.12.5 tag with a BARE hex .sha256 (what we upload), and a newer pre-release sits in
+// the releases list that the installed updater must ignore (/releases/latest never returns it).
+func TestEndToEndSelfUpdateReleaseShape(t *testing.T) {
+	runSelfUpdateE2E(t, "0.12.4", "0.12.5", true)
+}
+
+func runSelfUpdateE2E(t *testing.T, oldVer, newVer string, releaseShape bool) {
 	if testing.Short() {
 		t.Skip("end-to-end subprocess test is slow; run without -short")
 	}
@@ -45,7 +57,7 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	// build the two real binaries from this exact source tree
 	oldExe := filepath.Join(bindir, exeName("CompanyApp"))
 	newBin := filepath.Join(dir, "newbin")
-	for out, ver := range map[string]string{oldExe: "9.9.8", newBin: "9.9.9"} {
+	for out, ver := range map[string]string{oldExe: oldVer, newBin: newVer} {
 		cmd := exec.Command("go", "build", "-ldflags", "-X companyapp/app.Version="+ver, "-o", out, "../cmd/zaynox")
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -72,6 +84,9 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	}
 	sum := sha256.Sum256(zbuf.Bytes())
 	sumFile := hex.EncodeToString(sum[:]) + "  CompanyApp-windows-amd64.zip\n"
+	if releaseShape {
+		sumFile = hex.EncodeToString(sum[:]) + "\n" // the per-ZIP .sha256 we publish: bare digest + newline
+	}
 
 	// fake GitHub release server: releases/latest JSON plus the two asset downloads
 	mux := http.NewServeMux()
@@ -79,13 +94,18 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	defer srv.Close()
 	mux.HandleFunc("/repos/o/r/releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"tag_name": "v9.9.9",
+			"tag_name": "v" + newVer,
 			"body":     "e2e release",
 			"assets": []map[string]string{
 				{"name": assetNames()[0], "browser_download_url": srv.URL + "/dl/zip"},
 				{"name": assetNames()[0] + ".sha256", "browser_download_url": srv.URL + "/dl/sha"},
 			},
 		})
+	})
+	// a pre-release newer than the stable one: GitHub's /releases/latest never serves it, and
+	// the installed updater must not go looking for it elsewhere
+	mux.HandleFunc("/repos/o/r/releases", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]map[string]any{{"tag_name": "v99.0.0", "prerelease": true, "assets": []map[string]string{}}})
 	})
 	mux.HandleFunc("/dl/zip", func(w http.ResponseWriter, r *http.Request) { w.Write(zbuf.Bytes()) })
 	mux.HandleFunc("/dl/sha", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(sumFile)) })
@@ -123,12 +143,12 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 		if err == nil {
 			verOut = strings.TrimSpace(string(out))
 		}
-		if !strings.Contains(verOut, "9.9.9") {
+		if !strings.Contains(verOut, newVer) {
 			continue // not swapped yet
 		}
 		break // swapped. An answer on the port now may still be the OLD process shutting down, so it proves nothing: the NEW process is checked below, after the old one has exited
 	}
-	if !strings.Contains(verOut, "9.9.9") {
+	if !strings.Contains(verOut, newVer) {
 		t.Fatalf("exe was not swapped: --version says %q", verOut)
 	}
 
@@ -145,7 +165,7 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	for time.Now().Before(deadline) {
 		time.Sleep(500 * time.Millisecond)
 		rlog, _ := os.ReadFile(filepath.Join(home, "data", "logs", "restart.log"))
-		if !strings.Contains(string(rlog), "new process 9.9.9 is up") {
+		if !strings.Contains(string(rlog), "new process "+newVer+" is up") {
 			continue
 		}
 		resp, err := hc.Get("http://127.0.0.1:" + port + "/api/status")
@@ -164,14 +184,14 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update.log missing: %v", err)
 	}
-	if !strings.Contains(string(ulog), "apply ok 9.9.9") {
+	if !strings.Contains(string(ulog), "apply ok "+newVer) {
 		t.Fatalf("update.log has no successful apply:\n%s", ulog)
 	}
 	rlog, err := os.ReadFile(filepath.Join(home, "data", "logs", "restart.log"))
 	if err != nil {
 		t.Fatalf("restart.log missing: %v", err)
 	}
-	if !strings.Contains(string(rlog), "new process 9.9.9 is up") {
+	if !strings.Contains(string(rlog), "new process "+newVer+" is up") {
 		t.Fatalf("restart.log does not confirm the new process:\n%s", rlog)
 	}
 	// keep the new process's pid so cleanup can kill it
@@ -180,5 +200,16 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 			fmt.Sscanf(line[i:], "pid %d", &newPid)
 		}
 	}
-	t.Logf("end to end ok: %s self-updated to 9.9.9 and restarted serving on port %s", oldExe, port)
+	// the version endpoint of the running new process reports the new version
+	if resp, err := hc.Get("http://127.0.0.1:" + port + "/api/version"); err != nil {
+		t.Fatalf("version endpoint: %v", err)
+	} else {
+		var vb map[string]string
+		json.NewDecoder(resp.Body).Decode(&vb)
+		resp.Body.Close()
+		if vb["version"] != newVer {
+			t.Fatalf("/api/version after the update says %v, want %s", vb, newVer)
+		}
+	}
+	t.Logf("end to end ok: %s self-updated %s -> %s and restarted serving on port %s", oldExe, oldVer, newVer, port)
 }
