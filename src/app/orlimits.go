@@ -8,7 +8,8 @@ package app
 // key (openrouter.ai/docs/api-reference/limits). For a free account that limit is the
 // provider's own number (50 a day for an account with less than 10 credits bought), so it is
 // shown as a suggestion in the limits screen, ready to use and editable, and labelled with
-// where it came from. A paid or unknown account gets no suggestion: the box stays empty.
+// where it came from. Any account the provider reports a limit for gets it (a free one, or one
+// that bought a little credit and still has the lower ceiling). No answer, no suggestion.
 // This is a metadata read: it is not a model request and costs none of the day's requests.
 
 import (
@@ -133,14 +134,17 @@ func (g *Gateway) suggestedLimits(own map[string]int) map[string]limitSuggestion
 	}
 	g.mu.Unlock()
 	for id, r := range recs {
-		if !enabled[id] || !r.Free || r.Limit <= 0 {
+		if !enabled[id] || r.Limit <= 0 {
 			continue
 		}
 		if cur, ok := out[r.Provider]; ok && cur.Limit >= r.Limit {
 			continue
 		}
-		out[r.Provider] = limitSuggestion{Limit: r.Limit, Remaining: r.Remaining, CheckedAt: r.CheckedAt, Applied: own[r.Provider] == 0,
-			Source: "حد OpenRouter المجاني: المزود نفسه بلّغ بيه للمفتاح ده (is_free_tier وfree_model_daily_requests)، مش رقم من عندنا"}
+		src := "الحد اللي OpenRouter بلّغ بيه للمفتاح ده (free_model_daily_requests)، المزود نفسه مش رقم من عندنا"
+		if r.Free {
+			src = "حد OpenRouter المجاني: المزود نفسه بلّغ بيه للمفتاح ده (is_free_tier وfree_model_daily_requests)، مش رقم من عندنا"
+		}
+		out[r.Provider] = limitSuggestion{Limit: r.Limit, Remaining: r.Remaining, CheckedAt: r.CheckedAt, Applied: own[r.Provider] == 0, Source: src}
 	}
 	return out
 }

@@ -89,12 +89,11 @@ func TestPlanCapUsesTheSuggestedLimitWithoutTypingANumber(t *testing.T) {
 	}
 }
 
-func TestPaidOrUnknownOpenRouterGetsNoSuggestion(t *testing.T) {
+func TestUnknownOpenRouterAnswerGetsNoSuggestion(t *testing.T) {
 	for name, c := range map[string]struct {
 		body   string
 		status int
 	}{
-		"paid":       {`{"data":{"is_free_tier":false,"free_model_daily_requests":{"used":0,"limit":1000,"remaining":1000}}}`, 200},
 		"rejected":   {`{"error":"no"}`, 401},
 		"no fields":  {`{"data":{"label":"x"}}`, 200},
 		"not json":   {`<html>`, 200},
@@ -143,5 +142,22 @@ func TestSettingsScreenShowsThePrefilledLimit(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Fatalf("the settings page misses %q", want)
 		}
+	}
+}
+
+// the provider's own number is suggested for any account it reports a limit for, free or not
+func TestAnyAccountTheProviderReportsALimitForGetsIt(t *testing.T) {
+	g := orGW(t, `{"data":{"is_free_tier":false,"free_model_daily_requests":{"used":10,"limit":50,"remaining":40}}}`, 200)
+	sug, _ := orBars(t, g)["suggested"].(map[string]any)["openrouter"].(map[string]any)
+	if sug == nil || sug["limit"].(float64) != 50 || sug["applied"] != true {
+		t.Fatalf("an account with a little credit still has the provider's 50: %v", sug)
+	}
+	src := sug["source"].(string)
+	if strings.Contains(src, "المجاني") || !strings.Contains(src, "بلّغ بيه") {
+		t.Fatalf("a non-free account must not be called free, and the text says the provider reported it: %s", src)
+	}
+	g2 := orGW(t, `{"data":{"is_free_tier":false,"free_model_daily_requests":{"used":0,"limit":1000,"remaining":1000}}}`, 200)
+	if s := orBars(t, g2)["suggested"].(map[string]any)["openrouter"].(map[string]any); s["limit"].(float64) != 1000 {
+		t.Fatalf("a paid account gets the provider's 1000: %v", s)
 	}
 }
