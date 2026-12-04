@@ -463,7 +463,7 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	type accOut struct {
 		ID, Provider, Label, KeyMask string
-		Enabled, Invalid             bool
+		Enabled, Invalid, Verified   bool
 		LastError                    string
 		Requests, Failures           int
 		CooldownUntil                string
@@ -471,7 +471,7 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	accs := []accOut{}
 	for _, a := range g.Accounts {
-		o := accOut{ID: a.ID, Provider: a.Provider, Label: a.Label, KeyMask: mask(a.Key), Enabled: a.Enabled}
+		o := accOut{ID: a.ID, Provider: a.Provider, Label: a.Label, KeyMask: mask(a.Key), Enabled: a.Enabled, Verified: a.Verified}
 		if st := g.acc[a.ID]; st != nil {
 			o.Invalid, o.LastError, o.Requests, o.Failures = st.Invalid, st.LastError, st.Requests, st.Failures
 		}
@@ -584,10 +584,29 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "المفتاح اترفض: "+redact(verr.Error())+". اتأكد إنه صح وإن الحساب بيشتغل، ومفيش حاجة اتسجلت")
 		return
 	}
+	verified, kerr := g.verifyKey(p, Account{Provider: p.ID, Key: in.Key, Extra: in.Extra})
+	if kerr != nil {
+		g.logDecision("account", "رفض إضافة حساب "+p.ID, redact(kerr.Error()))
+		writeErr(w, 400, redact(kerr.Error())+". اتأكد إن المفتاح صح وإن الحساب شغال، ومفيش حاجة اتسجلت")
+		return
+	}
 	acc, msg, count, err := g.addAccount(p, in.Label, in.Key, in.Extra, ids)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	if verified {
+		g.mu.Lock()
+		for i := range g.Accounts {
+			if g.Accounts[i].ID == acc.ID {
+				g.Accounts[i].Verified = true
+			}
+		}
+		g.saveAccounts()
+		g.mu.Unlock()
+		msg = "اتحفظ والمفتاح اتحقق منه ✓"
+	} else {
+		msg = "اتحفظ من غير تحقق: مفيش endpoint معروف للمزود ده بيرفض المفتاح الغلط، فالتحقق مش ممكن دلوقتي. أول استخدام هو اللي هيبين لو المفتاح صح"
 	}
 	extra := ""
 	if !p.RotateAccounts {
@@ -602,7 +621,7 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	g.logDecision("account", "إضافة حساب "+p.ID+" ("+acc.Label+")", msg)
-	jsonOut(w, map[string]any{"id": acc.ID, "message": msg, "free_models": count, "note": extra})
+	jsonOut(w, map[string]any{"id": acc.ID, "message": msg, "free_models": count, "note": extra, "verified": verified})
 }
 
 // handleAccountCheck tests a key against the provider's real model list WITHOUT

@@ -38,6 +38,9 @@ type Account struct {
 	Key      string            `json:"key"`
 	Extra    map[string]string `json:"extra,omitempty"`
 	Enabled  bool              `json:"enabled"`
+	// Verified means the provider itself accepted this key at an endpoint that rejects a
+	// wrong one. False means "not checked", never "wrong".
+	Verified bool `json:"verified,omitempty"`
 }
 
 // TierRule maps a model id pattern to a tier. 1..3 strong (1 = top), 9 weak.

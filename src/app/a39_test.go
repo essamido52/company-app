@@ -290,3 +290,111 @@ func TestModelCallsAreRecorded(t *testing.T) {
 		t.Fatalf("a failed call must record its status and error: %+v", failed)
 	}
 }
+
+// The OpenRouter case: its model list answers 200 for any key, so a check built on it
+// accepts garbage. The key is checked at /auth/key, which rejects a wrong one.
+func TestOpenRouterWrongKeyIsRefusedAtAdd(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/auth/key"):
+			if r.Header.Get("Authorization") != "Bearer sk-or-v1-good" {
+				w.WriteHeader(401)
+				w.Write([]byte(`{"error":{"message":"No auth credentials found","code":401}}`))
+				return
+			}
+			w.Write([]byte(`{"data":{"label":"mo","usage":0}}`))
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			// public on purpose: 200 whatever the key is
+			w.Write([]byte(`{"data":[{"id":"deepseek/deepseek-chat-v3:free"}]}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	g := testGW(t)
+	setup(g, []Provider{{ID: "openrouter", Name: "OpenRouter", Enabled: true, BaseURL: srv.URL}}, nil, map[string][]string{})
+
+	w := call(g, "/api/account/add", map[string]any{"Provider": "openrouter", "Key": "sk-or-v1-bad"})
+	if w.Code != 400 {
+		t.Fatalf("a wrong OpenRouter key must be refused, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(g.Accounts) != 0 {
+		t.Fatalf("a wrong key must not be saved, got %d accounts", len(g.Accounts))
+	}
+	w = call(g, "/api/account/add", map[string]any{"Provider": "openrouter", "Key": "sk-or-v1-good"})
+	if w.Code != 200 {
+		t.Fatalf("a real key must be accepted, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(g.Accounts) != 1 || !g.Accounts[0].Verified {
+		t.Fatalf("the account must be saved as verified: %+v", g.Accounts)
+	}
+	// and the status endpoint shows it, so the screen can say so
+	_, st := func() (int, map[string]any) {
+		rec := call(g, "/api/status", nil)
+		var m map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &m)
+		return rec.Code, m
+	}()
+	if accs, _ := st["accounts"].([]any); len(accs) != 1 || accs[0].(map[string]any)["Verified"] != true {
+		t.Fatalf("status must carry the verification: %v", st["accounts"])
+	}
+}
+
+// A provider with no endpoint that rejects a wrong key is saved as "not verified", and
+// the answer says so instead of claiming the key is good.
+func TestAccountAddSaysUnverifiedWhenNothingChecksTheKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":[{"id":"m-1"}]}`)) // public list, any key gets 200
+	}))
+	defer srv.Close()
+	g := testGW(t)
+	setup(g, []Provider{{ID: "custom", Name: "Custom", Enabled: true, BaseURL: srv.URL}}, nil, map[string][]string{})
+	rec := call(g, "/api/account/add", map[string]any{"Provider": "custom", "Key": "whatever"})
+	if rec.Code != 200 {
+		t.Fatalf("the account is saved when nothing rejects the key, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	if out["verified"] == true {
+		t.Fatalf("an unproven key must never be reported as verified: %v", out)
+	}
+	if msg, _ := out["message"].(string); !strings.Contains(msg, "من غير تحقق") {
+		t.Fatalf("the answer must say the key was not verified: %v", out["message"])
+	}
+	if len(g.Accounts) != 1 || g.Accounts[0].Verified {
+		t.Fatalf("the account is saved without verification: %+v", g.Accounts)
+	}
+}
+
+// The real check is a model call like any other: it lands in the call log with the same
+// fields as a call that came through the gateway.
+func TestLivecheckIsRecordedInTheCallLog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"content":"تم"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	g := testGW(t)
+	setup(g, []Provider{{ID: "custom", Name: "Custom", Enabled: true, BaseURL: srv.URL}},
+		[]Account{{ID: "a1", Provider: "custom", Key: "k", Enabled: true}},
+		map[string][]string{"custom": {"m-1"}})
+	if _, err := g.liveCheckOnce("custom", ""); err != nil {
+		t.Fatal(err)
+	}
+	calls := g.recentCalls()
+	if len(calls) != 1 {
+		t.Fatalf("the check must be in the call log, got %d calls", len(calls))
+	}
+	c := calls[0]
+	if c.Path != "/api/livecheck" || c.Status != 200 {
+		t.Fatalf("the log entry must carry its path and status: %+v", c)
+	}
+	if !strings.Contains(c.Request, "m-1") || !strings.Contains(c.Response, "تم") {
+		t.Fatalf("the log entry must carry both sides in full: %+v", c)
+	}
+	if c.Model != "m-1" || c.Provider != "custom" || c.At == "" {
+		t.Fatalf("the log entry must carry model, provider and time: %+v", c)
+	}
+}

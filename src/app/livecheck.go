@@ -186,6 +186,13 @@ func (g *Gateway) liveCheckOnce(providerID, model string) (liveRun, error) {
 }
 
 func (g *Gateway) livecheckSave(run liveRun) {
+	// the same record every other model call leaves, so the check shows up in
+	// /api/requests like any other call, with the same fields
+	g.recordCallFull(reqRec{
+		At: run.At, Path: "/api/livecheck", Requested: run.Model, Model: run.Model,
+		Provider: run.Provider, Status: run.Status, Ms: run.Ms,
+		Request: run.Request, Response: run.Response, Err: run.Error,
+	})
 	hist := append([]liveRun{run}, g.livecheckHistory()...)
 	if len(hist) > 5 {
 		hist = hist[:5]
