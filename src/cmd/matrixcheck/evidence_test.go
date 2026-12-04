@@ -38,3 +38,14 @@ func TestLoadEvidence(t *testing.T) {
 		t.Error("missing file should be rejected")
 	}
 }
+
+func TestDeferredLabelsAreNotCovered(t *testing.T) {
+	for k, v := range deferredLabels {
+		if len(v) < 8 || v[:8] != "DEFERRED" {
+			t.Errorf("%s label %q must start with DEFERRED", k, v)
+		}
+	}
+	if _, ok := deferredLabels["real"]; ok {
+		t.Error("real must never be a deferred strength")
+	}
+}

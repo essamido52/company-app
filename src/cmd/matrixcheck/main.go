@@ -70,6 +70,12 @@ func loadEvidence(path, id string) (string, error) {
 	return e.Strength, nil
 }
 
+// strengths that mean "approved, deferred, not built". Each has its own matrix label.
+var deferredLabels = map[string]string{
+	"deferred-backlog": "DEFERRED (approved backlog, not built)",
+	"deferred-design":  "DEFERRED (approved design, not built)",
+}
+
 func main() {
 	tsv := flag.String("tsv", "../docs/requirements.tsv", "requirements table")
 	gojson := flag.String("gojson", "", "go test -json output")
@@ -174,13 +180,20 @@ func main() {
 	}
 
 	// 5. judge
-	counted, covered := 0, 0
+	counted, covered, deferred := 0, 0, 0
 	for _, r := range reqs {
 		if r.Kind == "unclear" {
 			r.Status = "UNCLEAR"
 			continue
 		}
 		counted++
+		// deferred: approved by the user for a later phase, not built. Not uncovered, never
+		// hidden: it is counted apart and printed with its reason.
+		if label, ok := deferredLabels[r.Strength]; ok {
+			r.Status = label
+			deferred++
+			continue
+		}
 		byEvidence := false
 		evStrength := ""
 		for _, t := range strings.Split(r.Tests, ";") {
@@ -270,12 +283,12 @@ func main() {
 
 	// 7. write markdown
 	pct := 0.0
-	if counted > 0 {
-		pct = 100 * float64(covered) / float64(counted)
+	if counted-deferred > 0 {
+		pct = 100 * float64(covered) / float64(counted-deferred)
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Requirement to test matrix\n\n")
-	fmt.Fprintf(&sb, "**Summary: %d requirements, %d covered, %d uncovered, %.1f%% covered.**  Unclear (not counted): %d.\n\n", counted, covered, counted-covered, pct, countKind(reqs, "unclear"))
+	fmt.Fprintf(&sb, "**Summary: %d requirements, %d covered, %d deferred, %d uncovered, %.1f%% of the non-deferred rows covered.**  Unclear (not counted): %d.\n\n", counted, covered, deferred, counted-covered-deferred, pct, countKind(reqs, "unclear"))
 	fmt.Fprintf(&sb, "Whole go test run: %d tests with a result, %d failed, %d unexpected skips. e2e OS runs: %s.\n\n", len(goRes), failedTests, len(unexpectedSkips), strings.Join(e2eOS, ", "))
 	fmt.Fprintf(&sb, "Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).\n\n")
 	for _, k := range []string{"agreed", "scope", "redteam", "unclear"} {
@@ -293,6 +306,15 @@ func main() {
 		}
 		sb.WriteString("\n")
 	}
+	if deferred > 0 {
+		fmt.Fprintf(&sb, "## Deferred (approved, not built, not covered)\n\nThese rows are not counted as uncovered, and none of them is covered either. Each stays here with its reason.\n\n| id | requirement | status | reason |\n|---|---|---|---|\n")
+		for _, r := range reqs {
+			if _, ok := deferredLabels[r.Strength]; ok && r.Kind != "unclear" {
+				fmt.Fprintf(&sb, "| %s | %s | %s | %s |\n", r.ID, r.Text, r.Status, strings.ReplaceAll(r.Note, "|", "/"))
+			}
+		}
+		sb.WriteString("\n")
+	}
 	fmt.Fprintf(&sb, "## Routes\n\n%d routes are registered in the source. %d of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.\n\n", len(routes), mentioned)
 	sb.WriteString("| route | named in a test |\n|---|---|\n")
 	for _, rt := range routes {
@@ -301,10 +323,15 @@ func main() {
 	os.MkdirAll(filepath.Dir(*out), 0o755)
 	os.WriteFile(*out, []byte(sb.String()), 0o644)
 
-	fmt.Printf("MATRIX: %d requirements, %d covered, %d uncovered, %.1f%% (unclear %d, go tests failed %d, unexpected skips %d)\n", counted, covered, counted-covered, pct, countKind(reqs, "unclear"), failedTests, len(unexpectedSkips))
+	fmt.Printf("MATRIX: %d requirements, %d covered, %d deferred, %d uncovered, %.1f%% of non-deferred (unclear %d, go tests failed %d, unexpected skips %d)\n", counted, covered, deferred, counted-covered-deferred, pct, countKind(reqs, "unclear"), failedTests, len(unexpectedSkips))
 	bad := false
 	for _, r := range reqs {
-		if r.Kind != "unclear" && !strings.HasPrefix(r.Status, "COVERED") {
+		if _, ok := deferredLabels[r.Strength]; ok && r.Kind != "unclear" {
+			fmt.Printf("  DEFERRED %s %s | %s\n", r.ID, r.Status, r.Note)
+		}
+	}
+	for _, r := range reqs {
+		if _, def := deferredLabels[r.Strength]; r.Kind != "unclear" && !def && !strings.HasPrefix(r.Status, "COVERED") {
 			fmt.Printf("  UNCOVERED %s %s %s\n", r.ID, r.Status, strings.Join(r.Why, "; "))
 			bad = true
 		}
