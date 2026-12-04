@@ -100,6 +100,7 @@ func (g *Gateway) blockPaid(p Provider, model, reason string) {
 	g.mu.Lock()
 	g.paidBlocked[p.ID+"/"+model] = true
 	g.mu.Unlock()
+	g.mhNoteFail(p.ID, model, "بقى مدفوع: "+reason)
 	g.updateLog("model excluded as paid: " + p.ID + "/" + model + " (" + reason + ")")
 	g.async(g.saveState)
 }

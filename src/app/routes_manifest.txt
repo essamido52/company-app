@@ -150,6 +150,8 @@
 /api/mcp/enable
 /api/md/render
 /api/mentions/parse
+/api/modelhealth
+/api/modelhealth/refresh
 /api/models/probe
 /api/models/refresh
 /api/notes

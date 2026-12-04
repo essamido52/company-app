@@ -103,6 +103,7 @@ func newGateway(root string) (*Gateway, error) {
 	g.pruneLogs()
 	g.loadState()
 	g.loadScout()
+	g.mhLoad()
 	if mem, err := OpenMemory(root); err == nil {
 		g.Mem = mem
 		g.ownMem = mem
@@ -394,6 +395,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)
+	g.registerModelHealth(mux)
 	g.regAPI(mux, "/api/requests", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]any{"calls": g.recentCalls(), "note": "آخر ٢٠ نداء موديل من أي مسار، بالنص الكامل للطلب والرد، مع الموديل والمزود والوقت والحالة والخطأ لو فيه. مفاتيح الحسابات مش بتتسجل"})
 	})
@@ -1069,6 +1071,7 @@ func Main() {
 		}
 	}()
 	go g.cleanupLoop()
+	go g.mhLoop() // A24: read every provider's own model list once a day, read-only
 	// A run that was live when the process died continues by itself: nobody has to press
 	// Start. A stopped or blocked run is left alone.
 	go func() {

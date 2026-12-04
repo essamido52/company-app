@@ -802,6 +802,7 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 			if reason, gone := unusableModelSignal(c.Prov.ID, status, body); gone { // model unusable for this key: drop it, key stays valid
 				g.dropModel(c.Prov, c.Model, reason)
 				g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
+				g.mhNoteFail(c.Prov.ID, c.Model, reason)
 				return "model_gone"
 			}
 		}
@@ -809,6 +810,7 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 		return "auth"
 	case status == 402 && c.Prov.ID == "custom":
 		g.setCooldown(c.Prov, c.Acc, c.Model, 6*time.Hour, true)
+		g.mhNoteFail(c.Prov.ID, c.Model, "المزود رد 402 (مدفوع أو خلص)")
 		return "model_gone"
 	case status == 402 && c.Prov.ID == "huggingface":
 		// HF router: 402 means the account's free monthly credits are exhausted and
@@ -823,6 +825,7 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 		return "credits"
 	case status == 400 && c.Prov.ID == "custom": // gateway models that are unavailable often answer 400
 		g.setCooldown(c.Prov, c.Acc, c.Model, time.Hour, true)
+		g.mhNoteFail(c.Prov.ID, c.Model, "المزود رد 400 (الموديل مش متاح)")
 		return "client_error"
 	case status == 400 || status == 404 || status == 410:
 		if reason, gone := unusableModelSignal(c.Prov.ID, status, body); gone {
