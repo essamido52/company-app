@@ -46,7 +46,7 @@ func (g *Gateway) replayDir() string { return filepath.Join(g.P.Data(), "replay"
 func replayOffline(path string) bool {
 	for _, p := range []string{"/v1/chat/", "/v1/completions", "/v1/embeddings", "/api/replay", "/api/depsaudit",
 		"/api/docslookup", "/api/websearch", "/api/accounts/check", "/api/update", "/api/modelprobe", "/api/scout",
-		"/api/tools/", "/api/github"} {
+		"/api/tools/", "/api/github", "/api/mcp"} {
 		if strings.HasPrefix(path, p) {
 			return true
 		}

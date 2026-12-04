@@ -142,6 +142,7 @@ func TestReplayRunNeverTouchesTheNetwork(t *testing.T) {
 		{Name: "netcheck", Method: "GET", Path: "/api/netcheck", Status: 200, RespBody: "live"},
 		{Name: "websearch", Method: "GET", Path: "/api/websearch?q=x", Status: 200, RespBody: "{}"},
 		{Name: "embed", Method: "POST", Path: "/v1/embeddings", Status: 200, RespBody: "{}"},
+		{Name: "mcpadd", Method: "POST", Path: "/api/mcp/add", Status: 200, RespBody: "{}"},
 	} {
 		if err := g.ReplaySave(e); err != nil {
 			t.Fatal(err)
@@ -155,7 +156,7 @@ func TestReplayRunNeverTouchesTheNetwork(t *testing.T) {
 	for _, d := range res {
 		results[d.Name] = d.Result
 	}
-	if results["websearch"] != "skipped" || results["embed"] != "skipped" {
+	if results["websearch"] != "skipped" || results["embed"] != "skipped" || results["mcpadd"] != "skipped" {
 		t.Fatalf("network routes must be skipped: %+v", res)
 	}
 	if offlineReplay.Load() {
@@ -260,5 +261,100 @@ func TestGolintLineParsesAWindowsPath(t *testing.T) {
 	unix := golintLineRe.FindStringSubmatch("app/main.go:7:2: something: with colons")
 	if unix == nil || unix[1] != "app/main.go" || unix[2] != "7" {
 		t.Fatalf("unix path parsed wrong: %+v", unix)
+	}
+}
+
+// Re-test findings (second pass): the first fixes were right on Linux and wrong on
+// Windows, or fixed one of two paths.
+
+// The nested rule must match when the relative path uses Windows separators.
+func TestAuditRepoPackWindowsSeparator(t *testing.T) {
+	rules := []string{"sub/private.txt", "docs/*.md", "build"}
+	for _, rel := range []string{`sub\private.txt`, `docs\notes.md`, `build\out.bin`} {
+		if !repoPackIgnored(rel, false, rules) {
+			t.Fatalf("%s must be ignored", rel)
+		}
+	}
+	if repoPackIgnored(`sub\other.txt`, false, rules) {
+		t.Fatal("an unrelated file was ignored")
+	}
+}
+
+// The structural python apply must keep CRLF, like the patch tool does.
+func TestAuditPythonApplyRewritesCRLF(t *testing.T) {
+	dir := t.TempDir()
+	fWrite(t, dir, "a.py", "x = 1\r\nprint(x)\r\n")
+	rep, err := StructRun(dir, "python", "print($A)", "log($A)", true, true, "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Applied == 0 {
+		t.Fatalf("nothing was applied: %+v", rep)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "a.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	if !strings.Contains(got, "log(x)\r\n") {
+		t.Fatalf("the edit did not land with CRLF: %q", got)
+	}
+	if strings.Count(got, "\r\n") != strings.Count(got, "\n") {
+		t.Fatalf("line endings were mixed: %q", got)
+	}
+}
+
+// Sheet order comes from the workbook, not from file names.
+func TestDocTextUsesWorkbookOrder(t *testing.T) {
+	dir := t.TempDir()
+	xp := filepath.Join(dir, "o.xlsx")
+	f, err := os.Create(xp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("xl/workbook.xml")
+	w.Write([]byte(`<workbook><sheets><sheet name="second" sheetId="2" r:id="rId2"/><sheet name="first" sheetId="1" r:id="rId1"/></sheets></workbook>`))
+	wr, _ := zw.Create("xl/_rels/workbook.xml.rels")
+	wr.Write([]byte(`<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>`))
+	w1, _ := zw.Create("xl/worksheets/sheet1.xml")
+	w1.Write([]byte(`<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>`))
+	w2, _ := zw.Create("xl/worksheets/sheet2.xml")
+	w2.Write([]byte(`<worksheet><sheetData><row r="1"><c r="A1"><v>2</v></c></row></sheetData></worksheet>`))
+	zw.Close()
+	f.Close()
+	text, _, err := docTextFromFile(xp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i2, i1 := strings.Index(text, "--- شيت 1 ---"), strings.Index(text, "--- شيت 2 ---")
+	if i2 < 0 || i1 < 0 {
+		t.Fatalf("sheets missing:\n%s", text)
+	}
+	firstBody := text[i2:i1]
+	if !strings.Contains(firstBody, "2") {
+		t.Fatalf("workbook order was ignored:\n%s", text)
+	}
+}
+
+// The ast-grep version probe must not run inside the project: an old binary reads
+// sgconfig.yml from its working directory.
+func TestAuditAstGrepProbeRunsOutsideTheProject(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake ast-grep here is a shell script")
+	}
+	proj := t.TempDir()
+	fWrite(t, proj, "sgconfig.yml", "ruleDirs: []\n")
+	bin := t.TempDir()
+	script := "#!/bin/sh\ntouch probe-was-here\necho 'ast-grep 0.38.5'\n"
+	if err := os.WriteFile(filepath.Join(bin, "ast-grep"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if ok, _ := astGrepSafe(proj); ok {
+		t.Fatal("an old ast-grep was accepted")
+	}
+	if _, err := os.Stat(filepath.Join(proj, "probe-was-here")); err == nil {
+		t.Fatal("the version probe ran inside the project directory")
 	}
 }

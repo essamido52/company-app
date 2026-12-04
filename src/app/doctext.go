@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -180,6 +181,76 @@ func docxText(zr *zip.ReadCloser) string {
 	return tidyDocText(xmlText(raw, map[string]bool{"p": true, "br": true, "tr": true, "tc": true}))
 }
 
+// relTargets maps relationship ids to real part names for one OOXML part, so a slide or
+// sheet can be found by the id the document lists it with.
+func relTargets(zr *zip.ReadCloser, relsPath, baseDir string) map[string]string {
+	out := map[string]string{}
+	raw := zipFileText(zr, relsPath)
+	if raw == "" {
+		return out
+	}
+	dec := xml.NewDecoder(strings.NewReader(raw))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "Relationship" {
+			continue
+		}
+		id, target := "", ""
+		for _, a := range se.Attr {
+			switch a.Name.Local {
+			case "Id":
+				id = a.Value
+			case "Target":
+				target = a.Value
+			}
+		}
+		if id == "" || target == "" {
+			continue
+		}
+		if !strings.HasPrefix(target, "/") {
+			target = path.Join(baseDir, target)
+		}
+		out[id] = strings.TrimPrefix(path.Clean(target), "/")
+	}
+	return out
+}
+
+// docPartOrder reads the ids a container part lists, in the order it lists them. This is
+// the order the person sees: file names only agree with it by accident.
+func docPartOrder(zr *zip.ReadCloser, partPath, relsPath, baseDir, elem string) []string {
+	rels := relTargets(zr, relsPath, baseDir)
+	raw := zipFileText(zr, partPath)
+	if raw == "" || len(rels) == 0 {
+		return nil
+	}
+	var order []string
+	dec := xml.NewDecoder(strings.NewReader(raw))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != elem {
+			continue
+		}
+		for _, a := range se.Attr {
+			if !strings.EqualFold(a.Name.Local, "id") {
+				continue
+			}
+			if t := rels[a.Value]; t != "" {
+				order = append(order, t)
+				break
+			}
+		}
+	}
+	return order
+}
+
 func pptxText(zr *zip.ReadCloser) string {
 	var slides []string
 	for _, f := range zr.File {
@@ -187,7 +258,27 @@ func pptxText(zr *zip.ReadCloser) string {
 			slides = append(slides, f.Name)
 		}
 	}
-	sortDocParts(slides) // slide10 comes after slide2, not before it
+	// the presentation's own order first (a person can reorder slides), then anything the
+	// order does not mention, by number
+	if order := docPartOrder(zr, "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels", "ppt", "sldId"); len(order) > 0 {
+		seen := map[string]bool{}
+		var out []string
+		for _, name := range order {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+		for _, name := range slides {
+			if !seen[name] {
+				out = append(out, name)
+			}
+		}
+		slides = out
+	} else {
+		sortDocParts(slides) // no order part: slide10 comes after slide2, not before it
+	}
 	var b strings.Builder
 	for i, name := range slides {
 		b.WriteString("--- شريحة " + itoaSD(i+1) + " ---\n")
@@ -234,7 +325,26 @@ func xlsxText(zr *zip.ReadCloser) string {
 			sheets = append(sheets, f.Name)
 		}
 	}
-	sortDocParts(sheets) // sheet10 comes after sheet2, not before it
+	// the workbook's own sheet order first (a person can reorder sheets), then the rest
+	if order := docPartOrder(zr, "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl", "sheet"); len(order) > 0 {
+		seen := map[string]bool{}
+		var out []string
+		for _, name := range order {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+		for _, name := range sheets {
+			if !seen[name] {
+				out = append(out, name)
+			}
+		}
+		sheets = out
+	} else {
+		sortDocParts(sheets) // sheet10 comes after sheet2, not before it
+	}
 	var out []string
 	for i, name := range sheets {
 		out = append(out, "--- شيت "+itoaSD(i+1)+" ---")

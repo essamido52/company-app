@@ -90,6 +90,9 @@ type UpdateConfig struct {
 	APIBase    string `json:"api_base,omitempty"`    // for tests or GitHub Enterprise
 	WebBase    string `json:"web_base,omitempty"`    // for tests or GitHub Enterprise (the html site)
 	ETagNative string `json:"etag_native,omitempty"` // ETag of the last releases-list poll (native path)
+	// BlockedUntil is when the update source said checks may resume. It is saved so a
+	// restart does not walk straight back into a 403.
+	BlockedUntil string `json:"blocked_until,omitempty"`
 }
 
 type UpdateInfo struct {
@@ -102,9 +105,14 @@ type UpdateInfo struct {
 	CheckedAt string `json:"checked_at"`
 	// State is the live apply step ("downloading / staging / restarting / why it
 	// failed") so the install is visible instead of silent.
-	State  string `json:"state,omitempty"`
-	zipURL string
-	sumURL string
+	State string `json:"state,omitempty"`
+	// RateLimited says the source is throttling us: not a fault the user has to fix, just
+	// a pause, so the panel says when the next check is instead of showing an error.
+	RateLimited bool   `json:"rate_limited,omitempty"`
+	NextCheck   string `json:"next_check,omitempty"`
+	Message     string `json:"message,omitempty"`
+	zipURL      string
+	sumURL      string
 }
 
 func (g *Gateway) updateCfgPath() string { return filepath.Join(g.P.Config(), "update.json") }
@@ -113,12 +121,13 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 	c := UpdateConfig{Repo: DefaultRepo, APIBase: pinnedAPIBase, WebBase: pinnedWebBase, Auto: true}
 	if b, err := os.ReadFile(g.updateCfgPath()); err == nil {
 		var f struct {
-			Repo       string `json:"repo"`
-			Auto       *bool  `json:"auto"`
-			AutoSet    bool   `json:"auto_set"`
-			APIBase    string `json:"api_base"`
-			WebBase    string `json:"web_base"`
-			ETagNative string `json:"etag_native"`
+			Repo         string `json:"repo"`
+			Auto         *bool  `json:"auto"`
+			AutoSet      bool   `json:"auto_set"`
+			APIBase      string `json:"api_base"`
+			WebBase      string `json:"web_base"`
+			ETagNative   string `json:"etag_native"`
+			BlockedUntil string `json:"blocked_until"`
 		}
 		if json.Unmarshal(b, &f) == nil {
 			if r := strings.TrimSpace(f.Repo); r != "" {
@@ -134,6 +143,9 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 			c.WebBase = g.pinUpdateBase(f.WebBase, pinnedWebBase)
 			if f.ETagNative != "" {
 				c.ETagNative = f.ETagNative
+			}
+			if f.BlockedUntil != "" {
+				c.BlockedUntil = f.BlockedUntil
 			}
 			// updates always auto-install (zero clicks is a hard requirement);
 			// any saved auto=false comes from an old UI and is ignored on purpose
@@ -338,6 +350,81 @@ func latestTagFast(cfg UpdateConfig) (string, error) {
 	return loc[i+5:], nil
 }
 
+// The update source is GitHub, and an unauthenticated client gets 60 API requests an hour.
+// A check every minute locked this app out of its own update path inside the hour, so:
+//   - the automatic floor is 15 minutes plus jitter (never faster),
+//   - a 403/429 stops checks until the source says they may resume (saved, survives restart),
+//   - the normal path is a conditional request (ETag) or the atom feed, both free.
+const (
+	updateCheckFloor  = 15 * time.Minute
+	updateCheckJitter = 2 * time.Minute
+	rateLimitFallback = 30 * time.Minute // no usable header: wait this long
+	rateLimitMax      = 90 * time.Minute // never stop checking longer than this
+)
+
+// errReleasesUnknown means "we could not find out", which is not the same as "there is no
+// release": an empty or all-404 candidate list must never be reported as "you are current".
+var errReleasesUnknown = errors.New("مفيش معلومات مؤكدة عن النسخ دلوقتي")
+
+// checksBlockedUntil is when checks may resume, or zero when they may run now.
+func (g *Gateway) checksBlockedUntil() time.Time {
+	cfg := g.loadUpdateCfg()
+	if cfg.BlockedUntil == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, cfg.BlockedUntil)
+	if err != nil || !t.After(time.Now()) {
+		return time.Time{}
+	}
+	return t
+}
+
+// blockChecks records the pause the source asked for, from its own headers.
+func (g *Gateway) blockChecks(resp *http.Response, now time.Time) time.Time {
+	until := now.Add(rateLimitFallback)
+	if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
+		if secs, err := strconv.Atoi(ra); err == nil && secs > 0 {
+			until = now.Add(time.Duration(secs) * time.Second)
+		} else if t, err := http.ParseTime(ra); err == nil && t.After(now) {
+			until = t
+		}
+	}
+	if reset := strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")); reset != "" {
+		if secs, err := strconv.ParseInt(reset, 10, 64); err == nil {
+			if t := time.Unix(secs, 0); t.After(now) {
+				until = t.Add(time.Minute) // a little slack after the window resets
+			}
+		}
+	}
+	if until.Sub(now) > rateLimitMax {
+		until = now.Add(rateLimitMax)
+	}
+	cfg := g.loadUpdateCfg()
+	cfg.BlockedUntil = until.Format(time.RFC3339)
+	g.saveUpdateCfg(cfg)
+	g.logCheckLine("check paused until " + until.Format("15:04") + " (rate limit " + resp.Status + ")")
+	return until
+}
+
+// rateLimitNote is what the panel shows instead of a fault: a pause with a time.
+func rateLimitNote(until time.Time) string {
+	return "GitHub بيحدّ عدد الطلبات مؤقتًا. الفحص الجاي الساعة " + until.Format("15:04") + "، ومفيش حاجة محتاجة منك."
+}
+
+// nextCheckDelay is how long the loop waits before the next automatic check.
+func (g *Gateway) nextCheckDelay(info UpdateInfo) time.Duration {
+	if until := g.checksBlockedUntil(); !until.IsZero() {
+		if d := time.Until(until); d > 0 {
+			return d + 5*time.Second
+		}
+	}
+	if info.Error != "" && !info.RateLimited {
+		return updateCheckBackoff
+	}
+	// jitter keeps every copy of the app from hitting the source in the same second
+	return updateCheckFloor + time.Duration(time.Now().UnixNano()%int64(updateCheckJitter))
+}
+
 // CheckUpdate answers from a short cache so UI polls never hit the network, and keeps a
 // pending update visible (up to 15 minutes) instead of re-hitting the API on every check.
 // A POST on the settings page forces a fresh network check.
@@ -349,12 +436,27 @@ func (g *Gateway) checkUpdate(force bool) UpdateInfo {
 	g.mu.Lock()
 	last, at := g.lastUpdate, g.lastCheckAt
 	g.mu.Unlock()
+	// Paused by the source: answer from what we know, never call out. A pending update stays
+	// installable, which is the whole point: rate limiting must not block an install.
+	if until := g.checksBlockedUntil(); !until.IsZero() {
+		info := last
+		info.Current = Version
+		info.Error = ""
+		info.RateLimited = true
+		info.NextCheck = until.Format("15:04")
+		info.Message = rateLimitNote(until)
+		info.CheckedAt = last.CheckedAt
+		if info.Available {
+			info.Message = "في نسخة جديدة " + info.Latest + " جاهزة للتثبيت. " + info.Message
+		}
+		return info
+	}
 	if !force && !at.IsZero() {
 		if last.Available && newer(last.Latest, Version) && time.Since(at) < 15*time.Minute {
 			return last // a known update stays visible and installs without more network calls
 		}
-		if time.Since(at) < 60*time.Second {
-			return last
+		if time.Since(at) < updateCheckFloor {
+			return last // UI polls read the cache; the network floor is minutes, not seconds
 		}
 	}
 	info := g.checkUpdateNet()
@@ -445,7 +547,7 @@ func (g *Gateway) fetchReleasesAtom(cfg UpdateConfig) ([]ghRelease, error) {
 		}
 	}
 	if len(cands) == 0 {
-		return nil, errors.New("مفيش مرشحين للتحقق منهم")
+		return nil, errReleasesUnknown
 	}
 	nums := make([]int, 0, len(cands))
 	for n := range cands {
@@ -471,7 +573,9 @@ func (g *Gateway) fetchReleasesAtom(cfg UpdateConfig) ([]ghRelease, error) {
 			return []ghRelease{rel}, nil
 		}
 	}
-	return nil, errors.New("مفيش native release جاهز للتنزيل (كل المرشحين 404)")
+	// every candidate answered 404: we do not know whether a release exists, and saying
+	// "no release" here was wrong (a release can be published seconds later)
+	return nil, errReleasesUnknown
 }
 
 // assetExists reports whether a release download URL really serves a file: HEAD without
@@ -575,12 +679,25 @@ func (g *Gateway) checkUpdateNetNative(cfg UpdateConfig, info UpdateInfo) Update
 		return last
 	}
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		// rate limit is NOT a DNS problem: say so, and try the atom feed which is not rate-limited
+		// Rate limit is a pause, not a fault. Record when we may try again, then use the
+		// atom feed (served by the web CDN, not the API) for this one check.
+		until := g.blockChecks(resp, time.Now())
+		info.RateLimited = true
+		info.NextCheck = until.Format("15:04")
+		info.Message = rateLimitNote(until)
 		rels, ferr := g.fetchReleasesAtom(cfg)
 		if ferr == nil {
-			return g.pickNativeRelease(info, rels)
+			out := g.pickNativeRelease(info, rels)
+			out.RateLimited, out.NextCheck = true, info.NextCheck
+			if out.Available {
+				out.Message = "في نسخة جديدة " + out.Latest + " جاهزة للتثبيت. " + info.Message
+			}
+			return out
 		}
-		info.Error = "GitHub API قفل مؤقتا (rate limit " + resp.Status + ") — والـatom feed كمان مردش: " + redact(ferr.Error())
+		info.Error = "" // nothing for the user to fix, and nothing broken
+		if !errors.Is(ferr, errReleasesUnknown) {
+			info.Message = rateLimitNote(until) + " (والـatom feed مردش: " + redact(ferr.Error()) + ")"
+		}
 		return info
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -1232,7 +1349,9 @@ func (g *Gateway) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		c.Auto, c.AutoSet = in.Auto, true
 		g.saveUpdateCfg(c)
 	}
-	info := g.checkUpdate(true)
+	// a page view reads the cache; only a saved setting forces a network check, so opening
+	// the panel (or the UI polling it) can never burn the update source's hourly budget
+	info := g.checkUpdate(r.Method == "POST")
 	cfg := g.loadUpdateCfg()
 	g.mu.Lock()
 	la, laAt := g.lastApply, g.lastApplyAt

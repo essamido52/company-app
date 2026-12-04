@@ -31,10 +31,11 @@ var chat2HTML []byte
 //go:embed ui/icon.png
 var iconPNG []byte
 
-// Item 72: the update check runs once a minute, not every 30 seconds, so the
-// source never sees us as hammering it. On an error the loop backs off longer.
-const updateCheckEvery = 60 * time.Second
-const updateCheckBackoff = 2 * time.Minute
+// The update source allows 60 unauthenticated requests an hour, and a check every minute
+// used all of them in the hour, so the app locked itself out of its own updates. The floor
+// is now minutes (see updateCheckFloor in update.go) with jitter, and a rate-limit answer
+// pauses checks until the source says it is fine. On an error the loop backs off longer.
+const updateCheckBackoff = 20 * time.Minute
 
 // randomToken mints the per-process token that proves an action came from the
 // app's own page. It is never written to disk.
@@ -1240,11 +1241,8 @@ func Main() {
 			lastApplyFail = fail
 			g.refreshCatalog(g.loadUpdateCfg())
 			g.dailyHousekeeping()
-			if info.Error != "" { // no network or the source is down: back off a little, never hammer it
-				time.Sleep(updateCheckBackoff)
-			} else {
-				time.Sleep(updateCheckEvery)
-			}
+			// never faster than the floor, longer when the source asked us to wait
+			time.Sleep(g.nextCheckDelay(info))
 		}
 	}()
 	go func() {

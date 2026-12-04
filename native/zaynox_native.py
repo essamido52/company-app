@@ -2341,6 +2341,10 @@ class SettingsPage(QWidget):
             avail = info.get("available")
             if info.get("error") and not info.get("repo"):
                 txt = "مصدر التحديث لسه مش محدد — اكتب owner/repo فوق واحفظ عشان الفحص يشتغل"
+            elif info.get("rate_limited"):
+                # a pause is not a fault: say when the next check is, and keep the install
+                # button usable if we already know about an update
+                txt = str(info.get("message") or ("GitHub بيحدّ الطلبات مؤقتًا. الفحص الجاي الساعة " + str(info.get("next_check", ""))))
             elif info.get("error"):
                 txt = "خطأ في الفحص: " + str(info["error"])
             elif avail:
@@ -3865,6 +3869,8 @@ class MainWindow(QMainWindow):
         info = (r or {}).get("info") or {}
         if r is None or r.get("error"):
             m = "خطأ: " + str((r or {}).get("error", "مفيش رد"))
+        elif info.get("rate_limited"):
+            m = str(info.get("message") or ("GitHub بيحدّ الطلبات مؤقتًا. الفحص الجاي الساعة " + str(info.get("next_check", ""))))
         elif info.get("error"):
             m = "خطأ في الفحص: " + str(info["error"])
         elif info.get("available"):

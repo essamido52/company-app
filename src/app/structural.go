@@ -309,7 +309,15 @@ var semverRe = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 // project's own sgconfig.yml, so an old binary on an untrusted project runs that project's
 // code. An unknown version is treated as unsafe: we fall back to the native engine.
 func astGrepSafe(dir string) (bool, string) {
-	out, err, ok := run(dir, 20*time.Second, "ast-grep", "--version")
+	// Run the probe OUTSIDE the project: ast-grep reads sgconfig.yml from its working
+	// directory, so asking an old binary for its version inside the project would already
+	// execute the project's rules before we could decide not to use it.
+	probeDir, perr := os.MkdirTemp("", "astgrep-probe")
+	if perr != nil {
+		return false, "مقدرتش أجهز مكان آمن للفحص"
+	}
+	defer os.RemoveAll(probeDir)
+	out, err, ok := run(probeDir, 20*time.Second, "ast-grep", "--version")
 	if !ok {
 		return false, "مش منصب"
 	}
@@ -399,7 +407,13 @@ func StructRun(dir, lang, pattern, repl string, hasRepl, apply bool, engine stri
 			ms, out := StructPyFile(rel, lines, pattern, repl, hasRepl)
 			rep.Matches = append(rep.Matches, ms...)
 			if apply && hasRepl && len(ms) > 0 {
-				if os.WriteFile(p, []byte(strings.Join(out, "\n")+"\n"), 0o644) == nil {
+				// a CRLF file must stay CRLF: rewriting it with LF turned a one-line edit
+				// into a whole-file change on Windows
+				nl := "\n"
+				if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), "\r\n") {
+					nl = "\r\n"
+				}
+				if os.WriteFile(p, []byte(strings.Join(out, nl)+nl), 0o644) == nil {
 					rep.Applied += len(ms)
 					rep.Files = append(rep.Files, rel)
 				}

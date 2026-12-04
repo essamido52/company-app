@@ -63,6 +63,9 @@ func repoPackIgnore(root string) []string {
 
 // repoPackIgnored reports whether a relative path matches one of the rules.
 func repoPackIgnored(rel string, isDir bool, rules []string) bool {
+	// filepath.Rel gives backslashes on Windows while .gitignore rules are written with
+	// slashes, so "sub\private.txt" never matched "sub/private.txt". Compare in one form.
+	rel = strings.ReplaceAll(filepath.ToSlash(rel), "\\", "/")
 	base := filepath.Base(rel)
 	for _, r := range rules {
 		if r == "" {
@@ -120,6 +123,10 @@ func repoPack(root, project string) repoPackResult {
 		if rel == "." {
 			return nil
 		}
+		// one form everywhere: .gitignore rules are written with slashes, and the pack
+		// headers are read by a person on any OS. filepath.Rel gives backslashes on Windows,
+		// which made every nested rule miss and leaked the ignored file into the pack.
+		rel = strings.ReplaceAll(filepath.ToSlash(rel), "\\", "/")
 		if info.IsDir() {
 			if repoPackSkipDir[info.Name()] || repoPackIgnored(rel, true, rules) {
 				res.Skipped = append(res.Skipped, repoPackFile{Path: rel, Reason: "مجلد متجاهل"})

@@ -435,13 +435,18 @@ func TestFreeModelsDiscoveryFiltersFreeSuffix(t *testing.T) {
 	}
 }
 
-// Row 72: the update check interval is one minute, not 30 seconds, and the
-// error backoff is longer than the normal interval.
-func TestUpdateCheckIntervalIsOneMinute(t *testing.T) {
-	if updateCheckEvery != time.Minute {
-		t.Fatalf("the check must run every minute (the 30s pace risked a ban), got %v", updateCheckEvery)
+// Row 72, corrected after the lockout: one minute was still too fast. GitHub allows 60
+// unauthenticated requests an hour, so a minute-by-minute check used the whole budget and
+// locked the app out of its own update path. The floor is now minutes, the error backoff is
+// longer, and a rate-limit answer pauses checks (TestRateLimitPausesChecks).
+func TestUpdateCheckIntervalRespectsTheRateLimit(t *testing.T) {
+	if updateCheckFloor < 10*time.Minute {
+		t.Fatalf("the automatic check floor is %v, too fast for 60 requests an hour", updateCheckFloor)
 	}
-	if updateCheckBackoff <= updateCheckEvery {
-		t.Fatalf("the error backoff (%v) must be longer than the normal interval (%v)", updateCheckBackoff, updateCheckEvery)
+	if updateCheckBackoff <= updateCheckFloor {
+		t.Fatalf("the error backoff (%v) must be longer than the normal interval (%v)", updateCheckBackoff, updateCheckFloor)
+	}
+	if rateLimitFallback < updateCheckFloor || rateLimitMax > 2*time.Hour {
+		t.Fatalf("rate-limit window out of range: fallback %v, max %v", rateLimitFallback, rateLimitMax)
 	}
 }
