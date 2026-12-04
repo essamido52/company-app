@@ -245,8 +245,12 @@ jobs:
       - name: Install PyInstaller and PySide6
         run: pip install pyinstaller PySide6-Essentials==6.12.1
       - name: Build Go backend (windows gui)
+        shell: cmd
         run: go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=${{ steps.ver.outputs.ver }}" -o build\zaynox-backend.exe .\cmd\zaynox
       - name: Build native bundle with PyInstaller
+        # cmd, not the runner's pwsh default: this step is cmd syntax (^ continuations,
+        # copy, del /q, 2>nul). pwsh parsed it and died on `--add-binary "a;b" ^`.
+        shell: cmd
         run: |
           mkdir build
           copy native\zaynox_native.py build\
@@ -271,7 +275,8 @@ jobs:
           # (they create it as an empty file and the next file under it fails). nativezip
           # writes forward slashes and no directory entries, so every published build can
           # install this one.
-          go -C ..\..\src run ./cmd/nativezip -dir Zaynox -out Zaynox-windows-amd64-native.zip -sum Zaynox-windows-amd64-native.zip.sha256
+          REM %CD% because go -C changes the directory: every path below must be absolute
+          go -C ..\..\src run ./cmd/nativezip -dir %CD%\Zaynox -out %CD%\Zaynox-windows-amd64-native.zip -sum %CD%\Zaynox-windows-amd64-native.zip.sha256
       - name: Launch the native bundle and prove the backend answers
         shell: bash
         run: |
@@ -320,17 +325,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          zip=$(find dist -name 'Zaynox-windows-amd64-native.zip' | head -1)
+          zip=$(find "$GITHUB_WORKSPACE/dist" -name 'Zaynox-windows-amd64-native.zip' | head -1)
           echo "new bundle: $zip"
           next="native-win-$(( ${VER#native-win-} + 1 ))"
-          go -C src run ./cmd/nativeupd \
+          cd src
+          go run ./cmd/nativeupd \
             -work "$RUNNER_TEMP/nx" \
             -old-url "https://github.com/essamido52/company-app/releases/download/native-win-20/Zaynox-windows-amd64-native.zip" \
             -old-tag native-win-20 \
             -new-zip "$zip" \
             -new-tag "$VER" \
             -bump "$next" \
-            -src src \
+            -src "$GITHUB_WORKSPACE/src" \
             -wait 6m
       - name: Collect the update logs
         if: always()

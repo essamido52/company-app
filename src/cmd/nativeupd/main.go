@@ -115,16 +115,20 @@ func hop(work, install, zipPath, tag string, wait time.Duration, override bool) 
 	defer srv.Close()
 	logf("hop: installed build checks %s, release server %s", tag, base)
 
+	home := filepath.Join(work, "home-"+tag)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return err
+	}
+	// the update source lives in <COMPANYAPP_HOME>/config, exactly where the installed
+	// shell puts it (the bundle's own folder holds no config)
 	cfg := map[string]any{"repo": "essamido52/company-app", "auto": true, "auto_set": true, "api_base": base, "web_base": base}
 	cb, _ := json.MarshalIndent(cfg, "", " ")
-	if err := os.MkdirAll(filepath.Join(install, "config"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "config"), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(install, "config", "update.json"), cb, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "config", "update.json"), cb, 0o644); err != nil {
 		return err
 	}
-	home := filepath.Join(work, "home-"+tag)
-	os.MkdirAll(home, 0o755)
 	port, err := freePort()
 	if err != nil {
 		return err
