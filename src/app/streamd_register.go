@@ -13,6 +13,7 @@ func (g *Gateway) registerStreamD(mux *http.ServeMux) {
 	g.registerDepSuggest(mux)
 	g.registerExplain(mux)
 	g.registerChatUndo(mux)
+	g.registerChatEdit(mux)
 	g.registerCostEstimate(mux)
 	g.registerResetCalendar(mux)
 	g.registerLanAccess(mux)

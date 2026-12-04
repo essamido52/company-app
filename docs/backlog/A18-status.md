@@ -48,30 +48,30 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | # | item | state | evidence / what is missing |
 |---|------|-------|----------------------------|
 | 1 | Ctrl+K command palette | NOT BUILT | shortcuts.go is a map of shortcuts, no palette |
-| 2 | shortcuts screen | API | shortcuts.go /api/d/shortcuts |
+| 2 | shortcuts screen | UI | shortcuts.go /api/d/shortcuts; settings card lists and edits them (Dec 4) |
 | 3 | tray icon | PARTIAL | traymode.go records the mode only; no icon |
 | 4 | start with Windows | API | autostart.go /api/autostart |
 | 5 | global hotkey quick question | PARTIAL | quickask.go /api/quick-ask; no global hotkey |
-| 6 | paste an error, get it explained in Arabic | API | errexplain.go, /api/clipboard/analyze |
-| 7 | copy button on code | PARTIAL | codeblocks.go /api/codeblocks; button not in a page |
-| 8 | token counter under the input box | PARTIAL | /api/context/meter; not in the page |
+| 6 | paste an error, get it explained in Arabic | UI | errexplain.go, /api/clipboard/analyze; card on the errors page (Dec 4) |
+| 7 | copy button on code | UI | md2 wraps every code block with an انسخ button (Dec 4) |
+| 8 | token counter under the input box | UI | /api/context/meter called on typing, shown under the chat input (Dec 4) |
 | 9 | PDF export | UI | /api/export/pdf (page calls it) |
 | 10 | bulk key import | API | bulkadd.go /api/accounts/bulk |
 | 11 | tags and colours on accounts | NOT BUILT | |
 | 12 | note on each account | NOT BUILT | the Note field is on providers, not accounts |
 | 13 | clone a project | NOT BUILT | |
 | 14 | Arabic/English UI switch | API | langtoggle.go /api/d/lang |
-| 15 | font size | PARTIAL | uiprefs.go keeps the value; the page does not read it |
+| 15 | font size | UI | the page reads /api/uiprefs on load and applies it; slider in settings (Dec 4) |
 | 16 | always-on-top mini window | PARTIAL | uiprefs.go keeps a flag only |
 | 17 | search in the provider list | NOT BUILT | |
 | 18 | backup to a flash drive | PARTIAL | archive.go zips into data/archives; no drive target |
 | 19 | quick idea box | PARTIAL | notes.go is a scratchpad per project |
-| 20 | optional alert sounds | PARTIAL | sounds.go keeps a flag; the page does not play |
+| 20 | optional alert sounds | UI | toggles in settings; the run page plays a WebAudio tone on done/error (Dec 4) |
 | 21 | "what you are missing" on the home page | NOT BUILT | |
 | 22 | QR for the status page | NOT BUILT | |
 | 23 | usage charts | PARTIAL | heatmap, limit bars (card in Settings), usage history API |
-| 24 | edit a message and resend | API | chatundo.go /api/d/chat/edit |
-| 25 | pin important messages | API | pins.go /api/pins |
+| 24 | edit a message and resend | UI | /api/chat/edit on the project chat (snapshot kept); ✏️ on your messages (Dec 4) |
+| 25 | pin important messages | UI | pins.go /api/pins; 📌 per message and a pinned panel in the chat (Dec 4) |
 | 26 | remember window size and place | NOT BUILT | |
 | 27 | enable/disable accounts in bulk | NOT BUILT | only one account at a time (/api/account/toggle) |
 | 28 | webhook when work finishes | NOT BUILT | the webhook in eventtrigger.go is incoming, a system toast is /api/notify |
@@ -80,4 +80,8 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 
 ## Count
 
-Group 1: 11 API, 1 UI, 7 PARTIAL, 11 NOT BUILT. Group 2: 7 API, 1 UI, 10 PARTIAL, 12 NOT BUILT. Total 60: API 18, UI 2, PARTIAL 17, NOT BUILT 23.
+Group 1: 11 API, 1 UI, 7 PARTIAL, 11 NOT BUILT. Group 2: 3 API, 9 UI, 6 PARTIAL, 12 NOT BUILT. Total 60: API 14, UI 10, PARTIAL 14, NOT BUILT 23.
+
+Update Dec 4 (group A of the parent's build order): 8 group-2 items moved to UI: shortcuts screen, paste-an-error,
+copy button, token counter, font size, alert sounds, edit-and-resend, pins. Pages verified by content tests, not by
+running them in a browser.

@@ -17,6 +17,7 @@
 /api/changelog
 /api/chat/export
 /api/chat/export-md
+/api/chat/edit
 /api/chat/history
 /api/chat/send
 /api/chat2/create
