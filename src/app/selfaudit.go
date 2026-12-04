@@ -183,7 +183,7 @@ func (g *Gateway) registerSelfAudit(mux *http.ServeMux) {
 	mux.HandleFunc("/api/selfaudit", func(w http.ResponseWriter, r *http.Request) {
 		rep := g.auditLoad()
 		if rep.At == "" {
-			jsonOut(w, map[string]any{"report": nil, "note": "لسه ماحصلش فحص. اضغط «اعمل تقرير أثر» عشان أشوف الكود والفحوصات الحالية"})
+			jsonOut(w, map[string]any{"report": rep, "note": "لسه ماحصلش فحص. اضغط «اعمل تقرير أثر» عشان أشوف الكود والفحوصات الحالية"})
 			return
 		}
 		jsonOut(w, map[string]any{"report": rep})

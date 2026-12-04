@@ -172,7 +172,7 @@ func (g *Gateway) registerSkillsUI(mux *http.ServeMux) {
 				oldest = t
 			}
 		}
-		res := map[string]any{"online": g.isOnline(), "counts": counts, "oldest_waiting_minutes": nil}
+		res := map[string]any{"online": g.isOnline(), "counts": counts, "oldest_waiting_minutes": 0}
 		if !oldest.IsZero() {
 			m := int(g.now().Sub(oldest).Minutes())
 			if m < 0 {

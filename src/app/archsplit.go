@@ -110,7 +110,14 @@ func (g *Gateway) registerArchSplit(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("/api/archsplit/status", func(w http.ResponseWriter, r *http.Request) {
 		a, e, hint := g.archPick()
-		out := map[string]any{"architect": a, "editor": e}
+		arch, edit := archModel{}, archModel{} // empty home: stable shape, never null
+		if a != nil {
+			arch = *a
+		}
+		if e != nil {
+			edit = *e
+		}
+		out := map[string]any{"architect": arch, "editor": edit}
 		if hint != "" {
 			out["hint"] = hint
 		}

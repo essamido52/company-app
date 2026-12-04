@@ -156,8 +156,9 @@ func TestSelfAuditEndpoints(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/api/selfaudit", nil)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"report":null`) {
-		t.Fatalf("before the first run the endpoint must say there is no report: %d %s", w.Code, w.Body.String())
+	// empty home: a shaped empty report (at:"" marks "no run yet") plus the note, never a null
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"at":""`) || !strings.Contains(w.Body.String(), `"note":"لسه ماحصلش فحص`) || strings.Contains(w.Body.String(), `"report":null`) {
+		t.Fatalf("before the first run the endpoint must say there is no report, without nulls: %d %s", w.Code, w.Body.String())
 	}
 
 	// a run on a missing project is a clear 404, not a fake report

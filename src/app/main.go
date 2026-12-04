@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -469,9 +470,122 @@ func (g *Gateway) Handler() http.Handler {
 	return g.secure(g.clientAuth(mux))
 }
 
+// jsonOut writes one JSON response. Every list it emits is a real array: a nil
+// slice or map anywhere in the payload becomes [] or {} instead of null, so a
+// first run on any system answers the same shape as a populated one (a page
+// that does list.map must never meet null). Struct fields tagged omitempty keep
+// encoding/json's behavior: zero values stay omitted.
 func jsonOut(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	json.NewEncoder(w).Encode(v)
+	json.NewEncoder(w).Encode(normalizeJSON(v))
+}
+
+var jsonMarshalerType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+
+func normalizeJSON(v any) any {
+	if v == nil {
+		return nil
+	}
+	return normalizeValue(reflect.ValueOf(v))
+}
+
+// normalizeValue walks v and turns nil slices into [] and nil maps into {}, recursively,
+// so no endpoint ever answers a list with null. It mirrors encoding/json's field rules
+// (json tags, omitempty, inlined anonymous fields) and never calls Interface() on a
+// read-only value, so embedded unexported struct types (whose exported fields
+// encoding/json promotes) work without panicking.
+func normalizeValue(rv reflect.Value) any {
+	if !rv.IsValid() {
+		return nil
+	}
+	if rv.CanInterface() && rv.Type().Implements(jsonMarshalerType) {
+		return rv.Interface() // time.Time and friends keep their own encoding
+	}
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		if rv.Type().Elem().Kind() == reflect.Uint8 && rv.CanInterface() {
+			return rv.Interface() // []byte stays base64
+		}
+		if rv.Kind() == reflect.Slice && rv.IsNil() {
+			return []any{}
+		}
+		out := make([]any, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			out[i] = normalizeValue(rv.Index(i))
+		}
+		return out
+	case reflect.Map:
+		if rv.IsNil() {
+			return map[string]any{}
+		}
+		out := make(map[string]any, rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			out[fmt.Sprint(normalizeValue(iter.Key()))] = normalizeValue(iter.Value())
+		}
+		return out
+	case reflect.Struct:
+		out := make(map[string]any, rv.NumField())
+		rt := rv.Type()
+		for i := 0; i < rt.NumField(); i++ {
+			f := rt.Field(i)
+			if f.PkgPath != "" && !f.Anonymous {
+				continue // unexported (embedded unexported struct types still promote their exported fields)
+			}
+			name := f.Name
+			omitempty := false
+			embedded := false
+			if tag := f.Tag.Get("json"); tag != "" {
+				parts := strings.Split(tag, ",")
+				if parts[0] == "-" {
+					continue
+				}
+				if parts[0] != "" {
+					name = parts[0]
+				}
+				for _, opt := range parts[1:] {
+					if opt == "omitempty" {
+						omitempty = true
+					}
+				}
+			} else if f.Anonymous {
+				embedded = true // an anonymous field with no json tag inlines its fields, like encoding/json
+			}
+			fv := rv.Field(i)
+			if omitempty && fv.IsZero() {
+				continue
+			}
+			if embedded {
+				if m, ok := normalizeValue(fv).(map[string]any); ok {
+					for k, v := range m {
+						out[k] = v
+					}
+				}
+				continue
+			}
+			out[name] = normalizeValue(fv)
+		}
+		return out
+	case reflect.Ptr, reflect.Interface:
+		if rv.IsNil() {
+			return nil
+		}
+		return normalizeValue(rv.Elem())
+	case reflect.String:
+		return rv.String()
+	case reflect.Bool:
+		return rv.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return rv.Uint()
+	case reflect.Float32, reflect.Float64:
+		return rv.Float()
+	}
+	if rv.CanInterface() {
+		return rv.Interface()
+	}
+	return nil
 }
 
 func (g *Gateway) handleV1Models(w http.ResponseWriter, r *http.Request) {

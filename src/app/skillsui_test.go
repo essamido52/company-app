@@ -141,7 +141,8 @@ func TestSkillsUIQueueSummary(t *testing.T) {
 	queueMu.Unlock()
 	t.Cleanup(func() { queueMu.Lock(); delete(queueOnline, g); queueMu.Unlock() })
 	_, m := skillsUIJSON(t, mux, "GET", "/api/queue/summary", nil)
-	if m["online"] != false || m["oldest_waiting_minutes"] != nil || m["hint"] == nil {
+	// empty home: 0 minutes, never null - a list/number field must keep its type on first run
+	if m["online"] != false || m["oldest_waiting_minutes"] != float64(0) || m["hint"] == nil {
 		t.Fatalf("empty: %v", m)
 	}
 	old := g.now().Add(-90 * time.Minute).Format(time.RFC3339)

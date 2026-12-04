@@ -16,7 +16,11 @@ fs.mkdirSync(out, { recursive: true });
 const report = { base, pages: {}, checks: [] };
 let failed = 0;
 function check(id, ok, detail) { report.checks.push({ id, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${detail}`); if (!ok) failed++; }
-const BUDGET_MS = Number(process.env.ZX_BROWSER_BUDGET_MS || 110000);
+// two legs: with a demo project, then again on a completely empty home (first run).
+// each leg needs roughly the old budget, so the default doubles; override with ZX_BROWSER_BUDGET_MS.
+const BUDGET_MS = Number(process.env.ZX_BROWSER_BUDGET_MS || 220000);
+// ZX_BUTTONS_MODE: both (default), demo (project leg only), empty (first-run leg only) - used by the local gate to split the run into two sub-120s shells.
+const MODE = process.env.ZX_BUTTONS_MODE || 'both';
 let phase = 'start', browser = null, gaveUp = false;
 const MARKER = 'zx-browser-btn-' + process.pid + '-' + Date.now();
 function reap() {
@@ -84,8 +88,8 @@ phase = 'load'; await page.goto(base, { waitUntil: 'domcontentloaded' }); await 
 
 const SELECT = '#v button, #v [onclick], #v input[type=button], #v input[type=submit]';
 const label = (el) => (el.innerText || el.value || el.title || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
-async function openPage(k) {
-  await page.evaluate((k) => { PRJ = 'demo'; localStorage.setItem('prj', 'demo'); go(k); }, k);
+async function openPage(k, prj) {
+  await page.evaluate(({ k, prj }) => { PRJ = prj; if (prj) localStorage.setItem('prj', prj); else localStorage.removeItem('prj'); go(k); }, { k, prj });
   // the page keeps drawing for a moment (history, cards): wait until the number of controls stops changing
   let last = -1;
   for (let i = 0; i < 12; i++) {
@@ -95,14 +99,15 @@ async function openPage(k) {
     last = c;
   }
 }
+async function sweepPages(suffix, prj) {
 for (const k of ['chat', 'plan', 'set']) {
-  phase = 'page ' + k;
-  await openPage(k);
+  phase = 'page ' + k + suffix;
+  await openPage(k, prj);
   const n = await page.locator(SELECT).count();
   const rec = { clicked: 0, noEffect: [], errs: [], buttons: n };
-  report.pages[k] = rec;
+  report.pages[k + suffix] = rec;
   for (let i = 0; i < n; i++) {
-    await openPage(k);
+    await openPage(k, prj);
     const btn = page.locator(SELECT).nth(i);
     if (!(await btn.count())) continue;
     const info = await btn.evaluate((el) => ({ t: (el.innerText || el.value || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40), title: el.title || '', dis: !!el.disabled, vis: !!(el.offsetWidth || el.offsetHeight), tag: el.tagName, type: el.type || '', onclick: el.getAttribute('onclick') || '' }));
@@ -138,15 +143,19 @@ for (const k of ['chat', 'plan', 'set']) {
     if (fresh.length) rec.errs.push(`${name}: ${fresh[0]}`);
     else if (effect && late) { rec.slow = rec.slow || []; rec.slow.push(`${name} (effect after >300ms: request=${st.sent} toast=${st.toast} dom=${st.changed} dialog=${dialog})`); }
     else if (!effect) {
-      const shot = `noeffect-${k}-${i}.png`;
+      const shot = `noeffect-${k}${suffix}-${i}.png`;
       await page.screenshot({ path: path.join(out, shot) }).catch(() => {});
       rec.noEffect.push(`${name}: within 3s no request left the page, no toast, no DOM change, no dialog (request=${st.sent}, screenshot ${shot})`);
     }
   }
-  console.log(`page ${k}: ${n} controls, ${rec.clicked} clicked, ${rec.errs.length} errors, ${rec.noEffect.length} with no visible effect, ${(rec.slow || []).length} slow`);
-  check(`G-buttons-${k}-no-page-errors`, rec.errs.length === 0, rec.errs.length ? rec.errs.join(' | ') : `${rec.clicked} buttons clicked, none threw`);
-  check(`G-buttons-${k}-every-button-does-something`, rec.noEffect.length === 0, rec.noEffect.length ? 'no visible effect: ' + rec.noEffect.join(' | ') : 'every clicked button sent a request, changed the page, or opened a dialog' + ((rec.slow || []).length ? ` · slow effects (still passed, watch these): ${rec.slow.join(' | ')}` : ''));
+  console.log(`page ${k}${suffix}: ${n} controls, ${rec.clicked} clicked, ${rec.errs.length} errors, ${rec.noEffect.length} with no visible effect, ${(rec.slow || []).length} slow`);
+  check(`G-buttons-${k}${suffix}-no-page-errors`, rec.errs.length === 0, rec.errs.length ? rec.errs.join(' | ') : `${rec.clicked} buttons clicked, none threw`);
+  check(`G-buttons-${k}${suffix}-every-button-does-something`, rec.noEffect.length === 0, rec.noEffect.length ? 'no visible effect: ' + rec.noEffect.join(' | ') : 'every clicked button sent a request, changed the page, or opened a dialog' + ((rec.slow || []).length ? ` · slow effects (still passed, watch these): ${rec.slow.join(' | ')}` : ''));
 }
+}
+if (MODE !== 'empty') await sweepPages('', 'demo');
+// first-run leg: the demo project above has to go, and nothing else was ever written - exactly what a brand new Windows install looks like.
+if (MODE !== 'demo') { try { fs.rmSync(proj, { recursive: true, force: true }); } catch {} await sweepPages('-empty', ''); }
 check('G-buttons-nothing-leaked-to-real-app', true, 'non-GET calls were stubbed by the test (' + calls.filter((c) => !c.startsWith('GET')).length + ' recorded)');
 console.log('SUMMARY ' + report.checks.length + ' checks, ' + failed + ' failed');
 try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); } catch {}
