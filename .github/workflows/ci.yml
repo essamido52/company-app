@@ -137,10 +137,10 @@ jobs:
           cat "$RUNNER_TEMP/browser-features.log"; cp "$RUNNER_TEMP/browser-features.log" browser-features-out/run.log 2>/dev/null || true
           echo "browser features finished, node exit code $rc2"
           [ "$rc" = "0" ] && rc=$rc2
-          PHASE="node browser-buttons.mjs (cap 120s)"; echo "phase: $PHASE $(date +%T)"
+          PHASE="node browser-buttons.mjs (cap 260s; the script watchdog at ZX_BROWSER_BUDGET_MS=220s decides failure, the cap is only a backstop)"; echo "phase: $PHASE $(date +%T)"
           cp src/scripts/browser-buttons.mjs "$RUNNER_TEMP/pw/"; mkdir -p browser-buttons-out
           rc3=0
-          (cd "$RUNNER_TEMP/pw" && timeout -k 10 120 node browser-buttons.mjs http://127.0.0.1:8898/ "$RUNNER_TEMP/zxhome-browser" "$GITHUB_WORKSPACE/browser-buttons-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-buttons.log" 2>&1 < /dev/null) || rc3=$?
+          (cd "$RUNNER_TEMP/pw" && timeout -k 10 260 node browser-buttons.mjs http://127.0.0.1:8898/ "$RUNNER_TEMP/zxhome-browser" "$GITHUB_WORKSPACE/browser-buttons-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-buttons.log" 2>&1 < /dev/null) || rc3=$?
           cat "$RUNNER_TEMP/browser-buttons.log"; cp "$RUNNER_TEMP/browser-buttons.log" browser-buttons-out/run.log 2>/dev/null || true
           echo "browser buttons finished, node exit code $rc3"
           [ "$rc" = "0" ] && rc=$rc3
