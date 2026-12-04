@@ -152,3 +152,53 @@ func TestAccessSwitchIsLoggedAndOnlyFromThisMachine(t *testing.T) {
 		t.Fatal("an unknown stored mode must mean project folders only")
 	}
 }
+
+// removing a folder must close it however the path is spelled, and a re-added one opens again.
+func TestAccessRemoveClosesTheFolderWhateverTheSpelling(t *testing.T) {
+	_, mux, _, _, _ := accSetup(t)
+	real := t.TempDir()
+	if r, err := filepath.EvalSymlinks(real); err == nil {
+		real = r
+	}
+	file := filepath.Join(real, "f.txt")
+	os.WriteFile(file, []byte("x"), 0o644)
+	alias := filepath.Join(t.TempDir(), "alias")
+	symlinked := os.Symlink(real, alias) == nil // Windows without the privilege cannot: the other spellings still run
+	spellings := map[string]string{
+		"as stored":     real,
+		"trailing sep":  real + string(filepath.Separator),
+		"dot segment":   filepath.Join(real, "sub", ".."),
+		"via a symlink": alias,
+	}
+	if !symlinked {
+		delete(spellings, "via a symlink")
+	}
+	os.MkdirAll(filepath.Join(real, "sub"), 0o755)
+	accPost(mux, "/api/access/mode", map[string]any{"mode": "custom"}, "127.0.0.1:5000")
+	for name, sp := range spellings {
+		if w := accPost(mux, "/api/access/paths", map[string]any{"action": "add", "path": real}, "127.0.0.1:5000"); w.Code != 200 {
+			t.Fatalf("%s: add %d", name, w.Code)
+		}
+		if !docOK(mux, file) {
+			t.Fatalf("%s: listed folder must be readable", name)
+		}
+		if w := accPost(mux, "/api/access/paths", map[string]any{"action": "remove", "path": sp}, "127.0.0.1:5000"); w.Code != 200 {
+			t.Fatalf("%s: remove %d %s", name, w.Code, w.Body.String())
+		}
+		if docOK(mux, file) {
+			t.Fatalf("%s: removing the folder must close it right away", name)
+		}
+		// removed and added back: open again, and removing again closes it again
+		accPost(mux, "/api/access/paths", map[string]any{"action": "add", "path": sp}, "127.0.0.1:5000")
+		if !docOK(mux, file) {
+			t.Fatalf("%s: a re-added folder must open again", name)
+		}
+		accPost(mux, "/api/access/paths", map[string]any{"action": "remove", "path": real}, "127.0.0.1:5000")
+		if docOK(mux, file) {
+			t.Fatalf("%s: removed again must close again", name)
+		}
+	}
+	if w := accPost(mux, "/api/access/paths", map[string]any{"action": "remove", "path": real}, "127.0.0.1:5000"); w.Code != 404 {
+		t.Fatalf("removing an unlisted folder is a 404, got %d", w.Code)
+	}
+}

@@ -235,8 +235,22 @@ func (g *Gateway) registerAccess(mux *http.ServeMux) {
 		case "remove":
 			var keep []string
 			found := false
+			// the same spelling add stored: a path can be written many ways (a symlink, a
+			// trailing slash, dot segments, a Windows short name), and only the resolved one is
+			// in the list. Compare resolved forms, and the same folder by identity.
+			want := accCanon(p)
+			var wantFI os.FileInfo
+			if fi, err := os.Stat(want); err == nil {
+				wantFI = fi
+			}
 			for _, e := range st.Paths {
-				if e == p || e == filepath.Clean(p) {
+				same := e == p || e == want || accCanon(e) == want
+				if !same && wantFI != nil {
+					if efi, err := os.Stat(e); err == nil && os.SameFile(efi, wantFI) {
+						same = true
+					}
+				}
+				if same {
 					found = true
 					continue
 				}
@@ -259,4 +273,14 @@ func (g *Gateway) registerAccess(mux *http.ServeMux) {
 		g.logDecision("access", "مسار مخصص "+in.Action+": "+p, "")
 		jsonOut(w, g.accessView(st))
 	})
+}
+
+// accCanon is the one spelling of a folder path that the list stores: cleaned, symlinks
+// resolved when the folder exists.
+func accCanon(p string) string {
+	p = filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return p
 }
