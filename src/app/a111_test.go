@@ -3,6 +3,8 @@ package app
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -51,5 +53,46 @@ func TestAccountCapWarnsButNeverBlocks(t *testing.T) {
 	}
 	if !looksLikeAccountCap("Too many accounts for this IP") || looksLikeAccountCap("rate limit exceeded") {
 		t.Fatal("account-cap phrase detection wrong")
+	}
+}
+
+func TestAccountCapHasASettingsFieldAndShowsInProviderList(t *testing.T) {
+	g := testGW(t)
+	call(g, "/api/provider/account-limit", map[string]any{"provider": "openrouter", "max": 3})
+	w := httptest.NewRecorder()
+	g.Handler().ServeHTTP(w, localReq("GET", "http://127.0.0.1/api/status", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"account_cap":3`) {
+		t.Fatalf("%d %s", w.Code, w.Body.String()[:min(300, w.Body.Len())])
+	}
+	b, _ := os.ReadFile("ui/index.html")
+	for _, k := range []string{"saveCap(", "/api/provider/account-limit", "cap_${esc(p.id)}"} {
+		if !strings.Contains(string(b), k) {
+			t.Errorf("page lacks %s", k)
+		}
+	}
+}
+
+// A real browser run found the chat page throwing "SVG_PAPERCLIP is not defined" (the constant
+// was used by the page and never declared). Every SVG_* the pages use must be declared.
+func TestEveryPageSVGConstantIsDeclared(t *testing.T) {
+	for _, f := range []string{"ui/index.html", "ui/chat2.html"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		for _, m := range regexp.MustCompile(`SVG_[A-Z_]+`).FindAllString(s, -1) {
+			if !regexp.MustCompile(`(const|let|var)\s+` + m + `\b`).MatchString(s) {
+				t.Errorf("%s uses %s but never declares it", f, m)
+			}
+		}
+	}
+}
+
+// An empty plan comes back from the API as null; the plan page must not throw on it (found in a real browser).
+func TestPlanPageSurvivesAnEmptyPlan(t *testing.T) {
+	b, _ := os.ReadFile("ui/index.html")
+	if !strings.Contains(string(b), "if(!Array.isArray(r))r=[]") || strings.Contains(string(b), "const r=await api('/api/ledger?project=") {
+		t.Fatal("ledger() must accept a null answer")
 	}
 }

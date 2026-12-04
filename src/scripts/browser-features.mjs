@@ -1,0 +1,187 @@
+// Real-browser checks of page features that were only grep-tested before (coverage map, section "grep not browser").
+// Usage: node browser-features.mjs <base-url> <home-dir> <out-dir> [e2e-results.json]
+// Model calls are never made: /api/quick-ask, /api/chat/send and /api/chat/edit are answered by the test
+// itself, and chat history / plan rows / LAN address are supplied through route interception, so those
+// checks prove the page code (render, buttons, request bodies), not the backend behind it.
+// The backend routes behind the others (ratings, simple mode, idle config, key guess, account cap,
+// forgotten hints, error analysis, provider list) are the app's real ones.
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const [base, home, out, mergeInto] = process.argv.slice(2);
+if (!base || !home || !out) { console.error('usage: browser-features.mjs <base-url> <home-dir> <out-dir> [e2e.json]'); process.exit(2); }
+fs.mkdirSync(out, { recursive: true });
+const report = { base, checks: [] };
+let failed = 0;
+function check(id, ok, detail) { report.checks.push({ id, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${id}: ${detail}`); if (!ok) failed++; }
+
+const BUDGET_MS = Number(process.env.ZX_BROWSER_BUDGET_MS || 100000);
+let phase = 'start', browser = null, gaveUp = false;
+const MARKER = 'zx-browser-feat-' + process.pid + '-' + Date.now();
+function reap() {
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${MARKER}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`], { timeout: 20000, windowsHide: true });
+    } else {
+      const r = spawnSync('pgrep', ['-f', MARKER], { encoding: 'utf8', timeout: 10000 });
+      for (const x of (r.stdout || '').split('\n')) { const pid = parseInt(x, 10); if (pid && pid !== process.pid) { try { process.kill(pid, 'SIGKILL'); } catch {} } }
+    }
+  } catch {}
+}
+function finish(code) {
+  try { fs.writeFileSync(path.join(out, 'browser-features.json'), JSON.stringify(report, null, 2)); } catch {}
+  if (mergeInto) {
+    try {
+      const doc = fs.existsSync(mergeInto) ? JSON.parse(fs.readFileSync(mergeInto, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
+      doc.results = (doc.results || []).filter((r) => r.id !== 'B23-browser-features');
+      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 15, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
+      fs.writeFileSync(mergeInto, JSON.stringify(doc, null, 1));
+    } catch (e) { console.error('merge failed: ' + e.message); }
+  }
+  reap(); process.exit(code);
+}
+process.on('uncaughtException', (e) => { if (gaveUp) return; console.error('FAIL uncaught in phase "' + phase + '":', e && e.message); failed++; finish(1); });
+setTimeout(() => { gaveUp = true; console.error(`FAIL watchdog: stuck in phase "${phase}"`); failed++; finish(3); }, BUDGET_MS);
+
+const launch = { headless: true, timeout: 30000, args: ['--no-sandbox', '--disable-dev-shm-usage', '--zx-marker=' + MARKER] };
+if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
+browser = await chromium.launch(launch);
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const page = await ctx.newPage();
+page.setDefaultTimeout(8000);
+const errors = [];
+page.on('pageerror', (e) => errors.push(e.message));
+
+// a project with files, so the "forgotten" card has something to read
+const proj = path.join(home, 'projects', 'demo');
+fs.mkdirSync(proj, { recursive: true });
+fs.writeFileSync(path.join(proj, 'main.py'), 'import os\nk = os.getenv("X")\n# TODO later\n');
+
+const jsonBody = (o) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
+const posted = {};
+await page.route('**/api/quick-ask', (r) => { posted.quick = r.request().postData(); r.fulfill(jsonBody({ answer: 'رد تجريبي من الاختبار' })); });
+await page.route('**/api/chat/send', (r) => { posted.send = r.request().postData(); r.fulfill(jsonBody({ ok: true })); });
+await page.route('**/api/chat/edit', (r) => { posted.edit = r.request().postData(); r.fulfill(jsonBody({ ok: true, resend: 'سؤال مع توضيح' })); });
+let history = [{ who: 'user', text: 'اعمللي صفحة دخول' }, { who: 'company', text: 'تمام، ده الرد الأول' }];
+await page.route('**/api/chat/history*', (r) => r.fulfill(jsonBody(history)));
+let ledger = null;
+await page.route('**/api/ledger*', (r) => ledger ? r.fulfill(jsonBody(ledger)) : r.continue());
+await page.route('**/api/d/lan', (r) => r.fulfill(jsonBody({ ok: true, urls: ['http://192.168.1.50:8787'], loopback_only: false, status: 'ok' })));
+await page.addInitScript(() => {
+  window.__spoken = [];
+  try { window.speechSynthesis.speak = (u) => { window.__spoken.push(u.text); }; window.speechSynthesis.cancel = () => {}; } catch (e) {}
+});
+
+const ready = () => page.waitForFunction(() => typeof go === 'function' && document.getElementById('nav') && document.getElementById('nav').children.length > 3 && typeof S !== 'undefined').then(() => page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}));
+const goto_ = async (k) => { await page.evaluate((k) => go(k), k); await page.waitForTimeout(500); };
+phase = 'load'; await page.goto(base, { waitUntil: 'domcontentloaded' });
+await ready();
+const txt = (sel) => page.locator(sel).first().innerText();
+
+try {
+  phase = 'A56 error explain'; await goto_('err');
+  await page.fill('#eex', 'panic: runtime error: index out of range [3] with length 3\n\ngoroutine 1 [running]:\nmain.main()\n\t/app/main.go:12 +0x1d');
+  await page.click('button:has-text("اشرحهولي")');
+  await page.waitForFunction(() => { const o = document.getElementById('eexout'); return o && o.innerText.length > 20 && !o.innerText.includes('بحلل'); });
+  const t = await txt('#eexout');
+  check('F-A56-error-explain-card', /index out of range|main\.go|panic/i.test(t) || t.length > 30, 'card text: ' + t.slice(0, 120).replace(/\s+/g, ' '));
+
+  phase = 'A96 QR'; await goto_('set');
+  await page.waitForFunction(() => document.querySelector('#lanqr svg'));
+  const rects = await page.evaluate(() => { const p = document.querySelector('#lanqr svg path'); return p ? (p.getAttribute('d').match(/M/g) || []).length : 0; });
+  const sz = await page.locator('#lanqr svg').first().boundingBox();
+  check('F-A96-qr-draws', rects > 100 && sz && sz.width > 100, `dark modules=${rects} size=${sz && Math.round(sz.width)}x${sz && Math.round(sz.height)}; the QR is not scanned here, only drawn`);
+  await page.locator('#lanqr').screenshot({ path: path.join(out, 'qr.png') });
+
+  phase = 'A102 simple mode'; await goto_('set');
+  await page.waitForFunction(() => document.getElementById('simplem') && document.getElementById('simplem').innerText.includes('مقفول'));
+  await page.click('#simplem button');
+  await page.waitForFunction(() => document.getElementById('simplem').innerText.includes('شغّال'));
+  const on = await page.evaluate(() => fetch('/api/simple-mode').then((r) => r.json()));
+  check('F-A102-simple-mode-toggle', on.on === true, 'after the click the backend says on=' + on.on);
+  await page.reload({ waitUntil: 'domcontentloaded' }); await ready(); await goto_('set');
+  await page.waitForFunction(() => document.getElementById('simplem') && document.getElementById('simplem').innerText.includes('شغّال'));
+  check('F-A102-simple-mode-persists', true, 'still on after a page reload');
+  await page.click('#simplem button'); await page.waitForFunction(() => document.getElementById('simplem').innerText.includes('مقفول'));
+
+  phase = 'A105 idle'; await goto_('set');
+  await page.waitForSelector('#idle_on');
+  const before = await page.isChecked('#idle_on');
+  await page.check('#idle_on'); await page.fill('#idle_pr', 'demo');
+  await page.click('button:has-text("احفظ")'.replace('احفظ', 'احفظ') + ':near(#idle_bud)').catch(async () => { await page.locator('#idlem button', { hasText: 'احفظ' }).first().click(); });
+  await page.waitForTimeout(800);
+  const cfg = await page.evaluate(() => fetch('/api/idle/config').then((r) => r.json()));
+  check('F-A105-idle-card-saves', before === false && cfg.config && cfg.config.enabled === true && (cfg.config.projects || []).includes('demo'), `default off=${before === false}; saved enabled=${cfg.config && cfg.config.enabled} projects=${cfg.config && cfg.config.projects}; no idle batch was proposed (that spends a request)`);
+  await page.uncheck('#idle_on'); await page.locator('#idlem button', { hasText: 'احفظ' }).first().click(); await page.waitForTimeout(500);
+
+  phase = 'A99 ratings'; await goto_('dash');
+  await page.waitForSelector('#ratem button');
+  page.once('dialog', (d) => d.accept('تمام'));
+  await page.locator('#ratem button').nth(3).click();
+  await page.waitForFunction(() => /تقييم/.test(document.getElementById('ratem').innerText) && /4/.test(document.getElementById('ratem').innerText));
+  const rs = await page.evaluate(() => fetch('/api/ratings').then((r) => r.json()));
+  check('F-A99-rating-click-saves', rs.summary && rs.summary.count >= 1, 'summary=' + JSON.stringify(rs.summary));
+
+  phase = 'A103 quick ask'; await goto_('dash');
+  await page.keyboard.press('Control+j');
+  await page.waitForSelector('#qaq');
+  await page.fill('#qaq', 'ايه الفرق بين TCP و UDP؟'); await page.press('#qaq', 'Enter');
+  await page.waitForFunction(() => document.getElementById('qar').innerText.includes('رد تجريبي'));
+  check('F-A103-ctrl-j-box', /TCP/.test(posted.quick || ''), 'Ctrl+J opened the box, Enter posted the question, the (test) answer showed');
+  await page.press('#qaq', 'Escape');
+  check('F-A103-escape-closes', !(await page.locator('#qa').isVisible()), 'Escape closes the box');
+
+  phase = 'A107 key guess + A111 cap + A185 filter'; await goto_('prov');
+  await page.waitForSelector('#key');
+  await page.fill('#key', 'gsk_abcdefghijklmnop1234');
+  await page.waitForFunction(() => { const e = document.getElementById('keyguess'); return e && e.innerText.includes('Groq'); });
+  check('F-A107-key-guess', true, 'typing a gsk_ key shows a Groq guess; the key was not submitted');
+  await page.fill('#key', '');
+  await page.waitForSelector('#cap_groq');
+  await page.fill('#cap_groq', '2');
+  await page.locator('#cap_groq').locator('xpath=following-sibling::button').click();
+  await page.waitForFunction(() => document.getElementById('msg') && document.getElementById('msg').innerText.includes('اتسجل'));
+  await page.reload({ waitUntil: 'domcontentloaded' }); await ready(); await goto_('prov');
+  await page.waitForSelector('#cap_groq');
+  check('F-A111-cap-field', (await page.inputValue('#cap_groq')) === '2', 'cap saved from the provider table and shown again after reload');
+  await page.fill('#cap_groq', '0'); await page.locator('#cap_groq').locator('xpath=following-sibling::button').click(); await page.waitForTimeout(500);
+  await page.fill('#provq', 'Groq');
+  await page.waitForTimeout(300);
+  const vis = await page.evaluate(() => [...document.querySelectorAll('#provs tr')].slice(1).filter((tr) => tr.style.display !== 'none').map((tr) => tr.textContent.slice(0, 20)));
+  const all = await page.evaluate(() => document.querySelectorAll('#provs tr').length - 1);
+  check('F-A185-provider-filter', vis.length >= 1 && vis.length < all && vis.every((v) => /Groq/i.test(v)), `visible ${vis.length} of ${all} rows for "Groq"`);
+  await page.screenshot({ path: path.join(out, 'prov.png') });
+
+  phase = 'A112 forgotten'; await page.evaluate(() => { PRJ = 'demo'; }); await goto_('plan');
+  await page.waitForSelector('#phl'); await page.evaluate(() => phlShow()); await page.waitForTimeout(800);
+  const ph = await txt('#phl');
+  check('F-A112-forgotten-card', ph.includes('ممكن تكون نسيته') && /README/.test(ph) && /TODO/.test(ph), 'health card lists: ' + ph.replace(/\s+/g, ' ').slice(0, 160));
+
+  phase = 'A159 kanban'; 
+  ledger = [{ num: 1, phase: 'م1', step: 'أ', status: 'pending', text: 'خطوة أولى', gates_passed: '' }, { num: 2, phase: 'م1', step: 'ب', status: 'running', text: 'خطوة تانية', gates_passed: '' }, { num: 3, phase: 'م1', step: 'ج', status: 'accepted', text: 'خطوة تالتة', gates_passed: 'build' }];
+  await goto_('plan'); await page.waitForSelector('#lr button:has-text("كانبان")');
+  await page.click('#lr button:has-text("كانبان")'); await page.waitForTimeout(400);
+  const kb = await txt('#lr');
+  check('F-A159-kanban', /مستنية/.test(kb) && /اتقبلت/.test(kb) && /خطوة أولى/.test(kb) && /خطوة تالتة/.test(kb) && !/undefined/.test(kb), 'kanban columns and cards render (plan rows were supplied by the test, not generated)');
+  await page.locator('#lr').screenshot({ path: path.join(out, 'kanban.png') });
+  await page.evaluate(() => planViewSet('table')); ledger = null;
+
+  phase = 'chat: A144 read aloud + A109 retry'; await page.evaluate(() => { PRJ = 'demo'; }); await goto_('chat');
+  await page.waitForSelector('#cm .cmsg'); await page.waitForTimeout(300);
+  await page.locator('#cm .cmsg').nth(1).locator('button[title="اقراها بصوت"]').click();
+  const sp = await page.evaluate(() => window.__spoken);
+  check('F-A144-read-aloud-calls-speech', sp.length === 1 && sp[0].includes('الرد الأول'), 'the button hands the message text to speechSynthesis (stubbed). NOT verified: that any sound is heard');
+  page.once('dialog', (d) => d.accept('اقصر من كده'));
+  await page.locator('#cm .cmsg').nth(1).locator('button[title="حاول تاني بتوضيح"]').click();
+  await page.waitForFunction(() => true); await page.waitForTimeout(800);
+  check('F-A109-retry-with-clarification', /توضيح: اقصر من كده/.test(posted.edit || '') && /سؤال مع توضيح/.test(posted.send || ''), 'edit body carried the clarification, then the resend went to /api/chat/send (both answered by the test)');
+} catch (e) {
+  check('F-script-error', false, `phase "${phase}": ${e.message.split('\n')[0]}`);
+  try { await page.screenshot({ path: path.join(out, 'failure.png') }); } catch {}
+}
+check('F-no-page-errors', errors.length === 0, errors.length ? errors.slice(0, 3).join(' | ') : 'no uncaught page errors');
+console.log(`SUMMARY ${report.checks.length} checks, ${failed} failed`);
+try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); } catch {}
+finish(failed ? 1 : 0);

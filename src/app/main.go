@@ -529,7 +529,9 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Bridge                  string `json:"bridge,omitempty"`
 		UsageTotal              int    `json:"usage_total"`
 		ModelsAt                string `json:"models_at,omitempty"` // when the model list was last read
+		AccountCap              int    `json:"account_cap"`         // owner-recorded max accounts (0 = none recorded)
 	}
+	caps := g.accountLimits()
 	// only count models that actually answered the last probe (when a probe has run)
 	working := map[string]bool{}
 	probed := false
@@ -543,7 +545,7 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	var ps []provOut
 	for _, p := range g.Providers {
-		po := provOut{Provider: p, ModelsAt: g.modelsAt[p.ID]}
+		po := provOut{Provider: p, ModelsAt: g.modelsAt[p.ID], AccountCap: caps[p.ID]}
 		switch {
 		case isPuterProvider(p):
 			po.Bridge = "جسر التوافق مدمج: بيشتغل تلقائي بالمسار المجاني الرسمي أول ما تضيف التوكن"
