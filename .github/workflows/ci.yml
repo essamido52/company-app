@@ -287,6 +287,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyInstaller and PySide6
+        run: pip install pyinstaller PySide6-Essentials==6.12.1
       - uses: actions/download-artifact@v4
         with:
           name: Zaynox-windows-amd64-native
@@ -322,13 +327,16 @@ jobs:
             -wait 6m
       - name: Collect the update logs
         if: always()
-        uses: actions/upload-artifact@v4
+        shell: bash
+        run: |
+          mkdir -p transition-logs
+          cp -r "$RUNNER_TEMP/nx" transition-logs/ 2>/dev/null || true
+          find transition-logs -type f | head -50 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: native-transition-logs
-          path: |
-            ${{ runner.temp }}/nx/**/update.log
-            ${{ runner.temp }}/nx/**/restart.log
-            ${{ runner.temp }}/nx/Zaynox-swap.log
+          path: transition-logs
           if-no-files-found: ignore
 
   release:
