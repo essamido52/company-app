@@ -306,10 +306,15 @@ func (g *Gateway) docTextPathAllowed(path string) (string, error) {
 	// Project folders only (A20): the project roots and the app's own upload folder.
 	// The home folder, Documents, the app's config and data folders, temp and any other
 	// drive or UNC share are not readable through this route.
-	for _, root := range []string{filepath.Join(g.P.Root, "projects"), scUploadsDir(g)} {
+	// A20b: the roots come from the mode the owner chose (default: those two). The same
+	// rules apply in every mode, and the app's own data folder stays closed in all of them.
+	for _, root := range g.accessRoots() {
 		if got, err := confineAbs(root, given); err == nil {
 			if real, e := filepath.EvalSymlinks(got); e == nil {
 				got = real
+			}
+			if g.accessClosed(got) {
+				return "", errors.New("فولدر بيانات البرنامج مقفول في كل الأوضاع")
 			}
 			if secretName(got) {
 				return "", errors.New("الملف ده شكله ملف سر (مفتاح أو بيانات دخول)، مش هقراه")
@@ -317,7 +322,7 @@ func (g *Gateway) docTextPathAllowed(path string) (string, error) {
 			return got, nil
 		}
 	}
-	return "", errors.New("المسار بره فولدرات المشاريع. اقرا ملف جوه فولدر مشروع (project folders only).")
+	return "", errors.New("المسار بره المسموح في وضع الوصول الحالي (" + accLabel(g.accessLoad().Mode) + "). غيّر الوضع من الإعدادات لو عايز.")
 }
 
 func (g *Gateway) registerDocText(mux *http.ServeMux) {

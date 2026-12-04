@@ -319,3 +319,6 @@
 /api/selfaudit/applied
 /api/selfaudit/generate
 /api/selfaudit/generated
+/api/access
+/api/access/mode
+/api/access/paths
