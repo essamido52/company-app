@@ -53,14 +53,16 @@ func (g *Gateway) sdLimitsPath() string { return filepath.Join(g.P.Data(), "dail
 
 func (g *Gateway) registerLimitBars(mux *http.ServeMux) {
 	g.regAPI(mux, "/api/d/limit-bars", func(w http.ResponseWriter, r *http.Request) {
-		limits := map[string]int{}
-		readJSON(g.sdLimitsPath(), &limits)
+		g.refreshTiers(tierFreshFor)
+		limits, sug := g.effectiveLimits()
+		own := map[string]int{}
+		readJSON(g.sdLimitsPath(), &own)
 		bars := sdBars(g.sdLogRows(1), limits)
 		if len(bars) == 0 {
-			sdHint(w, "مفيش طلبات النهاردة لسه.", map[string]any{"bars": []sdBar{}})
+			sdHint(w, "مفيش طلبات النهاردة لسه.", map[string]any{"bars": []sdBar{}, "suggested": sug, "own": own})
 			return
 		}
-		jsonOut(w, map[string]any{"ok": true, "bars": bars, "note": "الحد اليومي بتحدده إنت لكل مزود. من غيره الشريط بيعرض العدد بس."})
+		jsonOut(w, map[string]any{"ok": true, "bars": bars, "suggested": sug, "own": own, "note": "الحد اليومي بتحدده إنت لكل مزود، ولو مزود (OpenRouter المجاني) بلّغ بحده بنقترحه تلقائيًا وتقدر تغيّره. من غير حد الشريط بيعرض العدد بس."})
 	})
 	g.regAPI(mux, "/api/d/limit-bars/set", func(w http.ResponseWriter, r *http.Request) {
 		if !sdPost(w, r) {

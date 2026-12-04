@@ -610,6 +610,9 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	if p.ID == "openrouter" {
+		go g.refreshTiers(0) // read the key's own daily limit now, so the limits screen has it ready
+	}
 	switch {
 	case verr != nil:
 		msg = "اتحفظ من غير تحقق: فحص المفتاح مش قاطع (" + redact(verr.Error()) + ")، وده مش معناه إن المفتاح غلط. أول استخدام هو اللي هيبين"

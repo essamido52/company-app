@@ -60,13 +60,17 @@ func planSizeCap(spec string) int {
 // app has no verified limit of its own, so it never invents one.
 func (g *Gateway) planHeadroom(project string) (left int, known bool) {
 	best := -1
-	limits := map[string]int{}
-	readJSON(g.sdLimitsPath(), &limits)
+	g.refreshTiers(tierFreshFor) // a metadata read, not a model request; a failure just means no suggestion
+	limits, sug := g.effectiveLimits()
 	if len(limits) > 0 {
 		sum := 0
 		for _, b := range sdBars(g.sdLogRows(1), limits) {
 			if b.Limit > 0 {
-				if r := b.Limit - b.Used; r > 0 {
+				r := b.Limit - b.Used
+				if s, ok := sug[b.Provider]; ok && s.Applied && s.Remaining < r { // the provider's own count is lower: it saw requests we did not
+					r = s.Remaining
+				}
+				if r > 0 {
 					sum += r
 				}
 			}
