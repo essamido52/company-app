@@ -67,6 +67,7 @@ body{background:var(--bg);color:var(--txt);font-family:'Segoe UI',Tahoma,sans-se
 <div id="main">
   <div id="head"><button id="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button><b>Zaynox</b><span id="title" style="color:var(--mut)"></span>
     <select id="model"><option value="auto">تلقائي (أقوى موديل)</option><option value="auto-strong">أقوى موديل بس</option><option value="auto-light">خفيف وسريع</option><option value="auto-build">فريق البناء</option></select></div>
+  <div id="deg"></div>
   <div id="msgs"></div>
   <div id="input"><div id="box">
     <div id="prog"><div></div></div>
@@ -154,6 +155,12 @@ $('file').onchange=async()=>{
  }
  $('file').value='';
 };
+function degKey(p){return 'deg:'+p+':'+new Date().toISOString().slice(0,10)}
+async function degCheck(){const el=$('deg');if(!el)return;let r=null;try{r=await api('/api/insights')}catch(e){return}
+ const list=(r&&Array.isArray(r.degradation))?r.degradation.filter(d=>d&&d.provider&&!localStorage.getItem(degKey(d.provider))):[];
+ el.innerHTML=list.map(d=>`<div style="border:1px solid var(--bad,#c00);border-radius:8px;margin:8px 12px 0;padding:8px 10px;display:flex;align-items:center;gap:8px"><span>⚠️</span><span style="flex:1">${esc(d.note||('مزود '+d.provider+' بيتدهور'))}</span><button onclick="degDismiss('${esc(d.provider)}')">فهمت</button></div>`).join('')}
+function degDismiss(p){localStorage.setItem(degKey(p),'1');degCheck()}
+degCheck();setInterval(degCheck,600000);
 list().then(async()=>{const h=location.hash.slice(1);if(h){try{await open1(h);return}catch(e){}}if(!cur)newchat()});
 </script>
 </body>

@@ -36,7 +36,7 @@ function finish(code) {
     try {
       const doc = fs.existsSync(mergeInto) ? JSON.parse(fs.readFileSync(mergeInto, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
       doc.results = (doc.results || []).filter((r) => r.id !== 'B23-browser-features');
-      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 26, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
+      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 28, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
       fs.writeFileSync(mergeInto, JSON.stringify(doc, null, 1));
     } catch (e) { console.error('merge failed: ' + e.message); }
   }
@@ -213,6 +213,27 @@ try {
   await page.waitForFunction(() => { const e = document.getElementById('fsr'); return e && (e.innerText.includes('مفيش نتايج') || e.innerText.trim().length > 10); }, null, { timeout: 5000 });
   const fsr = await page.evaluate(() => document.getElementById('fsr').innerText);
   check('F-cross-project-file-search', fsr.length > 5 && !fsr.includes('بدور'), `the plan-page card searches every project's files and renders project/file/line hits (real endpoint): ${fsr.trim().slice(0, 60).replace(/\n/g, ' ')}`);
+
+  phase = 'provider-degradation alert'; // 135: a degrading provider raises an explicit dismissible alert on the chat pages
+  await page.route('**/api/insights', (r) => r.fulfill(jsonBody({ rule_proposals: [], models: [], requests: 9, days: 1, degradation: [{ provider: 'groq', recent_fail_rate: 0.8, before_fail_rate: 0.1, recent_requests: 9, note: 'مزود groq بيفشل كتير في آخر ٦ ساعات (80%) مقارنة بقبل كده (10%). غالباً مشكلة عندهم مش عندك.' }] })));
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('deg:')) localStorage.removeItem(k); });
+  await goto_('chat');
+  await page.waitForFunction(() => { const e = document.getElementById('deg'); return e && e.innerText.includes('groq'); }, null, { timeout: 5000 });
+  const degShown = await page.evaluate(() => document.getElementById('deg').innerText.includes('بيفشل'));
+  await page.locator('#deg button:has-text("فهمت")').click();
+  await page.waitForTimeout(300);
+  await goto_('dash'); await goto_('chat');
+  await page.waitForTimeout(500);
+  const degGone = await page.evaluate(() => { const e = document.getElementById('deg'); return !e || !e.innerText.includes('groq'); });
+  check('F-provider-degradation-alert', degShown && degGone, `dashboard chat shows the degradation alert (${degShown}) and it stays dismissed after navigation (${degGone})`);
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('deg:')) localStorage.removeItem(k); });
+  await page.goto(base + 'chat', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => { const e = document.getElementById('deg'); return e && e.innerText.includes('groq'); }, null, { timeout: 5000 });
+  check('F-provider-degradation-alert-chat2', true, 'the /chat page shows the same alert');
+  await page.unroute('**/api/insights');
+  await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('deg:')) localStorage.removeItem(k); });
+  await page.goto(base, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => typeof go === 'function', null, { timeout: 8000 }).catch(() => {});
 
   phase = 'toast'; await goto_('dash');
   await page.evaluate(() => toast('رسالة اختبار للتنبيه'));

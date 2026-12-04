@@ -533,7 +533,7 @@ function attH(a){
  return `<a class="att" href="${u}" target="_blank">${n}</a>`;
 }
 async function chatS(){await loadPL();lastH=null;
- $('v').innerHTML=`<h2>المحادثة مع الشركة</h2><div class="chatwrap">
+ $('v').innerHTML=`<h2>المحادثة مع الشركة</h2><div id="deg"></div><div class="chatwrap">
  <div class="cside"><div class="nt"><button onclick="newP('chatS')">+ مشروع جديد</button><input id="np" placeholder="اسم المشروع (إنجليزي)" dir="ltr" style="width:100%;margin-top:6px;padding:6px;background:var(--bg);border:1px solid var(--b);border-radius:6px;color:var(--txt)"><button class="g" style="margin-top:6px" onclick="$('zipf').click()">استيراد مشروع من zip</button><input id="zipf" type="file" accept=".zip" style="display:none" onchange="zipImport(this)"><div id="zipn" class="mut" style="margin-top:4px"></div><button class="g" style="margin-top:6px" onclick="const e=$('fldr');e.style.display=e.style.display=='none'?'block':'none'">استيراد فولدر من الجهاز</button><div id="fldr" style="display:none;margin-top:6px"><input id="flp" placeholder="المسار الكامل للفولدر" dir="ltr" style="width:100%;padding:6px;background:var(--bg);border:1px solid var(--b);border-radius:6px;color:var(--txt)"><button class="g" style="margin-top:4px" onclick="folderImport()">استورد الفولدر</button><div id="fln" class="mut" style="margin-top:4px"></div><div class="mut" style="font-size:12px">المسار لازم يكون جوه المسموح في وضع الوصول (من الإعدادات). الملفات السرية واللينكات مابتتستوردش.</div></div></div>
  <div class="pl">${PL.map(p=>`<div class="pi ${p.name==PRJ?'on':''}" onclick="PRJ='${esc(p.name)}';localStorage.setItem('prj',PRJ);chatS()">${esc(p.name)}</div>`).join('')||'<div class="mut" style="padding:8px">مفيش مشاريع لسه</div>'}</div></div>
  <div class="cmain"><div class="chead"><b>Zaynox</b><span class="mut">${esc(PRJ||'')}</span><span id="sm2" class="mut"></span><span class="sp"></span>
@@ -569,8 +569,16 @@ async function chatS(){await loadPL();lastH=null;
  };
  $('ct').addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();chatSend()}});
  $('ct').addEventListener('input',()=>{$('ct').style.height='auto';$('ct').style.height=Math.min(140,$('ct').scrollHeight)+'px';clearTimeout(ctokT);ctokT=setTimeout(tokCount,400)});
+ degCheck();clearInterval(window._degTimer);window._degTimer=setInterval(degCheck,600000);
 }
 function drawChips(){$('chips').innerHTML=chatAtts.map((a,i)=>`<span class="chip">${esc(a.name)}<span class="x" onclick="chatAtts.splice(${i},1);drawChips()">✕</span></span>`).join('')}
+// 135: an explicit alert when a provider starts degrading (the detection lives in /api/insights).
+// dismissed per provider per day; a new day or a still-degrading provider tomorrow alerts again.
+function degKey(p){return 'deg:'+p+':'+new Date().toISOString().slice(0,10)}
+async function degCheck(){const el=$('deg');if(!el)return;let r=null;try{r=await api('/api/insights')}catch(e){return}
+ const list=(r&&Array.isArray(r.degradation))?r.degradation.filter(d=>d&&d.provider&&!localStorage.getItem(degKey(d.provider))):[];
+ el.innerHTML=list.map(d=>`<div class="card" style="border-color:var(--bad);display:flex;align-items:center;gap:8px"><span>⚠️</span><span style="flex:1">${esc(d.note||('مزود '+d.provider+' بيتدهور'))}</span><button class="g mini" onclick="degDismiss('${esc(d.provider)}')">فهمت</button></div>`).join('')}
+function degDismiss(p){localStorage.setItem(degKey(p),'1');degCheck()}
 async function chatLoad(){const h=await api('/api/chat/history?project='+PRJ);window._chatH=Array.isArray(h)?h:[];const el=$('cm');if(!el)return;
  el.innerHTML=window._chatH.map((m,i)=>{const u=m.who=='user';
   return `<div class="cmsg ${u?'u':'b'}"><div class="av">${u?SVG_USER:SVG_BOLT}</div><div class="bb"><div class="mact"><button class="g mini" title="ثبّت الرسالة" onclick="pinMsg(${i})">${SVG_PIN}</button><button class="g mini" title="فرّع المحادثة من هنا" onclick="branchMsg(${i})">⑂</button><button class="g mini" title="ترجم" onclick="trMsg(${i})">🌐</button><button class="g mini" title="اقراها بصوت" onclick="speakMsg(${i})">🔊</button>${u?'':`<button class="g mini" title="حاول تاني بتوضيح" onclick="retryClar(${i})">🔁 حاول تاني بتوضيح</button>`}${u?`<button class="g mini" title="عدّل وابعت تاني" onclick="editMsg(${i})">✏️</button>`:''}</div>${u?esc(m.text).replace(/\n/g,'<br>'):md2(m.text)}<div class="trn" id="trn${i}"></div></div></div>`}).join('')||'<div class="mut" style="text-align:center;padding:30px">احكيلي فكرة المشروع بالعامية، والشركة هتبدأ تخطط معاك.</div>';
