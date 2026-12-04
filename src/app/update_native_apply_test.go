@@ -238,7 +238,10 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 	s := string(b)
 	for _, want := range []string{
 		"/T /F", // the whole tree under the shell, not just its pid
-		"StartsWith('" + filepath.Join(dir, "Zaynox") + `\\')`, // every process running from this install
+		"StartsWith('" + filepath.Join(dir, "Zaynox") + `\')`, // every process running from this install
+		"swap helper started",         // the very first line proves the helper ran at all
+		"moving the install to .prev", // and every step is named in the log
+		"starting the new build",
 		"GEQ 20",          // a scanner may hold a DLL for longer than 20 seconds
 		"swap attempt",    // each failed attempt leaves a line
 		"Zaynox-swap.log", // and the final failure is named next to the install
@@ -285,5 +288,20 @@ func TestSurfaceSwapFailureReportsIt(t *testing.T) {
 	}
 	if _, err := os.Stat(logp); err == nil {
 		t.Fatal("the same failure must not be reported again on every start")
+	}
+}
+
+// The launch line is the trap that stopped the update dead on a real machine: Go escapes
+// quotes the C-runtime way, cmd.exe does not understand that escaping, and it exits
+// before running the script, leaving an untouched .bat and no log behind.
+func TestSwapCmdLineIsWhatCmdExpects(t *testing.T) {
+	script := `C:\Program Files\Zaynox\Zaynox-swap.bat`
+	got := swapCmdLine(script)
+	want := `cmd /c ""C:\Program Files\Zaynox\Zaynox-swap.bat""`
+	if got != want {
+		t.Fatalf("swap command line = %q, want %q", got, want)
+	}
+	if strings.Contains(got, `\"`) {
+		t.Fatalf("the command line must never carry CRT-escaped quotes: %q", got)
 	}
 }

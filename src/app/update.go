@@ -918,12 +918,19 @@ func (g *Gateway) setUpdateState(s string) {
 // The swap helper MUST go through cmd.exe: a .bat is not a Win32 image, so
 // exec.Command(script) cannot start it on Windows — that failure used to be
 // swallowed and the process exited anyway, stranding the staged update.
-var spawnDetachedFn = func(script string) error {
-	c := exec.Command("cmd", "/c", `"`+script+`"`)
-	hideWindow(c)
-	c.Dir = filepath.Dir(script)
-	return c.Start()
+var spawnDetachedFn = swapSpawn
+
+// swapCmdLine is the command line that starts the swap helper.
+//
+// It is built by hand on purpose. Handing cmd.exe an argument like `"<script>"` makes Go
+// escape the quotes the C runtime way (`\"`), which cmd.exe does not understand: it
+// rejects the line and exits before running anything, so the staged update sat there with
+// an untouched .bat and no log. `cmd /c ""<script>""` is the form cmd documents for a
+// quoted script path, and it is passed verbatim (SysProcAttr.CmdLine), never re-escaped.
+func swapCmdLine(script string) string {
+	return `cmd /c ""` + script + `""`
 }
+
 var exitFn = os.Exit
 
 // stageNativeUpdate extracts the bundle zip into <install>.new and writes the swap
@@ -1032,39 +1039,57 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 	// the moves retry (a virus scanner or indexer can hold a file briefly), a
 	// failed swap restores the old bundle and relaunches it, and the script only
 	// deletes itself after a SUCCESSFUL swap so a failure stays diagnosable
+	pid, ppid := fmt.Sprint(os.Getpid()), fmt.Sprint(os.Getppid())
+	logq := "\"" + swapLog + "\""
 	lines := []string{
 		"@echo off",
-		"rem waits for the app to exit, swaps the bundle, relaunches; logs on failure",
+		// The helper must prove it ran: this line lands before anything else, so a log
+		// that never appears means the script never started at all (which is exactly
+		// what a cmd.exe rejection of the launch line looks like from the outside).
+		"echo %DATE% %TIME% swap helper started >> " + logq,
+		"rem waits for the app to exit, swaps the bundle, relaunches; every step is logged",
 		"ping -n 4 127.0.0.1 >nul",
-		"taskkill /PID " + fmt.Sprint(os.Getpid()) + " /F >nul 2>&1",
-		"taskkill /PID " + fmt.Sprint(os.Getppid()) + " /T /F >nul 2>&1",
+		"echo %DATE% %TIME% stopping this app pid " + pid + " >> " + logq,
+		"taskkill /PID " + pid + " /F >> " + logq + " 2>&1",
+		"echo %DATE% %TIME% stopping the parent tree pid " + ppid + " >> " + logq,
+		"taskkill /PID " + ppid + " /T /F >> " + logq + " 2>&1",
 		// A pid is not enough: the native shell is the parent only while it is alive,
 		// and any process still running an exe from inside the folder keeps Windows
 		// from renaming it. Kill everything that runs from this install, and nothing else.
-		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('` + installDir + `\\') } | Stop-Process -Force" >nul 2>&1`,
+		"echo %DATE% %TIME% stopping anything running from the install folder >> " + logq,
+		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('` + installDir + `\') } | Stop-Process -Force" >> ` + logq + ` 2>&1`,
 		"ping -n 2 127.0.0.1 >nul",
-		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\"",
+		"echo %DATE% %TIME% clearing an old previous folder >> " + logq,
+		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\" >> " + logq + " 2>&1",
 		"set TRIES=0",
 		":swap",
 		"if not exist \"" + installDir + "\" goto stage2",
-		"move \"" + installDir + "\" \"" + prev + "\" >nul 2>&1",
+		"echo %DATE% %TIME% moving the install to .prev >> " + logq,
+		"move \"" + installDir + "\" \"" + prev + "\" >> " + logq + " 2>&1",
 		"if errorlevel 1 goto again",
+		"echo %DATE% %TIME% moved the install to .prev >> " + logq,
 		":stage2",
-		"move \"" + staging + "\" \"" + installDir + "\" >nul 2>&1",
+		"echo %DATE% %TIME% moving the staged bundle into place >> " + logq,
+		"move \"" + staging + "\" \"" + installDir + "\" >> " + logq + " 2>&1",
 		"if errorlevel 1 goto again",
+		"echo %DATE% %TIME% moved the staged bundle into place >> " + logq,
+		"echo %DATE% %TIME% starting the new build >> " + logq,
 		"start \"\" \"" + shell + "\"",
+		"echo %DATE% %TIME% new build started, removing the helper >> " + logq,
 		"del \"%~f0\"",
 		"exit /b 0",
 		":again",
 		"set /a TRIES+=1",
-		"echo %DATE% %TIME% swap attempt %TRIES% failed, errorlevel %ERRORLEVEL%>>\"" + swapLog + "\"",
+		"echo %DATE% %TIME% swap attempt %TRIES% failed, errorlevel %ERRORLEVEL% >> " + logq,
 		"if %TRIES% GEQ 20 goto failed",
 		"ping -n 3 127.0.0.1 >nul",
 		"goto swap",
 		":failed",
-		"echo %DATE% %TIME% swap failed after %TRIES% tries>>\"" + swapLog + "\"",
-		"if not exist \"" + installDir + "\" if exist \"" + prev + "\" move \"" + prev + "\" \"" + installDir + "\" >nul 2>&1",
+		"echo %DATE% %TIME% swap failed after %TRIES% tries >> " + logq,
+		"echo %DATE% %TIME% restoring the previous bundle >> " + logq,
+		"if not exist \"" + installDir + "\" if exist \"" + prev + "\" move \"" + prev + "\" \"" + installDir + "\" >> " + logq + " 2>&1",
 		"if exist \"" + shell + "\" start \"\" \"" + shell + "\"",
+		"echo %DATE% %TIME% swap gave up, the old build is running again >> " + logq,
 	}
 	content := []byte(strings.Join(lines, "\r\n"))
 	if err := os.WriteFile(bat, content, 0o755); err != nil {
