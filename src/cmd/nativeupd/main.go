@@ -4,10 +4,10 @@
 // that ends up installed. It fails when the install does not happen.
 //
 //	go run ./cmd/nativeupd -work C:\nx -old-url https://github.com/.../native-win-20/Zaynox-windows-amd64-native.zip \
-//	    -old-tag native-win-20 -new-zip Zaynox-windows-amd64-native.zip -new-tag native-win-35 -bump native-win-36
+//	    -old-tag native-win-20 -new-zip Zaynox-windows-amd64-native.zip -new-tag native-win-35
 //
-// -bump builds a second bundle from the same artifact with only the backend rebuilt at that
-// version, and hops again, so the second hop is the SHIPPED updater updating itself.
+// Run it again with -reuse and the next bundle to prove the SHIPPED updater updating
+// itself: the second hop starts from the install the first hop left behind.
 package main
 
 import (
@@ -34,14 +34,13 @@ func main() {
 	oldTag := flag.String("old-tag", "", "version tag inside that bundle, e.g. native-win-20")
 	newZip := flag.String("new-zip", "", "path to the bundle to install")
 	newTag := flag.String("new-tag", "", "version tag of that bundle, e.g. native-win-35")
-	bump := flag.String("bump", "", "optional second hop: rebuild the backend at this version and update again")
-	srcDir := flag.String("src", ".", "source tree (module dir) used by -bump")
+	reuse := flag.Bool("reuse", false, "reuse the install dir from a previous run instead of extracting -old-url")
 	wait := flag.Duration("wait", 5*time.Minute, "how long one hop may take")
 	flag.Parse()
 	if *work == "" || *oldTag == "" || *newZip == "" || *newTag == "" {
-		fail("usage: nativeupd -work DIR -old-url URL -old-tag TAG -new-zip FILE -new-tag TAG [-bump TAG]")
+		fail("usage: nativeupd -work DIR (-old-url URL | -reuse) -old-tag TAG -new-zip FILE -new-tag TAG")
 	}
-	if err := run(*work, *oldURL, *oldTag, *newZip, *newTag, *bump, *srcDir, *wait); err != nil {
+	if err := run(*work, *oldURL, *oldTag, *newZip, *newTag, *reuse, *wait); err != nil {
 		fail(err.Error())
 	}
 }
@@ -51,13 +50,16 @@ func fail(msg string) {
 	os.Exit(1)
 }
 
-func run(work, oldURL, oldTag, newZipPath, newTag, bump, srcDir string, wait time.Duration) error {
+func run(work, oldURL, oldTag, newZipPath, newTag string, reuse bool, wait time.Duration) error {
 	install := filepath.Join(work, "Zaynox")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
 	}
-	// 1. the real installed bundle, verified against its published checksum
-	if oldURL != "" {
+	// 1. the installed bundle: the real published one, or the install a previous hop left
+	if !reuse {
+		if oldURL == "" {
+			return fmt.Errorf("-old-url is required unless -reuse is set")
+		}
 		zb, err := fetch(oldURL)
 		if err != nil {
 			return fmt.Errorf("download %s: %w", oldURL, err)
@@ -73,6 +75,8 @@ func run(work, oldURL, oldTag, newZipPath, newTag, bump, srcDir string, wait tim
 		if err := extract(zb, install); err != nil {
 			return fmt.Errorf("extract installed bundle: %w", err)
 		}
+	} else {
+		killApp()
 	}
 	got, err := installedVersion(install)
 	if err != nil {
@@ -83,20 +87,9 @@ func run(work, oldURL, oldTag, newZipPath, newTag, bump, srcDir string, wait tim
 	}
 	logf("installed version before the update: %s", got)
 
-	// 2. hop one: the installed build must update itself to newTag, by itself
-	if err := hop(work, install, newZipPath, newTag, wait, false); err != nil {
+	// 2. the hop: the installed build must update itself to newTag, by itself
+	if err := hop(work, install, newZipPath, newTag, wait, reuse); err != nil {
 		return err
-	}
-	// 3. hop two (optional): the SHIPPED updater, updating itself
-	if bump != "" {
-		next, err := bumpBundle(newZipPath, bump, srcDir, filepath.Join(work, "next.zip"))
-		if err != nil {
-			return err
-		}
-		killApp()
-		if err := hop(work, install, next, bump, wait, true); err != nil {
-			return err
-		}
 	}
 	logf("PASS: the installed bundle updated itself, no manual step")
 	return nil
@@ -304,67 +297,6 @@ func extract(zb []byte, install string) error {
 		}
 	}
 	return nil
-}
-
-// bumpBundle copies the artifact with only the backend rebuilt at another version, so the
-// second hop updates into a bundle that is really newer.
-func bumpBundle(in, version, srcDir, out string) (string, error) {
-	exe := filepath.Join(filepath.Dir(out), "bumped-backend.exe")
-	cmd := exec.Command("go", "build", "-trimpath",
-		"-ldflags", "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version="+version,
-		"-o", exe, "./cmd/zaynox")
-	cmd.Dir = srcDir
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("build backend %s: %w", version, err)
-	}
-	newExe, err := os.ReadFile(exe)
-	if err != nil {
-		return "", err
-	}
-	zb, err := os.ReadFile(in)
-	if err != nil {
-		return "", err
-	}
-	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
-	if err != nil {
-		return "", err
-	}
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	replaced := false
-	for _, f := range zr.File {
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: f.Method, Modified: f.Modified})
-		if err != nil {
-			return "", err
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return "", err
-		}
-		data, err := io.ReadAll(rc)
-		rc.Close()
-		if err != nil {
-			return "", err
-		}
-		if strings.EqualFold(filepath.Base(strings.ReplaceAll(f.Name, `\`, "/")), "zaynox-backend.exe") {
-			data, replaced = newExe, true
-		}
-		if _, err := w.Write(data); err != nil {
-			return "", err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return "", err
-	}
-	if !replaced {
-		return "", fmt.Errorf("the bundle has no zaynox-backend.exe to replace")
-	}
-	if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
-		return "", err
-	}
-	logf("built %s bundle from the artifact for the second hop", version)
-	return out, nil
 }
 
 func killApp() {
