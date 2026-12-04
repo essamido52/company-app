@@ -1,122 +1,108 @@
 {
  "kind": "evidence (manual real run), NOT a CI test",
- "commit": "a72a696fb2ba0895b210885a2ff90f54af8d83e8",
+ "commit": "68dafde1f4384e3bd5ab666eed48cb75edfca172",
  "date": "2026-12-04",
- "how": "built ./cmd/zaynox, fresh COMPANYAPP_HOME per scenario, account added through POST /api/account/add, models refreshed with POST /api/models/refresh, then the new endpoints called over HTTP. The real key is never written here.",
- "good_key": {
-  "add_account": {
-   "free_models": 12,
-   "id": "openrouter-1796379666162052186",
-   "message": "تمام",
-   "note": ""
+ "how": "built ./cmd/zaynox, fresh COMPANYAPP_HOME, HTTP calls to the running program. The real key is never written here.",
+ "1_livecheck": {
+  "result": "PASS",
+  "model_requested": "~recursive/flint-latest:free",
+  "model_answered": "recursive/flint-v1.1:free",
+  "provider": "Recursive",
+  "http_status": 200,
+  "content": "تم",
+  "finish_reason": "stop",
+  "ms": 3020,
+  "usage": {
+   "prompt_tokens": 26,
+   "completion_tokens": 166,
+   "total_tokens": 192,
+   "cost": 0,
+   "is_byok": false,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "cache_write_tokens": 0,
+    "audio_tokens": 0,
+    "video_tokens": 0
+   },
+   "cost_details": {
+    "upstream_inference_cost": 0,
+    "upstream_inference_prompt_cost": 0,
+    "upstream_inference_completions_cost": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 192,
+    "image_tokens": 0,
+    "audio_tokens": 0
+   }
   },
-  "refresh_models": {
-   "openrouter": "تمام"
-  },
-  "POST /api/livecheck": {
-   "ok": true,
-   "run": {
-    "at": "2026-12-04 12:21:06",
+  "note": "reasoning model: all 192 tokens were reasoning, finished with stop under the 1024 cap"
+ },
+ "2_requests_log": {
+  "result": "PASS",
+  "calls": [
+   {
+    "at": "2026-12-04 12:57:57",
+    "path": "/v1/chat/completions",
+    "requested_model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "provider": "openrouter",
-    "provider_name": "OpenRouter",
-    "account": "mo",
-    "model": "~recursive/flint-latest:free",
-    "method": "POST",
-    "url": "https://openrouter.ai/api/v1/chat/completions",
-    "authorization": "Bearer *** (المفتاح مش بيتسجل)",
-    "request": "{\"max_tokens\":8,\"messages\":[{\"content\":\"اكتب كلمة واحدة: تم\",\"role\":\"user\"}],\"model\":\"~recursive/flint-latest:free\",\"temperature\":0}",
     "status": 200,
-    "response": "\n         \n{\"id\":\"gen-1796379666-prK0Vq0zGRvzudKUHN6t\",\"object\":\"chat.completion\",\"created\":1796379666,\"model\":\"recursive/flint-v1.1:free\",\"provider\":\"Recursive\",\"system_fingerprint\":null,\"service_tier\":null,\"choices\":[{\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"native_finish_reason\":\"length\",\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"reasoning\":\"1.  **Analyze the User's\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"1.  **Analyze the User's\",\"format\":\"unknown\",\"index\":0}]}}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":8,\"total_tokens\":19,\"cost\":0,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"audio_tokens\":0,\"video_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":0,\"upstream_inference_prompt_cost\":0,\"upstream_inference_completions_cost\":0},\"completion_tokens_details\":{\"reasoning_tokens\":6,\"image_tokens\":0,\"audio_tokens\":0}}}",
-    "ms": 1520
-   }
-  },
-  "GET /api/livecheck": {
-   "note": "ده سجل آخر الفحوصات الحقيقية بوقتها، مش حالة حالية. الفحص بيتبعت بس لما تضغط الزرار، وبيصرف طلب واحد صغير من حسابك",
-   "runs": [
-    {
-     "at": "2026-12-04 12:21:06",
-     "provider": "openrouter",
-     "provider_name": "OpenRouter",
-     "account": "mo",
-     "model": "~recursive/flint-latest:free",
-     "method": "POST",
-     "url": "https://openrouter.ai/api/v1/chat/completions",
-     "authorization": "Bearer *** (المفتاح مش بيتسجل)",
-     "request": "{\"max_tokens\":8,\"messages\":[{\"content\":\"اكتب كلمة واحدة: تم\",\"role\":\"user\"}],\"model\":\"~recursive/flint-latest:free\",\"temperature\":0}",
-     "status": 200,
-     "response": "\n         \n{\"id\":\"gen-1796379666-prK0Vq0zGRvzudKUHN6t\",\"object\":\"chat.completion\",\"created\":1796379666,\"model\":\"recursive/flint-v1.1:free\",\"provider\":\"Recursive\",\"system_fingerprint\":null,\"service_tier\":null,\"choices\":[{\"index\":0,\"logprobs\":null,\"finish_reason\":\"length\",\"native_finish_reason\":\"length\",\"message\":{\"role\":\"assistant\",\"content\":null,\"refusal\":null,\"reasoning\":\"1.  **Analyze the User's\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"1.  **Analyze the User's\",\"format\":\"unknown\",\"index\":0}]}}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":8,\"total_tokens\":19,\"cost\":0,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"audio_tokens\":0,\"video_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":0,\"upstream_inference_prompt_cost\":0,\"upstream_inference_completions_cost\":0},\"completion_tokens_details\":{\"reasoning_tokens\":6,\"image_tokens\":0,\"audio_tokens\":0}}}",
-     "ms": 1520
-    }
-   ]
-  },
-  "GET /api/requests_after_livecheck": {
-   "calls": null,
-   "note": "آخر نداءات الموديل بوقتها وبأول جزء من الطلب والرد. مفاتيح الحسابات مش بتتسجل"
-  },
-  "note": "livecheck got HTTP 200 and a real reply (model recursive/flint-v1.1:free, 19 tokens), but the 8-token cap was spent on reasoning so message.content is null and finish_reason is length: the call works, the reply carries no word."
- },
- "requests_log_check": {
-  "direct_gateway_call_v1_chat_completions": "succeeded (nvidia/nemotron-3-ultra-550b-a55b:free, 78 tokens) but GET /api/requests returned calls=null",
-  "chat_send_call": {
-   "calls": [
-    {
-     "at": "2026-12-04 12:21:42",
-     "hint": "auto",
-     "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
-     "project": "lc",
-     "prompt_chars": 44,
-     "resp_chars": 10,
-     "prompt_head": "قولي مرحبا في كلمة واحدة",
-     "resp_head": "أهلاً",
-     "ms": 3202
-    }
-   ],
-   "note": "آخر نداءات الموديل بوقتها وبأول جزء من الطلب والرد. مفاتيح الحسابات مش بتتسجل"
-  },
-  "note": "GET /api/requests records only calls made by the app's chat and engine (chatLLM). It does not record livecheck or direct /v1 gateway calls. Recorded rows hold the first part of the prompt and reply (prompt_head, resp_head), not the full text."
- },
- "bad_key": {
-  "add_account": "HTTP 200, accepted without checking the key (free_models 12 comes from the public model list)",
-  "POST /api/livecheck": {
-   "ok": false,
-   "run": {
-    "at": "2026-12-04 12:21:13",
-    "provider": "openrouter",
-    "provider_name": "OpenRouter",
-    "account": "bad",
+    "ms": 1352,
+    "request": "{\"model\":\"auto\",\"messages\":[{\"role\":\"user\",\"content\":\"قول تم\"}],\"max_tokens\":300}",
+    "response": "\n         \n{\"id\":\"gen-1796381876-uHtppFHQgjEgv29bSXLu\",\"object\":\"chat.completion\",\"created\":1796381876,\"model\":\"nvidia/nemotron-3-ultra-550b-a55b:free\",\"provider\":\"Nvidia\",\"system_fingerprint\":null,\"service_tier\":null,\"choices\":[{\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"تم\",\"refusal\":null,\"reasoning\":\"The user said \\\"قول تم\\\" (Qul tam) in Arabic.\\nThis translates to \\\"Say 'Done'\\\" or \\\"Say 'Complete'\\\".\\nThe appropriate response is simply \\\"تم\\\" (Done).\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"The user said \\\"قول تم\\\" (Qul tam) in Arabic.\\nThis translates to \\\"Say 'Done'\\\" or \\\"Say 'Complete'\\\".\\nThe appropriate response is simply \\\"تم\\\" (Done).\",\"format\":\"unknown\",\"index\":0}]}}],\"usage\":{\"prompt_tokens\":18,\"completion_tokens\":44,\"total_tokens\":62,\"cost\":0,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"audio_tokens\":0,\"video_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":0,\"upstream_inference_prompt_cost\":0,\"upstream_inference_completions_cost\":0},\"completion_tokens_details\":{\"reasoning_tokens\":41,\"image_tokens\":0,\"audio_tokens\":0}}}"
+   },
+   {
+    "at": "2026-12-04 12:57:50",
+    "path": "/api/livecheck",
+    "requested_model": "~recursive/flint-latest:free",
     "model": "~recursive/flint-latest:free",
-    "method": "POST",
-    "url": "https://openrouter.ai/api/v1/chat/completions",
-    "authorization": "Bearer *** (المفتاح مش بيتسجل)",
-    "request": "{\"max_tokens\":8,\"messages\":[{\"content\":\"اكتب كلمة واحدة: تم\",\"role\":\"user\"}],\"model\":\"~recursive/flint-latest:free\",\"temperature\":0}",
-    "status": 401,
-    "response": "{\"error\":{\"message\":\"User not found.\",\"code\":401}}",
-    "ms": 15,
-    "error": "المزود رد بـ 401 Unauthorized"
+    "provider": "openrouter",
+    "status": 200,
+    "ms": 3020,
+    "request": "{\"max_tokens\":1024,\"messages\":[{\"content\":\"رد بكلمة واحدة بس، من غير أي شرح.\",\"role\":\"system\"},{\"content\":\"اكتب كلمة: تم\",\"role\":\"user\"}],\"model\":\"~recursive/flint-latest:free\",\"temperature\":0}",
+    "response": "\n         \n\n         \n{\"id\":\"gen-1796381870-XZhjMWf5WDTythy4ATYR\",\"object\":\"chat.completion\",\"created\":1796381870,\"model\":\"recursive/flint-v1.1:free\",\"provider\":\"Recursive\",\"system_fingerprint\":null,\"service_tier\":null,\"choices\":[{\"index\":0,\"logprobs\":null,\"finish_reason\":\"stop\",\"native_finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"تم\",\"refusal\":null,\"reasoning\":\"Okay, the user wants me to write the word \\\"تم\\\" in one word without any explanation. Let me check the query again.\\n\\nThey said: \\\"اكتب كلمة: تم\\\" which translates to \\\"Write the word: تم\\\". So they just want the word \\\"تم\\\" written out. But wait, \\\"تم\\\" is already a word in Arabic. Maybe they want me to output that word as is.\\n\\nWait, the instruction says \\\"رد بكلمة واحدة بس، من غير أي شرح.\\\" So respond with one word only, no explanation. So the correct response is just \\\"تم\\\". But let me make sure. The user is asking to write the word \\\"تم\\\", so the answer should be the word itself. There's no trick here. Just output \\\"تم\\\".\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Okay, the user wants me to write the word \\\"تم\\\" in one word without any explanation. Let me check the query again.\\n\\nThey said: \\\"اكتب كلمة: تم\\\" which translates to \\\"Write the word: تم\\\". So they just want the word \\\"تم\\\" written out. But wait, \\\"تم\\\" is already a word in Arabic. Maybe they want me to output that word as is.\\n\\nWait, the instruction says \\\"رد بكلمة واحدة بس، من غير أي شرح.\\\" So respond with one word only, no explanation. So the correct response is just \\\"تم\\\". But let me make sure. The user is asking to write the word \\\"تم\\\", so the answer should be the word itself. There's no trick here. Just output \\\"تم\\\".\",\"format\":\"unknown\",\"index\":0}]}}],\"usage\":{\"prompt_tokens\":26,\"completion_tokens\":166,\"total_tokens\":192,\"cost\":0,\"is_byok\":false,\"prompt_tokens_details\":{\"cached_tokens\":0,\"cache_write_tokens\":0,\"audio_tokens\":0,\"video_tokens\":0},\"cost_details\":{\"upstream_inference_cost\":0,\"upstream_inference_prompt_cost\":0,\"upstream_inference_completions_cost\":0},\"completion_tokens_details\":{\"reasoning_tokens\":192,\"image_tokens\":0,\"audio_tokens\":0}}}"
+   }
+  ],
+  "note": "two lines: path=/api/livecheck (request 193 chars, response 2152 chars, full text) and path=/v1/chat/completions (request 81 chars, response 1184 chars). The 'model' field holds the requested model, the answering model is inside the response text."
+ },
+ "3_account_add": {
+  "result": "PASS",
+  "openrouter_wrong_key": {
+   "http": 400,
+   "accounts_saved": 0,
+   "body": {
+    "error": {
+     "message": "المفتاح مرفوض: OpenRouter رفض المفتاح (HTTP 401). اتأكد إن المفتاح صح وإن الحساب شغال، ومفيش حاجة اتسجلت",
+     "type": "gateway_error"
+    }
    }
   },
-  "GET /api/livecheck": {
-   "note": "ده سجل آخر الفحوصات الحقيقية بوقتها، مش حالة حالية. الفحص بيتبعت بس لما تضغط الزرار، وبيصرف طلب واحد صغير من حسابك",
-   "runs": [
-    {
-     "at": "2026-12-04 12:21:13",
-     "provider": "openrouter",
-     "provider_name": "OpenRouter",
-     "account": "bad",
-     "model": "~recursive/flint-latest:free",
-     "method": "POST",
-     "url": "https://openrouter.ai/api/v1/chat/completions",
-     "authorization": "Bearer *** (المفتاح مش بيتسجل)",
-     "request": "{\"max_tokens\":8,\"messages\":[{\"content\":\"اكتب كلمة واحدة: تم\",\"role\":\"user\"}],\"model\":\"~recursive/flint-latest:free\",\"temperature\":0}",
-     "status": 401,
-     "response": "{\"error\":{\"message\":\"User not found.\",\"code\":401}}",
-     "ms": 15,
-     "error": "المزود رد بـ 401 Unauthorized"
-    }
-   ]
+  "openrouter_real_key": {
+   "http": 200,
+   "body": {
+    "free_models": 12,
+    "id": "openrouter-1796381869969130534",
+    "message": "اتحفظ والمفتاح اتحقق منه ✓",
+    "note": "",
+    "verified": true
+   }
   },
-  "program_alive_after": "yes, /api/status 200 and process still running",
-  "note": "clear error recorded: status 401, 'User not found', error 'المزود رد بـ 401 Unauthorized'; the HTTP reply of POST /api/livecheck itself was 200 with ok=false."
+  "groq_wrong_key": {
+   "http": 400,
+   "accounts_after": []
+  },
+  "other_providers_with_fake_key (separate throwaway run)": {
+   "nvidia": "saved without verification (message says 'من غير تحقق')",
+   "puter": "saved without verification",
+   "huggingface": "saved without verification",
+   "google": "400 rejected",
+   "cloudflare": "405 rejected",
+   "groq": "rejected",
+   "cerebras": "rejected",
+   "mistral": "rejected",
+   "custom": "rejected (no base_url)"
+  },
+  "caveat": "google (HTTP 400) and cloudflare (HTTP 405) rejected a fake key with codes that are not 401/403; not tested with real keys, a real key might also be refused"
  },
- "key_leak_scan": "searched every response and the program stdout/log of all runs for the real key and for 'Bearer sk': 0 matches. The livecheck record stores authorization as 'Bearer ***'."
+ "key_leak_scan": "all responses and the program log searched for the real key and for 'Bearer sk': 0 matches."
 }
