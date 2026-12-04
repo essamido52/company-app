@@ -5,7 +5,9 @@ package app
 // records both sides of the request it made.
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -165,13 +167,78 @@ func TestLivecheckRecordsRequestAndResponse(t *testing.T) {
 	if strings.Contains(string(b), key) {
 		t.Fatal("the key leaked into the stored record file")
 	}
+	// the request must leave room for a free reasoning model to think and still answer
+	if !strings.Contains(run.Request, "1024") {
+		t.Fatalf("the token cap is too small for a reasoning model: %s", run.Request)
+	}
+	if !strings.Contains(run.Request, "كلمة واحدة") {
+		t.Fatalf("the request must ask for one word: %s", run.Request)
+	}
+	if run.Content == "" {
+		t.Fatalf("the answered text must be recorded: %+v", run)
+	}
 	// a provider with no account is refused instead of sending anything
 	if _, err := g.liveCheckOnce("nope", ""); err == nil {
 		t.Fatal("a provider that does not exist must be refused")
 	}
+
+	// 200 with no text is a failed check, not a pass: that is a reasoning model that ate
+	// the whole cap
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"content":null,"reasoning":"..."},"finish_reason":"length"}]}`))
+	}))
+	defer empty.Close()
+	g2 := testGW(t)
+	setup(g2, []Provider{{ID: "custom", Name: "Custom", Enabled: true, BaseURL: empty.URL}},
+		[]Account{{ID: "a1", Provider: "custom", Key: "k", Enabled: true}},
+		map[string][]string{"custom": {"m-1"}})
+	run2, err2 := g2.liveCheckOnce("custom", "")
+	if err2 == nil {
+		t.Fatalf("a reply with no text must fail the check: %+v", run2)
+	}
+	if !strings.Contains(err2.Error(), "length") {
+		t.Fatalf("the failure must say the model ran out of room: %v", err2)
+	}
 }
 
-// Every model call the engine makes is recorded: what was sent and what came back.
+// Adding an account checks the key with one small request: a wrong key is refused and
+// nothing is saved, and the list it read is the one used, so adding costs one request.
+func TestAddingAnAccountChecksTheKeyFirst(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer good" {
+			w.WriteHeader(401)
+			w.Write([]byte(`{"error":"invalid key"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":[{"id":"m-1"},{"id":"m-2"}]}`))
+	}))
+	defer srv.Close()
+	g := testGW(t)
+	setup(g, []Provider{{ID: "custom", Name: "Custom", Enabled: true, BaseURL: srv.URL}}, nil, map[string][]string{})
+
+	w := call(g, "/api/account/add", map[string]any{"Provider": "custom", "Key": "bad"})
+	if w.Code != 400 {
+		t.Fatalf("a rejected key must be refused at add time, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(g.Accounts) != 0 {
+		t.Fatalf("a refused key must not be saved, got %d accounts", len(g.Accounts))
+	}
+	w = call(g, "/api/account/add", map[string]any{"Provider": "custom", "Key": "good"})
+	if w.Code != 200 {
+		t.Fatalf("a working key must be accepted, got %d: %s", w.Code, w.Body.String())
+	}
+	if len(g.Accounts) != 1 {
+		t.Fatalf("the account was not saved: %d", len(g.Accounts))
+	}
+	if len(g.Models["custom"]) == 0 {
+		t.Fatal("the model list read during the check must be kept, not read again")
+	}
+}
+
+// Every model call is recorded from the gateway itself, whatever the caller: the whole
+// request text and the whole response text, with the model, the time and the error.
 func TestModelCallsAreRecorded(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -182,19 +249,44 @@ func TestModelCallsAreRecorded(t *testing.T) {
 	setup(g, []Provider{{ID: "custom", Name: "Custom", Enabled: true, BaseURL: srv.URL}},
 		[]Account{{ID: "a1", Provider: "custom", Key: "k", Enabled: true}},
 		map[string][]string{"custom": {"m-1"}})
+
+	// the engine path
 	txt, _, err := g.chatLLM(context.Background(), "auto", "proj", []Msg{{"user", "اكتب حاجة"}})
+	// and the outside-client path, the same way any tool calls the gateway
+	b, _ := json.Marshal(map[string]any{"model": "m-1", "messages": []map[string]string{{"role": "user", "content": "من بره"}}})
+	req := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	g.Proxy(rec, req)
+
 	calls := g.recentCalls()
-	if len(calls) != 1 {
-		t.Fatalf("the call must be recorded once, got %d (%v, %v)", len(calls), txt, err)
+	if len(calls) != 2 {
+		t.Fatalf("both calls must be recorded, got %d (%v, %v)", len(calls), txt, err)
 	}
-	c := calls[0]
-	if c.Hint != "auto" || c.PromptChars == 0 || !strings.Contains(c.PromptHead, "اكتب حاجة") {
-		t.Fatalf("the request side is not recorded: %+v", c)
+	outside, engineCall := calls[0], calls[1]
+	if !strings.Contains(outside.Request, "من بره") {
+		t.Fatalf("the outside request text is not recorded: %+v", outside)
 	}
-	if c.At == "" {
-		t.Fatal("the record must carry its time")
+	if outside.Path != "/v1/chat/completions" || outside.Status != 200 {
+		t.Fatalf("the outside call must carry its path and status: %+v", outside)
 	}
-	if err == nil && (c.Model != "m-1" || !strings.Contains(c.RespHead, "رد الموديل")) {
-		t.Fatalf("the response side is not recorded: %+v", c)
+	if !strings.Contains(outside.Response, "رد الموديل") {
+		t.Fatalf("the whole response is not recorded: %q", outside.Response)
+	}
+	if outside.Model != "m-1" || outside.Provider != "custom" || outside.At == "" {
+		t.Fatalf("the call must carry its model, provider and time: %+v", outside)
+	}
+	if !strings.Contains(engineCall.Request, "اكتب حاجة") {
+		t.Fatalf("the engine request text is not recorded: %+v", engineCall)
+	}
+	// a failing call records the error too
+	g.mu.Lock()
+	g.Accounts = nil
+	g.mu.Unlock()
+	b2, _ := json.Marshal(map[string]any{"model": "auto", "messages": []map[string]string{{"role": "user", "content": "x"}}})
+	rec2 := httptest.NewRecorder()
+	g.Proxy(rec2, httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b2)))
+	failed := g.recentCalls()[0]
+	if failed.Status < 400 || failed.Err == "" {
+		t.Fatalf("a failed call must record its status and error: %+v", failed)
 	}
 }

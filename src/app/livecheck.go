@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,8 @@ type liveRun struct {
 	Request      string `json:"request"`
 	Status       int    `json:"status"`
 	Response     string `json:"response"`
+	Content      string `json:"content,omitempty"`       // the text the model actually answered
+	FinishReason string `json:"finish_reason,omitempty"` // length means it ran out of room
 	Ms           int64  `json:"ms"`
 	Error        string `json:"error,omitempty"`
 }
@@ -97,10 +100,16 @@ func (g *Gateway) liveCheckOnce(providerID, model string) (liveRun, error) {
 		return liveRun{}, errStr("مفيش موديل معروف للمزود " + p.Name + ". اضغط «حدّث قايمة الموديلات» الأول، أو ابعت اسم الموديل مع الطلب")
 	}
 
+	// The cap has to leave room for a free reasoning model to think and still answer:
+	// with a tiny cap the reasoning eats it, content comes back null and finish_reason is
+	// "length". A check that only proves the network works is not a check.
 	body := map[string]any{
-		"model":       model,
-		"messages":    []map[string]string{{"role": "user", "content": "اكتب كلمة واحدة: تم"}},
-		"max_tokens":  8,
+		"model": model,
+		"messages": []map[string]string{
+			{"role": "system", "content": "رد بكلمة واحدة بس، من غير أي شرح."},
+			{"role": "user", "content": "اكتب كلمة: تم"},
+		},
+		"max_tokens":  1024,
 		"temperature": 0,
 	}
 	nb, _ := json.Marshal(body)
@@ -139,6 +148,35 @@ func (g *Gateway) liveCheckOnce(providerID, model string) (liveRun, error) {
 	run.Response = trunc(string(b), 4000)
 	if resp.StatusCode != 200 {
 		run.Error = "المزود رد بـ " + resp.Status
+	} else {
+		// success means real text came back, not just a 200
+		var parsed struct {
+			Choices []struct {
+				Message struct {
+					Content   string `json:"content"`
+					Reasoning string `json:"reasoning"`
+				} `json:"message"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if jerr := json.Unmarshal(b, &parsed); jerr != nil {
+			run.Error = "الرد مش JSON مفهوم: " + redact(jerr.Error())
+		} else if len(parsed.Choices) == 0 {
+			run.Error = "الرد مفيهوش أي اختيار (choices فاضية)"
+		} else {
+			ch := parsed.Choices[0]
+			run.Content = strings.TrimSpace(ch.Message.Content)
+			run.FinishReason = ch.FinishReason
+			if run.Content == "" {
+				why := "الموديل رجع رد فاضي"
+				if ch.FinishReason == "length" {
+					why = "الموديل صرف السقف كله في التفكير ورجع نص فاضي (finish_reason=length)"
+				} else if ch.FinishReason != "" {
+					why += " (finish_reason=" + ch.FinishReason + ")"
+				}
+				run.Error = why
+			}
+		}
 	}
 	g.livecheckSave(run)
 	if run.Error != "" {

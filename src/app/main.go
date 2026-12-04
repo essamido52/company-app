@@ -394,7 +394,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)
 	g.regAPI(mux, "/api/requests", func(w http.ResponseWriter, r *http.Request) {
-		jsonOut(w, map[string]any{"calls": g.recentCalls(), "note": "آخر نداءات الموديل بوقتها وبأول جزء من الطلب والرد. مفاتيح الحسابات مش بتتسجل"})
+		jsonOut(w, map[string]any{"calls": g.recentCalls(), "note": "آخر ٢٠ نداء موديل من أي مسار، بالنص الكامل للطلب والرد، مع الموديل والمزود والوقت والحالة والخطأ لو فيه. مفاتيح الحسابات مش بتتسجل"})
 	})
 	g.registerProviderTerms(mux)
 	g.regAPI(mux, "/api/account/delete", g.handleDelete)
@@ -576,7 +576,15 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "بيانات غلط")
 		return
 	}
-	acc, msg, count, err := g.addAccount(p, in.Label, in.Key, in.Extra)
+	// one small request first: a wrong key is refused here, not discovered at the first
+	// use. Nothing is saved when the provider rejects it.
+	ids, verr := g.fetchModels(p, Account{Provider: p.ID, Key: in.Key, Extra: in.Extra})
+	if verr != nil {
+		g.logDecision("account", "رفض إضافة حساب "+p.ID, redact(verr.Error()))
+		writeErr(w, 400, "المفتاح اترفض: "+redact(verr.Error())+". اتأكد إنه صح وإن الحساب بيشتغل، ومفيش حاجة اتسجلت")
+		return
+	}
+	acc, msg, count, err := g.addAccount(p, in.Label, in.Key, in.Extra, ids)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -628,7 +636,10 @@ func (g *Gateway) handleAccountCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 // addAccount stores a provider account and validates it with a real call to its model list.
-func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]string) (Account, string, int, error) {
+// addAccount stores a provider account and validates it with a real call to its model
+// list. A caller that already read the list passes it in prefetch, so adding an account
+// costs one request, not two.
+func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]string, prefetch ...[]string) (Account, string, int, error) {
 	g.mu.Lock()
 	n := 0
 	for _, a := range g.Accounts {
@@ -648,7 +659,22 @@ func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]str
 	}
 	msg := "تمام"
 	var count int
-	if len(p.StaticModels) == 0 {
+	if len(prefetch) > 0 && prefetch[0] != nil {
+		u, d := g.filterUseful(prefetch[0])
+		g.mu.Lock()
+		if g.Models == nil {
+			g.Models = map[string][]string{}
+		}
+		if g.DesignModels == nil {
+			g.DesignModels = map[string][]string{}
+		}
+		g.Models[p.ID] = mergeModels(g.Models[p.ID], u)
+		g.DesignModels[p.ID] = mergeModels(g.DesignModels[p.ID], d)
+		writeJSON(g.P.ModelCache(), g.Models)
+		writeJSON(g.designPath(), g.DesignModels)
+		g.mu.Unlock()
+		count = len(prefetch[0])
+	} else if len(p.StaticModels) == 0 {
 		ids, ferr := g.fetchModels(p, acc)
 		if ferr != nil {
 			msg = "اتحفظ، بس الفحص فشل: " + redact(ferr.Error())

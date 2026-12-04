@@ -27,41 +27,31 @@ type LLM func(ctx context.Context, model, project string, msgs []Msg) (text, use
 var errNoModels = errors.New("مفيش موديل متاح دلوقتي (limits خلصت أو مفيش حسابات)")
 
 // chatLLM is the real LLM: it goes through the gateway's own proxy in-process.
-// reqRec is one model call as it happened: what was sent (a short head, no keys) and what
-// came back, with the time. It is a record of the past, never a claim about now.
+// reqRec is one model call as it happened: the whole request text and the whole response
+// text, with the model, the time and the error if there was one. It is a record of the
+// past, never a claim about now. No key is ever part of it.
 type reqRec struct {
-	At          string `json:"at"`
-	Hint        string `json:"hint"`
-	Model       string `json:"model"`
-	Project     string `json:"project,omitempty"`
-	PromptChars int    `json:"prompt_chars"`
-	RespChars   int    `json:"resp_chars"`
-	PromptHead  string `json:"prompt_head"`
-	RespHead    string `json:"resp_head"`
-	Err         string `json:"error,omitempty"`
-	Ms          int64  `json:"ms"`
+	At        string `json:"at"`
+	Path      string `json:"path"`
+	Project   string `json:"project,omitempty"`
+	Requested string `json:"requested_model,omitempty"`
+	Model     string `json:"model"`
+	Provider  string `json:"provider,omitempty"`
+	Status    int    `json:"status"`
+	Stream    bool   `json:"stream,omitempty"`
+	Ms        int64  `json:"ms"`
+	Request   string `json:"request"`
+	Response  string `json:"response"`
+	Err       string `json:"error,omitempty"`
 }
 
-func (g *Gateway) recordCall(hint, project, model string, msgs []Msg, txt string, err error, d time.Duration) {
-	prompt := ""
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == "user" {
-			prompt = msgs[i].Content
-			break
-		}
-	}
-	rec := reqRec{
-		At: time.Now().Format("2006-01-02 15:04:05"), Hint: hint, Model: model, Project: project,
-		PromptChars: len(prompt), RespChars: len(txt),
-		PromptHead: trunc(prompt, 300), RespHead: trunc(txt, 400), Ms: d.Milliseconds(),
-	}
-	if err != nil {
-		rec.Err = redact(err.Error())
-	}
+// recordCallFull keeps one finished gateway call. Every path goes through Proxy, so every
+// model call lands here: the engine, the app's own screens, and any outside client.
+func (g *Gateway) recordCallFull(rec reqRec) {
 	g.reqMu.Lock()
 	g.reqLog = append([]reqRec{rec}, g.reqLog...)
-	if len(g.reqLog) > 30 {
-		g.reqLog = g.reqLog[:30]
+	if len(g.reqLog) > 20 {
+		g.reqLog = g.reqLog[:20]
 	}
 	g.reqMu.Unlock()
 }
@@ -74,13 +64,6 @@ func (g *Gateway) recentCalls() []reqRec {
 }
 
 func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
-	start := time.Now()
-	txt, used, err := g.chatLLMInner(ctx, model, project, msgs)
-	g.recordCall(model, project, used, msgs, txt, err, time.Since(start))
-	return txt, used, err
-}
-
-func (g *Gateway) chatLLMInner(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
 	var ms []map[string]string
 	for _, m := range msgs {
 		ms = append(ms, map[string]string{"role": m.Role, "content": m.Content})

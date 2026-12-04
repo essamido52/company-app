@@ -452,6 +452,39 @@ func (g *Gateway) earliestReady(cs []candidate) time.Time {
 }
 
 // Proxy forwards one OpenAI chat-completions request with failover.
+// callTap copies what the gateway writes back, so the owner can see the whole response.
+// It never changes a byte: it only reads alongside the real writer.
+type callTap struct {
+	http.ResponseWriter
+	buf    bytes.Buffer
+	limit  int
+	status int
+}
+
+func (t *callTap) WriteHeader(code int) {
+	if t.status == 0 {
+		t.status = code
+	}
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *callTap) Write(b []byte) (int, error) {
+	if room := t.limit - t.buf.Len(); room > 0 {
+		if len(b) > room {
+			t.buf.Write(b[:room])
+		} else {
+			t.buf.Write(b)
+		}
+	}
+	return t.ResponseWriter.Write(b)
+}
+
+func (t *callTap) Flush() {
+	if f, ok := t.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
 	if err != nil {
@@ -463,6 +496,34 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "الطلب مش JSON سليم")
 		return
 	}
+	// every call is recorded, whatever the caller: the whole request and the whole
+	// response, with the model, the time and the error if there is one
+	tap := &callTap{ResponseWriter: w, limit: 100 << 10}
+	w = tap
+	recStart := time.Now()
+	recProject := r.Header.Get("X-Project")
+	recModel, recProvider := "", ""
+	defer func() {
+		rec := reqRec{
+			At:        time.Now().Format("2006-01-02 15:04:05"),
+			Path:      r.URL.Path,
+			Project:   recProject,
+			Requested: func() string { v, _ := req["model"].(string); return v }(),
+			Model:     recModel,
+			Provider:  recProvider,
+			Status:    tap.status,
+			Ms:        time.Since(recStart).Milliseconds(),
+			Request:   string(body),
+			Response:  tap.buf.String(),
+		}
+		if tap.status >= 400 {
+			rec.Err = "HTTP " + strconv.Itoa(tap.status)
+		}
+		if v, ok := req["stream"].(bool); ok {
+			rec.Stream = v
+		}
+		g.recordCallFull(rec)
+	}()
 	// Stream E3 wiring: one local trace per request, spans for each step. Nothing leaves the machine.
 	var tr *Trace
 	traceModel := ""
@@ -534,6 +595,7 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		}
 		req["model"] = c.Model
 		chosen = c.Model
+		recModel, recProvider = c.Model, c.Prov.ID
 		traceModel = c.Model
 		attemptBegin := time.Now()
 		nb, _ := json.Marshal(req)

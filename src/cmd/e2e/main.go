@@ -222,14 +222,15 @@ func main() {
 	c, b, _ = get("/api/status")
 	report("E03-status", c == 200 && strings.Contains(string(b), "providers"), "GET /api/status -> %d", c)
 
-	// E04 add accounts: a bad key is flagged, a good one discovers models
+	// E04 add accounts: a bad key is refused at add time and nothing is saved; a good one
+	// discovers models with the same request
 	c, _ = addAccount("bad", "bad")
 	st := getJSON("/api/status")
-	badFlag := false
-	if accs, _ := st["accounts"].([]any); len(accs) == 1 {
-		badFlag, _ = accs[0].(map[string]any)["Invalid"].(bool)
+	saved := 0
+	if accs, _ := st["accounts"].([]any); len(accs) > 0 {
+		saved = len(accs)
 	}
-	report("E04-bad-key-flagged", c == 200 && badFlag, "bad key add -> %d, flagged invalid=%v", c, badFlag)
+	report("E04-bad-key-refused-at-add", c == 400 && saved == 0, "bad key add -> %d, saved accounts=%d", c, saved)
 	for _, a := range getJSON("/api/status")["accounts"].([]any) {
 		post("/api/account/delete?id="+a.(map[string]any)["ID"].(string), nil)
 	}

@@ -82,39 +82,47 @@ func TestAccountCheckEndpoint(t *testing.T) {
 }
 
 // a rejected key is saved but flagged invalid, so it shows clearly in the UI
-func TestAddBadKeyMarksInvalid(t *testing.T) {
+// A wrong key is refused when it is added, and nothing is saved: the owner hears about
+// it there, not at the first use.
+func TestAddBadKeyIsRefusedAtAdd(t *testing.T) {
 	_, srv, up := extrasGW(t)
 	code, r := xpost(t, srv, "/api/account/add", `{"Provider":"custom","Label":"bad","Key":"bad","Extra":{"base_url":"`+up+`/v1"}}`)
-	if code != 200 || !strings.Contains(r["message"].(string), "الفحص فشل") {
-		t.Fatalf("add bad key: %d %v", code, r)
+	if code != 400 {
+		t.Fatalf("a rejected key must be refused at add time: %d %v", code, r)
+	}
+	if msg, _ := r["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "اترفض") {
+		t.Fatalf("the refusal must say the key was rejected: %v", r)
 	}
 	_, st := xget(t, srv, "/api/status")
-	accs := st["accounts"].([]any)
-	if len(accs) != 1 || accs[0].(map[string]any)["Invalid"] != true {
-		t.Fatalf("bad account must be flagged invalid: %v", accs)
+	if accs := st["accounts"].([]any); len(accs) != 0 {
+		t.Fatalf("a refused key must not be saved: %v", accs)
+	}
+	// a working key is accepted with the same single request, and its models are kept
+	code, r = xpost(t, srv, "/api/account/add", `{"Provider":"custom","Label":"ok","Key":"good","Extra":{"base_url":"`+up+`/v1"}}`)
+	if code != 200 {
+		t.Fatalf("a working key must be accepted: %d %v", code, r)
 	}
 }
 
 func TestCheckAllAccounts(t *testing.T) {
 	_, srv, up := extrasGW(t)
 	xpost(t, srv, "/api/account/add", `{"Provider":"custom","Label":"good1","Key":"good","Extra":{"base_url":"`+up+`/v1"}}`)
-	xpost(t, srv, "/api/account/add", `{"Provider":"custom","Label":"bad1","Key":"bad","Extra":{"base_url":"`+up+`/v1"}}`)
+	if code, _ := xpost(t, srv, "/api/account/add", `{"Provider":"custom","Label":"bad1","Key":"bad","Extra":{"base_url":"`+up+`/v1"}}`); code != 400 {
+		t.Fatalf("a rejected key must be refused at add time, got %d", code)
+	}
 	code, r := xpost(t, srv, "/api/accounts/check-all", "")
-	if code != 200 || r["count"].(float64) != 2 {
+	if code != 200 || r["count"].(float64) != 1 {
 		t.Fatalf("check-all: %d %v", code, r)
 	}
 	rows := r["rows"].([]any)
-	var good, bad bool
+	good := false
 	for _, x := range rows {
 		row := x.(map[string]any)
 		if row["label"] == "good1" && row["ok"] == true {
 			good = true
 		}
-		if row["label"] == "bad1" && row["ok"] != true && row["error"] != nil {
-			bad = true
-		}
 	}
-	if !good || !bad {
+	if !good {
 		t.Fatalf("check-all rows: %v", rows)
 	}
 }
