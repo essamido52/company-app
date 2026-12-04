@@ -250,11 +250,20 @@ func (g *Gateway) registerSelfAudit(mux *http.ServeMux) {
 		if rep.Decisions == nil {
 			rep.Decisions = map[string]string{}
 		}
+		ast := g.applyLoad()
 		for _, id := range in.IDs {
 			rep.Decisions[id] = status
+			if action == "approve" {
+				if p, has := ast.Patches[id]; has {
+					ast.Approved[id] = patchHash(p) // the approval is for this exact diff
+				}
+			} else {
+				delete(ast.Approved, id)
+			}
 		}
+		writeJSON(g.applyPath(), ast)
 		g.auditSave(rep)
-		jsonOut(w, map[string]any{"ok": true, "decided": n, "status": status, "note": "اتسجل القرار. التطبيق الفعلي هو الجزء الجاي: بيحصل على نسخة، والفحوصات قبل/بعد بتحكم، وأي فحص كان أخضر وبقى أحمر بيرجّع التغيير"})
+		jsonOut(w, map[string]any{"ok": true, "decided": n, "status": status, "note": "اتسجل القرار بس. التطبيق خطوة منفصلة بزرار: بتنفّذ نفس الـdiff اللي اتوافق عليه بالـhash، وأي فحص كان أخضر وبقى أحمر بيرجّع التغيير"})
 	})
 }
 

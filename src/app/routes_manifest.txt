@@ -313,3 +313,7 @@
 /v1/models
 /api/newfree
 /api/newfree/refresh
+/api/selfaudit/patch
+/api/selfaudit/patches
+/api/selfaudit/apply
+/api/selfaudit/applied
