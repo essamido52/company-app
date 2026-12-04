@@ -69,7 +69,22 @@ func TestJSONOutNestedListsAreNormalized(t *testing.T) {
 // home and read every GET route from the manifest. A 200 answer must not carry
 // a null anywhere a page could read a list.
 func TestEmptyHomeNoEndpointReturnsNullLists(t *testing.T) {
-	setHome(t, t.TempDir())
+	// The fake home must not be a t.TempDir(): on Windows some routes make the OS write its own
+	// caches (INetCache) under the home, and t.TempDir's strict RemoveAll then fails the test for a
+	// reason that has nothing to do with the app. Use a plain temp dir and clean it best effort.
+	fakeHome, merr := os.MkdirTemp("", "zx-emptyhome-")
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 5; i++ {
+			if os.RemoveAll(fakeHome) == nil {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
+	setHome(t, fakeHome)
 	g := testGW(t)
 	h := g.Handler()
 	data, err := os.ReadFile("routes_manifest.txt")

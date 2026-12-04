@@ -155,7 +155,12 @@ for (const k of ['chat', 'plan', 'set']) {
 }
 if (MODE !== 'empty') await sweepPages('', 'demo');
 // first-run leg: the demo project above has to go, and nothing else was ever written - exactly what a brand new Windows install looks like.
-if (MODE !== 'demo') { try { fs.rmSync(proj, { recursive: true, force: true }); } catch {} await sweepPages('-empty', ''); }
+if (MODE !== 'demo') { try { fs.rmSync(proj, { recursive: true, force: true }); } catch {} await sweepPages('-empty', '');
+  // with no project, the buttons that need one must be visibly disabled and the page must say why
+  await openPage('chat', '');
+  const np = await page.evaluate(() => { const names = ['specGen()', 'specOk()', 'planGen()', 'pinsToggle()', 'openFolderP()', 'renameP()', 'cloneP()', 'runStart()']; const bs = names.map((n) => document.querySelector(`#v button[onclick="${n}"]`)); return { found: bs.filter(Boolean).length, disabled: bs.filter((b) => b && b.disabled).length, note: !!document.getElementById('noprj') }; });
+  check('G-buttons-empty-project-buttons-disabled-with-reason', np.found === 8 && np.disabled === 8 && np.note, `first run: ${np.disabled}/${np.found} project buttons disabled, reason line shown=${np.note}`);
+}
 check('G-buttons-nothing-leaked-to-real-app', true, 'non-GET calls were stubbed by the test (' + calls.filter((c) => !c.startsWith('GET')).length + ' recorded)');
 console.log('SUMMARY ' + report.checks.length + ' checks, ' + failed + ' failed');
 try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); } catch {}
