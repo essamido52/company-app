@@ -31,8 +31,8 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 17 | GitHub repo import | API | githubsync.go /api/github/import |
 | 18 | compare two projects | PARTIAL | runcompare.go compares two runs, not two projects |
 | 19 | ready project templates | API | templates.go (C11 skeletons) |
-| 20 | import a folder from the machine as a project | NOT BUILT | import is zip only; filepicker.go picks files inside a project |
-| 21 | kanban board for the plan | NOT BUILT | |
+| 20 | import a folder from the machine as a project | UI | /api/projects/import-folder under the access roots; button in the chat (Dec 4) |
+| 21 | kanban board for the plan | UI | read-only kanban of /api/ledger on the plan page (Dec 4) |
 | 22 | free project idea generator | NOT BUILT | /api/suggest suggests free models, not project ideas |
 | 23 | light mobile web page | PARTIAL | /chat page and LAN helper exist; not checked on a phone-sized screen |
 | 24 | plugins you add yourself | UI | plugintools.go, mcpadd.go /api/mcp/add (page calls it) |
@@ -75,13 +75,14 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 26 | remember window size and place | NOT BUILT | |
 | 27 | enable/disable accounts in bulk | NOT BUILT | only one account at a time (/api/account/toggle) |
 | 28 | webhook when work finishes | NOT BUILT | the webhook in eventtrigger.go is incoming, a system toast is /api/notify |
-| 29 | rename a project | NOT BUILT | only chat sessions rename |
-| 30 | open the last project automatically | NOT BUILT | |
+| 29 | rename a project | UI | /api/project/rename moves the folder and every keyed record (Dec 4) |
+| 30 | open the last project automatically | UI | /api/lastproject remembers on the machine; loadPL restores it (Dec 4) |
 
 ## Count
 
-Group 1: 11 API, 1 UI, 7 PARTIAL, 11 NOT BUILT. Group 2: 3 API, 9 UI, 6 PARTIAL, 12 NOT BUILT. Total 60: API 14, UI 10, PARTIAL 14, NOT BUILT 23.
+Group 1: 11 API, 3 UI, 7 PARTIAL, 9 NOT BUILT. Group 2: 3 API, 11 UI, 6 PARTIAL, 10 NOT BUILT. Total 60: API 14, UI 14, PARTIAL 13, NOT BUILT 19.
 
 Update Dec 4 (group A of the parent's build order): 8 group-2 items moved to UI: shortcuts screen, paste-an-error,
 copy button, token counter, font size, alert sounds, edit-and-resend, pins. Pages verified by content tests, not by
 running them in a browser.
+Update Dec 4 (group B): folder import, kanban (read-only), project rename, open-last-project moved to UI.
