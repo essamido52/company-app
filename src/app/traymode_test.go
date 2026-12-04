@@ -17,7 +17,12 @@ func TestStreamCTrayToggle(t *testing.T) {
 	if !st.Enabled || st.Since.IsZero() {
 		t.Fatalf("state = %+v", st)
 	}
-	if !strings.Contains(scTrayDescribe(st, now.Add(90*time.Minute)), "شغال في الخلفية") {
+	// where there is no real tray the state line must not claim background mode
+	want := "شغال في الخلفية"
+	if !traySupported {
+		want = "مش متاح"
+	}
+	if !strings.Contains(scTrayDescribe(st, now.Add(90*time.Minute)), want) {
 		t.Fatalf("describe = %q", scTrayDescribe(st, now))
 	}
 	code, out := scGet(t, g, "/api/tray")

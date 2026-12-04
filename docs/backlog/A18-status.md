@@ -49,7 +49,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 |---|------|-------|----------------------------|
 | 1 | Ctrl+K command palette | UI | palOpen/PAL_CMDS in index.html, arrows/Enter/Esc (Dec 4) |
 | 2 | shortcuts screen | UI | shortcuts.go /api/d/shortcuts; settings card lists and edits them (Dec 4) |
-| 3 | tray icon | PARTIAL | traymode.go records the mode only; no icon |
+| 3 | tray icon | UI | Windows: real icon + Ctrl+Alt+Z by direct user32/shell32 calls (app/trayhost_windows.go), opt-in; Linux says not available. Code-only until run on Windows (Dec 4) |
 | 4 | start with Windows | API | autostart.go /api/autostart |
 | 5 | global hotkey quick question | PARTIAL | quickask.go /api/quick-ask; no global hotkey |
 | 6 | paste an error, get it explained in Arabic | UI | errexplain.go, /api/clipboard/analyze; card on the errors page (Dec 4) |
@@ -68,7 +68,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 19 | quick idea box | UI | /api/ideas global box, card on the home page (Dec 4) |
 | 20 | optional alert sounds | UI | toggles in settings; the run page plays a WebAudio tone on done/error (Dec 4) |
 | 21 | "what you are missing" on the home page | UI | /api/whats-missing computed from live state; d_miss card on the home page (Dec 4) |
-| 22 | QR for the status page | NOT BUILT | |
+| 22 | QR for the status page | UI | in-page JS QR generator (no dependency), settings card shows the /chat link when LAN access is on; generator decoded by an independent script, not by a phone camera (Dec 4) |
 | 23 | usage charts | PARTIAL | heatmap, limit bars (card in Settings), usage history API |
 | 24 | edit a message and resend | UI | /api/chat/edit on the project chat (snapshot kept); ✏️ on your messages (Dec 4) |
 | 25 | pin important messages | UI | pins.go /api/pins; 📌 per message and a pinned panel in the chat (Dec 4) |
@@ -80,7 +80,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 
 ## Count
 
-Group 1: 11 API, 14 UI, 1 PARTIAL, 4 NOT BUILT. Group 2: 3 API, 22 UI, 4 PARTIAL, 1 NOT BUILT. Total 60: API 14, UI 36, PARTIAL 5, NOT BUILT 5.
+Group 1: 11 API, 14 UI, 1 PARTIAL, 4 NOT BUILT. Group 2: 3 API, 24 UI, 3 PARTIAL, 0 NOT BUILT. Total 60: API 14, UI 38, PARTIAL 4, NOT BUILT 4.
 
 Update Dec 4 (group A of the parent's build order): 8 group-2 items moved to UI: shortcuts screen, paste-an-error,
 copy button, token counter, font size, alert sounds, edit-and-resend, pins. Pages verified by content tests, not by
@@ -94,5 +94,5 @@ inspector, compare two projects, usage dashboard over time moved to UI (6 items;
 real APIs, no invented numbers).
 Update Dec 4 (group 5 of the parent's order): cross-project file search, branch a chat, retry with clarification,
 instant translation, read aloud (browser speech), webhook on finish, backup to a drive, quick idea box moved to UI
-(8 items). Still open in the order: tray/hotkey/always-on-top (group 5 #8, needs a native shell), QR (group 2 #22),
+(8 items); then QR and the Windows tray + hotkey (always-on-top still open). Still open: always-on-top,
 satisfaction rating, idea generator, simple-language mode, idle-time improvement.

@@ -1132,6 +1132,12 @@ func Main() {
 	}
 	restartLogDir = g.P.Logs()
 	launchLogDir = g.P.Logs()
+	// background mode was switched on by the owner before: bring the tray icon back
+	if scTrayLoad(g).Enabled {
+		if err := trayStart(func() { openDesktop("http://" + addr) }); err != nil && err.Error() != "" {
+			launchLog("tray: " + err.Error())
+		}
+	}
 	if os.Getenv("COMPANYAPP_RESTARTED") != "" {
 		restartLog("new process " + Version + " is up")
 	}

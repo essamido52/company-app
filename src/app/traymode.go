@@ -19,7 +19,7 @@ type scTrayState struct {
 var scTray = struct {
 	mu sync.Mutex
 	st scTrayState
-}{st: scTrayState{Supported: true}}
+}{st: scTrayState{Supported: traySupported}}
 
 func scTrayFile(g *Gateway) string { return scDataFile(g, "tray.json") }
 
@@ -29,7 +29,7 @@ func scTrayLoad(g *Gateway) scTrayState {
 	defer scTray.mu.Unlock()
 	var st scTrayState
 	if err := readJSON(scTrayFile(g), &st); err == nil {
-		st.Supported = true
+		st.Supported = traySupported
 		scTray.st = st
 	}
 	return scTray.st
@@ -40,7 +40,7 @@ func scTraySet(g *Gateway, on bool, now time.Time) (scTrayState, error) {
 	scTray.mu.Lock()
 	st := scTray.st
 	st.Enabled = on
-	st.Supported = true
+	st.Supported = traySupported
 	if on {
 		if st.Since.IsZero() || !scTray.st.Enabled {
 			st.Since = now
@@ -120,16 +120,33 @@ func (g *Gateway) handleTray(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var err error
+		hint := ""
+		if in.Enabled {
+			// the icon must really appear before the mode is saved as on
+			if terr := trayStart(func() { openDesktop("http://" + listenAddr) }); terr != nil {
+				if terr.Error() != "" {
+					writeErr(w, 400, terr.Error())
+					return
+				}
+				hint = "الأيقونة ظهرت، بس الاختصار Ctrl+Alt+Z محجوز لبرنامج تاني."
+			} else {
+				hint = "الأيقونة ظهرت. الاختصار العام: Ctrl+Alt+Z."
+			}
+		} else {
+			trayStop()
+		}
 		st, err = scTraySet(g, in.Enabled, g.now())
+		st.Note += " " + hint
 		if err != nil {
 			writeErr(w, 400, "مقدرتش أحفظ وضع الخلفية")
 			return
 		}
 	}
 	jsonOut(w, map[string]any{
-		"enabled": st.Enabled,
-		"since":   st.Since.Format(time.RFC3339),
-		"note":    st.Note,
-		"state":   scTrayDescribe(st, g.now()),
+		"enabled":   st.Enabled,
+		"since":     st.Since.Format(time.RFC3339),
+		"note":      st.Note,
+		"state":     scTrayDescribe(st, g.now()),
+		"supported": traySupported,
 	})
 }

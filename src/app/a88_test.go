@@ -5,6 +5,7 @@ package app
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -41,5 +42,34 @@ func TestA88ToA99UIFixes(t *testing.T) {
 	}
 	if strings.Contains(s, "onclick=\"pinMsg(${i})\">📌") {
 		t.Fatal("12: the emoji pin button must be gone")
+	}
+}
+
+func TestQRAndTrayWiring(t *testing.T) {
+	s := uiIndex(t)
+	uiWant(t, s, "function qrMake(", "function qrSvg(", "lanQr()", "/api/d/lan", "صفحة الموبايل (QR)",
+		"traySet(", "/api/tray", "أيقونة التراى والاختصار العام")
+	if traySupported {
+		return
+	}
+	if err := trayStart(func() {}); err == nil || !strings.Contains(err.Error(), "ويندوز") {
+		t.Fatalf("off Windows the tray must say it is not available: %v", err)
+	}
+}
+
+func TestTrayRefusesOffWindowsAndDoesNotSaveOn(t *testing.T) {
+	if traySupported {
+		t.Skip("windows: the real icon is not created in tests")
+	}
+	g, err := newTestGateway(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := a63Call(t, g, func(g *Gateway, m *http.ServeMux) { g.regAPI(m, "/api/tray", g.handleTray) }, "POST", "/api/tray", `{"enabled":true}`)
+	if code != 400 {
+		t.Fatalf("turning the tray on where it does not exist is a 400: %d", code)
+	}
+	if scTrayLoad(g).Enabled {
+		t.Fatal("a refused tray must not be saved as on")
 	}
 }
