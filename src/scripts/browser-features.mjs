@@ -36,7 +36,7 @@ function finish(code) {
     try {
       const doc = fs.existsSync(mergeInto) ? JSON.parse(fs.readFileSync(mergeInto, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
       doc.results = (doc.results || []).filter((r) => r.id !== 'B23-browser-features');
-      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 18, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
+      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 22, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
       fs.writeFileSync(mergeInto, JSON.stringify(doc, null, 1));
     } catch (e) { console.error('merge failed: ' + e.message); }
   }
@@ -178,6 +178,21 @@ try {
   await page.locator('#cm .cmsg').nth(1).locator('button[title="حاول تاني بتوضيح"]').click();
   await page.waitForFunction(() => true); await page.waitForTimeout(800);
   check('F-A109-retry-with-clarification', /توضيح: اقصر من كده/.test(posted.edit || '') && /سؤال مع توضيح/.test(posted.send || ''), 'edit body carried the clarification, then the resend went to /api/chat/send (both answered by the test)');
+
+  phase = 'privacy card'; await goto_('set');
+  await page.waitForFunction(() => { const e = document.getElementById('privc'); return e && e.innerText.includes('Node.js') && e.innerText.includes('GitHub') && e.innerText.includes('Pollinations'); });
+  check('F-privacy-card-shows-languages-and-outbound', true, 'settings card lists Go/Python/Node.js, GitHub, providers, Pollinations');
+
+  phase = 'toast'; await goto_('dash');
+  await page.evaluate(() => toast('رسالة اختبار للتنبيه'));
+  const tb = await page.locator('body > .card.toast').first().boundingBox();
+  const under = await page.evaluate((b) => { const e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!(e && e.closest && e.closest('.toast') && !e.closest('.toastx')); }, tb);
+  check('F-toast-does-not-cover-what-is-under-it', !under, 'a click on the toast body goes to the page under it (pointer-events none)');
+  await page.locator('body > .card.toast .toastx').click();
+  check('F-toast-closes-on-one-click', (await page.locator('body > .card.toast').count()) === 0, 'the x button removes it');
+  await page.evaluate(() => toast('تاني'));
+  await page.waitForTimeout(4600);
+  check('F-toast-leaves-by-itself-in-4s', (await page.locator('body > .card.toast').count()) === 0, 'gone after about 4 seconds');
 
   phase = 'sweep: every page';
   // Every page in the side menu must draw without an uncaught error, with and without a project.

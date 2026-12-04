@@ -207,6 +207,7 @@
 /api/priority/clear
 /api/priority/list
 /api/priority/set
+/api/privacy-info
 /api/project/clone
 /api/project/export-manifest
 /api/project/export-package

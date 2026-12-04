@@ -108,7 +108,7 @@ for (const k of ['chat', 'plan', 'set']) {
     const info = await btn.evaluate((el) => ({ t: (el.innerText || el.value || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40), title: el.title || '', dis: !!el.disabled, vis: !!(el.offsetWidth || el.offsetHeight), tag: el.tagName, type: el.type || '', onclick: el.getAttribute('onclick') || '' }));
     if (info.dis || !info.vis) continue;
     if (SKIP(info)) { rec.skipped = (rec.skipped || 0) + 1; continue; }
-    await page.evaluate(() => { document.querySelectorAll('body > .card.ok, body > .card.bad').forEach((t) => t.remove()); const a = document.getElementById('fsq'); if (a) a.value = 'x'; const c = document.getElementById('ct'); if (c) c.value = 'اختبار'; });
+    await page.evaluate(() => { const a = document.getElementById('fsq'); if (a) a.value = 'x'; const c = document.getElementById('ct'); if (c) c.value = 'اختبار'; });
     const before = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length);
     const nCalls = calls.length, nErr = errors.length;
     let dialog = false;
@@ -118,7 +118,7 @@ for (const k of ['chat', 'plan', 'set']) {
     page.off('dialog', onD);
     rec.clicked++;
     const after = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length).catch(() => before);
-    const toast = await page.evaluate(() => !!document.querySelector('body > .card.ok, body > .card.bad')).catch(() => false);
+    const toast = await page.evaluate(() => !!document.querySelector('body > .card.toast')).catch(() => false);
     const fresh = errors.slice(nErr);
     if (fresh.length) rec.errs.push(`${info.t || info.title}: ${fresh[0]}`);
     else if (calls.length === nCalls && after === before && !dialog && !toast) rec.noEffect.push(info.t || info.title || '#' + i);
