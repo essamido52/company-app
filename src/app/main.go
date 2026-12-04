@@ -408,6 +408,10 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerWebhookDone(mux)
 	g.registerIdeas(mux)
 	g.registerBackupDrive(mux)
+	g.registerRatings(mux)
+	g.registerSimpleMode(mux)
+	g.registerIdeaGen(mux)
+	g.registerIdleImprove(mux)
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)
@@ -1103,6 +1107,7 @@ func Main() {
 		time.Sleep(2 * time.Second)
 		g.engine().ResumePending()
 	}()
+	go g.idleLoop()
 	addr := "127.0.0.1:" + port
 	listenAddr = addr
 	ln, err := net.Listen("tcp", addr)
@@ -1134,7 +1139,7 @@ func Main() {
 	launchLogDir = g.P.Logs()
 	// background mode was switched on by the owner before: bring the tray icon back
 	if scTrayLoad(g).Enabled {
-		if err := trayStart(func() { openDesktop("http://" + addr) }); err != nil && err.Error() != "" {
+		if err := trayStart(func() { openDesktop("http://" + addr) }, func() { openDesktop("http://" + addr + "/?quick=1") }); err != nil && err.Error() != "" {
 			launchLog("tray: " + err.Error())
 		}
 	}

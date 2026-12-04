@@ -22,8 +22,8 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 8 | move a project as a package without keys | API | /api/project/export-package |
 | 9 | project health indicator | UI | /api/project/health verdict with reasons, card on the plan page (Dec 4) |
 | 10 | real time per phase | UI | /api/plan/timing from real events, card on the plan page (Dec 4) |
-| 11 | idle-time improvement after approval | NOT BUILT | selfaudit (A36) is about the program itself, not the owner's projects |
-| 12 | simple-language learning mode | NOT BUILT | |
+| 11 | idle-time improvement after approval | UI | app/idleimprove.go: off by default, propose + diff + impact report, approve per batch, backup and undo. Model stubbed in tests, no real run |
+| 12 | simple-language learning mode | UI | app/simplemode.go, off by default |
 | 13 | readable changelog per project | API | changelog.go /api/changelog |
 | 14 | "try again with a clarification" | UI | /api/plan/retry reopens a failed item with the owner's note; button on failed plan rows (Dec 4) |
 | 15 | custom roles | API | personas.go, teamroles.go |
@@ -33,13 +33,13 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 19 | ready project templates | API | templates.go (C11 skeletons) |
 | 20 | import a folder from the machine as a project | UI | /api/projects/import-folder under the access roots; button in the chat (Dec 4) |
 | 21 | kanban board for the plan | UI | read-only kanban of /api/ledger on the plan page (Dec 4) |
-| 22 | free project idea generator | NOT BUILT | /api/suggest suggests free models, not project ideas |
-| 23 | light mobile web page | PARTIAL | /chat page and LAN helper exist; not checked on a phone-sized screen |
+| 22 | free project idea generator | UI | app/ideagen.go, explicit button, one call. Model stubbed in tests |
+| 23 | light mobile web page | UI | /chat menu button fixed; checked in headless Chrome at 390px only, not a real phone |
 | 24 | plugins you add yourself | UI | plugintools.go, mcpadd.go /api/mcp/add (page calls it) |
 | 25 | parallel projects with fair share | API | parallelprojects.go /api/parallel/* |
 | 26 | priorities between projects | API | priorities.go /api/priority/* |
 | 27 | usage prediction before a task | API | /api/plan/estimate, /api/d/cost-estimate |
-| 28 | satisfaction rating after a task | NOT BUILT | |
+| 28 | satisfaction rating after a task | UI | app/ratings.go, local only |
 | 29 | productivity dashboard over time | UI | /api/usage/history bars for the last 14 days on the home page (Dec 4) |
 | 30 | instant Arabic/English translation | UI | /api/translate one explicit model call per click; 🌐 per message (Dec 4) |
 
@@ -51,7 +51,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 2 | shortcuts screen | UI | shortcuts.go /api/d/shortcuts; settings card lists and edits them (Dec 4) |
 | 3 | tray icon | UI | Windows: real icon + Ctrl+Alt+Z by direct user32/shell32 calls (app/trayhost_windows.go), opt-in; Linux says not available. Code-only until run on Windows (Dec 4) |
 | 4 | start with Windows | API | autostart.go /api/autostart |
-| 5 | global hotkey quick question | PARTIAL | quickask.go /api/quick-ask; no global hotkey |
+| 5 | global hotkey quick question | UI (Windows code-only) | in-page Ctrl+J box; global Ctrl+Alt+Q on Windows via RegisterHotKey, not run on Windows |
 | 6 | paste an error, get it explained in Arabic | UI | errexplain.go, /api/clipboard/analyze; card on the errors page (Dec 4) |
 | 7 | copy button on code | UI | md2 wraps every code block with an انسخ button (Dec 4) |
 | 8 | token counter under the input box | UI | /api/context/meter called on typing, shown under the chat input (Dec 4) |
@@ -62,14 +62,14 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 13 | clone a project | UI | /api/project/clone copies the tree and the plan with its status (Dec 4) |
 | 14 | Arabic/English UI switch | API | langtoggle.go /api/d/lang |
 | 15 | font size | UI | the page reads /api/uiprefs on load and applies it; slider in settings (Dec 4) |
-| 16 | always-on-top mini window | PARTIAL | uiprefs.go keeps a flag only |
+| 16 | always-on-top mini window | UI (Windows code-only) | SetWindowPos on Windows, honest error on Linux; not run on Windows |
 | 17 | search in the provider list | UI | provq filter input over the providers table (Dec 4) |
 | 18 | backup to a flash drive | UI | /api/backup/drive zips to the chosen drive path; card in settings (Dec 4) |
 | 19 | quick idea box | UI | /api/ideas global box, card on the home page (Dec 4) |
 | 20 | optional alert sounds | UI | toggles in settings; the run page plays a WebAudio tone on done/error (Dec 4) |
 | 21 | "what you are missing" on the home page | UI | /api/whats-missing computed from live state; d_miss card on the home page (Dec 4) |
 | 22 | QR for the status page | UI | in-page JS QR generator (no dependency), settings card shows the /chat link when LAN access is on; generator decoded by an independent script, not by a phone camera (Dec 4) |
-| 23 | usage charts | PARTIAL | heatmap, limit bars (card in Settings), usage history API |
+| 23 | usage charts | UI | stacked per-provider bars + legend + avg ms; screenshot-checked on seeded logs, not real usage |
 | 24 | edit a message and resend | UI | /api/chat/edit on the project chat (snapshot kept); ✏️ on your messages (Dec 4) |
 | 25 | pin important messages | UI | pins.go /api/pins; 📌 per message and a pinned panel in the chat (Dec 4) |
 | 26 | remember window size and place | UI | /api/uiprefs stores win_w/h/x/y; the page reapplies them on load (browser may ignore resizeTo in a tab, noted in Settings) (Dec 4) |
@@ -80,7 +80,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 
 ## Count
 
-Group 1: 11 API, 14 UI, 1 PARTIAL, 4 NOT BUILT. Group 2: 3 API, 24 UI, 3 PARTIAL, 0 NOT BUILT. Total 60: API 14, UI 38, PARTIAL 4, NOT BUILT 4.
+Group 1: 11 API, 14 UI, 1 PARTIAL, 4 NOT BUILT. Group 2: 3 API, 24 UI, 3 PARTIAL, 0 NOT BUILT. Total 60: API 14, UI 46, PARTIAL 0, NOT BUILT 0 (UI includes 2 Windows code-only items and the 390px headless-only mobile check).
 
 Update Dec 4 (group A of the parent's build order): 8 group-2 items moved to UI: shortcuts screen, paste-an-error,
 copy button, token counter, font size, alert sounds, edit-and-resend, pins. Pages verified by content tests, not by

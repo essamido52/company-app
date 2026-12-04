@@ -52,7 +52,7 @@ func TestQRAndTrayWiring(t *testing.T) {
 	if traySupported {
 		return
 	}
-	if err := trayStart(func() {}); err == nil || !strings.Contains(err.Error(), "ويندوز") {
+	if err := trayStart(func() {}, func() {}); err == nil || !strings.Contains(err.Error(), "ويندوز") {
 		t.Fatalf("off Windows the tray must say it is not available: %v", err)
 	}
 }

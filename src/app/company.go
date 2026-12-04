@@ -176,6 +176,9 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		if lc := libContext(in.Text, 3); lc != "" { // embedded knowledge base backs the skills with facts
 			msgs = append(msgs, Msg{"system", lc})
 		}
+		if g.simpleModeOn() {
+			msgs = append(msgs, Msg{"system", simpleModeSystem})
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()
 		txt, model, err := e().llm(ctx, "auto", in.Project, msgs)

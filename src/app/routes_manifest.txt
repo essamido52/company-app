@@ -140,6 +140,13 @@
 /api/ideas
 /api/ideas/add
 /api/ideas/delete
+/api/ideas/generate
+/api/idle/approve
+/api/idle/batches
+/api/idle/config
+/api/idle/propose
+/api/idle/reject
+/api/idle/undo
 /api/insights
 /api/installers
 /api/installers/run
@@ -220,6 +227,8 @@
 /api/quota
 /api/quota/reset
 /api/quota/set
+/api/ratings
+/api/ratings/add
 /api/readme/gen
 /api/recipes
 /api/recipes/run
@@ -275,6 +284,7 @@
 /api/semsearch
 /api/semsearch/reindex
 /api/settings
+/api/simple-mode
 /api/skills
 /api/skills/collections
 /api/skills/derive

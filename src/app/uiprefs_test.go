@@ -26,15 +26,15 @@ func TestStreamCUIPrefsHandler(t *testing.T) {
 	if out["hint"] == nil {
 		t.Fatal("unsaved prefs should carry a neutral hint")
 	}
-	code, out = scPost(t, g, "/api/uiprefs", map[string]any{"font_size": 30, "always_on_top": true})
+	code, out = scPost(t, g, "/api/uiprefs", map[string]any{"font_size": 30})
 	if code != 200 {
 		t.Fatalf("save: %d %v", code, out)
 	}
-	if out["font_size"] != float64(scFontMax) || out["always_on_top"] != true {
+	if out["font_size"] != float64(scFontMax) {
 		t.Fatalf("saved = %v", out)
 	}
 	p := g.scLoadUIPrefs()
-	if p.FontSize != scFontMax || !p.AlwaysOnTop || !p.Saved {
+	if p.FontSize != scFontMax || !p.Saved {
 		t.Fatalf("reloaded = %+v", p)
 	}
 }

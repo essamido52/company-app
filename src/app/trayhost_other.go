@@ -8,7 +8,7 @@ import "errors"
 // calls, no GUI framework). Here the honest answer is "not available".
 const traySupported = false
 
-func trayStart(onOpen func()) error {
+func trayStart(onOpen, onQuick func()) error {
 	return errors.New("أيقونة التراى والاختصار العام مش متاحين على النظام ده (ويندوز بس)")
 }
 

@@ -116,11 +116,12 @@ var trayHost struct {
 	hwnd    uintptr
 	running bool
 	open    func()
+	quick   func()
 }
 
 // trayStart shows the tray icon and registers Ctrl+Alt+Z. onOpen runs on a
 // click on the icon, the "open" menu item, or the hotkey. Safe to call twice.
-func trayStart(onOpen func()) error {
+func trayStart(onOpen, onQuick func()) error {
 	trayHost.mu.Lock()
 	if trayHost.running {
 		trayHost.mu.Unlock()
@@ -128,6 +129,7 @@ func trayStart(onOpen func()) error {
 	}
 	trayHost.running = true
 	trayHost.open = onOpen
+	trayHost.quick = onQuick
 	trayHost.mu.Unlock()
 	ready := make(chan error, 1)
 	go trayLoop(ready)
@@ -169,7 +171,11 @@ func trayLoop(ready chan error) {
 			}
 			return 0
 		case wmHotkey:
-			trayFireOpen()
+			if wp == 2 {
+				trayFireQuick()
+			} else {
+				trayFireOpen()
+			}
 			return 0
 		case wmCommand:
 			switch wp & 0xFFFF {
@@ -182,6 +188,7 @@ func trayLoop(ready chan error) {
 		case wmStopTray:
 			pNotifyIcon.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 			pUnregHotKey.Call(hwnd, 1)
+			pUnregHotKey.Call(hwnd, 2)
 			pDestroyWindow.Call(hwnd)
 			return 0
 		case 0x0002: // WM_DESTROY
@@ -216,6 +223,8 @@ func trayLoop(ready chan error) {
 	}
 	// Ctrl+Alt+Z. If another program owns it the icon still works: say so.
 	hk, _, _ := pRegisterHotKey.Call(hwnd, 1, modControl|modAlt|modNoRepeat, 'Z')
+	// Ctrl+Alt+Q opens the quick-question box. A clash on this one is not fatal.
+	pRegisterHotKey.Call(hwnd, 2, modControl|modAlt|modNoRepeat, 'Q')
 	trayHost.mu.Lock()
 	trayHost.hwnd = hwnd
 	trayHost.mu.Unlock()
@@ -236,6 +245,15 @@ func trayLoop(ready chan error) {
 	trayHost.running = false
 	trayHost.hwnd = 0
 	trayHost.mu.Unlock()
+}
+
+func trayFireQuick() {
+	trayHost.mu.Lock()
+	f := trayHost.quick
+	trayHost.mu.Unlock()
+	if f != nil {
+		go f()
+	}
 }
 
 func trayFireOpen() {

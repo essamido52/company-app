@@ -66,6 +66,14 @@ func (g *Gateway) handleUIPrefs(w http.ResponseWriter, r *http.Request) {
 			p.FontSize = scClampFont(*in.FontSize)
 		}
 		if in.AlwaysOnTop != nil {
+			// the flag is saved only when the window really changed (or there is no window to change yet)
+			if n, err := setWindowTopmost(*in.AlwaysOnTop); err != nil {
+				writeErr(w, 400, err.Error())
+				return
+			} else if n == 0 && *in.AlwaysOnTop {
+				writeErr(w, 400, "مالقيتش نافذة Zaynox مفتوحة كنافذة لوحدها. افتحه من الأيقونة مش من تبويب متصفح عادي.")
+				return
+			}
 			p.AlwaysOnTop = *in.AlwaysOnTop
 		}
 		clampWin := func(v *int, lo, hi int) *int {

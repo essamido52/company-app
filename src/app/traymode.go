@@ -123,14 +123,14 @@ func (g *Gateway) handleTray(w http.ResponseWriter, r *http.Request) {
 		hint := ""
 		if in.Enabled {
 			// the icon must really appear before the mode is saved as on
-			if terr := trayStart(func() { openDesktop("http://" + listenAddr) }); terr != nil {
+			if terr := trayStart(func() { openDesktop("http://" + listenAddr) }, func() { openDesktop("http://" + listenAddr + "/?quick=1") }); terr != nil {
 				if terr.Error() != "" {
 					writeErr(w, 400, terr.Error())
 					return
 				}
 				hint = "الأيقونة ظهرت، بس الاختصار Ctrl+Alt+Z محجوز لبرنامج تاني."
 			} else {
-				hint = "الأيقونة ظهرت. الاختصار العام: Ctrl+Alt+Z."
+				hint = "الأيقونة ظهرت. الاختصار العام: Ctrl+Alt+Z (فتح)، Ctrl+Alt+Q (سؤال سريع)."
 			}
 		} else {
 			trayStop()
