@@ -210,6 +210,7 @@
 /api/project/clone
 /api/project/export-manifest
 /api/project/export-package
+/api/project/forgotten
 /api/project/health
 /api/project/open-folder
 /api/project/rename
@@ -218,6 +219,7 @@
 /api/projects/import-folder
 /api/projects/import-zip
 /api/promptcompress
+/api/provider/account-limit
 /api/provider/rotate
 /api/provider/terms
 /api/queue/cancel

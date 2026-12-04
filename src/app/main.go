@@ -424,6 +424,8 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerIdleImprove(mux)
 	g.registerPollinations(mux)
 	g.registerSection8(mux)
+	g.registerAccountLimits(mux)
+	g.registerForgotten(mux)
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)
@@ -625,7 +627,11 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 	ids, verr := g.fetchModels(p, Account{Provider: p.ID, Key: in.Key, Extra: in.Extra})
 	if verr != nil && errors.Is(verr, errKeyRejected) {
 		g.logDecision("account", "رفض إضافة حساب "+p.ID, redact(verr.Error()))
-		writeErr(w, 400, "المفتاح اترفض: "+redact(verr.Error())+". اتأكد إنه صح وإن الحساب بيشتغل، ومفيش حاجة اتسجلت")
+		capHint := ""
+		if looksLikeAccountCap(verr.Error()) {
+			capHint = " (الرد بيتكلم عن حد أقصى للحسابات عند المزود: سجّل الحد من /api/provider/account-limit عشان يظهر لك تحذير)"
+		}
+		writeErr(w, 400, "المفتاح اترفض: "+redact(verr.Error())+". اتأكد إنه صح وإن الحساب بيشتغل، ومفيش حاجة اتسجلت"+capHint)
 		return
 	}
 	if ids == nil {
@@ -671,6 +677,19 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 		}
 		if n > 1 {
 			extra = "ملحوظة: التبديل بين حسابات " + p.Name + " مقفول، الحساب ده مش هيتستخدم غير لما تفعله."
+		}
+	}
+	{
+		n := 0
+		g.mu.Lock()
+		for _, a := range g.Accounts {
+			if a.Provider == p.ID {
+				n++
+			}
+		}
+		g.mu.Unlock()
+		if wmsg := g.accountCapWarning(p, n); wmsg != "" {
+			extra = strings.TrimSpace(extra + " " + wmsg)
 		}
 	}
 	g.logDecision("account", "إضافة حساب "+p.ID+" ("+acc.Label+")", msg)
