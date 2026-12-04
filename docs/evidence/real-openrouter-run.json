@@ -1,0 +1,94 @@
+{
+ "kind": "evidence (manual real run), NOT a CI test",
+ "commit": "40f0f088fa82c18e4da3ec15724f5bc42f613021",
+ "how": "built ./cmd/zaynox, started with a fresh COMPANYAPP_HOME, added the OpenRouter account through POST /api/account/add, sent the request below to the app's own gateway POST /v1/chat/completions with model=auto. The key is never written here.",
+ "add_account": {
+  "response": {
+   "free_models": 12,
+   "id": "openrouter-1796378008847342997",
+   "message": "تمام",
+   "note": ""
+  },
+  "seconds": 0.47
+ },
+ "request": {
+  "model": "auto",
+  "messages": [
+   {
+    "role": "user",
+    "content": "اشرحلي في جملتين بالمصري يعني إيه API."
+   }
+  ],
+  "max_tokens": 300
+ },
+ "response_headers": {
+  "content-type": "application/json",
+  "x-gateway-account": "mo",
+  "x-gateway-model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "x-gateway-provider": "openrouter"
+ },
+ "http_seconds": 5.89,
+ "response": {
+  "id": "gen-1796378009-RKtkZwGAKOf01PED4pzM",
+  "object": "chat.completion",
+  "created": 1796378009,
+  "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "provider": "Nvidia",
+  "system_fingerprint": null,
+  "service_tier": null,
+  "choices": [
+   {
+    "index": 0,
+    "logprobs": null,
+    "finish_reason": "stop",
+    "native_finish_reason": "stop",
+    "message": {
+     "role": "assistant",
+     "content": "**API** هو \"الوسيط\" اللي بيسمح لتطبيقين مختلفين يكلموا بعض ويتبادلوا بيانات من غير ما تشوف الكود اللي جوههم.\nزي \"النادل\" في المطعم: أنت (التطبيق الأول) بتطلب من المنيو، النادل (الـ API) بيروح للمطبخ (التطبيق التاني/السيرفر) ويجيبلك الأكل (البيانات/النتيجة) من غير ما تدخل المطبخ بنفسك.",
+     "refusal": null,
+     "reasoning": "The user wants an explanation of \"API\" in Egyptian Arabic dialect, limited to two sentences.",
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "text": "The user wants an explanation of \"API\" in Egyptian Arabic dialect, limited to two sentences.",
+       "format": "unknown",
+       "index": 0
+      }
+     ]
+    }
+   }
+  ],
+  "usage": {
+   "prompt_tokens": 30,
+   "completion_tokens": 125,
+   "total_tokens": 155,
+   "cost": 0,
+   "is_byok": false,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "cache_write_tokens": 0,
+    "audio_tokens": 0,
+    "video_tokens": 0
+   },
+   "cost_details": {
+    "upstream_inference_cost": 0,
+    "upstream_inference_prompt_cost": 0,
+    "upstream_inference_completions_cost": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 19,
+    "image_tokens": 0,
+    "audio_tokens": 0
+   }
+  }
+ },
+ "accounts_after": [
+  {
+   "Provider": "openrouter",
+   "Label": "mo",
+   "KeyMask": "****0f58",
+   "Failures": 0,
+   "LastError": ""
+  }
+ ]
+}
