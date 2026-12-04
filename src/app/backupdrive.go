@@ -38,7 +38,8 @@ func (g *Gateway) registerBackupDrive(mux *http.ServeMux) {
 			return
 		}
 		// the backup stays out of the projects tree: it must not back itself up
-		if strings.HasPrefix(abs, filepath.Join(g.P.Root, "projects")+string(filepath.Separator)) {
+		proot := filepath.Join(g.P.Root, "projects")
+		if abs == proot || strings.HasPrefix(abs, proot+string(filepath.Separator)) {
 			writeErr(w, 400, "اختار فولدر بره شجر المشاريع")
 			return
 		}

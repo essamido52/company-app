@@ -24,6 +24,9 @@ var freeModels struct {
 	c freeModelCache
 }
 
+// freeModelsURL is the public OpenRouter catalog (no auth). A var so tests point it at a stub.
+var freeModelsURL = "https://openrouter.ai/api/v1/models"
+
 // handleFreeModels fetches https://openrouter.ai/api/v1/models (public, no auth),
 // keeps only the true free tier (":free" ids), and caches the answer for 6 hours.
 func (g *Gateway) handleFreeModels(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +37,7 @@ func (g *Gateway) handleFreeModels(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]any{"source": "openrouter.ai/api/v1/models", "fetched_at": c.at.Format("15:04"), "count": len(c.models), "models": c.models, "cached": true})
 		return
 	}
-	req, _ := http.NewRequest("GET", "https://openrouter.ai/api/v1/models", nil)
+	req, _ := http.NewRequest("GET", freeModelsURL, nil)
 	req.Header.Set("User-Agent", "Zaynox-discovery")
 	resp, err := g.client.Do(req)
 	if err != nil {

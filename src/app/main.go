@@ -30,6 +30,11 @@ var chat2HTML []byte
 //go:embed ui/icon.png
 var iconPNG []byte
 
+// Item 72: the update check runs once a minute, not every 30 seconds, so the
+// source never sees us as hammering it. On an error the loop backs off longer.
+const updateCheckEvery = 60 * time.Second
+const updateCheckBackoff = 2 * time.Minute
+
 // randomToken mints the per-process token that proves an action came from the
 // app's own page. It is never written to disk.
 func randomToken() string {
@@ -1112,7 +1117,7 @@ func Main() {
 	go g.autoSetup()  // zero-click onboarding: detect the local gateway, probe, benchmark
 	go g.mcpRefresh() // discover MCP add-ons already on the machine
 	go g.scoutLoop()  // continuous discovery: new free models and vetted remote add-ons
-	go func() {       // check for updates at start and every 60 seconds; install by itself with zero clicks
+	go func() {       // check for updates at start and every updateCheckEvery; install by itself with zero clicks
 		time.Sleep(10 * time.Second)
 		var lastApplyFail time.Time
 		for {
@@ -1121,9 +1126,9 @@ func Main() {
 			g.refreshCatalog(g.loadUpdateCfg())
 			g.dailyHousekeeping()
 			if info.Error != "" { // no network or the source is down: back off a little, never hammer it
-				time.Sleep(2 * time.Minute)
+				time.Sleep(updateCheckBackoff)
 			} else {
-				time.Sleep(60 * time.Second)
+				time.Sleep(updateCheckEvery)
 			}
 		}
 	}()

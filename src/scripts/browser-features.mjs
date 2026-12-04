@@ -36,7 +36,7 @@ function finish(code) {
     try {
       const doc = fs.existsSync(mergeInto) ? JSON.parse(fs.readFileSync(mergeInto, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
       doc.results = (doc.results || []).filter((r) => r.id !== 'B23-browser-features');
-      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 22, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
+      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 24, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
       fs.writeFileSync(mergeInto, JSON.stringify(doc, null, 1));
     } catch (e) { console.error('merge failed: ' + e.message); }
   }
@@ -70,6 +70,8 @@ await page.route('**/api/chat/history*', (r) => r.fulfill(jsonBody(history)));
 let ledger = null;
 await page.route('**/api/ledger*', (r) => ledger ? r.fulfill(jsonBody(ledger)) : r.continue());
 await page.route('**/api/d/lan', (r) => r.fulfill(jsonBody({ ok: true, urls: ['http://192.168.1.50:8787'], loopback_only: false, status: 'ok' })));
+await page.route('**/api/context/meter', (r) => r.fulfill(jsonBody({ meter: { tokens: 42, percent: 2, level: 'ok' } })));
+await page.route('**/api/usage/history*', (r) => r.fulfill(jsonBody({ days: [{ date: '2026-12-03', requests: 5, failures: 1, avg_ms: 120, providers: { groq: 3, google: 2 } }, { date: '2026-12-04', requests: 9, failures: 0, avg_ms: 90, providers: { groq: 9 } }] })));
 await page.addInitScript(() => {
   window.__spoken = [];
   try { window.speechSynthesis.speak = (u) => { window.__spoken.push(u.text); }; window.speechSynthesis.cancel = () => {}; } catch (e) {}
@@ -183,6 +185,17 @@ try {
   await page.waitForFunction(() => { const e = document.getElementById('privc'); return e && e.innerText.includes('Node.js') && e.innerText.includes('GitHub') && e.innerText.includes('Pollinations'); });
   check('F-privacy-card-shows-languages-and-outbound', true, 'settings card lists Go/Python/Node.js, GitHub, providers, Pollinations');
 
+  phase = 'token counter'; await page.evaluate(() => { PRJ = 'demo'; }); await goto_('chat');
+  await page.locator('#ct').fill('رسالة تجريبية لعدّاد التوكن');
+  await page.waitForFunction(() => document.getElementById('ctok') && document.getElementById('ctok').innerText.includes('توكن'), null, { timeout: 4000 });
+  const tokBox = await page.evaluate(() => { const c = document.getElementById('ct').getBoundingClientRect(); const t = document.getElementById('ctok').getBoundingClientRect(); return { under: t.top >= c.bottom - 2, text: document.getElementById('ctok').innerText }; });
+  check('F-token-counter-under-input', tokBox.under && /42/.test(tokBox.text), `typing shows the token count under the input box: "${tokBox.text.trim()}"`);
+
+  phase = 'usage chart'; await goto_('dash');
+  await page.waitForFunction(() => { const e = document.getElementById('d_usage'); return e && e.innerText.includes('طلب'); }, null, { timeout: 5000 });
+  const chart = await page.evaluate(() => { const e = document.getElementById('d_usage'); return { bars: e.querySelectorAll('div[title]').length, legend: e.innerText.includes('groq') && e.innerText.includes('google') }; });
+  check('F-usage-chart-draws-bars', chart.bars >= 2 && chart.legend, `usage card draws per-day stacked bars with a provider legend (stubbed history): ${chart.bars} bar segments`);
+
   phase = 'toast'; await goto_('dash');
   await page.evaluate(() => toast('رسالة اختبار للتنبيه'));
   const tb = await page.locator('body > .card.toast').first().boundingBox();
@@ -219,6 +232,10 @@ try {
     await pg.waitForTimeout(1200);
     const n = await pg.evaluate(() => document.body ? document.body.innerText.length : 0);
     if (!resp || resp.status() !== 200 || pe.length || n < 10) mob.push(`${u} ${vp.width}px: status ${resp && resp.status()} errors ${pe.slice(0, 1)} text ${n}`);
+    if (vp.width === 390) {
+      const wide = await pg.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (wide > 1) mob.push(`${u} 390px: horizontal scroll overflow ${wide}px`);
+    }
     await pg.close();
   }
   check('F-sweep-mobile-chat-pages', mob.length === 0, mob.length ? mob.join(' | ') : '/chat (desktop and 390px phone width) drew with no uncaught error');
