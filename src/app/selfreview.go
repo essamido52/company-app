@@ -176,12 +176,14 @@ func (g *Gateway) selfReviewDir(target, dir string) ([]selfProposal, int, error)
 				p := selfPropose("hardcoded_secret", f.rel, i+1, "مفتاح أو كلمة سر مكتوبة جوه الكود",
 					m[1]+" = \"••••\" ("+strconv.Itoa(len(m[2]))+" حرف)", // never the value itself
 					"القيمة دي مكتوبة في الكود، وأي حد يشوف الملف هيشوفها. الاقتراح: تتنقل لإعدادات أو متغير بيئة، والكود يقراها من هناك. البرنامج مابيسجلش القيمة دي في أي مكان.")
+				p.ID = selfID(p.Rule, p.Path, p.Evidence+"|"+m[2]) // two different secrets in one file must be two findings; the value is hashed, never shown
 				out = append(out, selfInTest(p, isTest))
 			}
 			if m := selfKeyRe.FindString(l); m != "" {
 				p := selfPropose("hardcoded_secret", f.rel, i+1, "مفتاح شكله مفتاح API جوه الكود",
 					"sk-•••• ("+strconv.Itoa(len(m))+" حرف)",
 					"ده شكل مفتاح API حقيقي. الاقتراح: يتشال من الكود خالص ويتقرا من الإعدادات. لو المفتاح ده كان شغال، الأفضل يتغير من عند المزود.")
+				p.ID = selfID(p.Rule, p.Path, p.Evidence+"|"+m)
 				out = append(out, selfInTest(p, isTest))
 			}
 			if len([]rune(l)) > 240 {
