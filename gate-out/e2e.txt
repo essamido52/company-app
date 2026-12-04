@@ -1,0 +1,26 @@
+E2E E23-add-account-does-not-burn-quota PASS chat requests the fake saw in 25s after adding one account and sending nothing: 0
+E2E E01-launch PASS app answers /api/version on 38569 (linux/amd64)
+E2E E02-ui-loads PASS GET / -> 200, 94160 bytes, text/html; charset=utf-8
+E2E E03-status PASS GET /api/status -> 200
+E2E E04-bad-key-flagged PASS bad key add -> 200, flagged invalid=true
+E2E E05-model-discovery PASS account add -> 200, custom provider shows 12 models (fake serves 12)
+E2E E06-gateway-lists-models PASS GET /v1/models -> 200
+E2E E07-completion-plain-and-stream PASS plain=200 stream=200 fake saw 2 calls, 1 streamed
+E2E E08-usage-counted PASS usage today total=2 per_provider=map[custom:2]
+E2E E09-full-run-to-done PASS plan ok=true start=200 status=done accepted=2/2 files=[".spec-approved","PLAN.md","SPEC.md","calc.go","calc_test.go","go.mod"]
+E2E E10-run-has-independent-review PASS review events=true, reviewer calls=2
+E2E E11-live-preview-route PASS GET /preview/p1/ -> 200 (serves the project index.html)
+E2E E12-ladder-escalates-on-forced-failure PASS status=done code calls=4 escalation events=2 distinct models=4 error/gate events=6
+E2E E13-account-limit-switches-account PASS status=200 served by account "good-B" (A limited, B ok)
+E2E E14-all-limited-stops-honestly PASS status=503 retry-after="5"
+E2E E15-401-not-reported-as-limit PASS status=503 body={"error":{"attempts":[{"provider":"custom","account":"good-A","model":"deepseek/deepseek-v3:free","status":401,"reason":
+E2E E16-arabic-search-folds-hamza-and-taa PASS chat id="d614d341240d2cdc", 'مسوول' -> 1 hit, 'مؤسسه' -> 1 hit
+E2E E17-pdf-export-and-extraction PASS export 200 (181238 bytes), doctext ok=true chars=190 arabic letters present=true
+E2E E18-conflict-check-keeps-external-edit PASS user's edit survived=true, conflict event seen=false
+E2E E19-zip-import-safe PASS import -> 200, main.go in=true, .env skipped=true, traversal blocked=true
+E2E E20-zip-import-skips-all-secret-files PASS id_ecdsa skipped=true
+E2E E21-guard-api PASS foreign Host -> 403, foreign Origin -> 403
+E2E E22-guard-v1 PASS foreign Host+Origin on /v1/chat/completions -> 403
+E2E E24-restart-mid-run-resumes-without-redoing PASS accepted before kill=1, after restart=1, end=2 status=done code calls after restart=1 (items still open: 1)
+E2E E25-process-exit-frees-port PASS after kill, GET -> 0 (0 = refused)
+E2E SUMMARY 25 checks, 0 failed, os=linux

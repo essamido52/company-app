@@ -1,0 +1,130 @@
+{
+ "os": "linux",
+ "results": [
+  {
+   "id": "E23-add-account-does-not-burn-quota",
+   "pass": true,
+   "detail": "chat requests the fake saw in 25s after adding one account and sending nothing: 0"
+  },
+  {
+   "id": "E01-launch",
+   "pass": true,
+   "detail": "app answers /api/version on 38569 (linux/amd64)"
+  },
+  {
+   "id": "E02-ui-loads",
+   "pass": true,
+   "detail": "GET / -\u003e 200, 94160 bytes, text/html; charset=utf-8"
+  },
+  {
+   "id": "E03-status",
+   "pass": true,
+   "detail": "GET /api/status -\u003e 200"
+  },
+  {
+   "id": "E04-bad-key-flagged",
+   "pass": true,
+   "detail": "bad key add -\u003e 200, flagged invalid=true"
+  },
+  {
+   "id": "E05-model-discovery",
+   "pass": true,
+   "detail": "account add -\u003e 200, custom provider shows 12 models (fake serves 12)"
+  },
+  {
+   "id": "E06-gateway-lists-models",
+   "pass": true,
+   "detail": "GET /v1/models -\u003e 200"
+  },
+  {
+   "id": "E07-completion-plain-and-stream",
+   "pass": true,
+   "detail": "plain=200 stream=200 fake saw 2 calls, 1 streamed"
+  },
+  {
+   "id": "E08-usage-counted",
+   "pass": true,
+   "detail": "usage today total=2 per_provider=map[custom:2]"
+  },
+  {
+   "id": "E09-full-run-to-done",
+   "pass": true,
+   "detail": "plan ok=true start=200 status=done accepted=2/2 files=[\".spec-approved\",\"PLAN.md\",\"SPEC.md\",\"calc.go\",\"calc_test.go\",\"go.mod\"]"
+  },
+  {
+   "id": "E10-run-has-independent-review",
+   "pass": true,
+   "detail": "review events=true, reviewer calls=2"
+  },
+  {
+   "id": "E11-live-preview-route",
+   "pass": true,
+   "detail": "GET /preview/p1/ -\u003e 200 (serves the project index.html)"
+  },
+  {
+   "id": "E12-ladder-escalates-on-forced-failure",
+   "pass": true,
+   "detail": "status=done code calls=4 escalation events=2 distinct models=4 error/gate events=6"
+  },
+  {
+   "id": "E13-account-limit-switches-account",
+   "pass": true,
+   "detail": "status=200 served by account \"good-B\" (A limited, B ok)"
+  },
+  {
+   "id": "E14-all-limited-stops-honestly",
+   "pass": true,
+   "detail": "status=503 retry-after=\"5\""
+  },
+  {
+   "id": "E15-401-not-reported-as-limit",
+   "pass": true,
+   "detail": "status=503 body={\"error\":{\"attempts\":[{\"provider\":\"custom\",\"account\":\"good-A\",\"model\":\"deepseek/deepseek-v3:free\",\"status\":401,\"reason\":"
+  },
+  {
+   "id": "E16-arabic-search-folds-hamza-and-taa",
+   "pass": true,
+   "detail": "chat id=\"d614d341240d2cdc\", 'مسوول' -\u003e 1 hit, 'مؤسسه' -\u003e 1 hit"
+  },
+  {
+   "id": "E17-pdf-export-and-extraction",
+   "pass": true,
+   "detail": "export 200 (181238 bytes), doctext ok=true chars=190 arabic letters present=true"
+  },
+  {
+   "id": "E18-conflict-check-keeps-external-edit",
+   "pass": true,
+   "detail": "user's edit survived=true, conflict event seen=false"
+  },
+  {
+   "id": "E19-zip-import-safe",
+   "pass": true,
+   "detail": "import -\u003e 200, main.go in=true, .env skipped=true, traversal blocked=true"
+  },
+  {
+   "id": "E20-zip-import-skips-all-secret-files",
+   "pass": true,
+   "detail": "id_ecdsa skipped=true"
+  },
+  {
+   "id": "E21-guard-api",
+   "pass": true,
+   "detail": "foreign Host -\u003e 403, foreign Origin -\u003e 403"
+  },
+  {
+   "id": "E22-guard-v1",
+   "pass": true,
+   "detail": "foreign Host+Origin on /v1/chat/completions -\u003e 403"
+  },
+  {
+   "id": "E24-restart-mid-run-resumes-without-redoing",
+   "pass": true,
+   "detail": "accepted before kill=1, after restart=1, end=2 status=done code calls after restart=1 (items still open: 1)"
+  },
+  {
+   "id": "E25-process-exit-frees-port",
+   "pass": true,
+   "detail": "after kill, GET -\u003e 0 (0 = refused)"
+  }
+ ]
+}

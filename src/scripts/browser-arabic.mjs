@@ -30,12 +30,33 @@ function check(id, ok, detail) {
   if (!ok) failed++;
 }
 
-const launch = { headless: true };
+// A hang must fail fast, not eat the CI run. phase says where we were when we gave up.
+const BUDGET_MS = Number(process.env.ZX_BROWSER_BUDGET_MS || 120000);
+let phase = 'start';
+let browser = null;
+let gaveUp = false;
+// closing the browser makes the running step throw; once the watchdog fired that is expected, exit stays 3
+process.on('uncaughtException', (e) => { if (gaveUp) return; console.error('FAIL uncaught in phase "' + phase + '":', e && e.message); process.exit(1); });
+const watchdog = setTimeout(async () => {
+  gaveUp = true;
+  console.error(`FAIL watchdog: browser-arabic did not finish within ${BUDGET_MS / 1000}s, stuck in phase "${phase}"`);
+  try { fs.writeFileSync(path.join(out, 'browser-arabic.json'), JSON.stringify({ ...report, watchdog: true, phase }, null, 2)); } catch {}
+  try { if (browser) await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); } catch {}
+  process.exit(3);
+}, BUDGET_MS);
+
+// flags a CI container needs: no user-namespace sandbox, and /dev/shm is often tiny
+const launch = { headless: true, timeout: 30000, args: ['--no-sandbox', '--disable-dev-shm-usage'] };
 if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
-const browser = await chromium.launch(launch);
+phase = 'launching chromium';
+browser = await chromium.launch(launch);
 report.browser = browser.version();
+phase = 'opening a page';
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 2 });
-await page.goto(base, { waitUntil: 'load' });
+page.setDefaultTimeout(20000);
+phase = `loading ${base}`;
+await page.goto(base, { waitUntil: 'load', timeout: 30000 });
+phase = 'measuring';
 await page.waitForTimeout(1500); // the page fills itself from /api after load
 await page.evaluate(() => document.fonts.ready);
 
@@ -148,6 +169,7 @@ check('direction-is-right-to-left', m.firstLeft > m.lastLeft, `first letter left
 await page.locator('#zx-probe').screenshot({ path: path.join(out, 'arabic-probe.png') });
 fs.writeFileSync(path.join(out, 'browser-arabic.json'), JSON.stringify(report, null, 2));
 await browser.close();
+clearTimeout(watchdog);
 if (process.argv[4]) {
   const f = process.argv[4];
   const doc = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };

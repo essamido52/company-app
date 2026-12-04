@@ -1,0 +1,5 @@
+MATRIX: 67 requirements, 63 covered, 4 uncovered, 94.0% (unclear 9, go tests failed 0, unexpected skips 0)
+  UNCOVERED A18 UNCOVERED 
+  UNCOVERED A20 UNCOVERED 
+  UNCOVERED A22 UNCOVERED (test missing/failing) e2e B22-browser-arabic-rendering has no result
+  UNCOVERED A24 UNCOVERED (weak test) 

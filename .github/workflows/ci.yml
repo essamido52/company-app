@@ -70,6 +70,7 @@ jobs:
           go run ./cmd/e2e -bin "../$EXE" -out ../e2e-results.json | tee ../e2e.txt
       - name: Arabic in a real browser (A22) - headless Chromium, measured, screenshot kept
         shell: bash
+        timeout-minutes: 5 # normally about a minute; a hang must fail fast
         run: |
           # test-only tooling: Chromium is installed on the CI runner to look at the page;
           # nothing of it ships with the app
@@ -79,7 +80,7 @@ jobs:
           COMPANYAPP_PORT=8898 COMPANYAPP_HOME="$RUNNER_TEMP/zxhome-browser" COMPANYAPP_NOBROWSER=1 "./$EXE" > browser-app.log 2>&1 &
           APP_PID=$!
           ok=0
-          for i in $(seq 1 60); do sleep 1; if curl -fsS http://127.0.0.1:8898/api/version >/dev/null; then ok=1; break; fi; done
+          for i in $(seq 1 60); do sleep 1; if curl -fsS -m 3 http://127.0.0.1:8898/api/version >/dev/null; then ok=1; break; fi; done
           [ "$ok" = "1" ] || { echo "app did not start for the browser check"; cat browser-app.log; exit 1; }
           cp src/scripts/browser-arabic.mjs "$RUNNER_TEMP/pw/"
           rc=0
