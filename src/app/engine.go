@@ -753,7 +753,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				role, hint = "المعماري", "auto-strong"
 			}
 		}
-		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
+		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + e.g.designContext() + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
 		if tp := e.g.mcpToolsPrompt(); tp != "" {
 			prompt += "\n\n" + tp
 		}
@@ -866,6 +866,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			if ok, why := e.g.writeGate(role, f.Path, len(files)); !ok {
 				bad += "مرفوض (" + f.Path + "): " + why + "\n"
 				e.emit(project, "info", role, "", it.Num, "الكتابة اتوقفت: "+why)
+				continue
+			}
+			if why := e.g.designCopyRefusal(f.Path, f.Content); why != "" { // A37: a design reference is learned from, never copied
+				bad += "مرفوض (" + f.Path + "): " + why + "\n"
+				e.emit(project, "info", role, "", it.Num, why)
 				continue
 			}
 			if changed, why := conflictCheck(base, dir, f.Path); changed {

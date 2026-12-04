@@ -164,15 +164,25 @@ func TestWaitsWhenNoModelsThenContinues(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".spec-approved"), []byte(specHash([]byte("spec"))), 0o644)
 	g.Mem.ImportPlan("w", "# p\n1. اعمل Add\n")
 	e.Start("w")
-	sawWaiting := false
-	for i := 0; i < 400 && e.State("w").Status != "done"; i++ {
-		if e.State("w").Status == "waiting" {
-			sawWaiting = true
-		}
+	// the gates run go build/vet/test, so on a loaded Windows runner the run takes far longer
+	// than 4s: wait on a deadline. The waiting state lasts only a few ms (Retry is 20ms), so a
+	// poll can miss it; the run's own "limit" events are the record that it waited.
+	deadline := time.Now().Add(120 * time.Second)
+	for e.State("w").Status != "done" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if e.State("w").Status != "done" || !sawWaiting {
-		t.Fatalf("state %+v waiting seen %v", e.State("w"), sawWaiting)
+	if e.State("w").Status != "done" {
+		t.Fatalf("state %+v", e.State("w"))
+	}
+	limits := 0
+	levs, _ := e.Events("w", 0, 200)
+	for _, ev := range levs {
+		if ev.Kind == "limit" {
+			limits++
+		}
+	}
+	if limits < 3 {
+		t.Fatalf("the run must have waited 3 times (model had no limits left), limit events: %d", limits)
 	}
 	evs, _ := e.Events("w", 0, 50)
 	found := false

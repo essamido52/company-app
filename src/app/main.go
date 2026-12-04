@@ -397,6 +397,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerLivecheck(mux)
 	g.registerModelHealth(mux)
 	g.registerAccess(mux)
+	g.registerDesignRefs(mux)
 	g.registerNewFree(mux)
 	g.registerSelfAudit(mux)
 	g.registerSelfApply(mux)

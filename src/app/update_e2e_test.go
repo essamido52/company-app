@@ -126,20 +126,11 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 		if !strings.Contains(verOut, "9.9.9") {
 			continue // not swapped yet
 		}
-		resp, err := hc.Get("http://127.0.0.1:" + port + "/api/status")
-		if err == nil {
-			resp.Body.Close()
-			break // a process is up and answering, even /api/status (no deadlock)
-		}
+		break // swapped. An answer on the port now may still be the OLD process shutting down, so it proves nothing: the NEW process is checked below, after the old one has exited
 	}
 	if !strings.Contains(verOut, "9.9.9") {
 		t.Fatalf("exe was not swapped: --version says %q", verOut)
 	}
-	resp, err := http.Get("http://127.0.0.1:" + port + "/api/status")
-	if err != nil {
-		t.Fatalf("new process is not serving on the port after restart: %v", err)
-	}
-	resp.Body.Close()
 
 	// the old process must have exited by itself
 	select {
@@ -150,6 +141,7 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 
 	// now the NEW process must be the one serving, and restart.log must confirm it
 	deadline = time.Now().Add(30 * time.Second)
+	served := false
 	for time.Now().Before(deadline) {
 		time.Sleep(500 * time.Millisecond)
 		rlog, _ := os.ReadFile(filepath.Join(home, "data", "logs", "restart.log"))
@@ -159,8 +151,12 @@ func TestEndToEndSelfUpdate(t *testing.T) {
 		resp, err := hc.Get("http://127.0.0.1:" + port + "/api/status")
 		if err == nil {
 			resp.Body.Close()
+			served = true
 			break
 		}
+	}
+	if !served {
+		t.Fatal("the new process logged that it is up but never answered on the port (listener bound before it logged, so this is a real failure)")
 	}
 
 	// logs prove what happened

@@ -322,3 +322,7 @@
 /api/access
 /api/access/mode
 /api/access/paths
+/api/designrefs
+/api/designrefs/add
+/api/designrefs/retire
+/api/designrefs/check
