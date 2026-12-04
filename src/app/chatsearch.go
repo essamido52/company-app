@@ -43,10 +43,11 @@ const (
 // is what turns a search from a full disk rebuild into a lookup.
 func (g *Gateway) chatIndexSig() string {
 	ents, err := os.ReadDir(g.chatsDir())
-	if err != nil {
-		return ""
-	}
 	var b strings.Builder
+	b.WriteString(g.projectChatSig()) // project chats live in the project store, not in session files
+	if err != nil {
+		return b.String()
+	}
 	for _, e := range ents {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -94,11 +95,13 @@ func (g *Gateway) chatSearchDocs() ([]chatSearchDoc, int) {
 // chatSearchBuild reads the session files and turns every message into a document.
 func (g *Gateway) chatSearchBuild() ([]chatSearchDoc, int) {
 	ents, err := os.ReadDir(g.chatsDir())
-	if err != nil {
-		return nil, 0
-	}
 	var docs []chatSearchDoc
 	sessions := 0
+	pd, ps := g.projectChatDocs()
+	docs, sessions = append(docs, pd...), ps
+	if err != nil {
+		return docs, sessions
+	}
 	for _, e := range ents {
 		if sessions >= chatSearchMaxSessions {
 			break
@@ -283,4 +286,51 @@ func (g *Gateway) registerChatSearch(mux *http.ServeMux) {
 		}
 		jsonOut(w, res)
 	})
+}
+
+// projectChatSig fingerprints the project chats (/api/chat/send): their count and last id.
+func (g *Gateway) projectChatSig() string {
+	if g.Mem == nil || g.Mem.DB == nil {
+		return ""
+	}
+	var n, last int64
+	if g.Mem.DB.QueryRow(`SELECT COUNT(*), COALESCE(MAX(id),0) FROM chat_msgs`).Scan(&n, &last) != nil {
+		return ""
+	}
+	return "project-chats:" + strconv.FormatInt(n, 10) + ":" + strconv.FormatInt(last, 10) + "|"
+}
+
+// projectChatDocs turns the project chats into search documents, so the search finds what was
+// said to the company about a project, not only the free chat sessions.
+func (g *Gateway) projectChatDocs() ([]chatSearchDoc, int) {
+	if g.Mem == nil || g.Mem.DB == nil {
+		return nil, 0
+	}
+	rows, err := g.Mem.DB.Query(`SELECT project, ts, who, text FROM chat_msgs ORDER BY id`)
+	if err != nil {
+		return nil, 0
+	}
+	defer rows.Close()
+	var docs []chatSearchDoc
+	seen := map[string]bool{}
+	for rows.Next() {
+		var project, ts, who, text string
+		if rows.Scan(&project, &ts, &who, &text) != nil {
+			continue
+		}
+		if len(text) > chatSearchMaxMsgBytes {
+			text = text[:chatSearchMaxMsgBytes]
+		}
+		toks := semTokens(text)
+		if len(toks) == 0 {
+			continue
+		}
+		counts := map[string]int{}
+		for _, t := range toks {
+			counts[t]++
+		}
+		seen[project] = true
+		docs = append(docs, chatSearchDoc{session: "project:" + project, title: "مشروع " + project, role: who, when: ts, text: text, tokens: counts, length: len(toks)})
+	}
+	return docs, len(seen)
 }

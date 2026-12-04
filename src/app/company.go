@@ -20,7 +20,8 @@ const interviewerSystem = `أنت "الشركة": فريق استقبال في �
 أي معلومة تقنية من برا لازم تكون متأكد منها، ولو مش متأكد قول كده.`
 
 const specSystem = `اكتب مواصفات مكتوبة كاملة ومفصلة للمشروع من الحوار ده، بالعربي المصري (وكلمات تقنية إنجليزي)، بصيغة Markdown.
-لازم تحتوي: الهدف، المستخدمين، قايمة الميزات، ولكل ميزة معيار قبول قابل للاختبار، التقنيات المقترحة وليه، الحاجات الخارجة عن النطاق، الافتراضات (علّمها صراحة كافتراضات). ماتألفش حاجة العميل ما قالهاش من غير ما تعلّمها اقتراح.`
+لازم تحتوي: الهدف، المستخدمين، قايمة الميزات، ولكل ميزة معيار قبول قابل للاختبار، التقنيات المقترحة وليه، الحاجات الخارجة عن النطاق، الافتراضات (علّمها صراحة كافتراضات). ماتألفش حاجة العميل ما قالهاش من غير ما تعلّمها اقتراح.
+لو الحوار ناقص حاجة أساسية ماتخمّنهاش: اكتب في الآخر قسم "## ناقص" بنقاط لكل سؤال مفتوح، وعلّم أي افتراض بكلمة "افتراض". ابدأ الرد بالمواصفات نفسها، مش بكلام عنها.`
 
 const planSystem = `حوّل المواصفات دي لخطة تنفيذ مفصلة بصيغة Markdown بالعربي (وكلمات تقنية إنجليزي).
 الشكل: عناوين "# المرحلة ..." ثم "## خطوة ..." وتحتها نقاط مرقمة. كل نقطة: عمل واحد صغير ومحدد قابل للتنفيذ في ملف أو اتنين، ومعاها معيار القبول في نفس السطر.
@@ -209,16 +210,32 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()
+		gaps := specInputGaps(h)
 		txt, _, err := e().llm(ctx, "auto", in.Project, append([]Msg{{"system", specSystem}}, h...))
 		if err != nil {
 			writeErr(w, 503, err.Error())
+			return
+		}
+		if why := specShape(txt); why != "" { // chat is never saved as the spec
+			writeErr(w, 422, "مقدرتش أطلع مواصفات: "+why+". كمّل الكلام مع الشركة وجرّب تاني")
 			return
 		}
 		dir := filepath.Join(g.P.Root, "projects", in.Project)
 		os.MkdirAll(dir, 0o755)
 		os.WriteFile(filepath.Join(dir, "SPEC.md"), []byte(txt), 0o644)
 		os.Remove(filepath.Join(dir, ".spec-approved"))
-		jsonOut(w, map[string]string{"spec": txt})
+		open := specOpenQuestions(txt)
+		out := map[string]any{"spec": txt, "incomplete": len(gaps) > 0 || len(open) > 0}
+		if len(gaps) > 0 {
+			out["gaps"] = gaps
+		}
+		if len(open) > 0 {
+			out["open_questions"] = open
+		}
+		if len(gaps) > 0 || len(open) > 0 {
+			out["note"] = "المواصفات اتكتبت من كلام ناقص: راجع الافتراضات والأسئلة المفتوحة قبل ما توافق عليها"
+		}
+		jsonOut(w, out)
 	})
 	mux.HandleFunc("/api/spec/approve", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Project string }
@@ -248,9 +265,19 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()
-		txt, _, err := e().llm(ctx, "auto", in.Project, []Msg{{"system", planSystem}, {"user", string(spec)}})
+		cap, headroom, known := g.planCap(in.Project, string(spec))
+		if cap < 1 {
+			writeErr(w, 429, "الطلبات المتبقية النهاردة ("+strconv.Itoa(headroom)+") مش كفاية حتى لخطة صغيرة. استنى تجديد الحد أو زوّده وجرّب تاني")
+			return
+		}
+		txt, items, tries, why, err := g.generatePlan(ctx, e(), in.Project, string(spec), cap)
 		if err != nil {
 			writeErr(w, 503, err.Error())
+			return
+		}
+		if why != "" { // not a plan, or too long: nothing is imported, the reply is kept for the owner to read
+			planWriteRejected(g, dir, txt)
+			writeErr(w, 422, "الخطة اترفضت بعد "+strconv.Itoa(tries)+" محاولة: "+why+". محفوظة في PLAN.rejected.md ومفيش حاجة اتضافت للخطة الحالية")
 			return
 		}
 		os.WriteFile(filepath.Join(dir, "PLAN.md"), []byte(txt), 0o644)
@@ -259,7 +286,17 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		jsonOut(w, map[string]any{"added": a, "kept": k, "changed": c})
+		est := items * planReqPerItem
+		out := map[string]any{"added": a, "kept": k, "changed": c, "items": items, "cap": cap, "estimated_requests": est, "attempts": tries}
+		if known {
+			out["requests_left_today"] = headroom
+			out["covers_today"] = est+planOverhead <= headroom
+		} else {
+			out["requests_left_today"] = nil
+			out["note"] = "مفيش حد يومي متسجل (لا للمزودين ولا للمشروع): الحساب ده تقدير بس"
+		}
+		jsonOut(w, out)
+		return
 	})
 	run := func(fn func(p string) error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

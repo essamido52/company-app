@@ -77,7 +77,7 @@ func unusableModelSignal(provID string, status int, body string) (string, bool) 
 	if status == 404 || status == 410 {
 		return "الموديل مش موجود عند المزود", true
 	}
-	lb := strings.ToLower(body)
+	lb := strings.ReplaceAll(strings.ToLower(body), `\"`, `"`) // a JSON-escaped quote reads as a quote
 	if provID == "cloudflare" {
 		if status == 400 && (strings.Contains(body, `"5007"`) || strings.Contains(lb, "no such model")) {
 			return "الموديل مش موجود عند Cloudflare", true
@@ -87,7 +87,7 @@ func unusableModelSignal(provID string, status int, body string) (string, bool) 
 		}
 	}
 	if status == 400 || status == 403 || status == 404 {
-		for _, ph := range []string{"model_not_found", "no such model", "does not exist", "not a chat model", "does not support chat", "is not supported for chat"} {
+		for _, ph := range []string{"requires a non-empty 'tools'", `requires a non-empty "tools"`, "non-empty tools array", "tools array is required", "tools is required", "model_not_found", "no such model", "does not exist", "not a chat model", "does not support chat", "is not supported for chat"} {
 			if strings.Contains(lb, ph) {
 				return "الموديل غير قابل للاستخدام (من نص الخطأ)", true
 			}

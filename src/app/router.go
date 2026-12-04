@@ -640,7 +640,10 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			trimmed := bytes.TrimSpace(head)
 			if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
 				resp.Body.Close()
-				g.setCooldown(c.Prov, c.Acc, c.Model, time.Minute, c.Prov.LimitScope == "model")
+				// a model that answers 200 with text instead of JSON does it every time: park that
+				// model for a long while so the run moves to another one, not one minute
+				g.setCooldown(c.Prov, c.Acc, c.Model, 30*time.Minute, true)
+				g.mhNoteFail(c.Prov.ID, c.Model, "رد مش JSON (200)")
 				g.markFail(c.Acc, "رد مش JSON (200)", false)
 				tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 200, "bad_body"})
 				continue
