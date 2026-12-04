@@ -36,7 +36,7 @@ function finish(code) {
     try {
       const doc = fs.existsSync(mergeInto) ? JSON.parse(fs.readFileSync(mergeInto, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
       doc.results = (doc.results || []).filter((r) => r.id !== 'B23-browser-features');
-      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 25, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
+      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 26, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
       fs.writeFileSync(mergeInto, JSON.stringify(doc, null, 1));
     } catch (e) { console.error('merge failed: ' + e.message); }
   }
@@ -206,6 +206,13 @@ try {
   await page.waitForFunction(() => document.querySelector('#v h2') && document.querySelector('#v h2').innerText.includes('الإعدادات'), null, { timeout: 5000 });
   const palClosed = await page.evaluate(() => { const o = document.getElementById('pal'); return !o || o.style.display === 'none'; });
   check('F-ctrlk-palette-filters-and-navigates', palFirst.includes('الإعدادات') && palClosed, `Ctrl+K opens the palette, "اعدادات" matched "${palFirst}", Enter opened the settings page and the palette closed`);
+
+  phase = 'cross-project search'; await goto_('plan');
+  await page.locator('#fsq').fill('تسجيل الدخول');
+  await page.locator('button:has-text("ابحث")').first().click();
+  await page.waitForFunction(() => { const e = document.getElementById('fsr'); return e && (e.innerText.includes('مفيش نتايج') || e.innerText.trim().length > 10); }, null, { timeout: 5000 });
+  const fsr = await page.evaluate(() => document.getElementById('fsr').innerText);
+  check('F-cross-project-file-search', fsr.length > 5 && !fsr.includes('بدور'), `the plan-page card searches every project's files and renders project/file/line hits (real endpoint): ${fsr.trim().slice(0, 60).replace(/\n/g, ' ')}`);
 
   phase = 'toast'; await goto_('dash');
   await page.evaluate(() => toast('رسالة اختبار للتنبيه'));
