@@ -1,0 +1,83 @@
+# A18 status: the 60 approved add-ons, checked against the code (Dec 4 2026)
+
+The line "none of the 60 exists" in approved-add-ons.md and in row A18 is wrong. Many are built
+as a backend helper with an API and tests (the C and D series in app/*.go) and have no screen of
+their own. This table is the real state. Evidence is the file and route in the tree; a screen
+counts only if the route is called from app/ui/*.html (checked by grep, not by running every page).
+
+Legend: API = backend + route + tests, no screen. UI = also called from a page.
+PARTIAL = something real exists but not what the item says. NOT BUILT = nothing found.
+
+## Group 1: features
+
+| # | item | state | evidence / what is missing |
+|---|------|-------|----------------------------|
+| 1 | model playground | API | playground.go /api/d/playground, /api/ab/run |
+| 2 | prompt library with variables | API | promptlib.go /api/d/prompts |
+| 3 | branch a chat from any message | NOT BUILT | chatundo.go is edit/undo of one session, not a fork |
+| 4 | search across all projects | PARTIAL | chat search (now incl. project chats) and per-project file search; no cross-project file search |
+| 5 | scheduled tasks | API | scheduled.go /api/schedule |
+| 6 | read results aloud | NOT BUILT | |
+| 7 | money value of the work if paid | PARTIAL | costestimate.go token cost estimate from logs; no value report |
+| 8 | move a project as a package without keys | API | /api/project/export-package |
+| 9 | project health indicator | PARTIAL | projectstats.go (lines, files, languages) and provider heatmap; no per-project health verdict |
+| 10 | real time per phase | NOT BUILT | events carry a time, no report |
+| 11 | idle-time improvement after approval | NOT BUILT | selfaudit (A36) is about the program itself, not the owner's projects |
+| 12 | simple-language learning mode | NOT BUILT | |
+| 13 | readable changelog per project | API | changelog.go /api/changelog |
+| 14 | "try again with a clarification" | NOT BUILT | |
+| 15 | custom roles | API | personas.go, teamroles.go |
+| 16 | context inspector (what exactly was sent) | PARTIAL | contextmeter.go estimates tokens; it does not show the content sent |
+| 17 | GitHub repo import | API | githubsync.go /api/github/import |
+| 18 | compare two projects | PARTIAL | runcompare.go compares two runs, not two projects |
+| 19 | ready project templates | API | templates.go (C11 skeletons) |
+| 20 | import a folder from the machine as a project | NOT BUILT | import is zip only; filepicker.go picks files inside a project |
+| 21 | kanban board for the plan | NOT BUILT | |
+| 22 | free project idea generator | NOT BUILT | /api/suggest suggests free models, not project ideas |
+| 23 | light mobile web page | PARTIAL | /chat page and LAN helper exist; not checked on a phone-sized screen |
+| 24 | plugins you add yourself | UI | plugintools.go, mcpadd.go /api/mcp/add (page calls it) |
+| 25 | parallel projects with fair share | API | parallelprojects.go /api/parallel/* |
+| 26 | priorities between projects | API | priorities.go /api/priority/* |
+| 27 | usage prediction before a task | API | /api/plan/estimate, /api/d/cost-estimate |
+| 28 | satisfaction rating after a task | NOT BUILT | |
+| 29 | productivity dashboard over time | PARTIAL | /api/usage/history, /api/report/weekly; no dashboard |
+| 30 | instant Arabic/English translation | NOT BUILT | |
+
+## Group 2: UI
+
+| # | item | state | evidence / what is missing |
+|---|------|-------|----------------------------|
+| 1 | Ctrl+K command palette | NOT BUILT | shortcuts.go is a map of shortcuts, no palette |
+| 2 | shortcuts screen | API | shortcuts.go /api/d/shortcuts |
+| 3 | tray icon | PARTIAL | traymode.go records the mode only; no icon |
+| 4 | start with Windows | API | autostart.go /api/autostart |
+| 5 | global hotkey quick question | PARTIAL | quickask.go /api/quick-ask; no global hotkey |
+| 6 | paste an error, get it explained in Arabic | API | errexplain.go, /api/clipboard/analyze |
+| 7 | copy button on code | PARTIAL | codeblocks.go /api/codeblocks; button not in a page |
+| 8 | token counter under the input box | PARTIAL | /api/context/meter; not in the page |
+| 9 | PDF export | UI | /api/export/pdf (page calls it) |
+| 10 | bulk key import | API | bulkadd.go /api/accounts/bulk |
+| 11 | tags and colours on accounts | NOT BUILT | |
+| 12 | note on each account | NOT BUILT | the Note field is on providers, not accounts |
+| 13 | clone a project | NOT BUILT | |
+| 14 | Arabic/English UI switch | API | langtoggle.go /api/d/lang |
+| 15 | font size | PARTIAL | uiprefs.go keeps the value; the page does not read it |
+| 16 | always-on-top mini window | PARTIAL | uiprefs.go keeps a flag only |
+| 17 | search in the provider list | NOT BUILT | |
+| 18 | backup to a flash drive | PARTIAL | archive.go zips into data/archives; no drive target |
+| 19 | quick idea box | PARTIAL | notes.go is a scratchpad per project |
+| 20 | optional alert sounds | PARTIAL | sounds.go keeps a flag; the page does not play |
+| 21 | "what you are missing" on the home page | NOT BUILT | |
+| 22 | QR for the status page | NOT BUILT | |
+| 23 | usage charts | PARTIAL | heatmap, limit bars (card in Settings), usage history API |
+| 24 | edit a message and resend | API | chatundo.go /api/d/chat/edit |
+| 25 | pin important messages | API | pins.go /api/pins |
+| 26 | remember window size and place | NOT BUILT | |
+| 27 | enable/disable accounts in bulk | NOT BUILT | only one account at a time (/api/account/toggle) |
+| 28 | webhook when work finishes | NOT BUILT | the webhook in eventtrigger.go is incoming, a system toast is /api/notify |
+| 29 | rename a project | NOT BUILT | only chat sessions rename |
+| 30 | open the last project automatically | NOT BUILT | |
+
+## Count
+
+Group 1: 11 API, 1 UI, 7 PARTIAL, 11 NOT BUILT. Group 2: 7 API, 1 UI, 10 PARTIAL, 12 NOT BUILT. Total 60: API 18, UI 2, PARTIAL 17, NOT BUILT 23.
