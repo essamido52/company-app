@@ -11,6 +11,12 @@ type scUIPrefs struct {
 	FontSize    int  `json:"font_size"`
 	AlwaysOnTop bool `json:"always_on_top"`
 	Saved       bool `json:"saved"`
+	// A18 (group 2 #26): the window geometry the page last saw. The page tries
+	// to restore it; a browser tab is free to refuse, and nothing breaks then.
+	WinW int `json:"win_w,omitempty"`
+	WinH int `json:"win_h,omitempty"`
+	WinX int `json:"win_x,omitempty"`
+	WinY int `json:"win_y,omitempty"`
 }
 
 const (
@@ -48,6 +54,10 @@ func (g *Gateway) handleUIPrefs(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			FontSize    *int  `json:"font_size"`
 			AlwaysOnTop *bool `json:"always_on_top"`
+			WinW        *int  `json:"win_w"`
+			WinH        *int  `json:"win_h"`
+			WinX        *int  `json:"win_x"`
+			WinY        *int  `json:"win_y"`
 		}
 		if !readJSONBody(w, r, &in) {
 			return
@@ -58,6 +68,24 @@ func (g *Gateway) handleUIPrefs(w http.ResponseWriter, r *http.Request) {
 		if in.AlwaysOnTop != nil {
 			p.AlwaysOnTop = *in.AlwaysOnTop
 		}
+		clampWin := func(v *int, lo, hi int) *int {
+			if v != nil && (*v < lo || *v > hi) {
+				return nil
+			}
+			return v
+		}
+		if v := clampWin(in.WinW, 200, 10000); v != nil {
+			p.WinW = *v
+		}
+		if v := clampWin(in.WinH, 200, 10000); v != nil {
+			p.WinH = *v
+		}
+		if v := clampWin(in.WinX, -10000, 10000); v != nil {
+			p.WinX = *v
+		}
+		if v := clampWin(in.WinY, -10000, 10000); v != nil {
+			p.WinY = *v
+		}
 		p.Saved = true
 		if err := writeJSON(scUIPrefsFile(g), p); err != nil {
 			writeErr(w, 400, "مقدرتش أحفظ إعدادات العرض")
@@ -65,6 +93,9 @@ func (g *Gateway) handleUIPrefs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := map[string]any{"font_size": p.FontSize, "always_on_top": p.AlwaysOnTop, "min": scFontMin, "max": scFontMax}
+	if p.WinW > 0 && p.WinH > 0 {
+		out["window"] = map[string]int{"w": p.WinW, "h": p.WinH, "x": p.WinX, "y": p.WinY}
+	}
 	if !p.Saved {
 		out["hint"] = "دي القيم الافتراضية. لما تغير حجم الخط أو التثبيت فوق، الاختيار بيتحفظ."
 	}

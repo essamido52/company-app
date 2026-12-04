@@ -47,7 +47,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 
 | # | item | state | evidence / what is missing |
 |---|------|-------|----------------------------|
-| 1 | Ctrl+K command palette | NOT BUILT | shortcuts.go is a map of shortcuts, no palette |
+| 1 | Ctrl+K command palette | UI | palOpen/PAL_CMDS in index.html, arrows/Enter/Esc (Dec 4) |
 | 2 | shortcuts screen | UI | shortcuts.go /api/d/shortcuts; settings card lists and edits them (Dec 4) |
 | 3 | tray icon | PARTIAL | traymode.go records the mode only; no icon |
 | 4 | start with Windows | API | autostart.go /api/autostart |
@@ -57,32 +57,35 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 8 | token counter under the input box | UI | /api/context/meter called on typing, shown under the chat input (Dec 4) |
 | 9 | PDF export | UI | /api/export/pdf (page calls it) |
 | 10 | bulk key import | API | bulkadd.go /api/accounts/bulk |
-| 11 | tags and colours on accounts | NOT BUILT | |
-| 12 | note on each account | NOT BUILT | the Note field is on providers, not accounts |
-| 13 | clone a project | NOT BUILT | |
+| 11 | tags and colours on accounts | UI | /api/accounts/meta; colour dot and tags in the accounts table (Dec 4) |
+| 12 | note on each account | UI | /api/accounts/meta note field, shown under the tags (Dec 4) |
+| 13 | clone a project | UI | /api/project/clone copies the tree and the plan with its status (Dec 4) |
 | 14 | Arabic/English UI switch | API | langtoggle.go /api/d/lang |
 | 15 | font size | UI | the page reads /api/uiprefs on load and applies it; slider in settings (Dec 4) |
 | 16 | always-on-top mini window | PARTIAL | uiprefs.go keeps a flag only |
-| 17 | search in the provider list | NOT BUILT | |
+| 17 | search in the provider list | UI | provq filter input over the providers table (Dec 4) |
 | 18 | backup to a flash drive | PARTIAL | archive.go zips into data/archives; no drive target |
 | 19 | quick idea box | PARTIAL | notes.go is a scratchpad per project |
 | 20 | optional alert sounds | UI | toggles in settings; the run page plays a WebAudio tone on done/error (Dec 4) |
-| 21 | "what you are missing" on the home page | NOT BUILT | |
+| 21 | "what you are missing" on the home page | UI | /api/whats-missing computed from live state; d_miss card on the home page (Dec 4) |
 | 22 | QR for the status page | NOT BUILT | |
 | 23 | usage charts | PARTIAL | heatmap, limit bars (card in Settings), usage history API |
 | 24 | edit a message and resend | UI | /api/chat/edit on the project chat (snapshot kept); ✏️ on your messages (Dec 4) |
 | 25 | pin important messages | UI | pins.go /api/pins; 📌 per message and a pinned panel in the chat (Dec 4) |
-| 26 | remember window size and place | NOT BUILT | |
-| 27 | enable/disable accounts in bulk | NOT BUILT | only one account at a time (/api/account/toggle) |
+| 26 | remember window size and place | UI | /api/uiprefs stores win_w/h/x/y; the page reapplies them on load (browser may ignore resizeTo in a tab, noted in Settings) (Dec 4) |
+| 27 | enable/disable accounts in bulk | UI | /api/accounts/toggle-bulk one request one save; checkboxes + bulk buttons (Dec 4) |
 | 28 | webhook when work finishes | NOT BUILT | the webhook in eventtrigger.go is incoming, a system toast is /api/notify |
 | 29 | rename a project | UI | /api/project/rename moves the folder and every keyed record (Dec 4) |
 | 30 | open the last project automatically | UI | /api/lastproject remembers on the machine; loadPL restores it (Dec 4) |
 
 ## Count
 
-Group 1: 11 API, 3 UI, 7 PARTIAL, 9 NOT BUILT. Group 2: 3 API, 11 UI, 6 PARTIAL, 10 NOT BUILT. Total 60: API 14, UI 14, PARTIAL 13, NOT BUILT 19.
+Group 1: 11 API, 3 UI, 7 PARTIAL, 9 NOT BUILT. Group 2: 3 API, 19 UI, 6 PARTIAL, 2 NOT BUILT. Total 60: API 14, UI 22, PARTIAL 13, NOT BUILT 11.
 
 Update Dec 4 (group A of the parent's build order): 8 group-2 items moved to UI: shortcuts screen, paste-an-error,
 copy button, token counter, font size, alert sounds, edit-and-resend, pins. Pages verified by content tests, not by
 running them in a browser.
 Update Dec 4 (group B): folder import, kanban (read-only), project rename, open-last-project moved to UI.
+Update Dec 4 (group 3 of the parent's order): Ctrl+K palette, provider search, bulk account toggle, tags/colours/note
+per account, project clone, window size memory, "what you are missing" moved to UI (8 items; window size depends on
+the browser allowing resizeTo, noted in Settings).

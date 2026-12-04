@@ -11,6 +11,9 @@
 /api/account/toggle
 /api/accounts/bulk
 /api/accounts/check-all
+/api/accounts/meta
+/api/accounts/meta/set
+/api/accounts/toggle-bulk
 /api/archsplit/plan
 /api/archsplit/status
 /api/autoapprove
@@ -188,6 +191,7 @@
 /api/priority/clear
 /api/priority/list
 /api/priority/set
+/api/project/clone
 /api/project/export-manifest
 /api/project/export-package
 /api/project/rename
@@ -321,6 +325,7 @@
 /api/websearch
 /api/websearch/settings
 /api/websearch/status
+/api/whats-missing
 /chat
 /features
 /health
