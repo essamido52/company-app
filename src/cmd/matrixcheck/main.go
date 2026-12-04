@@ -26,6 +26,50 @@ type req struct {
 // skips that are expected: one needs a child process, one needs the unwrapped mux.
 var allowedSkips = map[string]bool{"TestMCPFakeServer": true, "TestFeaturesCatalogPathsExist": true}
 
+// evidenceFile is a committed result produced out of band (for example a real-model run
+// that needs a key CI cannot hold). It is accepted only when it names the requirement,
+// carries a commit and a strength, and every case passed.
+type evidenceFile struct {
+	Requirement string `json:"requirement"`
+	Strength    string `json:"strength"`
+	Commit      string `json:"commit"`
+	Date        string `json:"date"`
+	ExitCode    int    `json:"exit_code"`
+	Cases       []struct {
+		Pass bool `json:"pass"`
+	} `json:"cases"`
+}
+
+// loadEvidence checks a committed evidence file for requirement id and returns its strength.
+func loadEvidence(path, id string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("cannot read evidence %s", path)
+	}
+	var e evidenceFile
+	if json.Unmarshal(b, &e) != nil {
+		return "", fmt.Errorf("evidence %s is not valid json", path)
+	}
+	switch {
+	case e.Requirement != id:
+		return "", fmt.Errorf("evidence %s is for %q, not %s", path, e.Requirement, id)
+	case strings.TrimSpace(e.Commit) == "" || strings.TrimSpace(e.Date) == "":
+		return "", fmt.Errorf("evidence %s has no commit or date", path)
+	case e.Strength != "real" && e.Strength != "weak":
+		return "", fmt.Errorf("evidence %s strength must be real or weak", path)
+	case len(e.Cases) == 0:
+		return "", fmt.Errorf("evidence %s has no cases", path)
+	case e.ExitCode != 0:
+		return "", fmt.Errorf("evidence %s records exit code %d", path, e.ExitCode)
+	}
+	for i, c := range e.Cases {
+		if !c.Pass {
+			return "", fmt.Errorf("evidence %s case %d did not pass", path, i+1)
+		}
+	}
+	return e.Strength, nil
+}
+
 func main() {
 	tsv := flag.String("tsv", "../docs/requirements.tsv", "requirements table")
 	gojson := flag.String("gojson", "", "go test -json output")
@@ -137,6 +181,23 @@ func main() {
 			continue
 		}
 		counted++
+		byEvidence := false
+		evStrength := ""
+		for _, t := range strings.Split(r.Tests, ";") {
+			if t = strings.TrimSpace(t); strings.HasPrefix(t, "evidence:") {
+				byEvidence = true
+				st, err := loadEvidence(filepath.Join(filepath.Dir(*tsv), "evidence", strings.TrimPrefix(t, "evidence:")), r.ID)
+				if err != nil {
+					r.Why = append(r.Why, err.Error())
+					evStrength = "invalid"
+				} else if evStrength != "invalid" {
+					evStrength = st
+				}
+			}
+		}
+		if byEvidence {
+			r.Strength = evStrength // the strength the evidence file records
+		}
 		if r.Strength != "real" || strings.TrimSpace(r.Tests) == "" || r.Tests == "-" {
 			r.Status = "UNCOVERED"
 			if r.Strength == "weak" {
@@ -157,6 +218,8 @@ func main() {
 					ok = false
 					r.Why = append(r.Why, n+" result="+orNone(goRes[n]))
 				}
+			case strings.HasPrefix(t, "evidence:"):
+				// already validated above
 			case strings.HasPrefix(t, "e2e:"):
 				id := strings.TrimPrefix(t, "e2e:")
 				m := e2eRes[id]
@@ -178,6 +241,9 @@ func main() {
 		}
 		if ok {
 			r.Status = "COVERED"
+			if byEvidence {
+				r.Status = "COVERED (by committed evidence, not a CI result)"
+			}
 			covered++
 		} else {
 			r.Status = "UNCOVERED (test missing/failing)"
@@ -238,7 +304,7 @@ func main() {
 	fmt.Printf("MATRIX: %d requirements, %d covered, %d uncovered, %.1f%% (unclear %d, go tests failed %d, unexpected skips %d)\n", counted, covered, counted-covered, pct, countKind(reqs, "unclear"), failedTests, len(unexpectedSkips))
 	bad := false
 	for _, r := range reqs {
-		if r.Kind != "unclear" && r.Status != "COVERED" {
+		if r.Kind != "unclear" && !strings.HasPrefix(r.Status, "COVERED") {
 			fmt.Printf("  UNCOVERED %s %s %s\n", r.ID, r.Status, strings.Join(r.Why, "; "))
 			bad = true
 		}

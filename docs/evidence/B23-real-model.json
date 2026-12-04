@@ -1,0 +1,26 @@
+{
+  "requirement": "A23",
+  "result_id": "B23-egyptian-intent-real-model",
+  "strength": "real",
+  "commit": "ad7476b",
+  "date": "2026-12-04",
+  "time": "about 02:05 Africa/Cairo (scheduled run after the key cap lifted; exact start time not recorded in this file)",
+  "command": "ZAYNOX_REAL_OPENROUTER_KEY=<env var, value never stored> go run ./cmd/realintent -bin ./zaynox -out e2e-results.json",
+  "key_env_var": "ZAYNOX_REAL_OPENROUTER_KEY",
+  "model_requests_used": "15 of the 50 free requests",
+  "exit_code": 0,
+  "ran_out_of_band": true,
+  "note": "Ran out of band with the owner's own key because CI cannot hold it. Re-produce with .github/workflows/real-model.yml (manual dispatch). Results below were reported by the run owner from the harness output (exit 0, 5 of 5 PASS); the harness log itself is not committed.",
+  "cases": [
+    {"say": "عايز موقع بيبيع فيه جزم، الناس تختار وتحط في السلة وتدفع", "intent": "online shop: products, cart, payment", "pass": true,
+     "required_concept_groups": ["shoes (جزم/أحذية/حذاء/shoe)", "cart (سلة/cart/basket)", "payment (دفع/الدفع/payment/checkout)"], "groups_missing": []},
+    {"say": "محتاج تطبيق يحسبلي مصاريفي كل شهر وأعرف صرفت فين", "intent": "expense tracker with monthly view and categories", "pass": true,
+     "required_concept_groups": ["expenses/budget", "monthly (شهر/monthly/شهري)", "categories/report"], "groups_missing": []},
+    {"say": "اعملي بوت يرد على الزباين على واتساب لما أبقى نايم", "intent": "WhatsApp auto-reply bot", "pass": true,
+     "required_concept_groups": ["bot (بوت/bot)", "whatsapp (واتساب/whatsapp)", "auto reply (يرد/reply/auto-reply/respond)"], "groups_missing": []},
+    {"say": "عايز صفحة بسيطة فيها مواعيد العيادة والناس تحجز من الموبايل", "intent": "clinic appointment booking page, mobile friendly", "pass": true,
+     "required_concept_groups": ["booking (حجز/booking/appointment)", "clinic (عيادة/clinic)", "mobile (موبايل/mobile/responsive)"], "groups_missing": []},
+    {"say": "الداتا بتضيع لما أقفل البرنامج، اظبطلي الموضوع ده", "intent": "bug: data is lost on close, fix persistence", "pass": true,
+     "required_concept_groups": ["persistence (حفظ/تخزين/persist/save/storage/database/sqlite)", "close (إغلاق/قفل/close/restart/exit/shutdown)"], "groups_missing": []}
+  ]
+}
