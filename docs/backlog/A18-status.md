@@ -14,10 +14,10 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 |---|------|-------|----------------------------|
 | 1 | model playground | API | playground.go /api/d/playground, /api/ab/run |
 | 2 | prompt library with variables | API | promptlib.go /api/d/prompts |
-| 3 | branch a chat from any message | NOT BUILT | chatundo.go is edit/undo of one session, not a fork |
-| 4 | search across all projects | PARTIAL | chat search (now incl. project chats) and per-project file search; no cross-project file search |
+| 3 | branch a chat from any message | UI | /api/chat/branch copies the chat up to the message into a new project; ⑂ per message (Dec 4) |
+| 4 | search across all projects | UI | /api/search/files searches every project's text files; card on the plan page (Dec 4) |
 | 5 | scheduled tasks | API | scheduled.go /api/schedule |
-| 6 | read results aloud | NOT BUILT | |
+| 6 | read results aloud | UI | 🔊 per message uses the browser speechSynthesis, nothing is sent out (Dec 4) |
 | 7 | money value of the work if paid | UI | /api/d/cost-estimate card on the home page with the estimate caveat (Dec 4) |
 | 8 | move a project as a package without keys | API | /api/project/export-package |
 | 9 | project health indicator | UI | /api/project/health verdict with reasons, card on the plan page (Dec 4) |
@@ -25,7 +25,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 11 | idle-time improvement after approval | NOT BUILT | selfaudit (A36) is about the program itself, not the owner's projects |
 | 12 | simple-language learning mode | NOT BUILT | |
 | 13 | readable changelog per project | API | changelog.go /api/changelog |
-| 14 | "try again with a clarification" | NOT BUILT | |
+| 14 | "try again with a clarification" | UI | /api/plan/retry reopens a failed item with the owner's note; button on failed plan rows (Dec 4) |
 | 15 | custom roles | API | personas.go, teamroles.go |
 | 16 | context inspector (what exactly was sent) | UI | /api/requests shows the full request and response per call; 🔍 مفتش السياق in the chat (Dec 4) |
 | 17 | GitHub repo import | API | githubsync.go /api/github/import |
@@ -41,7 +41,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 27 | usage prediction before a task | API | /api/plan/estimate, /api/d/cost-estimate |
 | 28 | satisfaction rating after a task | NOT BUILT | |
 | 29 | productivity dashboard over time | UI | /api/usage/history bars for the last 14 days on the home page (Dec 4) |
-| 30 | instant Arabic/English translation | NOT BUILT | |
+| 30 | instant Arabic/English translation | UI | /api/translate one explicit model call per click; 🌐 per message (Dec 4) |
 
 ## Group 2: UI
 
@@ -64,8 +64,8 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 15 | font size | UI | the page reads /api/uiprefs on load and applies it; slider in settings (Dec 4) |
 | 16 | always-on-top mini window | PARTIAL | uiprefs.go keeps a flag only |
 | 17 | search in the provider list | UI | provq filter input over the providers table (Dec 4) |
-| 18 | backup to a flash drive | PARTIAL | archive.go zips into data/archives; no drive target |
-| 19 | quick idea box | PARTIAL | notes.go is a scratchpad per project |
+| 18 | backup to a flash drive | UI | /api/backup/drive zips to the chosen drive path; card in settings (Dec 4) |
+| 19 | quick idea box | UI | /api/ideas global box, card on the home page (Dec 4) |
 | 20 | optional alert sounds | UI | toggles in settings; the run page plays a WebAudio tone on done/error (Dec 4) |
 | 21 | "what you are missing" on the home page | UI | /api/whats-missing computed from live state; d_miss card on the home page (Dec 4) |
 | 22 | QR for the status page | NOT BUILT | |
@@ -74,13 +74,13 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 25 | pin important messages | UI | pins.go /api/pins; 📌 per message and a pinned panel in the chat (Dec 4) |
 | 26 | remember window size and place | UI | /api/uiprefs stores win_w/h/x/y; the page reapplies them on load (browser may ignore resizeTo in a tab, noted in Settings) (Dec 4) |
 | 27 | enable/disable accounts in bulk | UI | /api/accounts/toggle-bulk one request one save; checkboxes + bulk buttons (Dec 4) |
-| 28 | webhook when work finishes | NOT BUILT | the webhook in eventtrigger.go is incoming, a system toast is /api/notify |
+| 28 | webhook when work finishes | UI | /api/webhook/done POSTs project+event+time on run finish; settings card (Dec 4) |
 | 29 | rename a project | UI | /api/project/rename moves the folder and every keyed record (Dec 4) |
 | 30 | open the last project automatically | UI | /api/lastproject remembers on the machine; loadPL restores it (Dec 4) |
 
 ## Count
 
-Group 1: 11 API, 9 UI, 2 PARTIAL, 8 NOT BUILT. Group 2: 3 API, 19 UI, 6 PARTIAL, 2 NOT BUILT. Total 60: API 14, UI 28, PARTIAL 8, NOT BUILT 10.
+Group 1: 11 API, 14 UI, 1 PARTIAL, 4 NOT BUILT. Group 2: 3 API, 22 UI, 4 PARTIAL, 1 NOT BUILT. Total 60: API 14, UI 36, PARTIAL 5, NOT BUILT 5.
 
 Update Dec 4 (group A of the parent's build order): 8 group-2 items moved to UI: shortcuts screen, paste-an-error,
 copy button, token counter, font size, alert sounds, edit-and-resend, pins. Pages verified by content tests, not by
@@ -92,3 +92,7 @@ the browser allowing resizeTo, noted in Settings).
 Update Dec 4 (group 4 of the parent's order): money value, project health verdict, real time per phase, context
 inspector, compare two projects, usage dashboard over time moved to UI (6 items; dashboards render from the existing
 real APIs, no invented numbers).
+Update Dec 4 (group 5 of the parent's order): cross-project file search, branch a chat, retry with clarification,
+instant translation, read aloud (browser speech), webhook on finish, backup to a drive, quick idea box moved to UI
+(8 items). Still open in the order: tray/hotkey/always-on-top (group 5 #8, needs a native shell), QR (group 2 #22),
+satisfaction rating, idea generator, simple-language mode, idle-time improvement.

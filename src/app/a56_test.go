@@ -92,8 +92,14 @@ func TestChatEditCutsTheTailAndKeepsASnapshot(t *testing.T) {
 		t.Fatalf("the edited text comes back for the resend: %v", out["resend"])
 	}
 	rows := g.chatMsgRows("p1")
+	if len(rows) != 0 {
+		t.Fatalf("the message and the tail must be cut for the resend, got %d rows: %+v", len(rows), rows)
+	}
+	// the UI resends the edited text through the normal path, once
+	g.addChat("p1", "user", out["resend"].(string))
+	rows = g.chatMsgRows("p1")
 	if len(rows) != 1 || rows[0].Text != "الأولى المعدلة" {
-		t.Fatalf("the tail must be cut and the message edited, got %d rows: %+v", len(rows), rows)
+		t.Fatalf("after the resend the edited message is the last one, once: %+v", rows)
 	}
 	snap, _ := out["snapshot"].(string)
 	if snap == "" {

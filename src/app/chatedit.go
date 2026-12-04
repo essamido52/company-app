@@ -55,8 +55,10 @@ func (g *Gateway) chatSnapshot(project string, rows []chatMsgRow) string {
 	return name
 }
 
-// chatEditUserMsg replaces the user message at index with text and cuts every
-// message after it. It refuses company messages, empty text and bad indexes.
+// chatEditUserMsg cuts the conversation from the user message at index onward
+// (the whole chat is snapshotted first). The caller resends the new text through
+// the normal path, so the edited message becomes the last one, exactly once.
+// It refuses company messages, empty text and bad indexes.
 func (g *Gateway) chatEditUserMsg(project string, index int, text string) (string, error) {
 	rows := g.chatMsgRows(project)
 	if index < 0 || index >= len(rows) {
@@ -69,10 +71,7 @@ func (g *Gateway) chatEditUserMsg(project string, index int, text string) (strin
 		return "", errors.New("النص الجديد فاضي")
 	}
 	snap := g.chatSnapshot(project, rows)
-	if _, err := g.Mem.DB.Exec(`UPDATE chat_msgs SET text=?, ts=? WHERE id=?`, text, time.Now().Format(time.RFC3339), rows[index].ID); err != nil {
-		return "", err
-	}
-	if _, err := g.Mem.DB.Exec(`DELETE FROM chat_msgs WHERE project=? AND id>?`, project, rows[index].ID); err != nil {
+	if _, err := g.Mem.DB.Exec(`DELETE FROM chat_msgs WHERE project=? AND id>=?`, project, rows[index].ID); err != nil {
 		return "", err
 	}
 	return snap, nil

@@ -24,7 +24,27 @@ type Msg struct{ Role, Content string }
 // LLM calls a model through the gateway (failover, limits, rules) and returns text and the model used.
 type LLM func(ctx context.Context, model, project string, msgs []Msg) (text, usedModel string, err error)
 
-var errNoModels = errors.New("مفيش موديل متاح دلوقتي (limits خلصت أو مفيش حسابات)")
+var errNoModels = errors.New("مفيش موديل متاح دلوقتي")
+
+// noModelsErr is errNoModels with the real cause, so the screen says which of
+// the two it is: every limit used up, or nothing that can serve the request.
+type noModelsErr struct{ msg string }
+
+func (e noModelsErr) Error() string        { return e.msg }
+func (e noModelsErr) Is(target error) bool { return target == errNoModels }
+
+const (
+	msgLimitsGone = "كل الموديلات المناسبة خلصت الـ limit دلوقتي. الشغل متحفوظ وهيكمل لما أقرب limit يتجدد."
+	msgNoAccounts = "مفيش حساب أو موديل يقدر يخدم الطلب ده دلوقتي. ضيف مفتاح أو فعّل حساب من صفحة الموديلات والحسابات."
+)
+
+// noModelsFrom picks the real cause from the proxy's own 503 body.
+func noModelsFrom(typ string) error {
+	if typ == "all_limits_exhausted" {
+		return noModelsErr{msgLimitsGone}
+	}
+	return noModelsErr{msgNoAccounts}
+}
 
 // chatLLM is the real LLM: it goes through the gateway's own proxy in-process.
 // reqRec is one model call as it happened: the whole request text and the whole response
@@ -88,6 +108,7 @@ func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg
 			if e.Error.Type == "all_attempts_failed" {
 				return "", "", errors.New(e.Error.Message)
 			}
+			return "", "", noModelsFrom(e.Error.Type)
 		}
 		return "", "", errNoModels
 	}
@@ -697,6 +718,7 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 		if len(items) == 0 {
 			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
 			e.emit(project, "done", "النظام", "", 0, "كل نقاط الخطة اتقبلت بعد نجاح الفحوصات.")
+			e.g.fireDoneWebhook(project)
 			return
 		}
 		it := items[0]

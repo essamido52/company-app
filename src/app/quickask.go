@@ -56,7 +56,7 @@ func (g *Gateway) handleQuickAsk(w http.ResponseWriter, r *http.Request) {
 	text, used, err := scQuickCall(ctx, g, model, q)
 	if err != nil {
 		if errors.Is(err, errNoModels) {
-			jsonOut(w, scNeutral("مفيش موديل متاح دلوقتي (limits خلصت أو مفيش حسابات). السؤال مش اتبعت.", "no model available"))
+			jsonOut(w, scNeutral(err.Error()+" السؤال مش اتبعت.", "no model available"))
 			return
 		}
 		jsonOut(w, map[string]any{"ok": false, "hint": "مقدرتش أجيب رد: " + redact(err.Error())})

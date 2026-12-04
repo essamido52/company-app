@@ -19,8 +19,10 @@
 /api/autoapprove
 /api/autoapprove/check
 /api/autostart
+/api/backup/drive
 /api/bench
 /api/changelog
+/api/chat/branch
 /api/chat/edit
 /api/chat/export
 /api/chat/export-md
@@ -135,6 +137,9 @@
 /api/github/token
 /api/graph
 /api/health/heatmap
+/api/ideas
+/api/ideas/add
+/api/ideas/delete
 /api/insights
 /api/installers
 /api/installers/run
@@ -186,6 +191,7 @@
 /api/pins
 /api/plan/estimate
 /api/plan/generate
+/api/plan/retry
 /api/plan/timing
 /api/plugin-tools
 /api/plugin-tools/run
@@ -249,6 +255,7 @@
 /api/schedule/tick
 /api/scorecard
 /api/search/chat
+/api/search/files
 /api/search/status
 /api/secretscan
 /api/selfaudit
@@ -309,6 +316,7 @@
 /api/tools/run
 /api/traces
 /api/traces/summary
+/api/translate
 /api/tray
 /api/triggers
 /api/triggers/fire
@@ -324,6 +332,7 @@
 /api/usage/today
 /api/version
 /api/vision/compare
+/api/webhook/done
 /api/websearch
 /api/websearch/settings
 /api/websearch/status
