@@ -431,8 +431,8 @@ func TestFreeTierProvidersAreReady(t *testing.T) {
 			continue // your own local gateway: nothing to sign up for
 		}
 		if p.ID == pollProviderID {
-			// keyless: nothing to sign up for, and turning it on sends prompts to a third party
-			// with no key to gate it, so it ships OFF (TestPollinationsShipsOffLightAndKeyless)
+			// keyless: it has no signup, only a docs link; it ships ON by the owner's decision
+			// and is held to light work by its tier (TestPollinationsShipsOnLightAndKeyless)
 			continue
 		}
 		free++

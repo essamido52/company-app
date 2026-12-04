@@ -9,8 +9,8 @@ package app
 //   - "best effort": no uptime promise, limits and models can change.
 // The limits are enforced here, before the request leaves the machine: a request that
 // has to wait in the queue waits, it does not fail. The daily counter is separate,
-// survives a restart, and is shown on the screen. The provider is OFF until the owner
-// turns it on (outbound traffic is opt-in), and it is never picked for strong work: its
+// survives a restart, and is shown on the screen. The owner approved it as a provider and it
+// ships ON (Dec 4, 6:30 PM, relayed by main), and it is never picked for strong work: its
 // one model is a light one (tier 9). Nothing here sends a request by itself.
 
 import (
@@ -70,10 +70,10 @@ func pollAnon() Account {
 }
 
 func pollinationsDefault() Provider {
-	return Provider{ID: pollProviderID, Name: "Pollinations (من غير حساب)", BaseURL: "https://text.pollinations.ai", Enabled: false,
+	return Provider{ID: pollProviderID, Name: "Pollinations (من غير حساب)", BaseURL: "https://text.pollinations.ai", Enabled: true,
 		LimitScope: "account", RotateAccounts: false, FreeFilter: "all", CooldownSec: 46, StaticModels: []string{pollModel},
 		Terms: "limited", TermsURL: "https://github.com/pollinations/pollinations/blob/master/APIDOCS.md", TermsDate: "2026-12",
-		Note:   "من غير مفتاح ولا حساب. حدوده الرسمية: 100 رد نص في اليوم (بيتصفّر 00:00 UTC)، وطلب واحد في المرة بفاصل 45 ثانية على الأقل، والـprompt لحد 16000 حرف والرد لحد 1500 token. البرنامج بيستنى في الطابور ومابيتخطاش الحدود. موديل خفيف بس (مش للكود)، وبدون ضمان تشغيل. بيبعت الـprompt لخدمتهم، فهو مقفول لحد ما تفعّله.",
+		Note:   "من غير مفتاح ولا حساب. حدوده الرسمية: 100 رد نص في اليوم (بيتصفّر 00:00 UTC)، وطلب واحد في المرة بفاصل 45 ثانية على الأقل، والـprompt لحد 16000 حرف والرد لحد 1500 token. البرنامج بيستنى في الطابور ومابيتخطاش الحدود. موديل خفيف بس (مش للكود)، وبدون ضمان تشغيل. بيبعت الـprompt لخدمتهم، فاستخدامه للطلبات الخفيفة بس (مش للكود ولا للبناء). تقدر تقفله من قايمة المزودين.",
 		Signup: "https://github.com/pollinations/pollinations/blob/master/APIDOCS.md", Steps: "مفيش تسجيل ولا مفتاح: فعّل المزود من الإعدادات وخلاص. الرابط ده توثيقهم الرسمي.",
 		Unlocks: "رد نصي مجاني من غير مفتاح للمهام الخفيفة."}
 }

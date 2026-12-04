@@ -26,5 +26,12 @@ func newTestGateway(t *testing.T, root string) (*Gateway, error) {
 		return g, err
 	}
 	t.Cleanup(func() { _ = g.Close() })
+	// no test may reach the real Pollinations service (it would spend the owner's 100 daily
+	// replies); the tests that cover it set their own provider with a fake server
+	for i := range g.Providers {
+		if g.Providers[i].ID == pollProviderID {
+			g.Providers[i].Enabled = false
+		}
+	}
 	return g, nil
 }

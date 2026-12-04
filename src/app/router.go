@@ -72,9 +72,9 @@ func (g *Gateway) provByID(id string) (Provider, bool) {
 // "rotate_accounts" setting (opt-in providers such as Groq only use the first account).
 func (g *Gateway) usableAccounts(p Provider) []Account {
 	var out []Account
-	if isPollinationsProvider(p) { // keyless: one built-in anonymous account
-		return []Account{pollAnon()}
-	}
+	// Pollinations has no account: only the router's candidate builder gives it the
+	// built-in anonymous one (routerAccounts). Every other caller (bench, probe, A/B,
+	// playground) sees none, so nothing can spend its 100 daily replies by accident.
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, a := range g.Accounts {
@@ -87,6 +87,14 @@ func (g *Gateway) usableAccounts(p Provider) []Account {
 		}
 	}
 	return out
+}
+
+// routerAccounts is usableAccounts plus the keyless provider's built-in account.
+func (g *Gateway) routerAccounts(p Provider) []Account {
+	if isPollinationsProvider(p) {
+		return []Account{pollAnon()}
+	}
+	return g.usableAccounts(p)
 }
 
 func coolKey(p Provider, a Account, model string) string {
@@ -257,7 +265,7 @@ func (g *Gateway) candidates(req string) []candidate {
 		if !p.Enabled || (wantProv != "" && p.ID != wantProv) {
 			continue
 		}
-		for ai, a := range g.usableAccounts(p) {
+		for ai, a := range g.routerAccounts(p) {
 			g.mu.Lock()
 			models := g.Models[p.ID]
 			g.mu.Unlock()

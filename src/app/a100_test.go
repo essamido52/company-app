@@ -54,13 +54,13 @@ func okPoll(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"seen": r.Header.Get("Authorization") + "|" + r.URL.Path, "choices": []any{map[string]any{"message": map[string]string{"content": "hi"}}}})
 }
 
-func TestPollinationsShipsOffLightAndKeyless(t *testing.T) {
+func TestPollinationsShipsOnLightAndKeyless(t *testing.T) {
 	var found bool
 	for _, p := range defaultProviders() {
 		if p.ID == pollProviderID {
 			found = true
-			if p.Enabled {
-				t.Fatal("outbound is opt-in: it ships OFF")
+			if !p.Enabled {
+				t.Fatal("the owner decided it ships ON (Dec 4 6:30 PM); it is kept off strong work by its tier, not by the switch")
 			}
 			if len(p.StaticModels) != 1 || p.StaticModels[0] != pollModel {
 				t.Fatalf("one documented model: %v", p.StaticModels)
@@ -224,4 +224,19 @@ func TestPollinationsIsNeverProbedAndHasAStatusRoute(t *testing.T) {
 
 func TestPollinationsCardWiring(t *testing.T) {
 	uiWant(t, uiIndex(t), "pollShow()", "/api/pollinations", "Pollinations")
+}
+
+// Only the router may use the keyless provider: bench, probe, A/B and the playground enumerate
+// usableAccounts and must never find an account for it (that would spend its daily replies).
+func TestPollinationsIsInvisibleToEveryAutomaticEnumerator(t *testing.T) {
+	g, _, hits := pollSetup(t, okPoll)
+	if len(g.usableAccounts(g.Providers[0])) != 0 {
+		t.Fatal("no account outside the router")
+	}
+	if len(g.routerAccounts(g.Providers[0])) != 1 {
+		t.Fatal("the router has the anonymous account")
+	}
+	if *hits != 0 {
+		t.Fatal("nothing was sent")
+	}
 }
