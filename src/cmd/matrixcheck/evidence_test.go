@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +48,21 @@ func TestDeferredLabelsAreNotCovered(t *testing.T) {
 	}
 	if _, ok := deferredLabels["real"]; ok {
 		t.Error("real must never be a deferred strength")
+	}
+	if _, ok := deferredLabels["declined"]; ok {
+		t.Error("declined is its own state, not deferred: there is nothing to build later")
+	}
+	// declined: the user's decision. Its own label, never DEFERRED, never uncovered.
+	lab, ok := declinedLabels["declined"]
+	if !ok || !strings.HasPrefix(lab, "DECLINED") {
+		t.Fatalf("declined label = %q, want a DECLINED label", lab)
+	}
+	for k := range declinedLabels {
+		if _, clash := deferredLabels[k]; clash {
+			t.Errorf("%s is in both the deferred and the declined labels", k)
+		}
+	}
+	if _, ok := declinedLabels["real"]; ok {
+		t.Error("real must never be a declined strength")
 	}
 }
