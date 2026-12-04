@@ -81,6 +81,16 @@ func newGateway(root string) (*Gateway, error) {
 			}
 		}
 	}
+	hasPoll := false
+	for _, p := range g.Providers {
+		if p.ID == pollProviderID {
+			hasPoll = true
+		}
+	}
+	if !hasPoll { // added in a later version: appears OFF for existing installs
+		g.Providers = append(g.Providers, pollinationsDefault())
+		writeJSON(g.P.Providers(), g.Providers)
+	}
 	var tf TierFile
 	if err := readJSON(g.P.Tiers(), &tf); err != nil {
 		tf = defaultTiers()
@@ -412,6 +422,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerSimpleMode(mux)
 	g.registerIdeaGen(mux)
 	g.registerIdleImprove(mux)
+	g.registerPollinations(mux)
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)

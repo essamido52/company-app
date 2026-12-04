@@ -1043,6 +1043,9 @@ func (g *Gateway) BenchAll(bs *benchState) {
 
 // tierOfName is the name-based tier only (used to skip embeddings and similar).
 func (g *Gateway) tierOfName(model string) int {
+	if model == pollModel {
+		return 9
+	}
 	for _, r := range g.Tiers {
 		if re := compileCached(r.Match); re != nil && re.MatchString(model) {
 			return r.Tier

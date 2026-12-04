@@ -36,6 +36,9 @@ func (g *Gateway) now() time.Time {
 }
 
 func (g *Gateway) tierOf(model string) int {
+	if model == pollModel { // Pollinations anonymous: a light model, never for strong work or code
+		return 9
+	}
 	base := 0
 	for _, r := range g.Tiers {
 		re := compileCached(r.Match)
@@ -69,6 +72,9 @@ func (g *Gateway) provByID(id string) (Provider, bool) {
 // "rotate_accounts" setting (opt-in providers such as Groq only use the first account).
 func (g *Gateway) usableAccounts(p Provider) []Account {
 	var out []Account
+	if isPollinationsProvider(p) { // keyless: one built-in anonymous account
+		return []Account{pollAnon()}
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, a := range g.Accounts {
@@ -606,7 +612,17 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 		}
 		var resp *http.Response
-		if isPuterProvider(c.Prov) {
+		if isPollinationsProvider(c.Prov) {
+			if pollPromptChars(req) > pollMaxPromptLen { // the provider would answer 413: do not spend a reply
+				tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 413, "too_long"})
+				continue
+			}
+			resp, err = g.pollPost(ctx, c.Prov, req)
+			if reason, ok := g.pollSkip(c, err); ok {
+				tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 0, reason})
+				continue
+			}
+		} else if isPuterProvider(c.Prov) {
 			resp, err = g.puterChat(ctx, c.Acc.Key, req)
 		} else {
 			var up *http.Request
@@ -787,6 +803,16 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 		def = 60 * time.Second
 	}
 	switch {
+	case c.Prov.ID == pollProviderID && (status == 402 || status == 429):
+		// its free limit (per IP, shared with anything else on this connection): wait for
+		// the time it names, the model is not paid and not gone
+		d := retryAfter(h, def)
+		g.setCooldown(c.Prov, c.Acc, c.Model, d, false)
+		g.mhNoteFail(c.Prov.ID, c.Model, "حد المزود المجاني ("+strconv.Itoa(status)+")، بيتفتح بعد "+d.Round(time.Second).String())
+		return "limit"
+	case c.Prov.ID == pollProviderID && (status == 413 || status == 422):
+		g.mhNoteFail(c.Prov.ID, c.Model, "المزود رفض الطول ("+strconv.Itoa(status)+"): الـprompt لحد 16000 حرف والرد لحد 1500 token")
+		return "limit"
 	case status == 429:
 		d := retryAfter(h, def)
 		g.setCooldown(c.Prov, c.Acc, c.Model, d, c.Prov.LimitScope == "model")

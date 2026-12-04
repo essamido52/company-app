@@ -430,6 +430,11 @@ func TestFreeTierProvidersAreReady(t *testing.T) {
 		if p.ID == "custom" {
 			continue // your own local gateway: nothing to sign up for
 		}
+		if p.ID == pollProviderID {
+			// keyless: nothing to sign up for, and turning it on sends prompts to a third party
+			// with no key to gate it, so it ships OFF (TestPollinationsShipsOffLightAndKeyless)
+			continue
+		}
 		free++
 		if p.FreeFilter != "all" && p.FreeFilter != "openrouter_free" {
 			t.Fatalf("%s has an unknown free filter %q", p.ID, p.FreeFilter)

@@ -108,8 +108,9 @@ type accState struct {
 }
 
 type Gateway struct {
-	P  Paths
-	mu sync.Mutex
+	poll pollState // Pollinations limiter (pollinations.go)
+	P    Paths
+	mu   sync.Mutex
 	// ownerToken is minted once per process and handed only to the app's own page;
 	// the actions that start a program on this machine require it back.
 	ownerToken string

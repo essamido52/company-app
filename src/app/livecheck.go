@@ -86,6 +86,10 @@ func (g *Gateway) liveCheckOnce(providerID, model string) (liveRun, error) {
 			break
 		}
 	}
+	if acc == nil && isPollinationsProvider(*p) {
+		a := pollAnon()
+		acc = &a
+	}
 	if acc == nil {
 		return liveRun{}, errStr("مفيش حساب مفعّل للمزود " + p.Name + ". ضيف مفتاحك من صفحة «الموديلات والحسابات»")
 	}
@@ -114,6 +118,10 @@ func (g *Gateway) liveCheckOnce(providerID, model string) (liveRun, error) {
 	}
 	nb, _ := json.Marshal(body)
 	url := baseURL(*p, *acc) + "/chat/completions"
+	authNote := "Bearer *** (المفتاح مش بيتسجل)"
+	if isPollinationsProvider(*p) {
+		url, authNote = baseURL(*p, *acc)+"/openai", "من غير مفتاح (مجهول)"
+	}
 	run := liveRun{
 		At:           time.Now().Format("2006-01-02 15:04:05"),
 		Provider:     p.ID,
@@ -122,13 +130,15 @@ func (g *Gateway) liveCheckOnce(providerID, model string) (liveRun, error) {
 		Model:        model,
 		Method:       "POST",
 		URL:          url,
-		Auth:         "Bearer *** (المفتاح مش بيتسجل)",
+		Auth:         authNote,
 		Request:      string(nb),
 	}
 	start := time.Now()
 	var resp *http.Response
 	var err error
-	if isPuterProvider(*p) {
+	if isPollinationsProvider(*p) {
+		resp, err = g.pollPost(context.Background(), *p, body)
+	} else if isPuterProvider(*p) {
 		resp, err = g.puterChat(context.Background(), acc.Key, body)
 	} else {
 		req, _ := http.NewRequest("POST", url, bytes.NewReader(nb))

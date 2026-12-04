@@ -44,6 +44,7 @@ func defaultProviders() []Provider {
 		{ID: "custom", Name: "أي بوابة OpenAI-compatible (مثلا 9Router على جهازك)", BaseURL: "{base_url}", Enabled: true, LimitScope: "model", RotateAccounts: false, FreeFilter: "all", ExtraFields: []string{"base_url"}, CooldownSec: 60,
 			Terms: "unknown",
 			Note:  "حط عنوان البوابة (مثلا http://localhost:20128/v1) والمفتاح. نفس مفاتيح كل المزودين: البرنامج بيعامل الموديلات اللي فيها زي أي مزود."},
+		pollinationsDefault(),
 		// GitHub Models: GitHub's own docs say it was fully retired on 2026-07-30, so it is NOT shipped.
 	}
 }

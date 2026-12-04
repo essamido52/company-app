@@ -114,7 +114,7 @@ func (g *Gateway) ProbeAll(ps *probeState) {
 	provs := append([]Provider(nil), g.Providers...)
 	g.mu.Unlock()
 	for _, p := range provs {
-		if !p.Enabled {
+		if !p.Enabled || isPollinationsProvider(p) { // a probe would spend one of its 100 daily replies
 			continue
 		}
 		for _, a := range g.usableAccounts(p) {
