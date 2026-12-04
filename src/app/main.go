@@ -396,6 +396,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)
 	g.registerModelHealth(mux)
+	g.registerSelfAudit(mux)
 	g.regAPI(mux, "/api/requests", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]any{"calls": g.recentCalls(), "note": "آخر ٢٠ نداء موديل من أي مسار، بالنص الكامل للطلب والرد، مع الموديل والمزود والوقت والحالة والخطأ لو فيه. مفاتيح الحسابات مش بتتسجل"})
 	})

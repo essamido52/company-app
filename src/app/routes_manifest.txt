@@ -232,6 +232,9 @@
 /api/search/chat
 /api/search/status
 /api/secretscan
+/api/selfaudit
+/api/selfaudit/decide
+/api/selfaudit/run
 /api/selfcheck
 /api/selfreview
 /api/selfreview/decide
