@@ -115,54 +115,12 @@ func hop(work, install, zipPath, tag, asset string, wait time.Duration, override
 	srv, base := newReleaseServer(zb, hex.EncodeToString(sum[:]), tag, asset)
 	defer srv.Close()
 	logf("hop: the installed build must reach %s from %s", tag, base)
+	writeUpdateCfg(work, tag, base)
 
-	home := filepath.Join(work, "home-"+tag)
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		return err
-	}
-	// the update source lives in <COMPANYAPP_HOME>/config, exactly where the installed
-	// shell puts it (the bundle's own folder holds no config)
-	cfg := map[string]any{"repo": "essamido52/company-app", "auto": true, "auto_set": true, "api_base": base, "web_base": base}
-	cb, _ := json.MarshalIndent(cfg, "", " ")
-	if err := os.MkdirAll(filepath.Join(home, "config"), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(home, "config", "update.json"), cb, 0o644); err != nil {
-		return err
-	}
-	port, err := freePort()
+	port, appLog, err := startApp(work, install, tag, override)
 	if err != nil {
 		return err
 	}
-	backend := filepath.Join(install, "_internal", "zaynox-backend.exe")
-	env := append(os.Environ(),
-		"COMPANYAPP_HOME="+home, "COMPANYAPP_PORT="+port, "COMPANYAPP_NOBROWSER=1")
-	if override {
-		env = append(env, "COMPANYAPP_UPDATE_SRC_OVERRIDE=1")
-	}
-	// the app's own stdout/stderr: a silent app and a crashed app must not look the same
-	appLog := filepath.Join(work, "app-"+tag+".log")
-	launcherLog := filepath.Join(work, "launcher-"+tag+".log")
-	lf, err := os.Create(launcherLog)
-	if err != nil {
-		return err
-	}
-	defer lf.Close()
-	// The app is started by a child of this process, never by this process itself: the
-	// swap helper kills the app's parent, and that must not be the harness. Using our own
-	// binary as the launcher keeps this free of cmd.exe quoting rules, which is what
-	// silently started nothing on the runner.
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	c := exec.Command(self, "-launch", backend, "-launch-dir", install, "-launch-log", appLog)
-	c.Env, c.Dir = env, install
-	c.Stdout, c.Stderr = lf, lf
-	if err := c.Start(); err != nil {
-		return fmt.Errorf("start the installed app: %w", err)
-	}
-	logf("started the app through launcher pid %d, its output goes to %s", c.Process.Pid, appLog)
 	defer func() { killApp() }()
 
 	// 1. the app must come up and say which version it is
@@ -179,8 +137,8 @@ func hop(work, install, zipPath, tag, asset string, wait time.Duration, override
 
 	// 3. builds up to native-win-20 start their swap helper with a cmd.exe line that cmd
 	// rejects, so the helper never runs and the app keeps running with a staged bundle.
-	// For those, staging is what is being proven here; the swap is then run by hand,
-	// exactly as a person would.
+	// For those, staging is what is proven here; the swap is then run by hand, exactly as
+	// a person would, and the result is judged by the state on disk.
 	if manualSwap {
 		if err := waitStaged(install, 4*time.Minute); err != nil {
 			return fmt.Errorf("the app never finished staging the new bundle: %v\n%s", err, diagnostics(work, install, appLog))
@@ -196,12 +154,38 @@ func hop(work, install, zipPath, tag, asset string, wait time.Duration, override
 		if oerr != nil {
 			return oerr
 		}
-		err := runBat(bat, swapOut)
+		runErr := runBat(bat, swapOut)
 		swapOut.Close()
-		if err != nil {
-			return fmt.Errorf("running the staged swap helper failed: %v\n%s", err, diagnostics(work, install, appLog))
+		// The helper deletes itself, and cmd then tries to read the next line of a file it
+		// no longer has: a non-zero exit here is the normal end of that script, not a
+		// failure. What counts is the state on disk, checked next.
+		logf("the swap helper ended with %v (expected: it deletes itself)", runErr)
+		if err := waitSwapped(install, tag, 90*time.Second); err != nil {
+			return fmt.Errorf("the swap helper ran but the install did not become %s: %v\n%s", tag, err, diagnostics(work, install, appLog))
 		}
-		logf("the swap helper finished")
+		logf("swap done: %s is installed, the previous bundle is kept as .prev", tag)
+
+		// the swap helper already launched the new build; stop it so the check below starts
+		// one on a port we chose, with a log we control
+		killApp()
+		time.Sleep(3 * time.Second)
+
+		// the swapped build must run and answer as the new version: the state on disk
+		// proves the files moved, this proves the app that now exists is the new one
+		port2, appLog2, err := startApp(work, install, tag, override)
+		if err != nil {
+			return err
+		}
+		got, err := waitAPI(port2, 90*time.Second)
+		if err != nil {
+			return fmt.Errorf("the swapped build never answered on its port: %v\n%s", err, diagnostics(work, install, appLog2))
+		}
+		if got != tag {
+			return fmt.Errorf("/api/version after the swap says %q, expected %q\n%s", got, tag, diagnostics(work, install, appLog2))
+		}
+		logf("the swapped build runs, and /api/version says %s", got)
+		killApp()
+		time.Sleep(2 * time.Second)
 	} else {
 		logf("no manual step: the app itself must swap and restart")
 	}
@@ -225,6 +209,78 @@ func hop(work, install, zipPath, tag, asset string, wait time.Duration, override
 	}
 	return fmt.Errorf("the update to %s never installed (installed bundle still reports %q)\n%s",
 		tag, mustVersion(install), diagnostics(work, install, appLog))
+}
+
+// writeUpdateCfg points the app's update source at our local release server, in the place
+// the installed shell keeps it: <COMPANYAPP_HOME>/config/update.json.
+func writeUpdateCfg(work, label, base string) {
+	home := filepath.Join(work, "home-"+label)
+	os.MkdirAll(filepath.Join(home, "config"), 0o755)
+	cfg := map[string]any{"repo": "essamido52/company-app", "auto": true, "auto_set": true, "api_base": base, "web_base": base}
+	cb, _ := json.MarshalIndent(cfg, "", " ")
+	os.WriteFile(filepath.Join(home, "config", "update.json"), cb, 0o644)
+}
+
+// startApp runs the installed app through a launcher child of this process (the swap helper
+// kills the app's parent, which must never be the harness) and returns its port and log.
+func startApp(work, install, label string, override bool) (port, appLog string, err error) {
+	home := filepath.Join(work, "home-"+label)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return "", "", err
+	}
+	port, err = freePort()
+	if err != nil {
+		return "", "", err
+	}
+	backend := filepath.Join(install, "_internal", "zaynox-backend.exe")
+	env := append(os.Environ(),
+		"COMPANYAPP_HOME="+home, "COMPANYAPP_PORT="+port, "COMPANYAPP_NOBROWSER=1")
+	if override {
+		env = append(env, "COMPANYAPP_UPDATE_SRC_OVERRIDE=1")
+	}
+	appLog = filepath.Join(work, "app-"+label+".log")
+	launcherLog := filepath.Join(work, "launcher-"+label+".log")
+	lf, err := os.Create(launcherLog)
+	if err != nil {
+		return "", "", err
+	}
+	defer lf.Close()
+	self, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	c := exec.Command(self, "-launch", backend, "-launch-dir", install, "-launch-log", appLog)
+	c.Env, c.Dir = env, install
+	c.Stdout, c.Stderr = lf, lf
+	if err := c.Start(); err != nil {
+		return "", "", fmt.Errorf("start the installed app: %w", err)
+	}
+	logf("started the app through launcher pid %d, its output goes to %s", c.Process.Pid, appLog)
+	return port, appLog, nil
+}
+
+// waitSwapped judges a hand-run swap by the state on disk: the new build in place, the old
+// one kept as .prev, no staged folder left, and the installed backend reporting the tag.
+func waitSwapped(install, tag string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var last string
+	for time.Now().Before(deadline) {
+		shell := filepath.Join(install, "Zaynox.exe")
+		shellSize := int64(-1)
+		if st, err := os.Stat(shell); err == nil {
+			shellSize = st.Size()
+		}
+		_, prevErr := os.Stat(install + ".prev")
+		_, stagedErr := os.Stat(install + ".new")
+		ver, verErr := installedVersion(install)
+		last = fmt.Sprintf("Zaynox.exe=%d bytes, .prev exists=%v, .new gone=%v, installed version=%q (%v)",
+			shellSize, prevErr == nil, stagedErr != nil, ver, verErr)
+		if shellSize > 0 && prevErr == nil && stagedErr != nil && verErr == nil && ver == tag {
+			return nil
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return fmt.Errorf("after %s: %s", timeout, last)
 }
 
 // launchChild starts the app as our child and stays alive as its parent until it exits.

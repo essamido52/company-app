@@ -242,13 +242,20 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 		"swap helper started",         // the very first line proves the helper ran at all
 		"moving the install to .prev", // and every step is named in the log
 		"starting the new build",
-		"GEQ 20",          // a scanner may hold a DLL for longer than 20 seconds
-		"swap attempt",    // each failed attempt leaves a line
-		"Zaynox-swap.log", // and the final failure is named next to the install
+		swapDoneMarker,           // the outcome is written before the helper deletes itself
+		`del "%~f0" & exit /b 0`, // self-delete and exit on one line: exit 1 was being read as a failure
+		"GEQ 20",                 // a scanner may hold a DLL for longer than 20 seconds
+		"swap attempt",           // each failed attempt leaves a line
+		"Zaynox-swap.log",        // and the final failure is named next to the install
 	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("swap script missing %q:\n%s", want, s)
 		}
+	}
+	// the success line must be written before the helper deletes itself, or the app has
+	// nothing to read after the swap and a finished install looks like a silent one
+	if strings.Index(s, swapDoneMarker) > strings.Index(s, `del "%~f0"`) {
+		t.Fatalf("the success line comes after the self-delete:\n%s", s)
 	}
 }
 
@@ -288,6 +295,35 @@ func TestSurfaceSwapFailureReportsIt(t *testing.T) {
 	}
 	if _, err := os.Stat(logp); err == nil {
 		t.Fatal("the same failure must not be reported again on every start")
+	}
+}
+
+// A helper that finished writes the success line and then deletes itself, which makes cmd
+// exit non-zero. That must never reach the owner as a failed install.
+func TestSurfaceSwapFailureTreatsAFinishedSwapAsSuccess(t *testing.T) {
+	g, err := newTestGateway(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(g.P.Root, "Zaynox", "_internal")
+	os.MkdirAll(binDir, 0o755)
+	exe := filepath.Join(binDir, "zaynox-backend.exe")
+	os.WriteFile(exe, []byte("new"), 0o755)
+	oldExe := exePathFn
+	exePathFn = func() (string, error) { return exe, nil }
+	defer func() { exePathFn = oldExe }()
+
+	logp := swapLogPath(filepath.Join(g.P.Root, "Zaynox"))
+	os.WriteFile(logp, []byte("old line\r\n"+`06/12/2026 21:03:11.22 `+swapDoneMarker+"\r\n"), 0o644)
+	g.surfaceSwapFailure()
+	g.mu.Lock()
+	got := g.updState
+	g.mu.Unlock()
+	if got != "" {
+		t.Fatalf("a finished swap was reported as a problem: %q", got)
+	}
+	if _, err := os.Stat(logp); err == nil {
+		t.Fatal("the log of a finished swap must be archived, not left to be re-read")
 	}
 }
 

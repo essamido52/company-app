@@ -1076,8 +1076,15 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 		"echo %DATE% %TIME% starting the new build >> " + logq,
 		"start \"\" \"" + shell + "\"",
 		"echo %DATE% %TIME% new build started, removing the helper >> " + logq,
-		"del \"%~f0\"",
-		"exit /b 0",
+		// The helper deletes itself, so cmd cannot read the next line and ends with a
+		// non-zero status. That status means nothing: this line is the outcome, and it is
+		// written before the delete so the app can tell a finished swap from a failed one.
+		"echo %DATE% %TIME% swap done, the new build is in place >> " + logq,
+		// one line: cmd reads a batch file line by line, so a `del %~f0` on its own line
+		// leaves cmd trying to read the next line of a file it just deleted, which prints
+		// "The batch file cannot be found." and exits 1. That is not a failure, but it
+		// looked like one, so delete and exit in the same parsed line.
+		"del \"%~f0\" & exit /b 0",
 		":again",
 		"set /a TRIES+=1",
 		"echo %DATE% %TIME% swap attempt %TRIES% failed, errorlevel %ERRORLEVEL% >> " + logq,
@@ -1397,6 +1404,11 @@ func updateTmpName(exeName string) string {
 	return exeName + ".new"
 }
 
+// swapDoneMarker is the line the swap helper writes last when the swap really finished.
+// The helper then deletes itself, so cmd ends with a non-zero status ("The batch file
+// cannot be found"); that status is never read as a failure anywhere in the app.
+const swapDoneMarker = "swap done, the new build is in place"
+
 // swapLogPath is where the swap helper records a failed attempt: next to the install
 // folder, so it survives the swap and the restart.
 func swapLogPath(installDir string) string { return installDir + "-swap.log" }
@@ -1431,6 +1443,15 @@ func (g *Gateway) surfaceSwapFailure() {
 		last = strings.TrimSpace(lines[len(lines)-1])
 	}
 	if last == "" {
+		return
+	}
+	// A helper that finished leaves the success line as its last entry and then deletes
+	// itself, which makes cmd exit non-zero. That ending is success: archive it and say
+	// nothing, so a completed swap is never reported to the owner as a failed install.
+	if strings.Contains(last, swapDoneMarker) {
+		if err := os.Rename(p, p+".1"); err != nil {
+			g.updateLog("could not archive the swap log: " + err.Error())
+		}
 		return
 	}
 	g.setUpdateState("التحديث اللي فات مكملش: " + last + " — النسخة الحالية شغالة، والبرنامج هيعيد المحاولة لوحده")
