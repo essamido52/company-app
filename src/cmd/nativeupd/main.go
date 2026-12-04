@@ -35,6 +35,7 @@ func main() {
 	newZip := flag.String("new-zip", "", "path to the bundle to install")
 	newTag := flag.String("new-tag", "", "version tag of that bundle, e.g. native-win-35")
 	reuse := flag.Bool("reuse", false, "reuse the install dir from a previous run instead of extracting -old-url")
+	manualSwap := flag.Bool("manual-swap", false, "run the staged swap helper by hand after the app stages it (for builds that cannot start it themselves)")
 	launch := flag.String("launch", "", "internal: start this exe as our child and stay alive as its parent")
 	asset := flag.String("asset", "Zaynox-windows-amd64-native.zip", "asset name the installed build looks for (per OS)")
 	launchDir := flag.String("launch-dir", "", "internal: working directory for -launch")
@@ -47,7 +48,7 @@ func main() {
 	if *work == "" || *oldTag == "" || *newZip == "" || *newTag == "" {
 		fail("usage: nativeupd -work DIR (-old-url URL | -reuse) -old-tag TAG -new-zip FILE -new-tag TAG")
 	}
-	if err := run(*work, *oldURL, *oldTag, *newZip, *newTag, *reuse, *asset, *wait); err != nil {
+	if err := run(*work, *oldURL, *oldTag, *newZip, *newTag, *reuse, *manualSwap, *asset, *wait); err != nil {
 		fail(err.Error())
 	}
 }
@@ -57,7 +58,7 @@ func fail(msg string) {
 	os.Exit(1)
 }
 
-func run(work, oldURL, oldTag, newZipPath, newTag string, reuse bool, asset string, wait time.Duration) error {
+func run(work, oldURL, oldTag, newZipPath, newTag string, reuse, manualSwap bool, asset string, wait time.Duration) error {
 	install := filepath.Join(work, "Zaynox")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
@@ -95,7 +96,7 @@ func run(work, oldURL, oldTag, newZipPath, newTag string, reuse bool, asset stri
 	logf("installed version before the update: %s", got)
 
 	// 2. the hop: the installed build must update itself to newTag, by itself
-	if err := hop(work, install, newZipPath, newTag, asset, wait, reuse); err != nil {
+	if err := hop(work, install, newZipPath, newTag, asset, wait, reuse, manualSwap); err != nil {
 		return err
 	}
 	logf("PASS: the installed bundle updated itself, no manual step")
@@ -105,7 +106,7 @@ func run(work, oldURL, oldTag, newZipPath, newTag string, reuse bool, asset stri
 // hop serves one fake native release, starts the installed app, and drives the same call
 // the settings page makes ("install the new version now"), then asserts what is installed.
 // Nothing here depends on a visible window: the app is asked over its own HTTP API.
-func hop(work, install, zipPath, tag, asset string, wait time.Duration, override bool) error {
+func hop(work, install, zipPath, tag, asset string, wait time.Duration, override, manualSwap bool) error {
 	zb, err := os.ReadFile(zipPath)
 	if err != nil {
 		return err
@@ -176,7 +177,36 @@ func hop(work, install, zipPath, tag, asset string, wait time.Duration, override
 		logf("apply call did not go through (%v): the app's own update loop will try anyway", err)
 	}
 
-	// 3. what is installed afterwards is the only thing that counts. While waiting, say
+	// 3. builds up to native-win-20 start their swap helper with a cmd.exe line that cmd
+	// rejects, so the helper never runs and the app keeps running with a staged bundle.
+	// For those, staging is what is being proven here; the swap is then run by hand,
+	// exactly as a person would.
+	if manualSwap {
+		if err := waitStaged(install, 4*time.Minute); err != nil {
+			return fmt.Errorf("the app never finished staging the new bundle: %v\n%s", err, diagnostics(work, install, appLog))
+		}
+		logf("staging proven; swap run by hand because this build cannot start it")
+		killApp()
+		time.Sleep(2 * time.Second)
+		bat := install + "-swap.bat"
+		if _, err := os.Stat(bat); err != nil {
+			return fmt.Errorf("the app staged the bundle but wrote no swap helper: %v", err)
+		}
+		swapOut, oerr := os.OpenFile(appLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if oerr != nil {
+			return oerr
+		}
+		err := runBat(bat, swapOut)
+		swapOut.Close()
+		if err != nil {
+			return fmt.Errorf("running the staged swap helper failed: %v\n%s", err, diagnostics(work, install, appLog))
+		}
+		logf("the swap helper finished")
+	} else {
+		logf("no manual step: the app itself must swap and restart")
+	}
+
+	// 4. what is installed afterwards is the only thing that counts. While waiting, say
 	// what the app itself reports for the apply step, so a failure is explained in the log
 	// even when the app never writes a file.
 	deadline := time.Now().Add(wait)
@@ -246,6 +276,25 @@ func applyState(port string) string {
 		return out.Apply.State
 	}
 	return out.Info.Error
+}
+
+// waitStaged waits until the staged bundle holds a complete backend exe.
+func waitStaged(install string, timeout time.Duration) error {
+	exe := filepath.Join(install+".new", "_internal", "zaynox-backend.exe")
+	deadline := time.Now().Add(timeout)
+	var last error
+	for time.Now().Before(deadline) {
+		if st, err := os.Stat(exe); err == nil && st.Size() > 0 {
+			return nil
+		} else {
+			last = err
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if last == nil {
+		last = fmt.Errorf("no %s after %s", exe, timeout)
+	}
+	return last
 }
 
 // waitAPI waits for the app's own /api/version and returns the version it reports.

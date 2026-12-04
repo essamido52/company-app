@@ -302,14 +302,12 @@ jobs:
           $next = 'native-win-' + ([int]($env:VER -replace 'native-win-', '') + 1)
           "NEXT=$next" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           ./src/scripts/build-native-windows.ps1 -Version $next -Dist (Join-Path $env:GITHUB_WORKSPACE 'build\next')
-      - name: Update a real native-win-20 install to ${{ needs.native.outputs.ver }}, then update again
+      - name: Hop one - the real native-win-20 stages the update (swap run by hand)
         shell: bash
         run: |
           set -euo pipefail
           zip=$(find "$GITHUB_WORKSPACE/dist" -name 'Zaynox-windows-amd64-native.zip' | head -1)
-          nextzip=$(find "$GITHUB_WORKSPACE/build/next" -name 'Zaynox-windows-amd64-native.zip' | head -1)
-          echo "first hop bundle: $zip"
-          echo "second hop bundle: $nextzip"
+          echo "hop one bundle: $zip"
           cd src
           go run ./cmd/nativeupd \
             -work "$RUNNER_TEMP/nx" \
@@ -317,7 +315,15 @@ jobs:
             -old-tag native-win-20 \
             -new-zip "$zip" \
             -new-tag "$VER" \
+            -manual-swap \
             -wait 6m
+      - name: Hop two - the shipped updater swaps and restarts with no manual step
+        shell: bash
+        run: |
+          set -euo pipefail
+          nextzip=$(find "$GITHUB_WORKSPACE/build/next" -name 'Zaynox-windows-amd64-native.zip' | head -1)
+          echo "hop two bundle: $nextzip"
+          cd src
           go run ./cmd/nativeupd \
             -work "$RUNNER_TEMP/nx" \
             -reuse \
