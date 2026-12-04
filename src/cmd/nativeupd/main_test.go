@@ -61,7 +61,7 @@ func TestExtractUnpacksTheRealShape(t *testing.T) {
 func TestReleaseServerAnswersTheUpdater(t *testing.T) {
 	zb := backslashZip(t)
 	sum := sha256.Sum256(zb)
-	srv, base := newReleaseServer(zb, hex.EncodeToString(sum[:]), "native-win-36")
+	srv, base := newReleaseServer(zb, hex.EncodeToString(sum[:]), "native-win-36", "Zaynox-windows-amd64-native.zip")
 	defer srv.Close()
 
 	resp, err := http.Get(base + "/repos/essamido52/company-app/releases?per_page=10")

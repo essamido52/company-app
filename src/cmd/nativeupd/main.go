@@ -35,12 +35,19 @@ func main() {
 	newZip := flag.String("new-zip", "", "path to the bundle to install")
 	newTag := flag.String("new-tag", "", "version tag of that bundle, e.g. native-win-35")
 	reuse := flag.Bool("reuse", false, "reuse the install dir from a previous run instead of extracting -old-url")
+	launch := flag.String("launch", "", "internal: start this exe as our child and stay alive as its parent")
+	asset := flag.String("asset", "Zaynox-windows-amd64-native.zip", "asset name the installed build looks for (per OS)")
+	launchDir := flag.String("launch-dir", "", "internal: working directory for -launch")
+	launchLog := flag.String("launch-log", "", "internal: where the child's stdout and stderr go")
 	wait := flag.Duration("wait", 5*time.Minute, "how long one hop may take")
 	flag.Parse()
+	if *launch != "" {
+		os.Exit(launchChild(*launch, *launchDir, *launchLog))
+	}
 	if *work == "" || *oldTag == "" || *newZip == "" || *newTag == "" {
 		fail("usage: nativeupd -work DIR (-old-url URL | -reuse) -old-tag TAG -new-zip FILE -new-tag TAG")
 	}
-	if err := run(*work, *oldURL, *oldTag, *newZip, *newTag, *reuse, *wait); err != nil {
+	if err := run(*work, *oldURL, *oldTag, *newZip, *newTag, *reuse, *asset, *wait); err != nil {
 		fail(err.Error())
 	}
 }
@@ -50,7 +57,7 @@ func fail(msg string) {
 	os.Exit(1)
 }
 
-func run(work, oldURL, oldTag, newZipPath, newTag string, reuse bool, wait time.Duration) error {
+func run(work, oldURL, oldTag, newZipPath, newTag string, reuse bool, asset string, wait time.Duration) error {
 	install := filepath.Join(work, "Zaynox")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return err
@@ -88,25 +95,25 @@ func run(work, oldURL, oldTag, newZipPath, newTag string, reuse bool, wait time.
 	logf("installed version before the update: %s", got)
 
 	// 2. the hop: the installed build must update itself to newTag, by itself
-	if err := hop(work, install, newZipPath, newTag, wait, reuse); err != nil {
+	if err := hop(work, install, newZipPath, newTag, asset, wait, reuse); err != nil {
 		return err
 	}
 	logf("PASS: the installed bundle updated itself, no manual step")
 	return nil
 }
 
-// hop serves one fake native release, starts the installed backend, and waits for the
-// install to land. override lets a pinned build read the local source (the only test-only
-// part; staging, the swap and the restart are the shipped code either way).
-func hop(work, install, zipPath, tag string, wait time.Duration, override bool) error {
+// hop serves one fake native release, starts the installed app, and drives the same call
+// the settings page makes ("install the new version now"), then asserts what is installed.
+// Nothing here depends on a visible window: the app is asked over its own HTTP API.
+func hop(work, install, zipPath, tag, asset string, wait time.Duration, override bool) error {
 	zb, err := os.ReadFile(zipPath)
 	if err != nil {
 		return err
 	}
 	sum := sha256.Sum256(zb)
-	srv, base := newReleaseServer(zb, hex.EncodeToString(sum[:]), tag)
+	srv, base := newReleaseServer(zb, hex.EncodeToString(sum[:]), tag, asset)
 	defer srv.Close()
-	logf("hop: installed build checks %s, release server %s", tag, base)
+	logf("hop: the installed build must reach %s from %s", tag, base)
 
 	home := filepath.Join(work, "home-"+tag)
 	if err := os.MkdirAll(home, 0o755); err != nil {
@@ -132,18 +139,54 @@ func hop(work, install, zipPath, tag string, wait time.Duration, override bool) 
 	if override {
 		env = append(env, "COMPANYAPP_UPDATE_SRC_OVERRIDE=1")
 	}
-	// through cmd.exe so the swap script's taskkill of the backend's parent cannot reach us
-	c := exec.Command("cmd", "/c", `"`+backend+`"`)
-	c.Env = env
-	c.Dir = install
-	if err := c.Start(); err != nil {
-		return fmt.Errorf("start installed backend: %w", err)
+	// the app's own stdout/stderr: a silent app and a crashed app must not look the same
+	appLog := filepath.Join(work, "app-"+tag+".log")
+	launcherLog := filepath.Join(work, "launcher-"+tag+".log")
+	lf, err := os.Create(launcherLog)
+	if err != nil {
+		return err
 	}
+	defer lf.Close()
+	// The app is started by a child of this process, never by this process itself: the
+	// swap helper kills the app's parent, and that must not be the harness. Using our own
+	// binary as the launcher keeps this free of cmd.exe quoting rules, which is what
+	// silently started nothing on the runner.
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	c := exec.Command(self, "-launch", backend, "-launch-dir", install, "-launch-log", appLog)
+	c.Env, c.Dir = env, install
+	c.Stdout, c.Stderr = lf, lf
+	if err := c.Start(); err != nil {
+		return fmt.Errorf("start the installed app: %w", err)
+	}
+	logf("started the app through launcher pid %d, its output goes to %s", c.Process.Pid, appLog)
 	defer func() { killApp() }()
 
+	// 1. the app must come up and say which version it is
+	live, err := waitAPI(port, 90*time.Second)
+	if err != nil {
+		return fmt.Errorf("the installed app never answered on its port: %v\n%s", err, diagnostics(work, install, appLog))
+	}
+	logf("app is up: /api/version says %s", live)
+
+	// 2. ask it to install the new version, the same call the settings page makes
+	if err := postApply(port, 60*time.Second); err != nil {
+		logf("apply call did not go through (%v): the app's own update loop will try anyway", err)
+	}
+
+	// 3. what is installed afterwards is the only thing that counts. While waiting, say
+	// what the app itself reports for the apply step, so a failure is explained in the log
+	// even when the app never writes a file.
 	deadline := time.Now().Add(wait)
+	lastState := ""
 	for time.Now().Before(deadline) {
 		time.Sleep(3 * time.Second)
+		if st := applyState(port); st != "" && st != lastState {
+			lastState = st
+			logf("apply state: %s", st)
+		}
 		v, err := installedVersion(install)
 		if err == nil && v == tag {
 			logf("hop ok: installed version is now %s", v)
@@ -151,7 +194,108 @@ func hop(work, install, zipPath, tag string, wait time.Duration, override bool) 
 		}
 	}
 	return fmt.Errorf("the update to %s never installed (installed bundle still reports %q)\n%s",
-		tag, mustVersion(install), diagnostics(work, install))
+		tag, mustVersion(install), diagnostics(work, install, appLog))
+}
+
+// launchChild starts the app as our child and stays alive as its parent until it exits.
+// Nothing here parses a command line: the exe path is an argv element, not a string a
+// shell has to agree with.
+func launchChild(exe, dir, logPath string) int {
+	f, err := os.Create(logPath)
+	if err != nil {
+		fmt.Println("launcher: cannot write", logPath, err)
+		return 1
+	}
+	defer f.Close()
+	c := exec.Command(exe)
+	c.Dir = dir
+	c.Env = os.Environ()
+	c.Stdout, c.Stderr = f, f
+	if err := c.Start(); err != nil {
+		fmt.Fprintln(f, "launcher: cannot start", exe, err)
+		return 1
+	}
+	fmt.Println("launcher: started", exe, "pid", c.Process.Pid)
+	err = c.Wait()
+	fmt.Fprintln(f, "launcher: the app exited:", err)
+	return 0
+}
+
+// applyState reads what the app says about the install it is running, which is the same
+// line the settings page shows.
+func applyState(port string) string {
+	c := &http.Client{Timeout: 5 * time.Second}
+	resp, err := c.Get("http://127.0.0.1:" + port + "/api/update/check")
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	var out struct {
+		Apply struct {
+			State string `json:"state"`
+		} `json:"apply"`
+		Info struct {
+			Error string `json:"error"`
+		} `json:"info"`
+	}
+	if json.Unmarshal(b, &out) != nil {
+		return ""
+	}
+	if out.Apply.State != "" {
+		return out.Apply.State
+	}
+	return out.Info.Error
+}
+
+// waitAPI waits for the app's own /api/version and returns the version it reports.
+func waitAPI(port string, timeout time.Duration) (string, error) {
+	url := "http://127.0.0.1:" + port + "/api/version"
+	c := &http.Client{Timeout: 5 * time.Second}
+	deadline := time.Now().Add(timeout)
+	var last error
+	for time.Now().Before(deadline) {
+		time.Sleep(2 * time.Second)
+		resp, err := c.Get(url)
+		if err != nil {
+			last = err
+			continue
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			last = fmt.Errorf("%s", resp.Status)
+			continue
+		}
+		var v struct {
+			Version string `json:"version"`
+		}
+		json.Unmarshal(b, &v)
+		if v.Version == "" {
+			v.Version = strings.TrimSpace(string(b))
+		}
+		return v.Version, nil
+	}
+	if last == nil {
+		last = fmt.Errorf("no answer within %s", timeout)
+	}
+	return "", last
+}
+
+// postApply is the button the owner presses in the panel: POST /api/update/apply.
+func postApply(port string, timeout time.Duration) error {
+	c := &http.Client{Timeout: timeout}
+	resp, err := c.Post("http://127.0.0.1:"+port+"/api/update/apply", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	logf("apply call: %s %s", resp.Status, strings.TrimSpace(string(b)))
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("%s", resp.Status)
+	}
+	return nil
 }
 
 // installedVersion runs the installed backend with --version: the only honest answer to
@@ -177,11 +321,19 @@ func mustVersion(install string) string {
 	return v
 }
 
-func diagnostics(work, install string) string {
+func diagnostics(work, install, appLog string) string {
 	var b strings.Builder
+	if data, err := os.ReadFile(appLog); err == nil {
+		fmt.Fprintf(&b, "\n== %s (the app's own stdout/stderr)\n%s\n", appLog, tail(string(data), 60))
+	} else {
+		fmt.Fprintf(&b, "\n== %s: not written (%v)\n", appLog, err)
+	}
 	for _, p := range []string{
+		filepath.Join(work, "launcher-*.log"),
 		filepath.Join(work, "home-*", "data", "logs", "update.log"),
 		filepath.Join(work, "home-*", "data", "logs", "restart.log"),
+		filepath.Join(install, "data", "logs", "update.log"),
+		filepath.Join(install, "data", "logs", "restart.log"),
 		install + "-swap.log",
 	} {
 		m, _ := filepath.Glob(p)
@@ -190,40 +342,69 @@ func diagnostics(work, install string) string {
 			if err != nil {
 				continue
 			}
-			lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-			if len(lines) > 40 {
-				lines = lines[len(lines)-40:]
-			}
-			fmt.Fprintf(&b, "\n== %s\n%s\n", f, strings.Join(lines, "\n"))
+			fmt.Fprintf(&b, "\n== %s\n%s\n", f, tail(string(data), 40))
 		}
 	}
+	for _, d := range []string{work, install, filepath.Join(install, "_internal")} {
+		fmt.Fprintf(&b, "\n== listing %s\n%s\n", d, listDir(d))
+	}
 	if b.Len() == 0 {
-		return "(no update.log / restart.log / swap log was written)"
+		return "(nothing was written at all: no app log, no update.log, no restart.log)"
+	}
+	return b.String()
+}
+
+func tail(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\r\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func listDir(dir string) string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return "(no such folder: " + err.Error() + ")"
+	}
+	var b strings.Builder
+	for _, e := range ents {
+		info, _ := e.Info()
+		sz := int64(-1)
+		if info != nil {
+			sz = info.Size()
+		}
+		fmt.Fprintf(&b, "  %s (%d bytes, dir=%v)\n", e.Name(), sz, e.IsDir())
 	}
 	return b.String()
 }
 
 // newReleaseServer answers the two requests the updater makes: the releases list and the
 // asset downloads. Nothing else is served.
-func newReleaseServer(zb []byte, sum, tag string) (*http.Server, string) {
+func newReleaseServer(zb []byte, sum, tag, asset string) (*http.Server, string) {
 	mux := http.NewServeMux()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		panic(err)
 	}
 	base := "http://" + ln.Addr().String()
-	asset := base + "/dl/Zaynox-windows-amd64-native.zip"
+	dl := base + "/dl/" + asset
 	mux.HandleFunc("/repos/essamido52/company-app/releases", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode([]map[string]any{{
 			"tag_name": tag, "prerelease": true, "body": "native update proof",
 			"assets": []map[string]string{
-				{"name": "Zaynox-windows-amd64-native.zip", "browser_download_url": asset},
-				{"name": "Zaynox-windows-amd64-native.zip.sha256", "browser_download_url": asset + ".sha256"},
+				{"name": asset, "browser_download_url": dl},
+				{"name": asset + ".sha256", "browser_download_url": dl + ".sha256"},
 			},
 		}})
 	})
-	mux.HandleFunc("/dl/Zaynox-windows-amd64-native.zip", func(w http.ResponseWriter, r *http.Request) { w.Write(zb) })
-	mux.HandleFunc("/dl/Zaynox-windows-amd64-native.zip.sha256", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(sum + "\n")) })
+	mux.HandleFunc("/dl/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sha256") {
+			w.Write([]byte(sum + "\n"))
+			return
+		}
+		w.Write(zb)
+	})
 	srv := &http.Server{Handler: mux}
 	go srv.Serve(ln)
 	return srv, base
