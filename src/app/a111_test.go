@@ -96,3 +96,12 @@ func TestPlanPageSurvivesAnEmptyPlan(t *testing.T) {
 		t.Fatal("ledger() must accept a null answer")
 	}
 }
+
+// A real browser could not click the "change" buttons of the shortcuts table: the card was too narrow and
+// the table overflowed under the next card. The card now takes its own row.
+func TestShortcutsCardTakesItsOwnRow(t *testing.T) {
+	b, _ := os.ReadFile("ui/index.html")
+	if !strings.Contains(string(b), `id="shc" style="flex:1 1 100%"`) {
+		t.Fatal("the shortcuts card must take the whole row")
+	}
+}

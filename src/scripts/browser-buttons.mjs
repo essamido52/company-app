@@ -43,9 +43,9 @@ setTimeout(() => { gaveUp = true; console.error(`FAIL watchdog: stuck in phase "
 
 // Buttons whose whole job is outside the page (file chooser, microphone) or that only toggle a view
 // the test cannot observe. Every entry needs a reason.
-const IDLE_OK = [
-  [/^$/, 'icon-only buttons are matched by title below'],
-];
+// Skipped, with the reason: the click only opens an OS file chooser, or only hands text to the speech engine
+// (that one is covered by F-A144 in browser-features.mjs).
+const SKIP = (info) => /\.click\(\)/.test(info.onclick) || info.title === 'اقراها بصوت' || /^رفع ملف/.test(info.title) || info.title === 'كلام صوتي'; // the microphone needs a real device and permission
 const launch = { headless: true, timeout: 30000, args: ['--no-sandbox', '--disable-dev-shm-usage', '--zx-marker=' + MARKER] };
 if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
 else if (process.env.ZX_BROWSER_CHANNEL) launch.channel = process.env.ZX_BROWSER_CHANNEL; // the Chrome already installed on the machine, no download
@@ -70,7 +70,9 @@ await page.route('**/api/**', (r) => {
   const u = new URL(req.url());
   if (req.method() === 'GET' && !/\/(quick-ask|translate|explain|analyze)/.test(u.pathname)) { calls.push('GET ' + u.pathname); return r.continue(); }
   calls.push(req.method() + ' ' + u.pathname);
-  r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, answer: 'x', message: 'x', added: 1, resend: 'x', items: [] }) });
+  // the shapes the page reads from a few answers (a bare {ok:true} would make the page code throw on a missing field)
+  const shaped = /\/api\/update\/check$/.test(u.pathname) ? { ok: true, info: { current: '0.0', available: false, checked_at: 'x' }, apply: {} } : { ok: true, answer: 'x', message: 'x', added: 1, resend: 'x', items: [] };
+  r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(shaped) });
 });
 let history = [{ who: 'user', text: 'سؤال' }, { who: 'company', text: 'رد' }];
 await page.route('**/api/chat/history*', (r) => { calls.push('GET /api/chat/history'); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(history) }); });
@@ -84,7 +86,14 @@ const SELECT = '#v button, #v [onclick], #v input[type=button], #v input[type=su
 const label = (el) => (el.innerText || el.value || el.title || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
 async function openPage(k) {
   await page.evaluate((k) => { PRJ = 'demo'; localStorage.setItem('prj', 'demo'); go(k); }, k);
-  await page.waitForTimeout(700);
+  // the page keeps drawing for a moment (history, cards): wait until the number of controls stops changing
+  let last = -1;
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(150);
+    const c = await page.locator(SELECT).count();
+    if (c === last && i > 1) break;
+    last = c;
+  }
 }
 for (const k of ['chat', 'plan', 'set']) {
   phase = 'page ' + k;
@@ -96,19 +105,20 @@ for (const k of ['chat', 'plan', 'set']) {
     await openPage(k);
     const btn = page.locator(SELECT).nth(i);
     if (!(await btn.count())) continue;
-    const info = await btn.evaluate((el) => ({ t: (el.innerText || el.value || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40), title: el.title || '', dis: !!el.disabled, vis: !!(el.offsetWidth || el.offsetHeight), tag: el.tagName, type: el.type || '' }));
+    const info = await btn.evaluate((el) => ({ t: (el.innerText || el.value || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40), title: el.title || '', dis: !!el.disabled, vis: !!(el.offsetWidth || el.offsetHeight), tag: el.tagName, type: el.type || '', onclick: el.getAttribute('onclick') || '' }));
     if (info.dis || !info.vis) continue;
-    if (info.type === 'file' || /رفع ملف|مرفق/.test(info.title)) continue; // opens an OS file chooser
+    if (SKIP(info)) { rec.skipped = (rec.skipped || 0) + 1; continue; }
+    await page.evaluate(() => { document.querySelectorAll('body > .card.ok, body > .card.bad').forEach((t) => t.remove()); const a = document.getElementById('fsq'); if (a) a.value = 'x'; const c = document.getElementById('ct'); if (c) c.value = 'اختبار'; });
     const before = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length);
     const nCalls = calls.length, nErr = errors.length;
     let dialog = false;
     const onD = () => { dialog = true; }; page.once('dialog', onD);
-    try { await btn.click({ timeout: 4000, noWaitAfter: true }); } catch (e) { rec.noEffect.push(`${info.t || info.title || '#' + i}: not clickable (${e.message.split('\n')[0].slice(0, 60)})`); continue; }
-    await page.waitForTimeout(450);
+    try { await btn.click({ timeout: 2500, noWaitAfter: true }); } catch (e) { rec.noEffect.push(`${info.t || info.title || '#' + i}: not clickable (${e.message.replace(/\n/g, " ").slice(0, 400)})`); continue; }
+    await page.waitForTimeout(300);
     page.off('dialog', onD);
     rec.clicked++;
     const after = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length).catch(() => before);
-    const toast = await page.evaluate(() => !!document.querySelector('.toast, #toast')).catch(() => false);
+    const toast = await page.evaluate(() => !!document.querySelector('body > .card.ok, body > .card.bad')).catch(() => false);
     const fresh = errors.slice(nErr);
     if (fresh.length) rec.errs.push(`${info.t || info.title}: ${fresh[0]}`);
     else if (calls.length === nCalls && after === before && !dialog && !toast) rec.noEffect.push(info.t || info.title || '#' + i);
