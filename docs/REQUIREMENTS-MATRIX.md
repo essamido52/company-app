@@ -1,8 +1,8 @@
 # Requirement to test matrix
 
-**Summary: 67 requirements, 63 covered, 4 uncovered, 94.0% covered.**  Unclear (not counted): 9.
+**Summary: 67 requirements, 62 covered, 5 uncovered, 92.5% covered.**  Unclear (not counted): 9.
 
-Whole go test run: 639 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
+Whole go test run: 634 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
 
 Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).
 
@@ -36,8 +36,8 @@ Rules: COVERED needs every listed test to exist, run and pass, and the test must
 | A19 | نطاق | كل المزودين اللي بحد مجاني | COVERED | go:TestFreeTierProvidersAreReady | scope from the code: 9 free-tier providers in the defaults (openrouter, nvidia, google, cloudflare, puter, groq, cerebras, mistral, huggingface); each is enabled with signup link and steps; custom is a local gateway |
 | A20 | جهاز | وضعين للوصول: فولدرات المشروع بس، أو الجهاز كله | UNCOVERED | - | no code found for a project-only vs whole-machine switch |
 | A21 | جهاز | الأوامر الخطرة محتاجة موافقته | COVERED | go:TestRolepermAutoapproveTiers<br>go:TestAutoApproveGatesWritesWhenConfigured |  |
-| A22 | عربي | الأخطاء والشروحات بعربي سليم من غير نص معكوس أو مكسور | UNCOVERED (test missing/failing) | go:TestShapeLineEndToEnd<br>go:TestBidiOrderKeepsNumbersReadable<br>go:TestStreamCMarkdownDirection<br>e2e:E17-pdf-export-and-extraction<br>e2e:B22-browser-arabic-rendering | PDF and markdown proved by Go tests; the browser page is measured in headless Chromium on both OS (shaping, ligature, no missing-glyph boxes, RTL order, screenshot artifact). The native Qt shell is a separate surface and is not covered here / e2e B22-browser-arabic-rendering has no result |
-| A23 | عربي | البرنامج يفهم العامية المصرية ويحولها لتعليمات تقنية | COVERED (by committed evidence, not a CI result) | e2e:E09-full-run-to-done<br>evidence:B23-real-model.json | covered by committed evidence docs/evidence/B23-real-model.json: real model run out of band on commit ad7476b with the owner's key (5 of 5 sentences); not a CI result. Re-produce with real-model.yml |
+| A22 | عربي | الأخطاء والشروحات بعربي سليم من غير نص معكوس أو مكسور | UNCOVERED (weak test) | go:TestShapeLineEndToEnd<br>go:TestBidiOrderKeepsNumbersReadable<br>go:TestStreamCMarkdownDirection<br>e2e:E17-pdf-export-and-extraction | proved for PDF and markdown; the browser UI rendering is not tested |
+| A23 | عربي | البرنامج يفهم العامية المصرية ويحولها لتعليمات تقنية | UNCOVERED (weak test) | e2e:E09-full-run-to-done | proves the intake prompt is sent; understanding needs a real model, not a fake |
 | A24 | تحسين | البرنامج يستخدم الموديلات يحدّث ويوسّع نفسه | UNCOVERED (weak test) | go:TestSelfReviewFindsRealProblems | SelfReviewDecisionIsRecordedNotApplied: findings are recorded, nothing is applied; see U04 |
 | A25 | معاينة | معاينة حية لما بيتبني | COVERED | go:TestEditAppendsItemAndPreviewInjectsPicker<br>e2e:E11-live-preview-route | E11 now writes an index.html and requires the preview route to serve it with 200 |
 | A26 | معاينة | يختار عنصر بالضغط ويطلب تعديل بالعربي | COVERED | go:TestEditAppendsItemAndPreviewInjectsPicker |  |
