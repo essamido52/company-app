@@ -385,6 +385,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerExtras(mux)
 	g.registerProtocols(mux)
 	g.registerDiscovery(mux)
+	g.registerInventory(mux)
 	g.registerSettings(mux)
 	g.registerGatewayAuth(mux)
 	g.registerQuota(mux)
@@ -480,6 +481,7 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 		ModelCount, StrongCount int
 		Bridge                  string `json:"bridge,omitempty"`
 		UsageTotal              int    `json:"usage_total"`
+		ModelsAt                string `json:"models_at,omitempty"` // when the model list was last read
 	}
 	// only count models that actually answered the last probe (when a probe has run)
 	working := map[string]bool{}
@@ -494,7 +496,7 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	var ps []provOut
 	for _, p := range g.Providers {
-		po := provOut{Provider: p}
+		po := provOut{Provider: p, ModelsAt: g.modelsAt[p.ID]}
 		switch {
 		case isPuterProvider(p):
 			po.Bridge = "جسر التوافق مدمج: بيشتغل تلقائي بالمسار المجاني الرسمي أول ما تضيف التوكن"
@@ -544,7 +546,11 @@ func (g *Gateway) handleStatus(w http.ResponseWriter, r *http.Request) {
 	for k, v := range g.usage {
 		usageCopy[k] = v
 	}
-	jsonOut(w, map[string]any{"providers": ps, "accounts": accs, "now": now.Format("15:04:05"), "runs": runs, "need_router_key": g.needRouterKey, "active": active, "active_prov": activeProv, "working_strong": workingStrong, "usage": usageCopy, "gateway": "http://" + listenAddr + "/v1", "gate_count": GateCount()})
+	routerKeyAt := ""
+	if !g.routerKeyAt.IsZero() {
+		routerKeyAt = g.routerKeyAt.Format("15:04")
+	}
+	jsonOut(w, map[string]any{"providers": ps, "accounts": accs, "now": now.Format("15:04:05"), "runs": runs, "need_router_key": g.needRouterKey, "need_router_key_at": routerKeyAt, "active": active, "active_prov": activeProv, "working_strong": workingStrong, "usage": usageCopy, "gateway": "http://" + listenAddr + "/v1", "gate_count": GateCount()})
 }
 
 func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {

@@ -64,6 +64,9 @@ func (p Paths) Accounts() string   { return filepath.Join(p.Config(), "accounts.
 func (p Paths) MasterKey() string  { return filepath.Join(p.Data(), "master.key") }
 func (p Paths) Logs() string       { return filepath.Join(p.Data(), "logs") }
 func (p Paths) ModelCache() string { return filepath.Join(p.Data(), "models-cache.json") }
+
+// ModelsScan holds when each provider's model list was last read, and how it went.
+func (p Paths) ModelsScan() string { return filepath.Join(p.Data(), "models-scan.json") }
 func (p Paths) State() string      { return filepath.Join(p.Data(), "state.json") }
 func (p Paths) Settings() string   { return filepath.Join(p.Data(), "settings.json") }
 func (p Paths) SemCache() string   { return filepath.Join(p.Data(), "sem-cache.json") }
@@ -157,6 +160,7 @@ type Gateway struct {
 	lastUsed       string // the model that last answered a real request (the active model)
 	lastUsedProv   string
 	needRouterKey  bool
+	routerKeyAt    time.Time // when the 9Router probe last found it answering without a usable key
 	envCache       []EnvItem
 	envAt          time.Time
 	envBusy        bool
@@ -172,4 +176,7 @@ type Gateway struct {
 	importSig      string
 	mcp            *mcpState
 	scout          *scoutState
+	inv            invState
+	invMu          sync.Mutex
+	modelsAt       map[string]string // provider id -> "when · result" of the last model list read
 }

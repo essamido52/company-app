@@ -48,6 +48,7 @@ func openCodeConfigs() []string {
 	home, _ := os.UserHomeDir()
 	cfg, _ := os.UserConfigDir()
 	var out []string
+	seen := map[string]bool{}
 	for _, p := range []string{
 		filepath.Join(cfg, "opencode", "opencode.json"),
 		filepath.Join(cfg, "opencode", "opencode.jsonc"),
@@ -55,7 +56,8 @@ func openCodeConfigs() []string {
 		filepath.Join(home, ".config", "opencode", "opencode.jsonc"),
 		filepath.Join(home, ".opencode", "opencode.json"),
 	} {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && !seen[filepath.Clean(p)] {
+			seen[filepath.Clean(p)] = true
 			out = append(out, p)
 		}
 	}

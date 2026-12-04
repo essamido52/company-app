@@ -68,17 +68,32 @@ func (g *Gateway) opsSnapshot() []opStatus {
 	}
 	ops = append(ops, op)
 
-	// tool absorption (OpenCode import)
+	// tool absorption (OpenCode import). What is on this machine is read now, from the
+	// files themselves, every time this is shown. data/import.json is only a history of
+	// the last import, shown with its date, never as the current state.
 	g.mu.Lock()
 	imp := g.lastImport
 	g.mu.Unlock()
 	op = opStatus{ID: "import", Title: "استيراد الأدوات (OpenCode)"}
-	if imp.When == "" {
+	nOC, goneOC, scanAt := g.inventoryPresent("opencode-config")
+	switch {
+	case scanAt == "":
+		op.State, op.Detail = "idle", "لسه ماحصلش فحص للجهاز، فمش عارف لو OpenCode موجود"
+	case nOC == 0:
 		op.State = "idle"
-		op.Detail = "لسه ماحصلش استيراد"
-	} else {
+		op.Detail = "OpenCode مش موجود على الجهاز (آخر فحص " + scanAt + ")"
+		if goneOC > 0 {
+			op.Detail = "OpenCode اتشال من الجهاز (آخر فحص " + scanAt + "). الحسابات اللي اتستوردت منه فضلت محفوظة هنا، ومصدرها OpenCode ومش موجود دلوقتي"
+		}
+		if imp.When != "" {
+			op.Detail += ". آخر استيراد: " + imp.When
+			op.When = imp.When
+		}
+	case imp.When == "":
+		op.State, op.Detail = "idle", fmt.Sprintf("OpenCode موجود (%d ملف إعدادات، آخر فحص %s). لسه ماحصلش استيراد", nOC, scanAt)
+	default:
 		op.State = "done"
-		op.Detail = strings.Join(imp.Notes, " · ")
+		op.Detail = fmt.Sprintf("OpenCode موجود (%d ملف إعدادات، آخر فحص %s). آخر استيراد %s: %s", nOC, scanAt, imp.When, strings.Join(imp.Notes, " · "))
 		op.When = imp.When
 	}
 	ops = append(ops, op)

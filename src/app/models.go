@@ -140,6 +140,7 @@ func (g *Gateway) RefreshModels() map[string]string {
 			g.DesignModels[p.ID] = mergeModels(g.DesignModels[p.ID], d)
 			g.mu.Unlock()
 			out[p.ID] = "قائمة ثابتة من الإعدادات"
+			g.markModelsRead(p.ID, out[p.ID])
 			continue
 		}
 		var a *Account
@@ -155,6 +156,7 @@ func (g *Gateway) RefreshModels() map[string]string {
 		ids, err := g.fetchModels(p, *a)
 		if err != nil {
 			out[p.ID] = "فشل: " + redact(err.Error())
+			g.markModelsRead(p.ID, out[p.ID])
 			continue
 		}
 		u, d := g.filterUseful(ids)
@@ -163,6 +165,7 @@ func (g *Gateway) RefreshModels() map[string]string {
 		g.DesignModels[p.ID] = mergeModels(g.DesignModels[p.ID], d)
 		g.mu.Unlock()
 		out[p.ID] = "تمام"
+		g.markModelsRead(p.ID, out[p.ID])
 	}
 	g.mu.Lock()
 	writeJSON(g.P.ModelCache(), g.Models)
@@ -170,6 +173,22 @@ func (g *Gateway) RefreshModels() map[string]string {
 	g.mu.Unlock()
 	g.pruneModels() // capability filter: remove what should never be called
 	return out
+}
+
+// markModelsRead records when a provider's model list was read and how it went, so the
+// screen can say "آخر فحص" instead of claiming a live state.
+func (g *Gateway) markModelsRead(provider, result string) {
+	g.mu.Lock()
+	if g.modelsAt == nil {
+		g.modelsAt = map[string]string{}
+	}
+	g.modelsAt[provider] = time.Now().Format("2006-01-02 15:04") + " · " + result
+	cp := map[string]string{}
+	for k, v := range g.modelsAt {
+		cp[k] = v
+	}
+	g.mu.Unlock()
+	writeJSON(g.P.ModelsScan(), cp)
 }
 
 func (g *Gateway) fetchModels(p Provider, a Account) ([]string, error) {
@@ -214,6 +233,12 @@ func (g *Gateway) loadModelCache() {
 	if readJSON(g.P.ModelCache(), &m) == nil && m != nil {
 		g.mu.Lock()
 		g.Models = m
+		g.mu.Unlock()
+	}
+	var at map[string]string
+	if readJSON(g.P.ModelsScan(), &at) == nil && at != nil {
+		g.mu.Lock()
+		g.modelsAt = at
 		g.mu.Unlock()
 	}
 }

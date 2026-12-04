@@ -176,6 +176,17 @@ func (g *Gateway) registerDesktop(mux *http.ServeMux) {
 	mux.HandleFunc("/api/linux/status", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, cachedWSL())
 	})
+	// explicit refresh: drop the cached answer and look again now
+	mux.HandleFunc("/api/linux/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeErr(w, 405, "POST only")
+			return
+		}
+		wslCache.mu.Lock()
+		wslCache.at = time.Time{}
+		wslCache.mu.Unlock()
+		jsonOut(w, cachedWSL())
+	})
 	mux.HandleFunc("/api/linux/install", func(w http.ResponseWriter, r *http.Request) {
 		if goosNow != "windows" {
 			writeErr(w, 400, "تثبيت WSL بيكون على ويندوز بس")

@@ -238,9 +238,10 @@ func (g *Gateway) scoutRemote() []mcpServer {
 
 // localService is a dev/AI service already running on the machine that the app can use.
 type localService struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
-	Up   bool   `json:"up"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Up      bool   `json:"up"`
+	Checked string `json:"checked"` // when this connection test was made
 }
 
 // localServiceProbe is one well-known localhost service: name, port, and a cheap path.
@@ -271,7 +272,7 @@ func probeLocalServices(probes []localServiceProbe) []localService {
 		go func(i int, p localServiceProbe) {
 			defer wg.Done()
 			u := fmt.Sprintf("http://127.0.0.1:%d%s", p.Port, p.Path)
-			svc := localService{Name: p.Name, URL: fmt.Sprintf("http://127.0.0.1:%d", p.Port)}
+			svc := localService{Name: p.Name, URL: fmt.Sprintf("http://127.0.0.1:%d", p.Port), Checked: time.Now().Format("15:04:05")}
 			cl := &http.Client{Timeout: 600 * time.Millisecond}
 			if resp, err := cl.Get(u); err == nil {
 				resp.Body.Close()

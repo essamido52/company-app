@@ -127,11 +127,14 @@
 /api/insights
 /api/installers
 /api/installers/run
+/api/inventory
+/api/inventory/refresh
 /api/ledger
 /api/lessons
 /api/library/search
 /api/lintgate
 /api/linux/install
+/api/linux/refresh
 /api/linux/status
 /api/lock/activate
 /api/lock/approve

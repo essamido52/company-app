@@ -6,6 +6,7 @@ package app
 // the scan only reads known install locations.
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -67,6 +68,26 @@ func knownLocalTools() []struct {
 		{"Docker", "", []string{filepath.Join(programFiles, "Docker"), "/usr/bin"}, "نزّل Docker Desktop وشغّله"},
 		{"VS Code", "", []string{filepath.Join(localAppData, "Programs", "Microsoft VS Code"), filepath.Join(programFiles86, "Microsoft VS Code"), "/usr/share/code"}, "نزّله من code.visualstudio.com"},
 	}
+}
+
+// localToolExe is the executable name we look for when detecting a local tool.
+func localToolExe(name string) string {
+	exe := strings.ToLower(strings.ReplaceAll(name, ".", ""))
+	switch name {
+	case "Node.js":
+		exe = "node"
+	case "VS Code":
+		exe = "code"
+	case "Docker":
+		exe = "docker"
+	case "Git":
+		exe = "git"
+	case "Python":
+		exe = "python"
+	case "Ollama":
+		exe = "ollama"
+	}
+	return exe
 }
 
 func onPATH(exe string) bool {
@@ -135,37 +156,38 @@ func (g *Gateway) suggestions() []suggestion {
 				}
 			}
 		}
-		exe := strings.ToLower(strings.ReplaceAll(lt.name, ".", ""))
-		switch lt.name {
-		case "Node.js":
-			exe = "node"
-		case "VS Code":
-			exe = "code"
-		case "Docker":
-			exe = "docker"
-		case "Git":
-			exe = "git"
-		case "Python":
-			exe = "python"
-		case "Ollama":
-			exe = "ollama"
-		}
 		switch {
+		case lt.name == "OpenCode":
+			// from the stored inventory, with the time of the scan that recorded it
+			n, gone, at := g.inventoryPresent("opencode-config")
+			switch {
+			case at == "":
+				s.Status = "لسه ماحصلش فحص للجهاز"
+			case n > 0:
+				s.Status = fmt.Sprintf("موجود: %d ملف إعدادات (آخر فحص %s)", n, at)
+			case gone > 0:
+				s.Status = "اتشال من الجهاز (آخر فحص " + at + ")"
+			default:
+				s.Status = "مش موجود (آخر فحص " + at + ")"
+			}
 		case foundAcc:
 			s.Status = "متظبط وبيتكتشف تلقائي"
-		case exe != "" && onPATH(exe):
-			s.Status = "متثبت وشغال"
 		default:
-			foundFolder := false
-			for _, f := range lt.folders {
-				if folderHasExe(f, exe) {
-					foundFolder = true
-				}
-			}
-			if foundFolder {
-				s.Status = "موجود على الجهاز بس مش مفعّل"
-			} else {
-				s.Status = "مش متثبت"
+			// installed-ness comes from the stored inventory, with the time of the scan
+			// that recorded it. "Installed" never means running.
+			it, ok := g.inventoryItem("local-tool", lt.name)
+			at := g.inventoryLastScan()
+			switch {
+			case at == "":
+				s.Status = "لسه ماحصلش فحص للجهاز"
+			case !ok:
+				s.Status = "مش متثبت (آخر فحص " + at + ")"
+			case it.State != "present":
+				s.Status = "كان متثبت واتشال (آخر ظهور " + it.LastSeen + ")"
+			case it.Detail == "PATH":
+				s.Status = "متثبت على PATH (آخر فحص " + at + "، ماجربتش أشغّله)"
+			default:
+				s.Status = "متثبت في " + it.Detail + " بس مش على PATH (آخر فحص " + at + ")"
 			}
 		}
 		out = append(out, s)

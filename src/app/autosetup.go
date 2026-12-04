@@ -17,6 +17,7 @@ import (
 // autoSetup runs for the life of the process: gateway discovery every minute until one
 // exists, a model probe at start and then daily, and the benchmark after the first probe.
 func (g *Gateway) autoSetup() {
+	g.inventoryLoad() // first run: full inventory; later runs: reconcile with the machine
 	time.Sleep(5 * time.Second)
 	for {
 		g.mu.Lock()
@@ -39,10 +40,8 @@ var keyRe = regexp.MustCompile(`(?i)["']?(?:api[-_]?key|api[-_]?token|auth[-_]?t
 func routerKeys() []string {
 	home, _ := os.UserHomeDir()
 	cfg, _ := os.UserConfigDir()
-	dirs := []string{
-		filepath.Join(cfg, "9router"), filepath.Join(cfg, "9Router"),
-		filepath.Join(home, ".9router"), filepath.Join(home, ".config", "9router"),
-	}
+	dirs := routerConfigDirs()
+	_, _ = home, cfg
 	var out []string
 	seen := map[string]bool{}
 	for _, d := range dirs {
@@ -87,6 +86,10 @@ var localGateways = []struct {
 
 // tryDetectGateway finds local gateways, works out their keys, and adds them as accounts.
 func (g *Gateway) tryDetectGateway() {
+	// the flag is re-derived on every pass: it must not outlive the probe that set it
+	g.mu.Lock()
+	g.needRouterKey = false
+	g.mu.Unlock()
 	for _, gw := range localGateways {
 		g.mu.Lock()
 		exists := false
@@ -101,7 +104,11 @@ func (g *Gateway) tryDetectGateway() {
 		}
 		keys := []string{""}
 		if !gw.Keyless {
-			keys = append(keys, routerKeys()...)
+			// config files are only read when the inventory records a 9Router config as present
+			// (or no scan was taken yet): a removed config is not read, and not trusted
+			if n, _, at := g.inventoryPresent("9router-config"); at == "" || n > 0 {
+				keys = append(keys, routerKeys()...)
+			}
 		}
 		for _, k := range keys {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -120,6 +127,7 @@ func (g *Gateway) tryDetectGateway() {
 			if resp.StatusCode == 401 || resp.StatusCode == 403 {
 				g.mu.Lock()
 				g.needRouterKey = true // it answers, but no config key worked: ask once in the UI
+				g.routerKeyAt = time.Now()
 				g.mu.Unlock()
 				continue
 			}
@@ -145,5 +153,15 @@ func (g *Gateway) tryDetectGateway() {
 			}
 			break
 		}
+	}
+}
+
+// routerConfigDirs are the places a local 9Router keeps its config.
+func routerConfigDirs() []string {
+	home, _ := os.UserHomeDir()
+	cfg, _ := os.UserConfigDir()
+	return []string{
+		filepath.Join(cfg, "9router"), filepath.Join(cfg, "9Router"),
+		filepath.Join(home, ".9router"), filepath.Join(home, ".config", "9router"),
 	}
 }

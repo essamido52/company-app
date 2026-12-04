@@ -221,6 +221,6 @@ func (g *Gateway) registerProbe(mux *http.ServeMux) {
 		}
 		ps.mu.Lock()
 		defer ps.mu.Unlock()
-		jsonOut(w, map[string]any{"running": ps.Running, "total": ps.Total, "done": ps.Done, "ok": ps.OK, "limited": ps.Limited, "failed": ps.Failed, "failures": ps.Failures, "working": ps.Working, "started": ps.Started})
+		jsonOut(w, map[string]any{"running": ps.Running, "total": ps.Total, "done": ps.Done, "ok": ps.OK, "limited": ps.Limited, "failed": ps.Failed, "failures": ps.Failures, "working": ps.Working, "started": ps.Started, "finished": ps.Finished})
 	})
 }

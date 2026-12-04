@@ -355,7 +355,11 @@ func (g *Gateway) mcpRefresh() {
 		st.mu.Unlock()
 	}()
 	seen := map[string]bool{}
-	paths := append(append(mcpConfigPaths(), mcpConfigPathsDiscovered()...), filepath.Join(g.P.Config(), "mcp.json"))
+	// the config files come from the stored inventory (present ones only). This scan has
+	// always read the disk, so the mcp-config kind is reconciled first and what it finds
+	// is recorded; a config that is gone is marked removed and is not read again.
+	g.inventorySyncKind("mcp-config", "mcp-scan")
+	paths := append(g.inventoryIDs("mcp-config"), filepath.Join(g.P.Config(), "mcp.json"))
 	seenPath := map[string]bool{}
 	var defs []mcpServer
 	for _, path := range paths {
@@ -500,8 +504,10 @@ func (g *Gateway) registerMCP(mux *http.ServeMux) {
 		for i := range servers {
 			servers[i].Env = nil // env values can hold keys: never serve them
 		}
-		scanned := len(mcpConfigPaths()) + len(mcpConfigPathsDiscovered()) + 1 // +1: our own config/mcp.json
-		jsonOut(w, map[string]any{"servers": servers, "scanned_configs": scanned,
-			"local_services": probeLocalServices(localServiceProbes), "extensions": discoverExtensions()})
+		// configs and extensions come from the stored inventory, with the time of its last scan
+		nCfg, _, scanAt := g.inventoryPresent("mcp-config")
+		jsonOut(w, map[string]any{"servers": servers, "scanned_configs": nCfg + 1, // +1: our own config/mcp.json
+			"inventory_last_scan": scanAt,
+			"local_services":      probeLocalServices(localServiceProbes), "extensions": g.inventoryIDs("editor-extension")})
 	})
 }
