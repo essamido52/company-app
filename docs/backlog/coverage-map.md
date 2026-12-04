@@ -11,7 +11,7 @@
 | 🟡 جزئي | واحد من تلاتة: (أ) جزء من البند مبني وجزء ناقص، (ب) الكود موجود بس مفيش اختبار بيثبته، (ج) متجرّب على جزء من الحالة بس. |
 | ❌ مش مبني | مفيش كود بيعمل البند. |
 
-الأرقام: **242 بند** في الأقسام 1–14. منهم **129 مبني ومتجرّب**، **81 جزئي**، **32 مش مبني** (نسبة التغطية الكاملة 53.3%).
+الأرقام (محدّثة 4 ديسمبر 6:47 م بعد z8 + القسم 8): **242 بند** في الأقسام 1–14. منهم **143 مبني ومتجرّب**، **88 جزئي**، **11 مش مبني** (نسبة التغطية الكاملة 59.1%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
 
 ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **235 بند قابل للبناء**، منهم 127 مبني ومتجرّب، 76 جزئي، 32 مش مبني (54.0%).
 
@@ -21,19 +21,19 @@
 |---|---|---|---|---|
 | 1. فكرة البرنامج: مزودين وحسابات ونماذج | 19 | 7 | 10 | 2 |
 | 2. التبديل التلقائي والترتيب والاختبار | 15 | 7 | 8 | 0 |
-| 3. الشركة: فرق ومدير وقواعد وذاكرة | 19 | 12 | 5 | 2 |
+| 3. الشركة: فرق ومدير وقواعد وذاكرة | 19 | 13 | 5 | 1 |
 | 4. الواجهة والتصميم والعرض الحي | 17 | 6 | 10 | 1 |
 | 5. التحديث والتثبيت والتخزين والنقل | 9 | 5 | 3 | 1 |
 | 6. الوصول للجهاز | 5 | 2 | 3 | 0 |
 | 7. اقتراحات 2 ديسمبر | 19 | 16 | 3 | 0 |
-| 8. ميزات وإضافات 3 ديسمبر (8.1–8.5) | 108 | 62 | 25 | 21 |
+| 8. ميزات وإضافات 3 ديسمبر (8.1–8.5) | 108 | 75 | 32 | 1 |
 | 9. العدة والقدرات | 3 | 2 | 0 | 1 |
 | 10. التسويق والنشر | 4 | 1 | 3 | 0 |
 | 11. البرامج الثلاثة | 8 | 4 | 1 | 3 |
 | 12. الاختبار وطريقة الشغل | 7 | 3 | 3 | 1 |
 | 13. قرارين 4 ديسمبر | 2 | 0 | 2 | 0 |
 | 14. قواعد ثابتة (مش ميزات) | 7 | 2 | 5 | 0 |
-| **الإجمالي** | **242** | **129** | **81** | **32** |
+| **الإجمالي** | **242** | **143** | **88** | **11** |
 
 ## التفصيل بند بند
 
@@ -92,7 +92,7 @@
 | 39 | قاعدة أخطاء محلية في مجلد البرنامج: أي خطأ ظهر واتحل يتحفظ كصيغة عامة (سببه إيه)، والنماذج ترجع له وماتكررهوش | ✅ مبني ومتجرّب | memory.go (lessons) | go:TestLessonsInjectOnlyRelevant; go:TestFullFlowWithRetriesReviewAndLessons |  |
 | 40 | ملف يتقرا مرة واحدة والخطوات تتحفظ، من غير هدر توكن وبدون تلخيص عشوائي. الخطة وخريطة الملفات والمجلدات والم… | ✅ مبني ومتجرّب | memory.go (قراءة مرة واحدة)، company.go (الخطة) | go:TestReadOnceUntilChanged; go:TestPlanMapGate; go:TestEnginePromptCarriesTeamRoles |  |
 | 41 | حفظ بعد كل خطوة، وبعد أي قطع (زي النت) يكمل من آخر نقطة، من غير ما يعيد المراجعة من الأول | 🟡 جزئي | memory.go، engine.go | go:TestCheckpointResume | الـcheckpoint بيتحفظ عند قبول عنصر بس، وLatestCheckpoint مش بيتقرأ برّه الاختبارات (A07) |
-| 42 | لو البرنامج اتقفل في نص الشغل، يكمل لوحده لما يفتح من غير ما أدوس "بدء" | ❌ مش مبني | engine.go | — | التشغيل بعد إعادة الفتح محتاج ضغطة Start (U05 محتاج قرار من مو) |
+| 42 | لو البرنامج اتقفل في نص الشغل، يكمل لوحده لما يفتح من غير ما أدوس "بدء" | ✅ مبني ومتجرّب | engine.go | go:TestRunResumesByItselfAfterRestart; go:TestHandPausedRunStaysPausedAfterRestart; go:TestStoppedOrBlockedRunIsNotResumedByItself; e2e:E24 | قرار مو 4 ديس: اللي اتقطع غصب يكمل لوحده، واللي وقفه بإيده يفضل واقف. حالة قطع الإنترنت مش مغطاة |
 | 43 | نسخة احتياطية تلقائية للملفات قبل أي تعديل | ✅ مبني ومتجرّب | memory.go (BackupBeforeWrite/RestoreBackup) | go:TestBackupAndRestore |  |
 | 44 | خطة قبل الشغل: خطة ملفات وخريطة مجلدات وخريطة مراحل. مفيش شغل عشوائي | ✅ مبني ومتجرّب | company.go (/api/plan/generate)، archsplit.go | go:TestPlanMapGate; go:TestArchSplitPick; go:TestArchSplitHTTP |  |
 | 45 | كتالوج تنفيذ مفصّل لكل خطوة (زي كتالوج الجهاز: إزاي تركّب وتشغّل). مواصفات تفصيلية (مقاسات وألوان وسلوك) وت… | 🟡 جزئي | catalog.go، /api/spec/generate | go:TestCatalogSuggestionsAndRefresh | كتالوج أدوات + مواصفات؛ كتالوج تنفيذ مفصّل لكل خطوة بمواصفات (مقاسات/ألوان/سلوك) مش موجود |
@@ -180,7 +180,7 @@
 | # | البند | الحالة | مكانه في الكود | الاختبار اللي بيغطيه | ملاحظة |
 |---|---|---|---|---|---|
 | 104 | اكتشاف موديلات OpenRouter المجانية من غير مفتاح | 🟡 جزئي | extras.go (/api/discover/free-models) | go:TestModelDiscoveryFreeFilter | الراوت موجود؛ مفيش اختبار إنه بيجيب قايمة OpenRouter المجانية من غير مفتاح |
-| 105 | معرفة المزود تلقائي من شكل المفتاح | ❌ مش مبني | — | — | مفيش استنتاج مزود من شكل المفتاح (keyLike في router.go للتنقيح بس) |
+| 105 | معرفة المزود تلقائي من شكل المفتاح | ✅ مبني ومتجرّب | s8.go | go:TestGuessProviderFromKeyShape; go:TestGuessRouteNeverEchoesOrStoresTheKey | تخمين من البادئة الموثقة (OpenRouter وGroq وNVIDIA وGoogle وCerebras وHugging Face)، ومش بيختار لوحده. Mistral وCloudflare مالهمش بادئة فمش بيتخمنوا |
 | 106 | زرار "افحص كل الحسابات" مرة واحدة | ✅ مبني ومتجرّب | extras.go، صفحة المزودين | go:TestCheckAllAccounts; go:TestAuditProvidersPageButtons |  |
 | 107 | يوريني الموديل الموقوف هيرجع الساعة كام | ✅ مبني ومتجرّب | router.go، limitbars.go، /api/cooldowns | go:TestUsageTodayRoutingCooldowns; go:TestStreamD_LimitBars |  |
 | 108 | عداد طلبات النهارده لكل مزود | ✅ مبني ومتجرّب | usagehistory.go (/api/usage/today) | go:TestStreamCUsageHistoryFromLogs |  |
@@ -188,7 +188,7 @@
 | 110 | تصدير المحادثة كملف | ✅ مبني ومتجرّب | chatexport.go | go:TestStreamCChatExportHandler; go:TestStreamCChatMarkdown |  |
 | 111 | استيراد وتصدير القواعد | ✅ مبني ومتجرّب | rules.go، /api/rules/export|import | go:TestRulesRoundtrip |  |
 | 112 | تنبيه لما المساحة تتملي (وليه الموديل ده تحديدا) ويوريني آخر محاولات التوجيه وليه اتخطى مزود | ✅ مبني ومتجرّب | router.go (/api/routing/recent)، limitbars.go | go:TestStopMessageNamesTheMissingCapability; go:TestStreamD_LimitBars; go:TestUsageTodayRoutingCooldowns |  |
-| 113 | زرار يفتح فولدر المشروع | ❌ مش مبني | — | — | مفيش راوت أو زرار بيفتح فولدر المشروع (xdg-open مستخدم لفتح المتصفح بس) |
+| 113 | زرار يفتح فولدر المشروع | ✅ مبني ومتجرّب | s8.go | go:TestOpenProjectFolderIsOwnerGatedAndConfinedToTheProject | بيفتح فولدر المشروع بس، من واجهة البرنامج بس. الفتح الفعلي بمدير الملفات متجرّبش (الاختبار بيستبدله) |
 | 114 | تقسيم المهمة الكبيرة لأجزاء مترتبة وتنفيذ كل جزء لوحده | ✅ مبني ومتجرّب | archsplit.go | go:TestArchSplitPick; go:TestArchSplitHTTP |  |
 | 115 | كاش دايم: نفس الطلب يرجع فورا. وكاش بالمعنى (اختياري وبعلامة واضحة) | ✅ مبني ومتجرّب | settings.go (semantic_cache)، semsearch.go | go:TestSemCacheLookupStore; go:TestSemCacheDisabledMeansNoStore |  |
 | 116 | تخصص كل موديل (كود، ترجمة، تحليل) من نتايج حقيقية | ✅ مبني ومتجرّب | specialize.go | go:TestSpecializeClassify; go:TestSpecializeLearnsFromRecordsAndLogs |  |
@@ -216,26 +216,26 @@
 | 138 | التقييم بعد كل مهمة يتعلم منه ذوقي | 🟡 جزئي | wave2.go (/api/feedback) | go:TestFeedbackRecordAndAverage | بيسجل التقييم ويحسب المتوسط؛ «يتعلم منه ذوقي» مش مبني |
 | 139 | ملعب موديلات: تجرب وتقارن موديلين جنب بعض | ✅ مبني ومتجرّب | playground.go، abtest.go | go:TestStreamD_Playground; go:TestABRunComparesTwoLiveModels |  |
 | 140 | مكتبة برومبتات بمتغيرات | ✅ مبني ومتجرّب | promptlib.go، /api/d/prompts/render | go:TestStreamD_PromptLib |  |
-| 141 | تفريع المحادثة من أي رسالة | ❌ مش مبني | — | — | مفيش تفريع محادثة من رسالة (فيه تراجع undo بس) |
+| 141 | تفريع المحادثة من أي رسالة | ✅ مبني ومتجرّب | chatbranch.go | go:TestChatBranchCopiesUpToTheMessage | الزرار في الصفحة متفحص بـgrep |
 | 142 | بحث شامل في كل المشاريع | 🟡 جزئي | chatsearch.go، semsearch.go | go:TestChatSearchFindsAndRanks | بحث جوه الشات وجوه كل مشروع لوحده؛ بحث شامل عبر كل المشاريع مرة واحدة مش موجود |
 | 143 | مهام مجدولة | ✅ مبني ومتجرّب | scheduled.go | go:TestStreamCScheduleDue; go:TestStreamCScheduleTickRunsCommand |  |
-| 144 | قراءة النتايج بصوت عالي | ❌ مش مبني | — | — | مفيش قراءة صوتية للنتايج (الميكروفون للإدخال بس) |
-| 145 | تقرير قيمة الشغل بالفلوس لو كان مدفوع | ❌ مش مبني | — | — | مفيش تقرير قيمة الشغل بالفلوس |
+| 144 | قراءة النتايج بصوت عالي | 🟡 جزئي | index.html (speakMsg) | go:TestA80ToA87UIWiring | الكود في الصفحة (speechSynthesis المتصفح، من غير خدمة خارجية) والاختبار grep بس، مش مجرّب بصوت |
+| 145 | تقرير قيمة الشغل بالفلوس لو كان مدفوع | 🟡 جزئي | costestimate.go | go:TestStreamD_CostEstimate; go:TestStreamD_CostEstimateHTTP | تقدير بسعر مرجعي مش فاتورة حقيقية، ومكتوب إنه تقدير |
 | 146 | نقل مشروع كحزمة لجهاز تاني بدون مفاتيح | ✅ مبني ومتجرّب | exportpkg.go (بدون مفاتيح) | go:TestStream3ExportPackage; go:TestRepoPackRespectsIgnoreAndSecrets |  |
 | 147 | مؤشر صحة المشروع | ✅ مبني ومتجرّب | healthall.go (/api/d/health) | go:TestStreamD_HealthAll |  |
 | 148 | تتبع الوقت الفعلي لكل مرحلة | ✅ مبني ومتجرّب | tracing.go | go:TestStreamETracing; go:TestStreamETracingEmpty |  |
-| 149 | شغل وقت الفراغ: يحسّن مشاريعك بعد موافقتك | ❌ مش مبني | — | — | مفيش شغل في وقت الفراغ |
-| 150 | وضع تعليمي بلغة بسيطة | ❌ مش مبني | — | — | مفيش وضع تعليمي |
+| 149 | شغل وقت الفراغ: يحسّن مشاريعك بعد موافقتك | ✅ مبني ومتجرّب | idleimprove.go | go:TestIdle* (8 اختبارات) | مقفول افتراضيًا، بموافقة لكل دفعة. الموديل متعمل له stub، مفيش تجربة حقيقية |
+| 150 | وضع تعليمي بلغة بسيطة | ✅ مبني ومتجرّب | simplemode.go | go:TestSimpleModeIsOffByDefaultAndPersists | الواجهة بـgrep |
 | 151 | changelog مقروء لكل مشروع | ✅ مبني ومتجرّب | changelog.go | go:TestStreamCChangelogFromRunLogs |  |
-| 152 | "حاول تاني بتوضيح" | ❌ مش مبني | — | — | مفيش «حاول تاني بتوضيح» |
+| 152 | "حاول تاني بتوضيح" | 🟡 جزئي | index.html (retryClar) | go:TestSection8PageWiring | كود صفحة بس بيعيد استخدام تعديل الرسالة، متفحص بـgrep مش بمتصفح |
 | 153 | أدوار مخصصة تعرّفها بنفسك | ✅ مبني ومتجرّب | personas.go | go:TestStreamD_Personas |  |
 | 154 | فاحص السياق: إيه بالظبط اتبعت للموديل | ✅ مبني ومتجرّب | contextmeter.go | go:TestStreamCContextMeterHandler; go:TestStreamCContextTokens |  |
 | 155 | استيراد repo من GitHub | ✅ مبني ومتجرّب | githubsync.go | go:TestStream3GitHubImport |  |
-| 156 | مقارنة مشروعين | ❌ مش مبني | — | — | مفيش مقارنة مشروعين (runcompare بيقارن تشغيلين) |
+| 156 | مقارنة مشروعين | ✅ مبني ومتجرّب | runcompare.go | go:TestStreamCCompareHandler | بيقارن تشغيل مشروعين |
 | 157 | قوالب مشاريع جاهزة، كمرجع تصميم يتعلم منه البرنامج | 🟡 جزئي | templates.go | go:TestStreamCTemplatesApply | قوالب موجودة كنسخ؛ مرجع تعلّم بدون نسخ مش مبني |
 | 158 | استيراد فولدر من جهازك كمشروع | 🟡 جزئي | filepicker.go، /api/projects/create | go:TestStreamCFilePickerHandler | اختيار فولدر موجود؛ استيراده كمشروع مباشرة مش متجرّب |
-| 159 | لوحة كانبان للخطة | ❌ مش مبني | — | — | مفيش لوحة كانبان |
-| 160 | مولّد أفكار مشاريع بالمجاني | ❌ مش مبني | — | — | مفيش مولّد أفكار مشاريع |
+| 159 | لوحة كانبان للخطة | 🟡 جزئي | index.html | go:TestGroupBIsWiredIntoThePages; go:TestA88ToA99UIFixes | الكانبان في الصفحة، متفحص بـgrep |
+| 160 | مولّد أفكار مشاريع بالمجاني | ✅ مبني ومتجرّب | ideagen.go | go:TestParseIdeaLines; go:TestIdeaGenUsesOneCallAndSavesNothing | الموديل stub |
 | 161 | نسخة ويب خفيفة للموبايل للمتابعة | 🟡 جزئي | lanaccess.go | go:TestStreamD_LanAccess | الواجهة بتتخدم على الشبكة المحلية للموبايل؛ نسخة ويب خفيفة مخصوصة مش موجودة |
 | 162 | نظام إضافات (plugins) تضيفها بنفسك | ✅ مبني ومتجرّب | plugintools.go | go:TestStreamCPluginToolsLoadAndValidate; go:TestStreamCPluginToolRun |  |
 | 163 | مشاريع متوازية بتوزيع عادل | ✅ مبني ومتجرّب | parallelprojects.go | go:TestParallelStartRunsAtMostLimit; go:TestParallelStartUsesPriorityOrder |  |
@@ -243,7 +243,7 @@
 | 165 | تنبؤ الاستهلاك قبل المهمة | ✅ مبني ومتجرّب | costestimate.go، /api/plan/estimate | go:TestPlanEstimateFromRealData |  |
 | 166 | تقييم الرضا بعد كل مهمة | ✅ مبني ومتجرّب | wave2.go (/api/feedback) | go:TestFeedbackRecordAndAverage |  |
 | 167 | لوحة إنتاجيتك عبر الزمن | 🟡 جزئي | heatmap.go، insights.go | go:TestStreamCHeatmapFromLogs; go:TestInsightsFromRealLogs | فيه خريطة نشاط وإحصاءات؛ لوحة إنتاجية عبر الزمن مش موجودة |
-| 168 | ترجمة فورية عربي وإنجليزي | ❌ مش مبني | — | — | langtoggle بيغيّر لغة الواجهة؛ مفيش ترجمة فورية للمحتوى |
+| 168 | ترجمة فورية عربي وإنجليزي | 🟡 جزئي | translate.go | go:TestA80ToA87UIWiring | زرار صريح بنداء موديل واحد. مفيش اختبار على الـbackend نفسه |
 | 169 | لوحة أوامر Ctrl+K | 🟡 جزئي | shortcuts.go | go:TestStreamD_Shortcuts | Ctrl+K مسجّل في قايمة الاختصارات؛ مفيش لوحة أوامر في الواجهة |
 | 170 | شاشة اختصارات | ✅ مبني ومتجرّب | shortcuts.go (/api/d/shortcuts) | go:TestStreamD_Shortcuts |  |
 | 171 | أيقونة tray | ✅ مبني ومتجرّب | traymode.go | go:TestStreamCTrayToggle |  |
@@ -254,26 +254,26 @@
 | 176 | عداد توكن تحت صندوق الكتابة | 🟡 جزئي | contextmeter.go | go:TestStreamCContextTokens | عدّاد التوكن في الـAPI موجود؛ عرضه تحت صندوق الكتابة مش متحقَّق |
 | 177 | تصدير PDF | ✅ مبني ومتجرّب | pdfwrite.go، /api/export/pdf | e2e:E17; go:TestBuildArabicPDFIsARealPDF; go:TestPDFExtractArabicRoundTrip |  |
 | 178 | استيراد مفاتيح بالجملة | ✅ مبني ومتجرّب | bulkadd.go | go:TestStreamCBulkAddAndDedupe; go:TestStreamCBulkParse |  |
-| 179 | وسوم وألوان للحسابات | ❌ مش مبني | — | — | مفيش وسوم/ألوان للحسابات |
+| 179 | وسوم وألوان للحسابات | ✅ مبني ومتجرّب | accountmeta.go | go:TestAccountMetaSetGetCleanAnd404 |  |
 | 180 | ملاحظة على كل حساب | 🟡 جزئي | types.go (حقل Note في الحساب) | — | الحقل موجود في البنية؛ مفيش واجهة/اختبار بيحفظه |
-| 181 | استنساخ مشروع | ❌ مش مبني | — | — | مفيش استنساخ مشروع |
+| 181 | استنساخ مشروع | ✅ مبني ومتجرّب | projectclone.go | go:TestProjectCloneCopiesFilesAndPlanWithoutGit |  |
 | 182 | تبديل واجهة عربي وإنجليزي | ✅ مبني ومتجرّب | langtoggle.go | go:TestStreamD_LangToggle |  |
 | 183 | حجم خط قابل للتعديل | ✅ مبني ومتجرّب | uiprefs.go | go:TestStreamCUIPrefsClamp; go:TestStreamCUIPrefsHandler |  |
 | 184 | نافذة مصغرة فوق كل النوافذ | 🟡 جزئي | uiprefs.go (always_on_top) | go:TestStreamCUIPrefsHandler | الإعداد محفوظ؛ نافذة مصغرة فوق كل النوافذ مش مبنية |
-| 185 | بحث في قايمة المزودين | ❌ مش مبني | — | — | مفيش بحث في قايمة المزودين |
+| 185 | بحث في قايمة المزودين | 🟡 جزئي | index.html (provq) | go:TestA67ToA73UIWiring | فلتر في الصفحة، متفحص بـgrep |
 | 186 | نسخة احتياطية على فلاشة | 🟡 جزئي | storage.go، settingsexport.go | go:TestBackupRestoreFromPackedAndBinaryRefused; go:TestStreamD_SettingsExport | نسخة/استرجاع موجودين؛ مسار الفلاشة نفسه مش موجود |
-| 187 | صندوق أفكار سريع | ❌ مش مبني | — | — | مفيش صندوق أفكار |
+| 187 | صندوق أفكار سريع | ✅ مبني ومتجرّب | ideas.go | go:TestIdeasBoxRoundTrip |  |
 | 188 | أصوات تنبيه اختيارية | ✅ مبني ومتجرّب | sounds.go | go:TestStreamD_Sounds |  |
 | 189 | قايمة "ناقصك إيه" في الرئيسية | ✅ مبني ومتجرّب | discover.go (/api/suggest) | go:TestSuggestionsEndpoint; go:TestSuggestionsMarkInstalled |  |
-| 190 | QR لصفحة الحالة | ❌ مش مبني | — | — | مفيش QR لصفحة الحالة |
+| 190 | QR لصفحة الحالة | 🟡 جزئي | index.html (QR) | go:TestQRAndTrayWiring | QR لصفحة /chat على الشبكة، مش لصفحة "الحالة" |
 | 191 | رسوم بيانية للاستهلاك | 🟡 جزئي | usagehistory.go، heatmap.go | go:TestStreamCUsageHistoryFromLogs | البيانات موجودة؛ رسوم بيانية في الواجهة مش موجودة |
 | 192 | تعديل رسالة وإعادة إرسالها | ✅ مبني ومتجرّب | chatundo.go | go:TestStreamD_ChatUndo |  |
 | 193 | تثبيت رسائل مهمة | ✅ مبني ومتجرّب | pins.go | go:TestStreamCPinsAddListDelete; go:TestStreamCPinsLimits |  |
-| 194 | حفظ حجم ومكان النافذة | ❌ مش مبني | — | — | uiprefs فيه حجم الخط وalways_on_top بس؛ مفيش حفظ حجم/مكان النافذة |
+| 194 | حفظ حجم ومكان النافذة | ✅ مبني ومتجرّب | uiprefs.go | go:TestUIPrefsRemembersTheWindow | المتصفح ممكن يرفض استرجاع المكان |
 | 195 | تفعيل وتعطيل جماعي للحسابات | 🟡 جزئي | bulkadd.go، /api/account/toggle | go:TestStreamCBulkAddAndDedupe | الإضافة بالجملة متجرّبة؛ التفعيل/التعطيل الجماعي مش متجرّب |
 | 196 | webhook عند انتهاء الشغل | 🟡 جزئي | eventtrigger.go | go:TestH3EventTrigger | أنواع الأحداث فيها webhook؛ webhook عند انتهاء الشغل مش موجود |
-| 197 | إعادة تسمية المشاريع | ❌ مش مبني | — | — | مفيش راوت لإعادة تسمية المشروع (rename للمحادثات بس) |
-| 198 | فتح آخر مشروع تلقائي | ❌ مش مبني | — | — | مفيش فتح آخر مشروع تلقائي |
+| 197 | إعادة تسمية المشاريع | ✅ مبني ومتجرّب | projectrename.go | go:TestProjectRenameMovesEverything |  |
+| 198 | فتح آخر مشروع تلقائي | ✅ مبني ومتجرّب | lastproject.go | go:TestLastProjectRoundTrip |  |
 | 199 | مفتاح API للبوابة (gateway) | ✅ مبني ومتجرّب | gatewayauth.go | go:TestGatewayKeyAPI; go:TestGatewayKeyGuardsRemoteClientsOnly; go:TestGatewayKeyCiphertextIsNeverTrimmed |  |
 | 200 | نقطة embeddings للبوابة | ✅ مبني ومتجرّب | embeddings.go (/v1/embeddings) | go:TestEmbeddingsForwardsToConfiguredProvider; go:TestEmbeddingsWithoutProviderIsHonest |  |
 | 201 | ضغط نتايج الأدوات قبل ما تتبعت للموديل | ✅ مبني ومتجرّب | toolcompress.go | go:TestCompressCollapsesNoiseAndMeasures; go:TestCompressCapsHugeResult |  |

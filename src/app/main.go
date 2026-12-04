@@ -423,6 +423,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerIdeaGen(mux)
 	g.registerIdleImprove(mux)
 	g.registerPollinations(mux)
+	g.registerSection8(mux)
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)

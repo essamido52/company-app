@@ -443,3 +443,20 @@ func TestAddKeepsTheAccountWhenTheCheckIsNotConclusive(t *testing.T) {
 		t.Fatalf("a rejected key must not be saved, got %d", len(g.Accounts))
 	}
 }
+
+// Owner decision (Dec 4): a project Mo paused by hand stays paused until he presses Start;
+// only a run that was cut off by force (power loss, kill) continues by itself.
+func TestHandPausedRunStaysPausedAfterRestart(t *testing.T) {
+	g, e := engGW(t, buildLLM(nil))
+	s5Project(t, g, "p9", 2)
+	writeJSON(e.runsPath(), map[string]RunState{"p9": {Project: "p9", Status: "paused", Item: 1, Text: "x", Updated: "11:00:00"}})
+	e.ResumePending()
+	time.Sleep(300 * time.Millisecond)
+	if s := e.State("p9"); s.Status != "paused" {
+		t.Fatalf("a hand-paused run must come back paused and do no work, got %q", s.Status)
+	}
+	if n := checkpointStates(t, g, "p9"); len(n) != 0 {
+		t.Fatalf("a paused run did work: %v", n)
+	}
+	e.StopAll()
+}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -238,5 +239,43 @@ func TestPollinationsIsInvisibleToEveryAutomaticEnumerator(t *testing.T) {
 	}
 	if *hits != 0 {
 		t.Fatal("nothing was sent")
+	}
+}
+
+type recordRT struct {
+	mu    sync.Mutex
+	hosts []string
+}
+
+func (r *recordRT) RoundTrip(q *http.Request) (*http.Response, error) {
+	r.mu.Lock()
+	r.hosts = append(r.hosts, q.URL.Host)
+	r.mu.Unlock()
+	return nil, errors.New("no network in this test")
+}
+
+// Loading the pages and the settings cards must never call the network for Pollinations: its only
+// outbound path is a chat request that the owner (or a light task) sends through the router.
+func TestPagesAndCardsNeverCallPollinations(t *testing.T) {
+	g := testGW(t)
+	rt := &recordRT{}
+	g.client = &http.Client{Transport: rt}
+	for i := range g.Providers {
+		if g.Providers[i].ID == pollProviderID {
+			g.Providers[i].Enabled = true
+		}
+	}
+	for _, p := range []string{"/", "/chat", "/api/version", "/api/status", "/api/pollinations", "/api/modelhealth", "/api/limit-bars", "/api/d/limit-bars", "/api/usage/today", "/api/inventory", "/api/d/health", "/api/features"} {
+		w := httptest.NewRecorder()
+		g.Handler().ServeHTTP(w, localReq("GET", "http://127.0.0.1"+p, nil))
+	}
+	for _, h := range rt.hosts {
+		if strings.Contains(h, "pollinations") {
+			t.Fatalf("a page or card called Pollinations: %v", rt.hosts)
+		}
+	}
+	g.Models = map[string][]string{pollProviderID: {pollModel}}
+	if len(g.candidates("auto-light")) != 1 {
+		t.Fatal("enabled, it is a light-work candidate")
 	}
 }

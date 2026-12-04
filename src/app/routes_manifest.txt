@@ -8,6 +8,7 @@
 /api/account/add
 /api/account/check
 /api/account/delete
+/api/account/guess-provider
 /api/account/toggle
 /api/accounts/bulk
 /api/accounts/check-all
@@ -210,6 +211,7 @@
 /api/project/export-manifest
 /api/project/export-package
 /api/project/health
+/api/project/open-folder
 /api/project/rename
 /api/projects
 /api/projects/create

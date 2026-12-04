@@ -70,33 +70,58 @@ jobs:
           go run ./cmd/e2e -bin "../$EXE" -out ../e2e-results.json | tee ../e2e.txt
       - name: Arabic in a real browser (A22) - headless Chromium, measured, screenshot kept
         shell: bash
-        timeout-minutes: 5 # normally about a minute; a hang must fail fast
+        timeout-minutes: 9 # every phase below has its own cap (sum < 8 min); a hang names its phase
         run: |
           # test-only tooling: Chromium is installed on the CI runner to look at the page;
-          # nothing of it ships with the app
+          # nothing of it ships with the app.
+          # Every phase has a hard cap (timeout -k kills the process, then the tree on Windows), and
+          # the trap says which phase was running if the step ends early, so a hang leaves a trace
+          # instead of being cut from outside with nothing in the log.
           EXE=zaynox; [ "$RUNNER_OS" = "Windows" ] && EXE=zaynox.exe
+          PHASE=start
+          APP_PID=""
+          killtree() {
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              taskkill //F //T //IM "$EXE" >/dev/null 2>&1 || true
+              taskkill //F //T //IM chrome.exe >/dev/null 2>&1 || true
+              taskkill //F //T //IM headless_shell.exe >/dev/null 2>&1 || true
+            else
+              [ -n "$APP_PID" ] && kill $APP_PID 2>/dev/null || true
+              pkill -f headless_shell 2>/dev/null || true
+            fi
+          }
+          on_exit() {
+            code=$?
+            echo "browser step ended in phase: $PHASE (exit $code) at $(date +%T)"
+            if [ "$code" != "0" ]; then
+              echo "--- last lines of the app log"; tail -n 40 browser-app.log 2>/dev/null || true
+              if [ "$RUNNER_OS" = "Windows" ]; then tasklist 2>/dev/null | head -n 40 || true; else ps -eo pid,etime,args 2>/dev/null | head -n 40 || true; fi
+            fi
+            killtree
+          }
+          trap on_exit EXIT
           mkdir -p "$RUNNER_TEMP/zxhome-browser" browser-arabic-out "$RUNNER_TEMP/pw"
-          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm install playwright-core && npx playwright-core install --with-deps chromium)
+          PHASE="npm install playwright-core (cap 90s)"; echo "phase: $PHASE $(date +%T)"
+          (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && timeout -k 10 90 npm install playwright-core --no-audit --no-fund) || { echo "FAIL: npm install did not finish in time or failed"; exit 11; }
+          PHASE="playwright install chromium (cap 150s)"; echo "phase: $PHASE $(date +%T)"
+          (cd "$RUNNER_TEMP/pw" && timeout -k 10 150 npx playwright-core install --with-deps chromium) || { echo "FAIL: chromium install did not finish in time or failed"; exit 12; }
+          PHASE="start the app"; echo "phase: $PHASE $(date +%T)"
           COMPANYAPP_PORT=8898 COMPANYAPP_HOME="$RUNNER_TEMP/zxhome-browser" COMPANYAPP_NOBROWSER=1 "./$EXE" > browser-app.log 2>&1 &
           APP_PID=$!
           ok=0
           for i in $(seq 1 60); do sleep 1; if curl -fsS -m 3 http://127.0.0.1:8898/api/version >/dev/null; then ok=1; break; fi; done
-          [ "$ok" = "1" ] || { echo "app did not start for the browser check"; cat browser-app.log; exit 1; }
+          [ "$ok" = "1" ] || { echo "app did not start for the browser check"; cat browser-app.log; exit 13; }
           cp src/scripts/browser-arabic.mjs "$RUNNER_TEMP/pw/"
+          PHASE="node browser-arabic.mjs (cap 150s)"; echo "phase: $PHASE $(date +%T)"
           rc=0
           # node writes to a file, not to the step's pipe: a browser child that outlives it on
-          # Windows can hold that pipe open and keep the step from ending. The script also stops
-          # its own browser processes, has its own time budget and exits with an explicit code.
-          (cd "$RUNNER_TEMP/pw" && node browser-arabic.mjs http://127.0.0.1:8898/ "$GITHUB_WORKSPACE/browser-arabic-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-arabic.log" 2>&1 < /dev/null) || rc=$?
+          # Windows can hold that pipe open and keep the step from ending. The script has its own
+          # time budget; the outer cap here is the last resort and kills the browser tree too.
+          (cd "$RUNNER_TEMP/pw" && timeout -k 10 150 node browser-arabic.mjs http://127.0.0.1:8898/ "$GITHUB_WORKSPACE/browser-arabic-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-arabic.log" 2>&1 < /dev/null) || rc=$?
+          [ "$rc" = "124" ] || [ "$rc" = "137" ] && echo "FAIL: node was killed by the outer cap in its last phase (see the log below)"
           cat "$RUNNER_TEMP/browser-arabic.log"
           cp "$RUNNER_TEMP/browser-arabic.log" browser-arabic-out/run.log 2>/dev/null || true
-          # stop the app by its real (Windows) process, not only the shell's pid: under Git Bash
-          # kill $! does not reach a native .exe, which would stay alive holding the step open
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            taskkill //F //T //IM "$EXE" >/dev/null 2>&1 || true
-          else
-            kill $APP_PID 2>/dev/null || true
-          fi
+          PHASE="stopping the app"; killtree
           echo "browser step finished, node exit code $rc"
           exit $rc
       - name: Launch the built binary and prove it really runs
