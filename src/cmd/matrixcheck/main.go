@@ -74,6 +74,7 @@ func loadEvidence(path, id string) (string, error) {
 var deferredLabels = map[string]string{
 	"deferred-backlog": "DEFERRED (approved backlog, not built)",
 	"deferred-design":  "DEFERRED (approved design, not built)",
+	"declined":         "DECLINED (the user's decision)",
 }
 
 func main() {

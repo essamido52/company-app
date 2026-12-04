@@ -136,6 +136,7 @@
 /api/linux/install
 /api/linux/refresh
 /api/linux/status
+/api/livecheck
 /api/lock/activate
 /api/lock/approve
 /api/lock/owner/register
@@ -202,6 +203,7 @@
 /api/report/weekly
 /api/request/state
 /api/request/stop
+/api/requests
 /api/roles
 /api/roles/check
 /api/routing/recent

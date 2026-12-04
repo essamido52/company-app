@@ -392,6 +392,10 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerProjectZip(mux)
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
+	g.registerLivecheck(mux)
+	g.regAPI(mux, "/api/requests", func(w http.ResponseWriter, r *http.Request) {
+		jsonOut(w, map[string]any{"calls": g.recentCalls(), "note": "آخر نداءات الموديل بوقتها وبأول جزء من الطلب والرد. مفاتيح الحسابات مش بتتسجل"})
+	})
 	g.registerProviderTerms(mux)
 	g.regAPI(mux, "/api/account/delete", g.handleDelete)
 	g.regAPI(mux, "/api/account/toggle", g.handleToggle)
@@ -1010,6 +1014,12 @@ func Main() {
 		}
 	}()
 	go g.cleanupLoop()
+	// A run that was live when the process died continues by itself: nobody has to press
+	// Start. A stopped or blocked run is left alone.
+	go func() {
+		time.Sleep(2 * time.Second)
+		g.engine().ResumePending()
+	}()
 	addr := "127.0.0.1:" + port
 	listenAddr = addr
 	ln, err := net.Listen("tcp", addr)

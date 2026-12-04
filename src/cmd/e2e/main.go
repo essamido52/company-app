@@ -449,11 +449,12 @@ func main() {
 	back := waitUp()
 	rs = getJSON("/api/run/state?project=p4")
 	accAfterRestart, _ := rs["accepted"].(float64)
-	post("/api/run/start", map[string]string{"Project": "p4"})
+	// nobody presses Start: the run that was live when the process died continues by itself
 	status, rs = pollState("p4", 90, "done", "blocked")
+	_, resumedByItself := rs["resumed_note"]
 	accEnd, _ := rs["accepted"].(float64)
 	redone := fake.Stats().ByRole["code"] - codeAtKill
-	report("E24-restart-mid-run-resumes-without-redoing", back && accBefore >= 1 && accAfterRestart >= accBefore && status == "done" && redone <= 2, "accepted before kill=%.0f, after restart=%.0f, end=%.0f status=%s code calls after restart=%d (items still open: %.0f)", accBefore, accAfterRestart, accEnd, status, redone, 2-accBefore)
+	report("E24-restart-mid-run-resumes-without-redoing", back && accBefore >= 1 && accAfterRestart >= accBefore && status == "done" && redone <= 2 && resumedByItself, "accepted before kill=%.0f, after restart=%.0f, end=%.0f status=%s code calls after restart=%d, continued without Start=%v (items still open: %.0f)", accBefore, accAfterRestart, accEnd, status, redone, resumedByItself, 2-accBefore)
 
 	// E25 the app stops cleanly: nothing listens after the process is gone
 	kill()

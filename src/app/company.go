@@ -294,7 +294,12 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			return
 		}
 		a, t, _ := g.Mem.Progress(p)
-		jsonOut(w, map[string]any{"state": e().State(p), "accepted": a, "total": t})
+		out := map[string]any{"state": e().State(p), "accepted": a, "total": t}
+		if was, ok := e().ResumedInfo(p); ok { // continued by itself after a restart
+			out["resumed_from"] = was
+			out["resumed_note"] = "كمّلنا لوحدنا بعد إعادة التشغيل من غير ما تضغط Start"
+		}
+		jsonOut(w, out)
 	})
 	mux.HandleFunc("/api/run/events", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("project")

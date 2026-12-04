@@ -27,7 +27,60 @@ type LLM func(ctx context.Context, model, project string, msgs []Msg) (text, use
 var errNoModels = errors.New("مفيش موديل متاح دلوقتي (limits خلصت أو مفيش حسابات)")
 
 // chatLLM is the real LLM: it goes through the gateway's own proxy in-process.
+// reqRec is one model call as it happened: what was sent (a short head, no keys) and what
+// came back, with the time. It is a record of the past, never a claim about now.
+type reqRec struct {
+	At          string `json:"at"`
+	Hint        string `json:"hint"`
+	Model       string `json:"model"`
+	Project     string `json:"project,omitempty"`
+	PromptChars int    `json:"prompt_chars"`
+	RespChars   int    `json:"resp_chars"`
+	PromptHead  string `json:"prompt_head"`
+	RespHead    string `json:"resp_head"`
+	Err         string `json:"error,omitempty"`
+	Ms          int64  `json:"ms"`
+}
+
+func (g *Gateway) recordCall(hint, project, model string, msgs []Msg, txt string, err error, d time.Duration) {
+	prompt := ""
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			prompt = msgs[i].Content
+			break
+		}
+	}
+	rec := reqRec{
+		At: time.Now().Format("2006-01-02 15:04:05"), Hint: hint, Model: model, Project: project,
+		PromptChars: len(prompt), RespChars: len(txt),
+		PromptHead: trunc(prompt, 300), RespHead: trunc(txt, 400), Ms: d.Milliseconds(),
+	}
+	if err != nil {
+		rec.Err = redact(err.Error())
+	}
+	g.reqMu.Lock()
+	g.reqLog = append([]reqRec{rec}, g.reqLog...)
+	if len(g.reqLog) > 30 {
+		g.reqLog = g.reqLog[:30]
+	}
+	g.reqMu.Unlock()
+}
+
+// recentCalls returns the last model calls, newest first.
+func (g *Gateway) recentCalls() []reqRec {
+	g.reqMu.Lock()
+	defer g.reqMu.Unlock()
+	return append([]reqRec(nil), g.reqLog...)
+}
+
 func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
+	start := time.Now()
+	txt, used, err := g.chatLLMInner(ctx, model, project, msgs)
+	g.recordCall(model, project, used, msgs, txt, err, time.Since(start))
+	return txt, used, err
+}
+
+func (g *Gateway) chatLLMInner(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
 	var ms []map[string]string
 	for _, m := range msgs {
 		ms = append(ms, map[string]string{"role": m.Role, "content": m.Content})
@@ -123,6 +176,7 @@ type Run struct {
 	st       RunState
 	cancel   context.CancelFunc
 	pause    bool
+	eng      *Engine
 	lastMove time.Time // last set() call, for the stuck-run guard in BusyForUpdate
 }
 
@@ -140,6 +194,12 @@ type Engine struct {
 	MinPass    int
 	// loops counts the running project loops, so teardown can wait for them.
 	loops sync.WaitGroup
+	// last is the newest state of every project's run, kept on disk so a crash or a
+	// restart can continue without anyone pressing Start. resumed holds what the
+	// automatic resume at start-up found.
+	runsMu  sync.Mutex
+	last    map[string]RunState
+	resumed map[string]RunState
 }
 
 func (g *Gateway) engine() *Engine {
@@ -253,7 +313,11 @@ func (r *Run) set(f func(s *RunState)) {
 	f(&r.st)
 	r.st.Updated = time.Now().Format("15:04:05")
 	r.lastMove = time.Now()
+	st := r.st
 	r.mu.Unlock()
+	if r.eng != nil {
+		r.eng.saveRun(st)
+	}
 }
 
 // ---------------------------------------------------------------- files from model output
@@ -391,7 +455,7 @@ func (e *Engine) Start(project string) error {
 		return errors.New("المشروع ده شغال بالفعل")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &Run{cancel: cancel, st: RunState{Project: project, Status: "running"}}
+	r := &Run{eng: e, cancel: cancel, st: RunState{Project: project, Status: "running"}}
 	e.runs[project] = r
 	e.mu.Unlock()
 	GitInit(dir)
@@ -456,6 +520,114 @@ func (r *Run) waitIfPaused(ctx context.Context) bool {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// runsPath is where the newest state of every run is kept across a crash or a restart.
+func (e *Engine) runsPath() string { return filepath.Join(e.g.P.Data(), "runs.json") }
+
+// saveRun stores one state change. It is the state as of its own Updated time, never a
+// claim that the run is alive now.
+func (e *Engine) saveRun(st RunState) {
+	if e == nil || e.g == nil || st.Project == "" {
+		return
+	}
+	e.runsMu.Lock()
+	if e.last == nil {
+		e.last = map[string]RunState{}
+	}
+	e.last[st.Project] = st
+	cp := map[string]RunState{}
+	for k, v := range e.last {
+		cp[k] = v
+	}
+	e.runsMu.Unlock()
+	writeJSON(e.runsPath(), cp)
+}
+
+// ResumedInfo reports what the automatic resume at start-up picked up for a project.
+func (e *Engine) ResumedInfo(project string) (RunState, bool) {
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	st, ok := e.resumed[project]
+	return st, ok
+}
+
+// ResumePending continues every run that was live when the process died, without anyone
+// pressing Start. A run the owner stopped, or one that is blocked waiting for a decision,
+// is never restarted by itself. A run that was paused comes back paused.
+func (e *Engine) ResumePending() []string {
+	var saved map[string]RunState
+	if readJSON(e.runsPath(), &saved) != nil || len(saved) == 0 {
+		return nil
+	}
+	var out []string
+	for project, was := range saved {
+		switch was.Status {
+		case "running", "waiting", "paused":
+		default:
+			continue // stopped, blocked, done or idle: not ours to restart
+		}
+		if err := e.resumeRun(project, was); err != nil {
+			e.emit(project, "info", "النظام", "", was.Item, "التشغيل اللي كان شغال مكمّلش لوحده: "+err.Error()+" (تقدر تضغط Start)")
+			continue
+		}
+		e.runsMu.Lock()
+		if e.resumed == nil {
+			e.resumed = map[string]RunState{}
+		}
+		e.resumed[project] = was
+		e.runsMu.Unlock()
+		out = append(out, project)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (e *Engine) resumeRun(project string, was RunState) error {
+	if e.g.Mem == nil {
+		return errors.New("الذاكرة مش شغالة")
+	}
+	dir := e.projDir(project)
+	spec, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
+	if err != nil {
+		return errors.New("مفيش مواصفات للمشروع")
+	}
+	if !specApproved(dir, spec) {
+		return errors.New("المواصفات مش متوافق عليها")
+	}
+	next, err := e.g.Mem.NextItems(project, 1)
+	if err != nil {
+		return err
+	}
+	if len(next) == 0 {
+		return errors.New("كل نقاط الخطة اتقبلت")
+	}
+	e.mu.Lock()
+	if r := e.runs[project]; r != nil {
+		r.mu.Lock()
+		live := r.st.Status == "running" || r.st.Status == "waiting" || r.st.Status == "paused"
+		r.mu.Unlock()
+		if live {
+			e.mu.Unlock()
+			return errors.New("شغال بالفعل")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &Run{eng: e, cancel: cancel, st: RunState{Project: project, Status: "running", Item: next[0].Num, Text: next[0].Text}}
+	if was.Status == "paused" { // the owner had paused it: it comes back paused
+		r.pause = true
+		r.st.Status = "paused"
+	}
+	e.runs[project] = r
+	e.mu.Unlock()
+	GitInit(dir)
+	e.emit(project, "start", "النظام", "", next[0].Num, fmt.Sprintf("كمّلنا لوحدنا بعد إعادة التشغيل من غير ما تضغط Start: كان شغال على النقطة %d (آخر حالة %s الساعة %s)", was.Item, was.Status, was.Updated))
+	e.loops.Add(1)
+	go func() {
+		defer e.loops.Done()
+		e.loop(ctx, r, project, string(spec))
+	}()
+	return nil
 }
 
 // call asks a model; when no model is available the run waits (never drops to weak ones: the gateway decides).
@@ -572,6 +744,13 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	// failure climbs one rung), not by the attempt number alone.
 	ladder := defaultLadder()
 	level := lvlBuilder
+	// A step interrupted mid-way leaves a draft checkpoint: the model continues from it
+	// instead of starting over, so a crash does not waste the work or the tokens.
+	resumeHint := ""
+	if cp, err := e.g.Mem.LatestCheckpoint(project); err == nil && cp != nil && cp.Item == it.Num && cp.State == "draft" {
+		resumeHint = "\n\nفي شغل محفوظ للنقطة دي من محاولة سابقة (" + cp.TS + "). راجع الملفات اللي موجودة وكمّلها بدل ما تبدأ من الصفر."
+		e.emit(project, "info", "النظام", "", it.Num, "في مسودة محفوظة للنقطة دي، هنكملها بدل ما نبدأ من الأول")
+	}
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
 		r.set(func(s *RunState) { s.Attempt = attempt })
 		role, hint := e.ladderStep(level)
@@ -591,7 +770,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				role, hint = "المعماري", "auto-strong"
 			}
 		}
-		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text
+		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
 		if tp := e.g.mcpToolsPrompt(); tp != "" {
 			prompt += "\n\n" + tp
 		}
@@ -620,6 +799,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				prompt += "\n(إنت المشرف دلوقتي: الفريق فشل ٣ مرات. صلّح بنفسك.)"
 			}
 		}
+		// a checkpoint inside the step, not only at acceptance: if the process dies here,
+		// the next start knows the item and the attempt it was on
+		e.g.Mem.SaveCheckpoint(project, it.Num, fmt.Sprintf("بدأنا المحاولة %d (%s)", attempt, role), "started")
 		out, err := e.call(ctx, r, project, role, hint, it.Num, []Msg{{"system", builderSystem}, {"user", prompt}})
 		if err != nil {
 			if ctx.Err() == nil {
@@ -741,6 +923,12 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			e.emit(project, "error", "الفحوصات", "", it.Num, strings.TrimSpace(feedback))
 			e.g.fireCheckFail(project, it.Num, feedback)
 			continue
+		}
+		// the code is written and the checks pass: save the step now, so a crash before
+		// the review or the acceptance cannot lose it. The draft commit is the restore point.
+		e.g.Mem.SaveCheckpoint(project, it.Num, fmt.Sprintf("الكود اتكتب والفحوصات عدّت (محاولة %d)", attempt), "draft")
+		if h, err := GitCommit(dir, fmt.Sprintf("مسودة النقطة %d (محاولة %d)", it.Num, attempt)); err == nil && h != "" {
+			e.emit(project, "info", "النظام", "", it.Num, "حفظنا مسودة النقطة (git "+h+")")
 		}
 		// independent review by a separate call
 		changed := ""

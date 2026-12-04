@@ -179,4 +179,6 @@ type Gateway struct {
 	inv            invState
 	invMu          sync.Mutex
 	modelsAt       map[string]string // provider id -> "when · result" of the last model list read
+	reqMu          sync.Mutex
+	reqLog         []reqRec // the last model calls, for the owner to inspect
 }
