@@ -75,6 +75,7 @@ function finish(code) { // the only way out: stop every child, then leave with a
 }
 const launch = { headless: true, timeout: 30000, args: ['--no-sandbox', '--disable-dev-shm-usage', '--zx-marker=' + MARKER] };
 if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
+else if (process.env.ZX_BROWSER_CHANNEL) launch.channel = process.env.ZX_BROWSER_CHANNEL; // the Chrome already installed on the machine, no download
 phase = 'launching chromium';
 browser = await chromium.launch(launch);
 report.browser = browser.version();

@@ -70,7 +70,7 @@ jobs:
           go run ./cmd/e2e -bin "../$EXE" -out ../e2e-results.json | tee ../e2e.txt
       - name: Arabic in a real browser (A22) - headless Chromium, measured, screenshot kept
         shell: bash
-        timeout-minutes: 9 # every phase below has its own cap (sum < 8 min); a hang names its phase
+        timeout-minutes: 14 # every phase has its own cap; the browser download is only a fallback, a hang names its phase
         run: |
           # test-only tooling: Chromium is installed on the CI runner to look at the page;
           # nothing of it ships with the app.
@@ -103,8 +103,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/zxhome-browser" browser-arabic-out "$RUNNER_TEMP/pw"
           PHASE="npm install playwright-core (cap 90s)"; echo "phase: $PHASE $(date +%T)"
           (cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && timeout -k 10 90 npm install playwright-core --no-audit --no-fund) || { echo "FAIL: npm install did not finish in time or failed"; exit 11; }
-          PHASE="playwright install chromium (cap 150s)"; echo "phase: $PHASE $(date +%T)"
-          (cd "$RUNNER_TEMP/pw" && timeout -k 10 150 npx playwright-core install --with-deps chromium) || { echo "FAIL: chromium install did not finish in time or failed"; exit 12; }
+          # Use the Chrome that GitHub's runners already have (Windows and Linux): no browser download.
+          # The download is only the fallback, with a longer cap and one retry.
+          PHASE="check installed Chrome (cap 60s)"; echo "phase: $PHASE $(date +%T)"
+          CHROME_PROBE="const {chromium}=require('playwright-core');chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox'],timeout:30000}).then(async b=>{console.log('chrome '+b.version());await b.close();process.exit(0)}).catch(e=>{console.error(e.message.split('\\n')[0]);process.exit(1)})"
+          if (cd "$RUNNER_TEMP/pw" && timeout -k 5 60 node -e "$CHROME_PROBE"); then
+            export ZX_BROWSER_CHANNEL=chrome; echo "using the installed Chrome, nothing to download"
+          else
+            echo "installed Chrome not usable: falling back to a Chromium download (cap 240s, one retry)"
+            PHASE="fallback: playwright install chromium (cap 240s x2)"; echo "phase: $PHASE $(date +%T)"
+            (cd "$RUNNER_TEMP/pw" && { timeout -k 10 240 npx playwright-core install chromium || timeout -k 10 240 npx playwright-core install chromium; }) || { echo "FAIL: no usable Chrome and the Chromium download failed"; exit 12; }
+          fi
           PHASE="start the app"; echo "phase: $PHASE $(date +%T)"
           COMPANYAPP_PORT=8898 COMPANYAPP_HOME="$RUNNER_TEMP/zxhome-browser" COMPANYAPP_NOBROWSER=1 "./$EXE" > browser-app.log 2>&1 &
           APP_PID=$!

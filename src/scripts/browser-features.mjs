@@ -47,6 +47,7 @@ setTimeout(() => { gaveUp = true; console.error(`FAIL watchdog: stuck in phase "
 
 const launch = { headless: true, timeout: 30000, args: ['--no-sandbox', '--disable-dev-shm-usage', '--zx-marker=' + MARKER] };
 if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
+else if (process.env.ZX_BROWSER_CHANNEL) launch.channel = process.env.ZX_BROWSER_CHANNEL; // the Chrome already installed on the machine, no download
 browser = await chromium.launch(launch);
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 const page = await ctx.newPage();
