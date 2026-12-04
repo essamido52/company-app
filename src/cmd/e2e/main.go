@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -357,9 +358,20 @@ func main() {
 
 	// E17 PDF export and text extraction of the exported PDF
 	c, pdfb, _ := do("POST", "/api/export/pdf", map[string]string{"Project": "p1"}, nil)
-	pdfPath := filepath.Join(home, "exported.pdf")
+	// project folders only: the export comes back in the HTTP response (the product never
+	// writes it to a path the user picks), and doctext reads it from a project folder.
+	pdfDir := filepath.Join(home, "projects", "pdfcheck")
+	os.MkdirAll(pdfDir, 0o755)
+	pdfPath := filepath.Join(pdfDir, "exported.pdf")
 	os.WriteFile(pdfPath, pdfb, 0o644)
-	c2, tb, _ := get("/api/doctext?path=" + pdfPath)
+	c2, tb, _ := get("/api/doctext?path=" + url.QueryEscape(pdfPath))
+	// the same file outside every project folder must be refused
+	outPath := filepath.Join(home, "exported-outside.pdf")
+	os.WriteFile(outPath, pdfb, 0o644)
+	_, ob, _ := get("/api/doctext?path=" + url.QueryEscape(outPath))
+	var od map[string]any
+	json.Unmarshal(ob, &od)
+	outRefused := od["ok"] != true
 	var dt map[string]any
 	json.Unmarshal(tb, &dt)
 	txt, _ := dt["text"].(string)
@@ -369,7 +381,7 @@ func main() {
 			arabic = true
 		}
 	}
-	report("E17-pdf-export-and-extraction", c == 200 && bytes.HasPrefix(pdfb, []byte("%PDF")) && c2 == 200 && dt["ok"] == true && arabic, "export %d (%d bytes), doctext ok=%v chars=%v arabic letters present=%v", c, len(pdfb), dt["ok"], dt["chars"], arabic)
+	report("E17-pdf-export-and-extraction", c == 200 && bytes.HasPrefix(pdfb, []byte("%PDF")) && c2 == 200 && dt["ok"] == true && arabic && outRefused, "export %d (%d bytes), doctext in a project folder ok=%v chars=%v arabic letters present=%v, same file outside the project refused=%v", c, len(pdfb), dt["ok"], dt["chars"], arabic, outRefused)
 
 	// E18 conflict check: a file edited outside during a run is not overwritten
 	fake.Reset()
