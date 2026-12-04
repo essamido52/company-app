@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -578,11 +579,17 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	// one small request first: a wrong key is refused here, not discovered at the first
 	// use. Nothing is saved when the provider rejects it.
+	// Only a 401/403 from the provider means the key is wrong. A 400, 404, 405, 5xx or a
+	// network answer means the check did not answer, which is not a reason to refuse a
+	// key: the account is saved and marked "not verified".
 	ids, verr := g.fetchModels(p, Account{Provider: p.ID, Key: in.Key, Extra: in.Extra})
-	if verr != nil {
+	if verr != nil && errors.Is(verr, errKeyRejected) {
 		g.logDecision("account", "رفض إضافة حساب "+p.ID, redact(verr.Error()))
 		writeErr(w, 400, "المفتاح اترفض: "+redact(verr.Error())+". اتأكد إنه صح وإن الحساب بيشتغل، ومفيش حاجة اتسجلت")
 		return
+	}
+	if ids == nil {
+		ids = []string{} // the read failed, but that is not a rejected key: do not read again
 	}
 	verified, kerr := g.verifyKey(p, Account{Provider: p.ID, Key: in.Key, Extra: in.Extra})
 	if kerr != nil {
@@ -595,7 +602,10 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if verified {
+	switch {
+	case verr != nil:
+		msg = "اتحفظ من غير تحقق: فحص المفتاح مش قاطع (" + redact(verr.Error()) + ")، وده مش معناه إن المفتاح غلط. أول استخدام هو اللي هيبين"
+	case verified:
 		g.mu.Lock()
 		for i := range g.Accounts {
 			if g.Accounts[i].ID == acc.ID {
@@ -605,7 +615,7 @@ func (g *Gateway) handleAdd(w http.ResponseWriter, r *http.Request) {
 		g.saveAccounts()
 		g.mu.Unlock()
 		msg = "اتحفظ والمفتاح اتحقق منه ✓"
-	} else {
+	default:
 		msg = "اتحفظ من غير تحقق: مفيش endpoint معروف للمزود ده بيرفض المفتاح الغلط، فالتحقق مش ممكن دلوقتي. أول استخدام هو اللي هيبين لو المفتاح صح"
 	}
 	extra := ""

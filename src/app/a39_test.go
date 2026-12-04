@@ -398,3 +398,48 @@ func TestLivecheckIsRecordedInTheCallLog(t *testing.T) {
 		t.Fatalf("the log entry must carry model, provider and time: %+v", c)
 	}
 }
+
+// A provider that answers the key check with anything other than 401/403 (google answers
+// 400, cloudflare 405) is not saying the key is wrong. The account is kept and marked
+// "not verified"; only a 401/403 refuses it.
+func TestAddKeepsTheAccountWhenTheCheckIsNotConclusive(t *testing.T) {
+	for _, code := range []int{400, 405, 500} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(code)
+			w.Write([]byte(`{"error":"not here"}`))
+		}))
+		g := testGW(t)
+		setup(g, []Provider{{ID: "custom", Name: "Custom", Enabled: true, BaseURL: srv.URL}}, nil, map[string][]string{})
+		rec := call(g, "/api/account/add", map[string]any{"Provider": "custom", "Key": "a-real-key"})
+		if rec.Code != 200 {
+			t.Fatalf("%d from the provider must not refuse the key, got %d: %s", code, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		if out["verified"] == true {
+			t.Fatalf("%d is not proof of anything: %v", code, out)
+		}
+		if msg, _ := out["message"].(string); !strings.Contains(msg, "من غير تحقق") {
+			t.Fatalf("%d: the answer must say it was saved without verification: %v", code, msg)
+		}
+		if len(g.Accounts) != 1 {
+			t.Fatalf("%d: the account must be saved, got %d", code, len(g.Accounts))
+		}
+		srv.Close()
+	}
+	// and 401 still means the key is wrong: refused, nothing saved
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+		w.Write([]byte(`{"error":"invalid api key"}`))
+	}))
+	defer srv.Close()
+	g := testGW(t)
+	setup(g, []Provider{{ID: "custom", Name: "Custom", Enabled: true, BaseURL: srv.URL}}, nil, map[string][]string{})
+	rec := call(g, "/api/account/add", map[string]any{"Provider": "custom", "Key": "wrong"})
+	if rec.Code != 400 {
+		t.Fatalf("a 401 must refuse the key, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(g.Accounts) != 0 {
+		t.Fatalf("a rejected key must not be saved, got %d", len(g.Accounts))
+	}
+}

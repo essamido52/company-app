@@ -121,6 +121,11 @@ func mergeModels(old, fresh []string) []string {
 	return out
 }
 
+// errKeyRejected means the provider itself said the key is wrong (401/403). Any other
+// failure, including 400, 404, 405 and 5xx, is "the check did not answer", never "the key
+// is wrong": a provider may simply not have that endpoint.
+var errKeyRejected = errors.New("المفتاح مرفوض")
+
 // RefreshModels asks each provider (using one of its accounts) for its live model list,
 // keeps only free ones, and caches the result. Returns per-provider messages.
 func (g *Gateway) RefreshModels() map[string]string {
@@ -209,7 +214,7 @@ func (g *Gateway) fetchModels(p Provider, a Account) ([]string, error) {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		g.markFail(a, "المفتاح مرفوض", true)
-		return nil, errors.New("المفتاح مرفوض")
+		return nil, errKeyRejected
 	}
 	if resp.StatusCode != 200 {
 		return nil, errors.New("HTTP " + resp.Status)
