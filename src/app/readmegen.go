@@ -32,6 +32,9 @@ func scScanProject(dir string, maxDepth int) scRepoScan {
 	scan := scRepoScan{Exts: map[string]int{}, Scripts: map[string]string{}}
 	root := dir
 	filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if info != nil && scLinkType(info.Mode()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil || info == nil {
 			return nil
 		}

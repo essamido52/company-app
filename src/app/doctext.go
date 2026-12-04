@@ -279,6 +279,7 @@ func (g *Gateway) docTextPathAllowed(path string) (string, error) {
 		return "", errors.New("مسار مش مفهوم")
 	}
 	abs = filepath.Clean(abs)
+	given := abs // as typed, before links are resolved: junction checks need the real chain
 	// Resolve the real path first: a symlink inside the home folder that points at
 	// /etc/passwd or at a credential file has to be judged by where it lands, not
 	// by where it sits.
@@ -302,32 +303,21 @@ func (g *Gateway) docTextPathAllowed(path string) (string, error) {
 	if secretName(abs) {
 		return "", errors.New("الملف ده شكله ملف سر (مفتاح أو بيانات دخول)، مش هقراه")
 	}
-	// The app's own folder and the user's home folder: the places the owner works
-	// in. The temp folder is not one of them (a file dropped in temp by anything on
-	// the machine must not be readable through this route).
-	inside := func(root string) bool {
-		if root == "" {
-			return false
+	// Project folders only (A20): the project roots and the app's own upload folder.
+	// The home folder, Documents, the app's config and data folders, temp and any other
+	// drive or UNC share are not readable through this route.
+	for _, root := range []string{filepath.Join(g.P.Root, "projects"), scUploadsDir(g)} {
+		if got, err := confineAbs(root, given); err == nil {
+			if real, e := filepath.EvalSymlinks(got); e == nil {
+				got = real
+			}
+			if secretName(got) {
+				return "", errors.New("الملف ده شكله ملف سر (مفتاح أو بيانات دخول)، مش هقراه")
+			}
+			return got, nil
 		}
-		if real, err := filepath.EvalSymlinks(root); err == nil {
-			root = real
-		}
-		rel, err := filepath.Rel(root, abs)
-		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 	}
-	if inside(g.P.Root) {
-		return abs, nil
-	}
-	if home, err := os.UserHomeDir(); err == nil && inside(home) {
-		// On Windows the temp folder lives inside the home folder (AppData\Local\Temp).
-		// It is still not a working place: refuse it unless the home folder itself sits
-		// in temp (a test home, or a profile that is relocated there).
-		if tmp := os.TempDir(); inside(tmp) && !pathUnder(tmp, home) {
-			return "", errors.New("المسار ده جوه مجلد temp، مش هقراه")
-		}
-		return abs, nil
-	}
-	return "", errors.New("المسار بره مجلدات الشغل المسموحة. اقرا ملف جوه مجلد البرنامج أو مجلد المستخدم.")
+	return "", errors.New("المسار بره فولدرات المشاريع. اقرا ملف جوه فولدر مشروع (project folders only).")
 }
 
 func (g *Gateway) registerDocText(mux *http.ServeMux) {

@@ -90,6 +90,9 @@ func gateCoverage(dir string, files []srcFile) GateResult {
 
 func copyTree(src, dst string) error {
 	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+		if info != nil && scLinkType(info.Mode()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return nil
 		}

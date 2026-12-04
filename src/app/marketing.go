@@ -53,6 +53,9 @@ func (g *Gateway) projectHTMLFiles(project string) []string {
 	root := filepath.Join(g.P.Root, "projects", project)
 	var out []string
 	filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if info != nil && scLinkType(info.Mode()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil || info.IsDir() {
 			if info != nil && info.IsDir() && (info.Name() == ".git" || info.Name() == "data") {
 				return filepath.SkipDir

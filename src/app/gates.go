@@ -48,6 +48,9 @@ func isTestPath(rel string) bool {
 func loadSources(dir string) ([]srcFile, error) {
 	var out []srcFile
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return err
 		}

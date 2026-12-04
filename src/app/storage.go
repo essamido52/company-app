@@ -126,6 +126,9 @@ func (g *Gateway) allowedPath(rel string) (string, error) {
 			return "", errors.New("مسار غير مسموح")
 		}
 		if full == r || strings.HasPrefix(full, r+string(filepath.Separator)) {
+			if _, err := confinePath(g.P.Root, rel); err != nil { // drive/UNC/ADS, links and junctions
+				return "", errors.New("مسار غير مسموح")
+			}
 			return full, nil
 		}
 	}
@@ -136,6 +139,9 @@ func (g *Gateway) StorageStats() StoreStats {
 	var s StoreStats
 	for _, r := range g.storageRoots() {
 		filepath.WalkDir(r, func(p string, d fs.DirEntry, err error) error {
+			if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+				return nil
+			}
 			if err != nil || d.IsDir() {
 				return nil
 			}
@@ -168,6 +174,9 @@ func (g *Gateway) StorageStats() StoreStats {
 func (g *Gateway) PackOld(minAge time.Duration) (files int, orig, packed int64, errs []string) {
 	for _, r := range []string{g.P.Logs(), filepath.Join(g.P.Data(), "backups")} {
 		filepath.WalkDir(r, func(p string, d fs.DirEntry, err error) error {
+			if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+				return nil
+			}
 			if err != nil || d.IsDir() || strings.HasSuffix(p, zstExt) {
 				return nil
 			}
@@ -214,6 +223,9 @@ func (g *Gateway) handleStoreList(w http.ResponseWriter, r *http.Request) {
 	var out []item
 	for _, root := range g.storageRoots() {
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+				return nil
+			}
 			if err != nil || d.IsDir() || len(out) > 500 {
 				return nil
 			}
@@ -259,6 +271,9 @@ func (g *Gateway) handleStoreExport(w http.ResponseWriter, r *http.Request) {
 	n := 0
 	for _, root := range g.storageRoots()[:3] {
 		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+				return nil
+			}
 			if err != nil || d.IsDir() || !strings.HasSuffix(p, zstExt) {
 				return nil
 			}

@@ -89,6 +89,9 @@ func collectProjectFiles(dir string) ([]pkgFile, []pkgSkipped, error) {
 	var skipped []pkgSkipped
 	var total int64
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if werr != nil {
 			return werr
 		}

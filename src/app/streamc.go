@@ -62,12 +62,7 @@ func scSafeRel(root, rel string) (string, error) {
 	case ".git", ".hg", ".svn":
 		return "", errors.New("مش مسموح نكتب جوه " + first + ": ده مش كود المشروع")
 	}
-	full := filepath.Join(root, clean)
-	r, err := filepath.Rel(root, full)
-	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-		return "", errors.New("مسار خارج المشروع: " + rel)
-	}
-	return full, nil
+	return confinePath(root, rel)
 }
 
 // scWriteAtomic writes through a temp file so a crash never leaves half a file.

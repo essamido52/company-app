@@ -72,6 +72,9 @@ var fSkipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": tr
 func fWalk(dir string, exts map[string]bool, maxBytes int64) []string {
 	var out []string
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return nil
 		}

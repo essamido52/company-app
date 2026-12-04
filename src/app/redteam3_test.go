@@ -65,8 +65,14 @@ func TestDocTextPathGuard(t *testing.T) {
 	if _, err := g.docTextPathAllowed(filepath.Join(home, ".ssh", "id_rsa")); err == nil {
 		t.Fatal("a private key must be refused")
 	}
-	if _, err := g.docTextPathAllowed(filepath.Join(home, "Documents", "report.pdf")); err != nil {
-		t.Fatalf("a file in the home folder must be readable: %v", err)
+	if _, err := g.docTextPathAllowed(filepath.Join(home, "Documents", "report.pdf")); err == nil {
+		t.Fatal("project folders only: a file in the home folder must be refused")
+	}
+	proj := filepath.Join(g.P.Root, "projects", "demo")
+	os.MkdirAll(proj, 0o755)
+	os.WriteFile(filepath.Join(proj, "report.pdf"), []byte("x"), 0o644)
+	if _, err := g.docTextPathAllowed(filepath.Join(proj, "report.pdf")); err != nil {
+		t.Fatalf("a file in a project folder must be readable: %v", err)
 	}
 }
 

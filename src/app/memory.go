@@ -322,6 +322,9 @@ func (m *Memory) IndexProject(project, dir string) (files int, err error) {
 	tx.Exec(`DELETE FROM files WHERE project=?`, project)
 	tx.Exec(`DELETE FROM symbols WHERE project=?`, project)
 	err = filepath.WalkDir(dir, func(p string, d os.DirEntry, werr error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if werr != nil {
 			return werr
 		}
@@ -433,12 +436,7 @@ func (m *Memory) GetChunk(project, dir, path, name string) (string, error) {
 }
 
 func safeJoin(dir, rel string) (string, error) {
-	full := filepath.Join(dir, filepath.FromSlash(rel))
-	r, err := filepath.Rel(dir, full)
-	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", errors.New("مسار خارج المشروع")
-	}
-	return full, nil
+	return confinePath(dir, rel) // lexical rules, UNC/drive/ADS, links and junctions: see confine.go
 }
 
 // NeedsRead says whether the model must read this file (never read, or content changed since).

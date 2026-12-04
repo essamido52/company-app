@@ -97,6 +97,9 @@ func (g *Gateway) startTriggerWatch() {
 					}
 					root := filepath.Join(g.P.Root, "projects", p.Name())
 					filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+						if info != nil && scLinkType(info.Mode()) { // never read through a symlink or junction
+							return nil
+						}
 						if err != nil || info == nil || info.IsDir() {
 							return nil
 						}

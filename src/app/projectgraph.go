@@ -54,6 +54,9 @@ func buildProjectGraph(root string) (*ProjectGraph, error) {
 	}
 	var pend []pending
 	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return nil
 		}

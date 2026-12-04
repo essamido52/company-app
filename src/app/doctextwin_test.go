@@ -19,10 +19,18 @@ func TestDocTextPathSpellings(t *testing.T) {
 	if err := os.MkdirAll(docs, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	good := filepath.Join(docs, "ok.txt")
+	proj := filepath.Join(g.P.Root, "projects", "demo")
+	os.MkdirAll(proj, 0o755)
+	good := filepath.Join(proj, "ok.txt")
 	os.WriteFile(good, []byte("x"), 0o644)
 	if _, err := g.docTextPathAllowed(good); err != nil {
-		t.Fatalf("plain document refused: %v", err)
+		t.Fatalf("a document inside a project folder refused: %v", err)
+	}
+	// project folders only (A20): the home folder is no longer readable through doctext
+	homeDoc := filepath.Join(docs, "home.txt")
+	os.WriteFile(homeDoc, []byte("x"), 0o644)
+	if _, err := g.docTextPathAllowed(homeDoc); err == nil {
+		t.Fatal("a file in the home folder was readable, but only project folders are allowed")
 	}
 	outside := systemFileOutsideHome()
 	sep := string(filepath.Separator)
@@ -54,22 +62,18 @@ func TestDocTextRefusesBrokenAndJunctionLinks(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
 	g := testGW(t)
-	docs := filepath.Join(home, "Documents")
+	docs := filepath.Join(g.P.Root, "projects", "demo")
 	os.MkdirAll(docs, 0o755)
 	// a link to a file that does not exist: its target is unknown, so it is refused
 	broken := filepath.Join(docs, "broken.txt")
-	if err := os.Symlink(filepath.Join(t.TempDir(), "nope-"+runtime.GOOS), broken); err != nil {
-		t.Skipf("no symlinks here: %v", err)
-	}
+	mkLink(t, broken, filepath.Join(t.TempDir(), "nope-"+runtime.GOOS))
 	if _, err := g.docTextPathAllowed(broken); err == nil {
 		t.Fatal("a broken symlink was allowed")
 	}
 	// a folder link that lands outside: files read through it are judged by where they land
 	outDir := filepath.Dir(systemFileOutsideHome())
 	dl := filepath.Join(docs, "sys")
-	if err := os.Symlink(outDir, dl); err != nil {
-		t.Skipf("no directory symlinks here: %v", err)
-	}
+	mkLink(t, dl, outDir)
 	if _, err := g.docTextPathAllowed(filepath.Join(dl, filepath.Base(systemFileOutsideHome()))); err == nil {
 		t.Fatal("a file read through a folder link that lands outside was allowed")
 	}

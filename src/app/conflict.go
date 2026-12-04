@@ -28,6 +28,9 @@ func conflictSnapshot(dir string) map[string]string {
 	base := map[string]string{}
 	n := 0
 	filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return nil
 		}
@@ -103,7 +106,10 @@ func itoa64(n int64) string {
 // counts as changed too: somebody else created it while the model was working.
 func conflictCheck(base map[string]string, dir, relPath string) (bool, string) {
 	rel := filepath.ToSlash(strings.TrimPrefix(filepath.Clean(relPath), string(filepath.Separator)))
-	full := filepath.Join(dir, filepath.FromSlash(rel))
+	full, cerr := confinePath(dir, relPath)
+	if cerr != nil { // never fingerprint (read) a file outside the project
+		return true, "المسار " + rel + " خارج المشروع. مش هكتب فيه."
+	}
 	now := fileFingerprint(full)
 	if now == "" { // nothing on disk: safe to create
 		return false, ""

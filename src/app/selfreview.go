@@ -125,6 +125,9 @@ func (g *Gateway) selfReviewDir(target, dir string) ([]selfProposal, int, error)
 	var files []srcFile
 	byDir := map[string]map[string]bool{}
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, werr error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if werr != nil {
 			return nil
 		}

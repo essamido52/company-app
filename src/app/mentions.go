@@ -183,6 +183,9 @@ func h4ReadCapped(path string, cap int) (string, bool) {
 func h4FolderListing(dir, root string) string {
 	var paths []string
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return nil
 		}

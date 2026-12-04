@@ -317,6 +317,9 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		dir := filepath.Join(g.P.Root, "projects", p)
 		out := []string{}
 		filepath.WalkDir(dir, func(fp string, d os.DirEntry, err error) error {
+			if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+				return nil
+			}
 			if err != nil {
 				return nil
 			}

@@ -167,7 +167,8 @@ func (g *Gateway) handleSkillsImport(w http.ResponseWriter, r *http.Request) {
 		body := string(b)
 		dir := filepath.Base(filepath.Dir(t.path))
 		name, desc := skillsFrontmatter(body, dir)
-		rel := filepath.Join(coll, strings.ReplaceAll(name, string(os.PathSeparator), "-")+".md")
+		fileName := scSkillFileName(name)
+		rel := filepath.Join(coll, fileName+".md")
 		if err := os.MkdirAll(filepath.Join(g.skillsDir(), coll), 0o755); err != nil {
 			skipped++
 			continue
@@ -207,4 +208,21 @@ func (g *Gateway) handleSkillsImport(w http.ResponseWriter, r *http.Request) {
 		"chars": totalChars, "tokens_est": totalChars / 4,
 		"note": "المهارات المستوردة متوقفة لحد ما تراجعها وتفعّلها. المحتوى معرفة مرجعية بس ومش بيتنفذ.",
 	})
+}
+
+// scSkillFileName turns a skill name taken from a remote file into one safe file name:
+// "/", "\\", ":" and control characters become "-", and leading or trailing dots and
+// spaces go, so the name can never be a path part (on Windows "../x" climbs out of the
+// skills folder and "x:y" is a stream name).
+func scSkillFileName(name string) string {
+	n := strings.Trim(strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == ':' || r < 32 {
+			return '-'
+		}
+		return r
+	}, name), ". ")
+	if n == "" {
+		return "skill"
+	}
+	return n
 }

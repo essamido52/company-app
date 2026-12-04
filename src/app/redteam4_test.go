@@ -241,7 +241,7 @@ func TestDocTextRefusesSymlinksAndCloudCredentials(t *testing.T) {
 	home := t.TempDir()
 	setHome(t, home)
 	g := testGW(t)
-	docs := filepath.Join(home, "Documents")
+	docs := filepath.Join(g.P.Root, "projects", "demo")
 	if err := os.MkdirAll(docs, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -250,14 +250,13 @@ func TestDocTextRefusesSymlinksAndCloudCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := g.docTextPathAllowed(ok); err != nil {
-		t.Fatalf("a plain document in the home folder must be allowed: %v", err)
+		t.Fatalf("a plain document in a project folder must be allowed: %v", err)
 	}
 
-	// a link inside the home folder that lands on a system file
-	link := filepath.Join(docs, "innocent.txt")
-	if err := os.Symlink(systemFileOutsideHome(), link); err != nil {
-		t.Skipf("no symlinks here: %v", err)
-	}
+	// a link inside the project folder that lands on a system folder
+	linkDir := filepath.Join(docs, "innocent")
+	mkLink(t, linkDir, filepath.Dir(systemFileOutsideHome()))
+	link := filepath.Join(linkDir, filepath.Base(systemFileOutsideHome()))
 	if _, err := g.docTextPathAllowed(link); err == nil {
 		t.Fatal("a symlink to a system file was allowed")
 	}

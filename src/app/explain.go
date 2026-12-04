@@ -16,17 +16,11 @@ var sdLangByExt = map[string]string{".go": "Go", ".py": "Python", ".js": "JavaSc
 const sdExplainMax = 60000
 
 func sdExplainPrompt(root, rel string) (map[string]any, error) {
-	rel = filepath.ToSlash(filepath.Clean(rel))
-	if rel == "" || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) || strings.Contains(rel, ":") {
+	full, cerr := confinePath(root, rel)
+	if cerr != nil {
 		return nil, errors.New("مسار الملف مش سليم")
 	}
-	full := filepath.Join(root, filepath.FromSlash(rel))
-	if real, err := filepath.EvalSymlinks(full); err == nil {
-		rr, _ := filepath.EvalSymlinks(root)
-		if !strings.HasPrefix(real, rr+string(filepath.Separator)) {
-			return nil, errors.New("الملف خارج المشروع")
-		}
-	}
+	rel = filepath.ToSlash(filepath.Clean(rel))
 	st, err := os.Stat(full)
 	if err != nil || st.IsDir() {
 		return nil, errors.New("الملف مش موجود")

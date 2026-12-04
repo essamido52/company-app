@@ -42,7 +42,11 @@ type repoPackResult struct {
 // repoPackIgnore parses a .gitignore into simple match rules (name, dir/ and
 // *.ext forms). Full gitignore syntax is bigger than what a pack needs.
 func repoPackIgnore(root string) []string {
-	b, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	gi, cerr := confinePath(root, ".gitignore") // a .gitignore that is a link out of the project is not read
+	if cerr != nil {
+		return nil
+	}
+	b, err := os.ReadFile(gi)
 	if err != nil {
 		return nil
 	}
@@ -101,6 +105,9 @@ func repoPack(root, project string) repoPackResult {
 	b.WriteString("الحزمة دي فيها ملفات المشروع كنص واحد. اتشالت الملفات الثنائية والكبيرة، وأي ملف فيه سر اتشال قبل ما يتكتب.\n\n")
 	var tree []string
 	filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if info != nil && scLinkType(info.Mode()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return nil
 		}

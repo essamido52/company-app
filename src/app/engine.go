@@ -290,6 +290,9 @@ const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكو
 func (e *Engine) readProjectContext(dir string, max int) string {
 	var files []string
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
+			return nil
+		}
 		if err != nil {
 			return nil
 		}
