@@ -36,7 +36,7 @@ function finish(code) {
     try {
       const doc = fs.existsSync(mergeInto) ? JSON.parse(fs.readFileSync(mergeInto, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
       doc.results = (doc.results || []).filter((r) => r.id !== 'B23-browser-features');
-      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 24, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
+      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 25, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
       fs.writeFileSync(mergeInto, JSON.stringify(doc, null, 1));
     } catch (e) { console.error('merge failed: ' + e.message); }
   }
@@ -195,6 +195,17 @@ try {
   await page.waitForFunction(() => { const e = document.getElementById('d_usage'); return e && e.innerText.includes('طلب'); }, null, { timeout: 5000 });
   const chart = await page.evaluate(() => { const e = document.getElementById('d_usage'); return { bars: e.querySelectorAll('div[title]').length, legend: e.innerText.includes('groq') && e.innerText.includes('google') }; });
   check('F-usage-chart-draws-bars', chart.bars >= 2 && chart.legend, `usage card draws per-day stacked bars with a provider legend (stubbed history): ${chart.bars} bar segments`);
+
+  phase = 'Ctrl+K palette'; await goto_('dash');
+  await page.keyboard.press('Control+k');
+  await page.waitForFunction(() => { const o = document.getElementById('pal'); return o && o.style.display !== 'none' && document.querySelectorAll('#pallist div').length > 3; }, null, { timeout: 4000 });
+  await page.locator('#palq').fill('اعدادات'); // no hamza on purpose: the filter normalizes أ/إ/آ
+  await page.waitForTimeout(200);
+  const palFirst = await page.evaluate(() => { const d = document.querySelector('#pallist div'); return d ? d.innerText : ''; });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#v h2') && document.querySelector('#v h2').innerText.includes('الإعدادات'), null, { timeout: 5000 });
+  const palClosed = await page.evaluate(() => { const o = document.getElementById('pal'); return !o || o.style.display === 'none'; });
+  check('F-ctrlk-palette-filters-and-navigates', palFirst.includes('الإعدادات') && palClosed, `Ctrl+K opens the palette, "اعدادات" matched "${palFirst}", Enter opened the settings page and the palette closed`);
 
   phase = 'toast'; await goto_('dash');
   await page.evaluate(() => toast('رسالة اختبار للتنبيه'));
