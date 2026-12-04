@@ -886,10 +886,7 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 }
 
 func truncate(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
+	return utf8clip(s, n) // provider error bodies can be Arabic; never cut a character
 }
 
 // copyFlushTokens streams the body to the client unchanged and watches the tail

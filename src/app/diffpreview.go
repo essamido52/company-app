@@ -303,12 +303,18 @@ func (g *Gateway) handleDiffApply(w http.ResponseWriter, r *http.Request) {
 	if b, err := os.ReadFile(full); err == nil {
 		before = string(b)
 	}
-	diff := scUnifiedDiff(in.Path, before, in.Content, 3)
+	// the editor sends what its textarea holds, which is LF even for a CRLF file. Keep the
+	// file's own endings so a small edit stays a small diff.
+	content := in.Content
+	if strings.Contains(before, "\r\n") && !strings.Contains(content, "\r\n") {
+		content = strings.ReplaceAll(content, "\n", "\r\n")
+	}
+	diff := scUnifiedDiff(in.Path, before, content, 3)
 	if diff == "" {
 		jsonOut(w, map[string]any{"ok": true, "changed": false, "message": "الملف زي ما هو، مفيش تغيير", "diff": ""})
 		return
 	}
-	if err := scWriteAtomic(full, []byte(in.Content), 0o644); err != nil {
+	if err := scWriteAtomic(full, []byte(content), 0o644); err != nil {
 		writeErr(w, 400, "مقدرتش أكتب الملف: "+err.Error())
 		return
 	}

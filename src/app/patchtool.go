@@ -239,6 +239,12 @@ func scApplyPatch(root string, ops []scPatchOp) ([]scPatchResult, error) {
 			if err != nil {
 				return nil, fmt.Errorf("مش لاقي الملف %s: %w", op.Path, err)
 			}
+			// a Windows file with CRLF must come back with CRLF: rewriting every line
+			// ending made a one-line edit show up as a whole-file change in git
+			nl := "\n"
+			if strings.Contains(string(raw), "\r\n") {
+				nl = "\r\n"
+			}
 			before := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n"), "\n")
 			after, err := scApplyHunks(before, op.Hunks)
 			if err != nil {
@@ -249,7 +255,7 @@ func scApplyPatch(root string, ops []scPatchOp) ([]scPatchResult, error) {
 			if st != nil {
 				mode = st.Mode().Perm()
 			}
-			plan = append(plan, pending{full: full, body: []byte(strings.Join(after, "\n") + "\n"), mode: mode})
+			plan = append(plan, pending{full: full, body: []byte(strings.Join(after, nl) + nl), mode: mode})
 			results = append(results, scPatchResult{Path: op.Path, Op: "update", Lines: len(after)})
 		case "delete":
 			if _, err := os.Stat(full); err != nil {

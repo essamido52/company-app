@@ -119,8 +119,10 @@ func TestStreamF2Secretscan(t *testing.T) {
 	if len(byFile["cfg.go"]) != 3 {
 		t.Errorf("EXAMPLE key and plain string must be ignored: %+v", byFile["cfg.go"])
 	}
-	if _, ok := byFile["x_test.go"]; ok {
-		t.Error("test file values must be ignored")
+	// a key in a test file is still a key: skipping test files hid exactly the keys that
+	// get committed by accident (red team round 3)
+	if _, ok := byFile["x_test.go"]; !ok {
+		t.Error("a real key inside a test file must be reported")
 	}
 	if _, ok := byFile[".env"]; ok {
 		t.Error("placeholder must be ignored")

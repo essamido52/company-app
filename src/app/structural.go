@@ -300,38 +300,70 @@ func StructPyFile(rel string, lines []string, pat, repl string, hasRepl bool) ([
 	return ms, out
 }
 
+const astGrepMinVersion = "0.50.0"
+
+var semverRe = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+
+// astGrepSafe reports whether the installed ast-grep may run on a project we did not write.
+// Before 0.50.0 ast-grep had a code execution bug (GHSA-cmvf-x8f7-rvp6), and it reads the
+// project's own sgconfig.yml, so an old binary on an untrusted project runs that project's
+// code. An unknown version is treated as unsafe: we fall back to the native engine.
+func astGrepSafe(dir string) (bool, string) {
+	out, err, ok := run(dir, 20*time.Second, "ast-grep", "--version")
+	if !ok {
+		return false, "مش منصب"
+	}
+	ver := strings.TrimSpace(firstLines(out, 1))
+	if err != nil {
+		return false, ver
+	}
+	m := semverRe.FindStringSubmatch(out)
+	if m == nil {
+		return false, ver
+	}
+	major, minor := atoiDigits(m[1]), atoiDigits(m[2])
+	if major > 0 || (major == 0 && minor >= 50) {
+		return true, ver
+	}
+	return false, ver
+}
+
 // StructRun runs a search (and optional apply) over a project dir.
 func StructRun(dir, lang, pattern, repl string, hasRepl, apply bool, engine string) (StructReport, error) {
 	rep := StructReport{Lang: lang, Engine: "native", Matches: []StructMatch{}, Files: []string{}, Notes: []string{}}
 	if engine == "astgrep" {
-		args := []string{"run", "-p", pattern, "-l", lang, "--json=compact"}
-		if hasRepl {
-			args = append(args, "-r", repl)
-			if apply {
-				args = append(args, "-U")
-			}
-		}
-		out, _, ok := run(dir, time.Minute, "ast-grep", append(args, ".")...)
-		if !ok {
-			rep.Notes = append(rep.Notes, "ast-grep مش منصب، اشتغلنا بالمحرك native.")
+		if ok, ver := astGrepSafe(dir); !ok {
+			rep.Notes = append(rep.Notes, "ast-grep ("+ver+") أقدم من "+astGrepMinVersion+" أو نسخته مش معروفة، وفيه ثغرة تنفيذ كود GHSA-cmvf-x8f7-rvp6 قبل 0.50.0، ومابنشغّلوش على مشروع فيه sgconfig.yml. اشتغلنا بالمحرك native.")
 		} else {
-			var res []struct {
-				File  string `json:"file"`
-				Text  string `json:"text"`
-				Range struct {
-					Start struct {
-						Line int `json:"line"`
-					} `json:"start"`
-				} `json:"range"`
-			}
-			if json.Unmarshal([]byte(out), &res) == nil {
-				rep.Engine = "ast-grep"
-				for _, r := range res {
-					rep.Matches = append(rep.Matches, StructMatch{File: r.File, Line: r.Range.Start.Line + 1, Text: r.Text})
+			args := []string{"run", "-p", pattern, "-l", lang, "--json=compact"}
+			if hasRepl {
+				args = append(args, "-r", repl)
+				if apply {
+					args = append(args, "-U")
 				}
-				return rep, nil
 			}
-			rep.Notes = append(rep.Notes, "ast-grep رجّع ناتج مش مقروء، اشتغلنا native.")
+			out, _, ok := run(dir, time.Minute, "ast-grep", append(args, ".")...)
+			if !ok {
+				rep.Notes = append(rep.Notes, "ast-grep مش منصب، اشتغلنا بالمحرك native.")
+			} else {
+				var res []struct {
+					File  string `json:"file"`
+					Text  string `json:"text"`
+					Range struct {
+						Start struct {
+							Line int `json:"line"`
+						} `json:"start"`
+					} `json:"range"`
+				}
+				if json.Unmarshal([]byte(out), &res) == nil {
+					rep.Engine = "ast-grep"
+					for _, r := range res {
+						rep.Matches = append(rep.Matches, StructMatch{File: r.File, Line: r.Range.Start.Line + 1, Text: r.Text})
+					}
+					return rep, nil
+				}
+				rep.Notes = append(rep.Notes, "ast-grep رجّع ناتج مش مقروء، اشتغلنا native.")
+			}
 		}
 	}
 	switch lang {

@@ -96,6 +96,40 @@ func zipFileText(zr *zip.ReadCloser, name string) string {
 	return ""
 }
 
+// docPartNum splits "ppt/slides/slide12.xml" into the text before its number and the
+// number itself. Plain string order puts slide10 before slide2, which is not the order the
+// file presents.
+func docPartNum(name string) (string, int) {
+	base := strings.TrimSuffix(name, ".xml")
+	i := len(base)
+	for i > 0 && base[i-1] >= '0' && base[i-1] <= '9' {
+		i--
+	}
+	if i == len(base) {
+		return base, -1
+	}
+	n, err := parseSmallInt(base[i:])
+	if err != nil {
+		return base, -1
+	}
+	return base[:i], n
+}
+
+// sortDocParts orders parts by their number, then by name for anything without one.
+func sortDocParts(names []string) {
+	sort.Slice(names, func(i, j int) bool {
+		pi, ni := docPartNum(names[i])
+		pj, nj := docPartNum(names[j])
+		if pi != pj {
+			return pi < pj
+		}
+		if ni != nj {
+			return ni < nj
+		}
+		return names[i] < names[j]
+	})
+}
+
 // xmlText pulls the character data out of an XML fragment, putting a newline at
 // every element in newlineAt (paragraphs, rows, slides).
 func xmlText(raw string, newlineAt map[string]bool) string {
@@ -153,7 +187,7 @@ func pptxText(zr *zip.ReadCloser) string {
 			slides = append(slides, f.Name)
 		}
 	}
-	sort.Strings(slides)
+	sortDocParts(slides) // slide10 comes after slide2, not before it
 	var b strings.Builder
 	for i, name := range slides {
 		b.WriteString("--- شريحة " + itoaSD(i+1) + " ---\n")
@@ -200,13 +234,14 @@ func xlsxText(zr *zip.ReadCloser) string {
 			sheets = append(sheets, f.Name)
 		}
 	}
-	sort.Strings(sheets)
+	sortDocParts(sheets) // sheet10 comes after sheet2, not before it
 	var out []string
 	for i, name := range sheets {
 		out = append(out, "--- شيت "+itoaSD(i+1)+" ---")
 		dec := xml.NewDecoder(strings.NewReader(zipFileText(zr, name)))
 		var row []string
 		cellType := ""
+		inFormula := false
 		var cell strings.Builder
 		for {
 			tok, err := dec.Token()
@@ -218,19 +253,28 @@ func xlsxText(zr *zip.ReadCloser) string {
 				switch t.Name.Local {
 				case "c":
 					cellType = ""
+					inFormula = false
 					cell.Reset()
 					for _, a := range t.Attr {
 						if a.Name.Local == "t" {
 							cellType = a.Value
 						}
 					}
+				case "f":
+					// <f> is the formula, <v> is what the cell shows. Concatenating both
+					// produced "SUM(B1:B2)3" instead of 3.
+					inFormula = true
 				case "v", "t":
 					// value text follows
 				}
 			case xml.CharData:
-				cell.Write(t)
+				if !inFormula {
+					cell.Write(t)
+				}
 			case xml.EndElement:
 				switch t.Name.Local {
+				case "f":
+					inFormula = false
 				case "c":
 					v := strings.TrimSpace(cell.String())
 					if cellType == "s" {

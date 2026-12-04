@@ -31,7 +31,7 @@ func (g *Gateway) registerSkillsUI(mux *http.ServeMux) {
 			body := g.skillBody(s)
 			truncated := false
 			if len(body) > 12000 {
-				body, truncated = body[:12000], true
+				body, truncated = utf8clip(body, 12000), true
 			}
 			risk := skillRisk(body)
 			jsonOut(w, map[string]any{"found": true, "skill": s, "body": body, "truncated": truncated,

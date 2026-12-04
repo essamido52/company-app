@@ -191,9 +191,7 @@ func run(dir string, timeout time.Duration, name string, args ...string) (string
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
 	out := buf.String()
-	if len(out) > 4000 {
-		out = out[:4000]
-	}
+	out = utf8clip(out, 4000) // byte budget, never through the middle of a character
 	return out, err, true
 }
 

@@ -36,7 +36,15 @@ var ssRules = []ssRule{
 // generic assignment: name = "value" where the name smells like a secret.
 var ssAssign = regexp.MustCompile(`(?i)(secret|token|passw(or)?d|api[_-]?key|auth|credential|private[_-]?key)\w*["']?\s*[:=]+\s*["']([^"'\s]{20,})["']`)
 
-var ssFake = regexp.MustCompile(`(?i)(example|dummy|changeme|placeholder|your[_-]?(api|key|token|secret)|x{6,}|fake|sample|notasecret|\btest|testing|<[^>]+>|\$\{|\{\{|todo|redacted|\*{4,}|0{8,}|1234567890|abcdef|insert)`)
+// ssFake marks a sample value, never a sample line. Matching the whole line meant a real
+// key sitting on a line that mentioned "test" or "example" was dropped, and skipping test
+// files outright hid exactly the keys that get committed by accident. It is applied to the
+// matched value only.
+var ssFake = regexp.MustCompile(`(?i)(example|dummy|changeme|placeholder|your[_-]?(api|key|token|secret)|x{6,}|fake|sample|notasecret|<[^>]+>|\$\{|\{\{|redacted|\*{4,}|0{8,}|1234567890|abcdef|insert)`)
+
+// ssFakeValue is ssFake plus the plain test markers, which are only ever ignored when they
+// are the value itself.
+var ssFakeValue = regexp.MustCompile(`(?i)^(test|testing|todo|secret|password|token|key|value|none|null|nil|empty)$`)
 
 type SecretHit struct {
 	Rule    string  `json:"rule"`
@@ -85,8 +93,9 @@ func ssMask(s string) string {
 	return s[:4] + strings.Repeat("*", 6) + "(" + itoa(len(s)) + " حرف)"
 }
 
-// ssScanLines returns hits and how many obvious test values were ignored.
-func ssScanLines(lines []string, isTest bool) ([]SecretHit, int) {
+// ssScanLines returns hits and how many obvious sample values were ignored. There is no
+// test-file exemption: a key is a key wherever it sits.
+func ssScanLines(lines []string) ([]SecretHit, int) {
 	var hits []SecretHit
 	ign := 0
 	for i, ln := range lines {
@@ -99,7 +108,7 @@ func ssScanLines(lines []string, isTest bool) ([]SecretHit, int) {
 			if m == "" {
 				continue
 			}
-			if ssFake.MatchString(ln) || (isTest && r.ID != "private-key") {
+			if ssFake.MatchString(m) || ssFakeValue.MatchString(m) {
 				ign++
 				matched = true
 				continue
@@ -116,7 +125,7 @@ func ssScanLines(lines []string, isTest bool) ([]SecretHit, int) {
 			if e < 3.8 {
 				continue
 			}
-			if ssFake.MatchString(v) || ssFake.MatchString(ln) || isTest || strings.ContainsAny(v, "()[]") || strings.HasPrefix(v, "http") || strings.Contains(v, "/") && strings.Count(v, "/") > 2 {
+			if ssFake.MatchString(v) || ssFakeValue.MatchString(v) || strings.ContainsAny(v, "()[]") || strings.HasPrefix(v, "http") || strings.Contains(v, "/") && strings.Count(v, "/") > 2 {
 				ign++
 				continue
 			}
@@ -149,8 +158,7 @@ func SecretScanDir(dir string) SecretReport {
 			continue
 		}
 		rep.Scanned++
-		isTest := strings.HasSuffix(p, "_test.go") || strings.Contains(rel, "testdata/") || strings.HasPrefix(filepath.Base(p), "test_")
-		hits, ign := ssScanLines(lines, isTest)
+		hits, ign := ssScanLines(lines)
 		rep.Ignored += ign
 		if len(hits) > 0 {
 			rep.Files = append(rep.Files, SecretFile{File: rel, Hits: hits})

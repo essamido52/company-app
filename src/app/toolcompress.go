@@ -61,7 +61,7 @@ func compressText(s string, max int) (string, int, int) {
 			dup = 0
 		}
 		if len(ln) > 600 && !strings.Contains(ln, " ") { // one giant unbroken token (base64, minified blob)
-			ln = ln[:300] + "…[اتقص نص طويل مش مفهوم]…" + ln[len(ln)-100:]
+			ln = utf8clip(ln, 300) + "…[اتقص نص طويل مش مفهوم]…" + utf8tail(ln, 100)
 		}
 		keep = append(keep, ln)
 		if t != "" {

@@ -258,6 +258,9 @@ var updTransport = func() *http.Transport {
 	tr.ResponseHeaderTimeout = 15 * time.Second
 	tr.ExpectContinueTimeout = time.Second
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if offlineReplay.Load() {
+			return nil, errOfflineReplay
+		}
 		conn, err := d.DialContext(ctx, network, addr)
 		if err == nil || !isNetErr(err) {
 			return conn, err

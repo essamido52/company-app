@@ -416,9 +416,7 @@ func (g *Gateway) registerSkillsLib(mux *http.ServeMux) {
 		for _, s := range g.skillsLoadIndex() {
 			if s.Name == name {
 				body := g.skillBody(s)
-				if len(body) > 12000 {
-					body = body[:12000] + "\n… (الباقي متقطع للعرض)"
-				}
+				body = utf8clip(body, 12000) + "\n… (الباقي متقطع للعرض)"
 				jsonOut(w, map[string]any{"skill": s, "body": body, "risk": skillRisk(body)})
 				return
 			}

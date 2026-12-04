@@ -55,7 +55,7 @@ func newGateway(root string) (*Gateway, error) {
 	g.updateSrcOverride = os.Getenv("COMPANYAPP_UPDATE_SRC_OVERRIDE") == "1"
 	g.loadSettings()
 	g.loadSemCache()
-	g.client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8}}
+	g.client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8, DialContext: offlineDial}}
 	for _, d := range []string{g.P.Config(), g.P.Data(), g.P.Logs(), filepath.Join(root, "projects")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err

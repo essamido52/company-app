@@ -44,7 +44,14 @@ func (g *Gateway) replayDir() string { return filepath.Join(g.P.Data(), "replay"
 
 // replayOffline: routes that would reach a model provider are never replayed live.
 func replayOffline(path string) bool {
-	return strings.HasPrefix(path, "/v1/chat/") || strings.HasPrefix(path, "/v1/completions") || strings.HasPrefix(path, "/api/replay") || strings.HasPrefix(path, "/api/depsaudit") || strings.HasPrefix(path, "/api/docslookup")
+	for _, p := range []string{"/v1/chat/", "/v1/completions", "/v1/embeddings", "/api/replay", "/api/depsaudit",
+		"/api/docslookup", "/api/websearch", "/api/accounts/check", "/api/update", "/api/modelprobe", "/api/scout",
+		"/api/tools/", "/api/github"} {
+		if strings.HasPrefix(path, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func replayNorm(b string) string {
@@ -123,6 +130,7 @@ func (g *Gateway) ReplayRecord(h http.Handler, name, method, path, body string) 
 }
 
 func (g *Gateway) ReplayRun(h http.Handler) []ReplayDiff {
+	defer offlineFor()() // nothing here may dial out, whatever route it is
 	var out []ReplayDiff
 	for _, e := range g.ReplayList() {
 		if replayOffline(e.Path) {

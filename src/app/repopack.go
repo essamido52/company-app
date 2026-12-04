@@ -72,9 +72,14 @@ func repoPackIgnored(rel string, isDir bool, rules []string) bool {
 			if ok, _ := filepath.Match(r, base); ok {
 				return true
 			}
+			if ok, _ := filepath.Match(r, rel); ok { // a rule with a folder in it, like docs/*.md
+				return true
+			}
 			continue
 		}
-		if r == base || strings.HasSuffix(rel, "/"+r) || strings.HasPrefix(rel, r+"/") {
+		// r == rel covers a rule that names a nested path (sub/private.txt): without it the
+		// rule never matched its own file and the file went into the pack.
+		if r == rel || r == base || strings.HasSuffix(rel, "/"+r) || strings.HasPrefix(rel, r+"/") {
 			return true
 		}
 	}
@@ -181,9 +186,7 @@ func isMostlyText(s string) bool {
 	if s == "" {
 		return true
 	}
-	if len(s) > 4096 {
-		s = s[:4096]
-	}
+	s = utf8clip(s, 4096)
 	bad := 0
 	for _, r := range s {
 		if r == 0 {

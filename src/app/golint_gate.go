@@ -9,9 +9,15 @@ import (
 	"go/format"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// golintLineRe reads "path:line:col: message". The path is greedy on purpose: on Windows
+// it starts with a drive letter ("C:\x\y.go"), so splitting on the first colon made the
+// file name "C" and the real line number disappear.
+var golintLineRe = regexp.MustCompile(`^(.+):(\d+):(\d+):\s*(.*)$`)
 
 type LintIssue struct {
 	File   string `json:"file"`
@@ -40,15 +46,8 @@ func LintGateRun(dir string) LintReport {
 	if out, err, ok := run(dir, 5*time.Minute, "golangci-lint", "run", "--out-format=line-number", "./..."); ok {
 		rep.Engine = "golangci-lint"
 		for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
-			parts := strings.SplitN(l, ":", 4)
-			if err != nil && len(parts) >= 4 {
-				n := 0
-				for _, c := range parts[1] {
-					if c >= '0' && c <= '9' {
-						n = n*10 + int(c-'0')
-					}
-				}
-				rep.Issues = append(rep.Issues, LintIssue{File: parts[0], Line: n, Source: "golangci-lint", Msg: strings.TrimSpace(parts[3])})
+			if m := golintLineRe.FindStringSubmatch(l); m != nil && err != nil {
+				rep.Issues = append(rep.Issues, LintIssue{File: m[1], Line: atoiDigits(m[2]), Source: "golangci-lint", Msg: strings.TrimSpace(m[4])})
 			}
 		}
 		if err != nil && len(rep.Issues) == 0 {
@@ -110,4 +109,16 @@ func (g *Gateway) registerGolintGate(mux *http.ServeMux) {
 		}
 		jsonOut(w, map[string]any{"ok": true, "report": rep, "summary": msg})
 	})
+}
+
+// atoiDigits reads a run of digits, ignoring anything else.
+func atoiDigits(s string) int {
+	n := 0
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			continue
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
 }
