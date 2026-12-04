@@ -186,6 +186,7 @@
 /api/pins
 /api/plan/estimate
 /api/plan/generate
+/api/plan/timing
 /api/plugin-tools
 /api/plugin-tools/run
 /api/priority/clear
@@ -194,6 +195,7 @@
 /api/project/clone
 /api/project/export-manifest
 /api/project/export-package
+/api/project/health
 /api/project/rename
 /api/projects
 /api/projects/create

@@ -18,18 +18,18 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 4 | search across all projects | PARTIAL | chat search (now incl. project chats) and per-project file search; no cross-project file search |
 | 5 | scheduled tasks | API | scheduled.go /api/schedule |
 | 6 | read results aloud | NOT BUILT | |
-| 7 | money value of the work if paid | PARTIAL | costestimate.go token cost estimate from logs; no value report |
+| 7 | money value of the work if paid | UI | /api/d/cost-estimate card on the home page with the estimate caveat (Dec 4) |
 | 8 | move a project as a package without keys | API | /api/project/export-package |
-| 9 | project health indicator | PARTIAL | projectstats.go (lines, files, languages) and provider heatmap; no per-project health verdict |
-| 10 | real time per phase | NOT BUILT | events carry a time, no report |
+| 9 | project health indicator | UI | /api/project/health verdict with reasons, card on the plan page (Dec 4) |
+| 10 | real time per phase | UI | /api/plan/timing from real events, card on the plan page (Dec 4) |
 | 11 | idle-time improvement after approval | NOT BUILT | selfaudit (A36) is about the program itself, not the owner's projects |
 | 12 | simple-language learning mode | NOT BUILT | |
 | 13 | readable changelog per project | API | changelog.go /api/changelog |
 | 14 | "try again with a clarification" | NOT BUILT | |
 | 15 | custom roles | API | personas.go, teamroles.go |
-| 16 | context inspector (what exactly was sent) | PARTIAL | contextmeter.go estimates tokens; it does not show the content sent |
+| 16 | context inspector (what exactly was sent) | UI | /api/requests shows the full request and response per call; 🔍 مفتش السياق in the chat (Dec 4) |
 | 17 | GitHub repo import | API | githubsync.go /api/github/import |
-| 18 | compare two projects | PARTIAL | runcompare.go compares two runs, not two projects |
+| 18 | compare two projects | UI | /api/runs/compare numbers + summary, card on the plan page (Dec 4) |
 | 19 | ready project templates | API | templates.go (C11 skeletons) |
 | 20 | import a folder from the machine as a project | UI | /api/projects/import-folder under the access roots; button in the chat (Dec 4) |
 | 21 | kanban board for the plan | UI | read-only kanban of /api/ledger on the plan page (Dec 4) |
@@ -40,7 +40,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 | 26 | priorities between projects | API | priorities.go /api/priority/* |
 | 27 | usage prediction before a task | API | /api/plan/estimate, /api/d/cost-estimate |
 | 28 | satisfaction rating after a task | NOT BUILT | |
-| 29 | productivity dashboard over time | PARTIAL | /api/usage/history, /api/report/weekly; no dashboard |
+| 29 | productivity dashboard over time | UI | /api/usage/history bars for the last 14 days on the home page (Dec 4) |
 | 30 | instant Arabic/English translation | NOT BUILT | |
 
 ## Group 2: UI
@@ -80,7 +80,7 @@ PARTIAL = something real exists but not what the item says. NOT BUILT = nothing 
 
 ## Count
 
-Group 1: 11 API, 3 UI, 7 PARTIAL, 9 NOT BUILT. Group 2: 3 API, 19 UI, 6 PARTIAL, 2 NOT BUILT. Total 60: API 14, UI 22, PARTIAL 13, NOT BUILT 11.
+Group 1: 11 API, 9 UI, 2 PARTIAL, 8 NOT BUILT. Group 2: 3 API, 19 UI, 6 PARTIAL, 2 NOT BUILT. Total 60: API 14, UI 28, PARTIAL 8, NOT BUILT 10.
 
 Update Dec 4 (group A of the parent's build order): 8 group-2 items moved to UI: shortcuts screen, paste-an-error,
 copy button, token counter, font size, alert sounds, edit-and-resend, pins. Pages verified by content tests, not by
@@ -89,3 +89,6 @@ Update Dec 4 (group B): folder import, kanban (read-only), project rename, open-
 Update Dec 4 (group 3 of the parent's order): Ctrl+K palette, provider search, bulk account toggle, tags/colours/note
 per account, project clone, window size memory, "what you are missing" moved to UI (8 items; window size depends on
 the browser allowing resizeTo, noted in Settings).
+Update Dec 4 (group 4 of the parent's order): money value, project health verdict, real time per phase, context
+inspector, compare two projects, usage dashboard over time moved to UI (6 items; dashboards render from the existing
+real APIs, no invented numbers).

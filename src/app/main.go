@@ -399,6 +399,8 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerAccountMeta(mux)
 	g.registerProjectClone(mux)
 	g.registerWhatsMissing(mux)
+	g.registerPlanTiming(mux)
+	g.registerProjectHealth(mux)
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)
 	g.registerLivecheck(mux)
