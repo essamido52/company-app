@@ -184,6 +184,7 @@ type Gateway struct {
 	modelsAt       map[string]string // provider id -> "when · result" of the last model list read
 	mh             mhState
 	mhMu           sync.Mutex
+	nfURL          string // test override for the public list address
 	reqMu          sync.Mutex
 	reqLog         []reqRec // the last model calls, for the owner to inspect
 }

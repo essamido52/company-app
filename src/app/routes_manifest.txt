@@ -311,3 +311,5 @@
 /v1/chat/completions
 /v1/embeddings
 /v1/models
+/api/newfree
+/api/newfree/refresh
