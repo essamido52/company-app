@@ -15,6 +15,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const base = process.argv[2];
 const out = process.argv[3] || 'browser-arabic-out';
@@ -36,17 +37,43 @@ let phase = 'start';
 let browser = null;
 let gaveUp = false;
 // closing the browser makes the running step throw; once the watchdog fired that is expected, exit stays 3
-process.on('uncaughtException', (e) => { if (gaveUp) return; console.error('FAIL uncaught in phase "' + phase + '":', e && e.message); process.exit(1); });
+process.on('uncaughtException', (e) => { if (gaveUp) return; console.error('FAIL uncaught in phase "' + phase + '":', e && e.message); finish(1); });
 const watchdog = setTimeout(async () => {
   gaveUp = true;
   console.error(`FAIL watchdog: browser-arabic did not finish within ${BUDGET_MS / 1000}s, stuck in phase "${phase}"`);
   try { fs.writeFileSync(path.join(out, 'browser-arabic.json'), JSON.stringify({ ...report, watchdog: true, phase }, null, 2)); } catch {}
   try { if (browser) await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]); } catch {}
-  process.exit(3);
+  finish(3);
 }, BUDGET_MS);
 
 // flags a CI container needs: no user-namespace sandbox, and /dev/shm is often tiny
-const launch = { headless: true, timeout: 30000, args: ['--no-sandbox', '--disable-dev-shm-usage'] };
+// Every process the browser starts carries this marker on its command line (Chromium ignores
+// unknown flags), so at the end we can find and stop whatever is left. On Windows a leftover
+// Chromium child keeps the step's output pipe open, and the CI step then never ends even
+// though every check passed and this script already printed its summary.
+const MARKER = 'zx-browser-check-' + process.pid + '-' + Date.now();
+function reapBrowser() {
+  let found = 0;
+  try {
+    if (process.platform === 'win32') {
+      const ps = `$p = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${MARKER}*' }); $p | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; $p.Count`;
+      const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', timeout: 20000, windowsHide: true });
+      found = parseInt((r.stdout || '').trim().split(/\s+/).pop(), 10) || 0;
+    } else {
+      const r = spawnSync('pgrep', ['-f', MARKER], { encoding: 'utf8', timeout: 10000 });
+      const pids = (r.stdout || '').split('\n').map((x) => parseInt(x, 10)).filter((x) => x && x !== process.pid);
+      for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); found++; } catch {} }
+    }
+  } catch (e) { console.error('reap: could not look for leftover browser processes: ' + (e && e.message)); }
+  console.log(`reaped ${found} leftover browser process(es) before exit`);
+  return found;
+}
+function finish(code) { // the only way out: stop every child, then leave with an explicit code
+  phase = 'exiting';
+  reapBrowser();
+  process.exit(code);
+}
+const launch = { headless: true, timeout: 30000, args: ['--no-sandbox', '--disable-dev-shm-usage', '--zx-marker=' + MARKER] };
 if (process.env.CHROME_PATH) launch.executablePath = process.env.CHROME_PATH;
 phase = 'launching chromium';
 browser = await chromium.launch(launch);
@@ -168,7 +195,8 @@ check('direction-is-right-to-left', m.firstLeft > m.lastLeft, `first letter left
 
 await page.locator('#zx-probe').screenshot({ path: path.join(out, 'arabic-probe.png') });
 fs.writeFileSync(path.join(out, 'browser-arabic.json'), JSON.stringify(report, null, 2));
-await browser.close();
+phase = 'closing browser';
+await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 10000))]);
 clearTimeout(watchdog);
 if (process.argv[4]) {
   const f = process.argv[4];
@@ -178,4 +206,4 @@ if (process.argv[4]) {
   fs.writeFileSync(f, JSON.stringify(doc, null, 1));
 }
 console.log(`BROWSER-ARABIC SUMMARY ${report.checks.length} checks, ${failed} failed, browser=${report.browser}`);
-process.exit(failed ? 1 : 0);
+finish(failed ? 1 : 0);

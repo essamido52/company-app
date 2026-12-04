@@ -84,8 +84,20 @@ jobs:
           [ "$ok" = "1" ] || { echo "app did not start for the browser check"; cat browser-app.log; exit 1; }
           cp src/scripts/browser-arabic.mjs "$RUNNER_TEMP/pw/"
           rc=0
-          (cd "$RUNNER_TEMP/pw" && node browser-arabic.mjs http://127.0.0.1:8898/ "$GITHUB_WORKSPACE/browser-arabic-out" "$GITHUB_WORKSPACE/e2e-results.json") || rc=$?
-          kill $APP_PID 2>/dev/null || true
+          # node writes to a file, not to the step's pipe: a browser child that outlives it on
+          # Windows can hold that pipe open and keep the step from ending. The script also stops
+          # its own browser processes, has its own time budget and exits with an explicit code.
+          (cd "$RUNNER_TEMP/pw" && node browser-arabic.mjs http://127.0.0.1:8898/ "$GITHUB_WORKSPACE/browser-arabic-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-arabic.log" 2>&1 < /dev/null) || rc=$?
+          cat "$RUNNER_TEMP/browser-arabic.log"
+          cp "$RUNNER_TEMP/browser-arabic.log" browser-arabic-out/run.log 2>/dev/null || true
+          # stop the app by its real (Windows) process, not only the shell's pid: under Git Bash
+          # kill $! does not reach a native .exe, which would stay alive holding the step open
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            taskkill //F //T //IM "$EXE" >/dev/null 2>&1 || true
+          else
+            kill $APP_PID 2>/dev/null || true
+          fi
+          echo "browser step finished, node exit code $rc"
           exit $rc
       - name: Launch the built binary and prove it really runs
         shell: bash
