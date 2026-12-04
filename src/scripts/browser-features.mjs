@@ -36,7 +36,7 @@ function finish(code) {
     try {
       const doc = fs.existsSync(mergeInto) ? JSON.parse(fs.readFileSync(mergeInto, 'utf8')) : { os: process.platform === 'win32' ? 'windows' : process.platform, results: [] };
       doc.results = (doc.results || []).filter((r) => r.id !== 'B23-browser-features');
-      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 15, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
+      doc.results.push({ id: 'B23-browser-features', pass: failed === 0 && !gaveUp && report.checks.length >= 18, detail: `${report.checks.filter((c) => c.ok).length}/${report.checks.length} browser feature checks passed` });
       fs.writeFileSync(mergeInto, JSON.stringify(doc, null, 1));
     } catch (e) { console.error('merge failed: ' + e.message); }
   }
@@ -177,6 +177,35 @@ try {
   await page.locator('#cm .cmsg').nth(1).locator('button[title="حاول تاني بتوضيح"]').click();
   await page.waitForFunction(() => true); await page.waitForTimeout(800);
   check('F-A109-retry-with-clarification', /توضيح: اقصر من كده/.test(posted.edit || '') && /سؤال مع توضيح/.test(posted.send || ''), 'edit body carried the clarification, then the resend went to /api/chat/send (both answered by the test)');
+
+  phase = 'sweep: every page';
+  // Every page in the side menu must draw without an uncaught error, with and without a project.
+  // A page that throws stops the gate (found: the chat page threw on an undeclared constant).
+  const NAVKEYS = await page.evaluate(() => NAV.map((x) => x[0]));
+  const bad = [];
+  for (const withProject of [false, true]) {
+    await page.evaluate((w) => { PRJ = w ? 'demo' : ''; }, withProject);
+    for (const k of NAVKEYS) {
+      const before = errors.length;
+      await page.evaluate((k) => go(k), k);
+      await page.waitForTimeout(450);
+      const len = await page.evaluate(() => (document.getElementById('v') ? document.getElementById('v').innerText.length : 0));
+      const fresh = errors.slice(before);
+      if (fresh.length || len < 10) bad.push(`${k}${withProject ? '+project' : ''}: ${fresh.length ? fresh[0] : 'empty page'}`);
+    }
+  }
+  check('F-sweep-all-pages-draw', bad.length === 0, `${NAVKEYS.length} pages x 2 (no project / with project): ` + (bad.length ? bad.join(' | ') : 'all drew with no uncaught error'));
+  const mob = [];
+  for (const [u, vp] of [['chat', { width: 1280, height: 900 }], ['chat', { width: 390, height: 800 }]]) {
+    const pg = await ctx.newPage(); await pg.setViewportSize(vp); const pe = [];
+    pg.on('pageerror', (e) => pe.push(e.message));
+    const resp = await pg.goto(new URL(u, base).href, { waitUntil: 'domcontentloaded' }).catch((e) => ({ status: () => 0, err: e.message }));
+    await pg.waitForTimeout(1200);
+    const n = await pg.evaluate(() => document.body ? document.body.innerText.length : 0);
+    if (!resp || resp.status() !== 200 || pe.length || n < 10) mob.push(`${u} ${vp.width}px: status ${resp && resp.status()} errors ${pe.slice(0, 1)} text ${n}`);
+    await pg.close();
+  }
+  check('F-sweep-mobile-chat-pages', mob.length === 0, mob.length ? mob.join(' | ') : '/chat (desktop and 390px phone width) drew with no uncaught error');
 } catch (e) {
   check('F-script-error', false, `phase "${phase}": ${e.message.split('\n')[0]}`);
   try { await page.screenshot({ path: path.join(out, 'failure.png') }); } catch {}
