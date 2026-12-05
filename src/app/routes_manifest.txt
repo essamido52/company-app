@@ -233,6 +233,8 @@
 /api/queue/submit
 /api/queue/summary
 /api/quick-ask
+/api/quickask/open
+/api/quickask/pending
 /api/quota
 /api/quota/reset
 /api/quota/set
@@ -338,6 +340,7 @@
 /api/teamroles
 /api/templates
 /api/templates/apply
+/api/tts
 /api/tools
 /api/engine/maxtokens
 /api/tools/explain

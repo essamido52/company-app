@@ -2,7 +2,7 @@
 
 **Summary: 199 requirements, 196 covered, 3 not built (deferred 2, declined 1), 0 uncovered, 100.0% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): 8.
 
-Whole go test run: 926 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
+Whole go test run: 937 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
 
 Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).
 
@@ -252,7 +252,7 @@ The user cancelled these. They are not deferred, not covered and not uncovered: 
 
 ## Routes
 
-378 routes are registered in the source. 337 of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.
+381 routes are registered in the source. 340 of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.
 
 | route | named in a test |
 |---|---|
@@ -498,6 +498,8 @@ The user cancelled these. They are not deferred, not covered and not uncovered: 
 | /api/queue/submit | true |
 | /api/queue/summary | true |
 | /api/quick-ask | true |
+| /api/quickask/open | true |
+| /api/quickask/pending | true |
 | /api/quota | true |
 | /api/quota/reset | true |
 | /api/quota/set | true |
@@ -607,6 +609,7 @@ The user cancelled these. They are not deferred, not covered and not uncovered: 
 | /api/tray | true |
 | /api/triggers | true |
 | /api/triggers/fire | true |
+| /api/tts | true |
 | /api/uiprefs | true |
 | /api/update/apply | false |
 | /api/update/check | true |

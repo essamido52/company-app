@@ -46,6 +46,21 @@ jobs:
             py -3 -m pip install --user pypdf
           fi
           py -3 -c "import pypdf; print('py -3 has pypdf', pypdf.__version__)"
+      - name: Install ffmpeg (the A163 test renders a real mp4)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # neither runner image ships ffmpeg; without it the A163 test skips and the matrix counts it uncovered
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+      - name: Install ffmpeg (the A163 test renders a real mp4)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # choco puts ffmpeg.exe in C:\ProgramData\chocolatey\bin, already on PATH for every later step
+          choco install ffmpeg -y --no-progress --limit-output || { echo "choco failed once, retrying"; sleep 5; choco install ffmpeg -y --no-progress --limit-output; }
+          ffmpeg -version | head -n 1
       - name: Release gate (vet, all tests, e2e against the built binary, matrix check)
         shell: bash
         env:
@@ -130,10 +145,10 @@ jobs:
           [ "$rc" = "124" ] || [ "$rc" = "137" ] && echo "FAIL: node was killed by the outer cap in its last phase (see the log below)"
           cat "$RUNNER_TEMP/browser-arabic.log"
           cp "$RUNNER_TEMP/browser-arabic.log" browser-arabic-out/run.log 2>/dev/null || true
-          PHASE="node browser-features.mjs (cap 120s)"; echo "phase: $PHASE $(date +%T)"
+          PHASE="node browser-features.mjs (cap 180s)"; echo "phase: $PHASE $(date +%T)"
           cp src/scripts/browser-features.mjs "$RUNNER_TEMP/pw/"; mkdir -p browser-features-out
           rc2=0
-          (cd "$RUNNER_TEMP/pw" && timeout -k 10 120 node browser-features.mjs http://127.0.0.1:8898/ "$RUNNER_TEMP/zxhome-browser" "$GITHUB_WORKSPACE/browser-features-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-features.log" 2>&1 < /dev/null) || rc2=$?
+          (cd "$RUNNER_TEMP/pw" && timeout -k 10 180 node browser-features.mjs http://127.0.0.1:8898/ "$RUNNER_TEMP/zxhome-browser" "$GITHUB_WORKSPACE/browser-features-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-features.log" 2>&1 < /dev/null) || rc2=$?
           cat "$RUNNER_TEMP/browser-features.log"; cp "$RUNNER_TEMP/browser-features.log" browser-features-out/run.log 2>/dev/null || true
           echo "browser features finished, node exit code $rc2"
           [ "$rc" = "0" ] && rc=$rc2

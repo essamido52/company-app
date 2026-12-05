@@ -115,6 +115,9 @@ func forgottenInProject(dir string) []forgotItem {
 	if !has("SPEC.md") {
 		add("spec", "مفيش SPEC.md", "المواصفات مش مكتوبة، فالبرنامج مش هيقدر يراجع الشغل عليها")
 	}
+	if gaps := forgotIdeaGaps(dir, codeText.String()); len(gaps) > 0 {
+		add("idea", "حاجات المشروع بيقول إنها فيه ومش لاقيها في الكود", strings.Join(gaps, "، "))
+	}
 	return out
 }
 
@@ -195,4 +198,95 @@ func (g *Gateway) registerForgotten(mux *http.ServeMux) {
 		}
 		jsonOut(w, map[string]any{"ok": true, "items": items, "note": "من ملفات المشروع نفسها بس: مفيش طلب موديل ولا حاجة اتكتبت"})
 	})
+}
+
+// forgotIdeaGaps is the closest thing to "understanding the idea" without a model: the
+// idea is what the project wrote down about itself. It reads the bullets of README.md and
+// SPEC.md (the list of what the project promises) and names the ones whose words appear
+// nowhere in the code, so a feature that was described and never built is said out loud.
+// Arabic-only bullets are skipped on purpose: code spells them in English or not at all,
+// so matching them would report a gap for every Arabic line.
+func forgotIdeaGaps(dir, code string) []string {
+	var text string
+	for _, n := range []string{"README.md", "README", "readme.md", "SPEC.md"} {
+		if b, err := os.ReadFile(filepath.Join(dir, n)); err == nil {
+			text += string(b) + "\n"
+		}
+	}
+	if text == "" {
+		return nil
+	}
+	lower := strings.ToLower(code)
+	var gaps []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(line)
+		if !(strings.HasPrefix(l, "- ") || strings.HasPrefix(l, "* ") || forgotNumRe.MatchString(l)) {
+			continue
+		}
+		l = strings.TrimLeft(l, "-*0123456789.) ")
+		words := forgotIdeaWords(l)
+		if len(words) == 0 {
+			continue
+		}
+		found := false
+		for _, w := range words {
+			if strings.Contains(lower, w) {
+				found = true
+				break
+			}
+		}
+		if found {
+			continue
+		}
+		key := strings.Join(words, " ")
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		gaps = append(gaps, key)
+		if len(gaps) == 4 {
+			break
+		}
+	}
+	return gaps
+}
+
+var (
+	forgotNumRe     = regexp.MustCompile(`^[0-9]+[.)]\s`)
+	forgotWordRe    = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_+-]{3,}`)
+	forgotAcronymRe = regexp.MustCompile(`\b[A-Z]{2,5}\b`)
+	forgotNoiseEn   = map[string]bool{
+		"with": true, "from": true, "this": true, "that": true, "your": true, "into": true,
+		"when": true, "then": true, "they": true, "them": true, "have": true, "will": true,
+		"also": true, "only": true, "more": true, "than": true, "each": true, "some": true,
+		"such": true, "like": true, "used": true, "using": true, "about": true, "which": true,
+		"what": true, "their": true, "there": true, "these": true, "those": true, "make": true,
+		"made": true, "must": true, "should": true, "every": true, "after": true, "before": true,
+	}
+)
+
+// forgotIdeaWords keeps the words a code file would have to spell if the feature were
+// built: latin words of 4+ letters, lowercased, without the English filler.
+func forgotIdeaWords(s string) []string {
+	var out []string
+	seen := map[string]bool{}
+	// a short all-caps word is a name the code has to spell too: PDF, API, UI, QR
+	for _, w := range forgotAcronymRe.FindAllString(s, -1) {
+		w = strings.ToLower(w)
+		if seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	for _, w := range forgotWordRe.FindAllString(s, -1) {
+		w = strings.ToLower(w)
+		if forgotNoiseEn[w] || seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+	}
+	return out
 }

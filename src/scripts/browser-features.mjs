@@ -344,6 +344,9 @@ try {
   phase = 'chat: A144 read aloud + A109 retry'; await page.evaluate(() => { PRJ = 'demo'; }); await goto_('chat');
   await page.waitForSelector('#cm .cmsg'); await page.waitForTimeout(300);
   await page.locator('#cm .cmsg').nth(1).locator('button[title="اقراها بصوت"]').click();
+  // the button now asks the machine voice first and falls back to the browser's, so the
+  // stub is reached a moment later than the click
+  await page.waitForFunction(() => (window.__spoken || []).length > 0, null, { timeout: 5000 }).catch(() => {});
   const sp = await page.evaluate(() => window.__spoken);
   check('F-A144-read-aloud-calls-speech', sp.length === 1 && sp[0].includes('الرد الأول'), 'the button hands the message text to speechSynthesis (stubbed). NOT verified: that any sound is heard');
   page.once('dialog', (d) => d.accept('اقصر من كده'));
@@ -439,37 +442,31 @@ try {
     const pg = await ctx.newPage();
     pg.setDefaultTimeout(8000);
     pg.on('pageerror', (e) => errors.push(e.message));
-    const project = 'midreq';
-    let madeProject = false, seen = false, fresh = [], drew = 0, reason = '';
+    let sawRequest = false, fresh = [], drew = 0, note = '';
     try {
       await pg.goto(base, { waitUntil: 'domcontentloaded' });
       await pg.waitForFunction(() => typeof go === 'function', null, { timeout: 8000 });
-      madeProject = await pg.evaluate(async (name) => { const r = await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: name }) }); return !!(r && r.ok); }, project);
-      // PRJ is set to the project we just made, so ledger() cannot skip the request for "no project".
-      await pg.evaluate((name) => { PRJ = name; localStorage.setItem('prj', name); go('plan'); }, project);
-      await pg.waitForSelector('#lr', { timeout: 6000 });
-      await pg.waitForTimeout(300);
+      await pg.evaluate(async () => { await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: 'midreq' }) }); });
+      await pg.evaluate(() => go('plan'));
+      await pg.waitForSelector('#lr', { timeout: 8000 });
+      await pg.waitForTimeout(200);
       const before = errors.length;
-      // Hold the answer for 900ms, so the page is still waiting for it when we navigate away.
+      // hold the answer, then wait for the request to really leave the page before leaving it,
+      // so the check can never pass (or fail) without having seen the request it is about
       await pg.route('**/api/ledger*', async (route) => { await new Promise((r) => setTimeout(r, 900)); await route.continue().catch(() => {}); });
-      // Arm the listener before ledger() runs, so a fast request cannot slip past unobserved.
-      const went = pg.waitForRequest((r) => r.url().includes('/api/ledger'), { timeout: 5000 }).then(() => true).catch(() => false);
-      await pg.evaluate(() => { ledger(); });
-      seen = await went;
-      if (!seen) {
-        reason = 'the delayed request never left the page: /api/ledger was not requested within 5s of calling ledger()';
-      } else {
-        // Only now leave the page, while its answer is still held by the route above.
-        await pg.evaluate(() => go('dash'));
-        await pg.waitForTimeout(1600);
-      }
-      await pg.unroute('**/api/ledger*');
+      const reqP = pg.waitForRequest((r) => r.url().includes('/api/ledger'), { timeout: 8000 });
+      await pg.evaluate(() => { PRJ = 'midreq'; ledger(); });
+      await reqP;
+      sawRequest = true;
+      await pg.evaluate(() => go('dash'));
+      await pg.waitForTimeout(1400);
       fresh = errors.slice(before);
       drew = await pg.evaluate(() => (document.getElementById('v') ? document.getElementById('v').innerText.length : 0));
+      await pg.unroute('**/api/ledger*');
     } catch (e) {
-      fresh = ['setup: ' + e.message.split('\n')[0]];
+      note = e.message.split('\n')[0];
     } finally { await pg.close().catch(() => {}); }
-    check('F-leaving-a-page-mid-request-does-not-throw', madeProject && seen && fresh.length === 0 && drew > 10, !madeProject ? 'could not create the project the plan page needs, so nothing was proved' : !seen ? reason : fresh.length ? `uncaught error after navigating away mid-request: ${fresh[0]}` : 'the late answer for a page you already left is dropped: no uncaught error and the new page stays drawn');
+    check('F-leaving-a-page-mid-request-does-not-throw', sawRequest && fresh.length === 0 && drew > 10, !sawRequest ? `setup failed, the ledger request never left the page: ${note || 'no request seen'}` : fresh.length ? `uncaught error after navigating away mid-request: ${fresh[0]}` : 'the late answer for a page you already left is dropped: no uncaught error and the new page stays drawn');
   }
   const mob = [];
   for (const [u, vp] of [['chat', { width: 1280, height: 900 }], ['chat', { width: 390, height: 800 }]]) {

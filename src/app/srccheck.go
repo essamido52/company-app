@@ -9,6 +9,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -63,8 +65,9 @@ func (g *Gateway) handleSourcesCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Text string   `json:"text"`
-		URLs []string `json:"urls"`
+		Text    string   `json:"text"`
+		URLs    []string `json:"urls"`
+		Project string   `json:"project"`
 	}
 	if !readJSONBody(w, r, &in) {
 		return
@@ -92,6 +95,104 @@ func (g *Gateway) handleSourcesCheck(w http.ResponseWriter, r *http.Request) {
 	for _, u := range list {
 		out = append(out, g.checkOneSource(ctx, u))
 	}
-	jsonOut(w, map[string]any{"ok": true, "sources": out,
-		"note": "الفحص بيقول إن اللينك بيفتح وإيه عنوانه، مش إن الكلام اللي جنبه صح"})
+	dir := ""
+	if in.Project != "" && projectNameRe.MatchString(in.Project) {
+		if d := g.projectDir(in.Project); d != "" {
+			if _, err := os.Stat(d); err == nil {
+				dir = d
+			}
+		}
+	}
+	claims := g.classifyClaims(in.Text, dir)
+	counts := map[string]int{"link": 0, "project": 0, "model": 0}
+	for _, c := range claims {
+		counts[c.Evidence]++
+	}
+	jsonOut(w, map[string]any{"ok": true, "sources": out, "claims": claims, "counts": counts,
+		"note": "الفحص بيقول إن اللينك بيفتح وإيه عنوانه، وإن كل ادعاء مصدره لينك أو ملف في المشروع أو دماغ الموديل، مش إن الكلام اللي جنبه صح"})
+}
+
+type srcClaim struct {
+	Text     string `json:"text"`
+	Evidence string `json:"evidence"` // link | project | model
+}
+
+var srcFileExtRe = regexp.MustCompile(`\.(go|py|js|ts|tsx|jsx|rs|java|rb|php|cs|md|json|ya?ml|toml|txt|sh)$`)
+
+// srcSplitClaims cuts an answer into the sentences a person would check one by one. A
+// dot only ends a sentence when a space or the end of the text follows it, so a file name
+// like main.go stays inside its sentence instead of being cut in half.
+func srcSplitClaims(text string) []string {
+	r := []rune(text)
+	out := make([]string, 0, 8)
+	start := 0
+	for i := 0; i < len(r); i++ {
+		brk := false
+		switch r[i] {
+		case '!', '?', '\n':
+			brk = true
+		case '.':
+			if i+1 == len(r) || r[i+1] == ' ' || r[i+1] == '\t' || r[i+1] == '\n' {
+				brk = true
+			}
+		}
+		if brk {
+			out = append(out, string(r[start:i+1]))
+			start = i + 1
+		}
+	}
+	if start < len(r) {
+		out = append(out, string(r[start:]))
+	}
+	return out
+}
+
+// classifyClaims labels where the evidence for each sentence of an answer lives: a link
+// inside it, a file of the project it names, or nothing at all. "model" is the honest
+// one: a sentence that came from the model's own memory and that this check cannot
+// prove, so the answer says so instead of passing it off as sourced.
+func (g *Gateway) classifyClaims(text, dir string) []srcClaim {
+	out := make([]srcClaim, 0, 4)
+	for _, raw := range srcSplitClaims(text) {
+		c := strings.TrimSpace(strings.Join(strings.Fields(raw), " "))
+		if len([]rune(c)) < 8 {
+			continue
+		}
+		ev := "model"
+		if srcURLRe.MatchString(c) {
+			ev = "link"
+		} else if dir != "" && srcNamesAProjectFile(c, dir) {
+			ev = "project"
+		}
+		out = append(out, srcClaim{c, ev})
+		if len(out) == 12 {
+			break
+		}
+	}
+	return out
+}
+
+// srcNamesAProjectFile is true when the claim names a path that really exists in the
+// project, written plainly or in backticks, with a slash or a code extension.
+func srcNamesAProjectFile(c, dir string) bool {
+	fields := strings.FieldsFunc(c, func(r rune) bool {
+		switch r {
+		case ' ', '`', '"', '\'', '(', ')', ',', ';', '،', ':':
+			return true
+		}
+		return false
+	})
+	for _, tok := range fields {
+		t := strings.Trim(tok, ".:;'\"`")
+		if len(t) < 4 || strings.Contains(t, "://") {
+			continue
+		}
+		if !strings.Contains(t, "/") && !srcFileExtRe.MatchString(t) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(t))); err == nil {
+			return true
+		}
+	}
+	return false
 }

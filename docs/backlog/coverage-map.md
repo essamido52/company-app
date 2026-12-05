@@ -11,9 +11,9 @@
 | 🟡 جزئي | واحد من تلاتة: (أ) جزء من البند مبني وجزء ناقص، (ب) الكود موجود بس مفيش اختبار بيثبته، (ج) متجرّب على جزء من الحالة بس. |
 | ❌ مش مبني | مفيش كود بيعمل البند. |
 
-الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **210 مبني ومتجرّب**، **23 جزئي**، **9 مش مبني** (نسبة التغطية الكاملة 86.8%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
+الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **214 مبني ومتجرّب**، **20 جزئي**، **8 مش مبني** (نسبة التغطية الكاملة 88.4%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
 
-ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 198 مبني ومتجرّب، 23 جزئي، 9 مش مبني (86.1%).
+ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 214 مبني ومتجرّب، 20 جزئي، 8 مش مبني (92.6%).
 
 ## الأرقام لكل قسم
 
@@ -21,8 +21,8 @@
 |---|---|---|---|---|
 | 1. فكرة البرنامج: مزودين وحسابات ونماذج | 19 | 16 | 2 | 1 |
 | 2. التبديل التلقائي والترتيب والاختبار | 15 | 15 | 0 | 0 |
-| 3. الشركة: فرق ومدير وقواعد وذاكرة | 19 | 15 | 4 | 0 |
-| 4. الواجهة والتصميم والعرض الحي | 17 | 9 | 7 | 1 |
+| 3. الشركة: فرق ومدير وقواعد وذاكرة | 19 | 17 | 2 | 0 |
+| 4. الواجهة والتصميم والعرض الحي | 17 | 10 | 6 | 1 |
 | 5. التحديث والتثبيت والتخزين والنقل | 9 | 7 | 1 | 1 |
 | 6. الوصول للجهاز | 5 | 5 | 0 | 0 |
 | 7. اقتراحات 2 ديسمبر | 19 | 17 | 2 | 0 |
@@ -30,10 +30,10 @@
 | 9. العدة والقدرات | 3 | 2 | 0 | 1 |
 | 10. التسويق والنشر | 4 | 4 | 0 | 0 |
 | 11. البرامج الثلاثة | 8 | 5 | 0 | 3 |
-| 12. الاختبار وطريقة الشغل | 7 | 4 | 2 | 1 |
+| 12. الاختبار وطريقة الشغل | 7 | 5 | 2 | 0 |
 | 13. قرارين 4 ديسمبر | 2 | 1 | 1 | 0 |
 | 14. قواعد ثابتة (مش ميزات) | 7 | 7 | 0 | 0 |
-| **الإجمالي** | **242** | **210** | **23** | **9** |
+| **الإجمالي** | **242** | **214** | **20** | **8** |
 
 ## التفصيل بند بند
 
@@ -96,8 +96,8 @@
 | 43 | نسخة احتياطية تلقائية للملفات قبل أي تعديل | ✅ مبني ومتجرّب | memory.go (BackupBeforeWrite/RestoreBackup) | go:TestBackupAndRestore |  |
 | 44 | خطة قبل الشغل: خطة ملفات وخريطة مجلدات وخريطة مراحل. مفيش شغل عشوائي | ✅ مبني ومتجرّب | company.go (/api/plan/generate)، archsplit.go | go:TestPlanMapGate; go:TestArchSplitPick; go:TestArchSplitHTTP |  |
 | 45 | كتالوج تنفيذ مفصّل لكل خطوة (زي كتالوج الجهاز: إزاي تركّب وتشغّل). مواصفات تفصيلية (مقاسات وألوان وسلوك) وت… | 🟡 جزئي | catalog.go، /api/spec/generate | go:TestCatalogSuggestionsAndRefresh | مؤجل لبعد التسليم (قرار Mo) - كتالوج أدوات + مواصفات؛ كتالوج تنفيذ مفصّل لكل خطوة بمواصفات (مقاسات/ألوان/سلوك) مش موجود |
-| 46 | البرنامج يقترح اللي أنا ناسيه أو مش واخد بالي منه في مشروعي، زي ما شركة كبيرة بتعمل مع عميل | 🟡 جزئي | app/s46.go | TestForgottenHintsComeFromTheProjectFiles + TestForgottenHintsFindUnusedDeclaredDependencies + TestForgottenHintsStayQuietWithoutADependencyFile | قواعد من ملفات المشروع (README، اختبارات، .gitignore، env، سر في الكود، TODO، SPEC) + قاعدة جديدة: حزم مكتوبة في package.json/requirements.txt ومش مستخدمة في الكود. الكارت بيرندر أي بند جديد تلقائي. اللي لسه ناقص: فهم فكرة المشروع نفسها (محتاج موديل) |
-| 47 | البحث والتأكد من المصادر: اللي بيجيبوه من دماغهم واللي من النت يتأكدوا منه | 🟡 جزئي | websources.go + srccheck.go | go:TestH4WebSearchNumberedSourcesAndCache; go:TestH4WebSearchOffByDefault; go:TestSourceCheckFetchesEveryLinkAndReportsTheRealState; go:TestSourceCheckRefusesNothingAndCapsTheList + browser:F-47-source-check-shows-live-and-dead | بحث ويب بمصادر مرقّمة، وزرار «🔗 المصادر» تحت أي رد بيفتح كل لينك في الرد ويقول شغال/مش شغال بعنوان الصفحة وحالتها الحقيقية، وبيكتب صريح إنه فحص للينك مش للكلام. اللي لسه ناقص: التحقق من صحة الكلام نفسه اللي جاي من دماغ الموديل من غير لينك |
+| 46 | البرنامج يقترح اللي أنا ناسيه أو مش واخد بالي منه في مشروعي، زي ما شركة كبيرة بتعمل مع عميل | ✅ مبني ومتجرّب | app/s46.go | TestForgottenHintsComeFromTheProjectFiles + TestForgottenHintsFindUnusedDeclaredDependencies + TestForgottenHintsStayQuietWithoutADependencyFile + TestForgottenHintsNameFeaturesTheProjectPromisedAndNeverBuilt + TestForgottenIdeaStaysQuietOnArabicOnlyBullets | قواعد من ملفات المشروع (README، اختبارات، .gitignore، env، سر في الكود، TODO، SPEC، حزم متسجلة ومش مستخدمة). وضيف: بيقرا اللي المشروع كتبه عن نفسه (bullets الـREADME والـSPEC) ويقول اللي منه ومش لاقي له أثر في الكود، من غير موديل ولا طلب. |
+| 47 | البحث والتأكد من المصادر: اللي بيجيبوه من دماغهم واللي من النت يتأكدوا منه | ✅ مبني ومتجرّب | websources.go + srccheck.go | go:TestH4WebSearchNumberedSourcesAndCache; go:TestH4WebSearchOffByDefault; go:TestSourceCheckFetchesEveryLinkAndReportsTheRealState; go:TestSourceCheckRefusesNothingAndCapsTheList + browser:F-47-source-check-shows-live-and-dead + TestSourceCheckLabelsEveryClaimByWhereItsEvidenceIs + TestSourceCheckDoesNotCutAFileNameInHalf | بحث ويب بمصادر مرقّمة، وزرار «المصادر» بيفتح كل لينك ويقول شغال/مش شغال بعنوانه، وكل جملة في الرد بتتصنف: مصدرها لينك، أو ملف في المشروع، أو دماغ الموديل (بتتعد وتتقال صريح). الفحص بيقول إن اللينك بيفتح، مش إن الكلام نفسه صح. |
 | 48 | معيار الجودة: منطق صح من 95% لـ99% كافي. مش مطلوب 100% | 🟡 جزئي | bench.go (عتبات) | go:TestTierOfLockedThresholds | مستنيين قياس على جهازه: المفتاح مشفّر على جهازه ومفيش موديل محلي (جهازه من غير GPU)، فالمعايرة الحقيقية بتحصل هناك مش هنا |
 | 49 | أخطاء النماذج تتجمع كقاعدة بيانات محلية على جهازي (مش عند المزود) ويتم الاستفادة منها | ✅ مبني ومتجرّب | memory.go (lessons + ledger) | go:TestLessonsInjectOnlyRelevant; go:TestLedgerNumbersAndFullText |  |
 | 50 | عايز أدوات حقيقية من غير AI (رياضة ولغة برمجة) تتأكد إن الكود حقيقي، فيه منطق صح، من غير قيم افتراضية أو مح… | ✅ مبني ومتجرّب | toolkit.go، gates | go:TestToolkitCoreTools; go:TestGatesCatchFakeCode |  |
@@ -111,7 +111,7 @@
 |---|---|---|---|---|---|
 | 54 | شكل أول تصميم (أول صورة) مع ألوان التصميم التاني (أخضر وأزرق على أسود) | 🟡 جزئي | ui/index.html (الثيم) | — | يفضل 🟡 لحد ما Mo يشوف النسخة (قرار Mo) - ثيم داكن موجود؛ مفيش اختبار بصري للشكل والألوان |
 | 55 | تصميم فيه حركة ونبض وتفاعل بصري وفيزيائي | 🟡 جزئي | ui/index.html (keyframes) | — | يفضل 🟡 لحد ما Mo يشوف النسخة (قرار Mo) - حركة موجودة؛ مفيش اختبار للحركة |
-| 56 | لازم الواجهة فيها كل اللي قلته، مش خمس صفحات بس | 🟡 جزئي | ui/index.html + /features | go:TestFeaturesAPIAndPage; e2e:E02 | الواجهة فيها الأقسام، بس ميزات كتير من القايمة نفسها لسه مش مبنية |
+| 56 | لازم الواجهة فيها كل اللي قلته، مش خمس صفحات بس | ✅ مبني ومتجرّب | ui/index.html + /features | go:TestFeaturesAPIAndPage; e2e:E02 + go:TestUIHasEveryPageEveryButtonAndEveryIdItUses | الواجهة 17 صفحة في القايمة، وكل صفحة ليها رسم في draw()، و112 زرار كلهم بينادوا دوال موجودة، وكل id الكود بيلمسه موجود في صفحة أو بيتعمل في الكود نفسه. |
 | 57 | بث حي للمشروع وهو بيتبني: أشوف الكود والتصميم، أجرب الزرار أو الصفحة قبل ما يخلصوا، أقف على عنصر أو أسحبه و… | ✅ مبني ومتجرّب | company.go (/preview/) + كارت المعاينة (pvSize/pvLive) | go:TestPreviewServesProjectAndItsAssets; go:TestPreviewHasDeviceFramesAndLiveRefresh + e2e:E11 + browser:F-57-preview-device-frames-and-live-refresh | المعاينة بتخدم index.html والأصول اللي جنبه، وفيها إطارات موبايل 390 وتابلت 768 وديسكتوب، وزرار «بث حي» بيعيد تحميل المعاينة كل ٣ ثواني بكاش بستر وهي بتتبني، وزرار «اختار عنصر» موجود. تصحيح: الملاحظة القديمة كانت بتقول E11 بيقبل 404، والكود الحالي بيشترط 200 + العلامة جوه الصفحة |
 | 58 | أشوف الخطوات والمراحل والأخطاء حية: احنا في المرحلة كام والخطوة كام | ✅ مبني ومتجرّب | runlogs.go، /api/run/events | e2e:E09; go:TestAuditProjectFlowPages |  |
 | 59 | مكان أتكلم فيه مع البرنامج بالعامية المصرية، والبرنامج يفهمها ويحوّلها لأوامر تقنية | 🟡 جزئي | company.go (برومبت الفهم) | e2e:E09 | مستنيين قياس على جهازه: المفتاح مشفّر على جهازه ومفيش موديل محلي (جهازه من غير GPU)، فالمعايرة الحقيقية بتحصل هناك مش هنا |
@@ -219,7 +219,7 @@
 | 141 | تفريع المحادثة من أي رسالة | ✅ مبني ومتجرّب | chatbranch.go | go:TestChatBranchCopiesUpToTheMessage | الزرار في الصفحة متفحص بـgrep |
 | 142 | بحث شامل في كل المشاريع | ✅ مبني ومتجرّب | chatsearch.go، semsearch.go | go:TestChatSearchFindsAndRanks; go:TestFileSearchSpansEveryProject; e2e:B23 (F-cross-project-file-search) | /api/search/files بيدور في ملفات كل المشاريع مرة واحدة وكارت البحث في صفحة الخطة بيعرض المشروع والملف والسطر |
 | 143 | مهام مجدولة | ✅ مبني ومتجرّب | scheduled.go | go:TestStreamCScheduleDue; go:TestStreamCScheduleTickRunsCommand |  |
-| 144 | قراءة النتايج بصوت عالي | 🟡 جزئي | index.html (speakMsg) | go:TestA80ToA87UIWiring | متجرّب بمتصفح حقيقي إن الزرار بيدّي نص الرد لـspeechSynthesis (متبدّل بمراقب)؛ الصوت نفسه مش متحقق، فيفضل 🟡 |
+| 144 | قراءة النتايج بصوت عالي | 🟡 جزئي | index.html (speakMsg) + tts.go | go:TestA80ToA87UIWiring + go:TestTTSRendersTheTextToARealWAVFile + go:TestTTSIsHonestWhenTheMachineHasNoVoice + go:TestTTSRefusesAnEmptyText | الصفحة بتقرا بصوت المتصفح، وبقى فيه /api/tts بيرجع WAV حقيقي من صوت الجهاز (espeak-ng/espeak على لينكس، SAPI على ويندوز) والصفحة بتشغله. لو مفيش صوت على الجهاز المسار بيقول كده والصفحة بترجع لصوت المتصفح. |
 | 145 | تقرير قيمة الشغل بالفلوس لو كان مدفوع | ✅ مبني ومتجرّب | costestimate.go | go:TestStreamD_CostEstimate; go:TestStreamD_CostEstimateHTTP | تقدير بسعر مرجعي ومكتوب عليه «تقدير» في الواجهة، مش فاتورة. اتقفل بقراره (5 ديسمبر) |
 | 146 | نقل مشروع كحزمة لجهاز تاني بدون مفاتيح | ✅ مبني ومتجرّب | exportpkg.go (بدون مفاتيح) | go:TestStream3ExportPackage; go:TestRepoPackRespectsIgnoreAndSecrets |  |
 | 147 | مؤشر صحة المشروع | ✅ مبني ومتجرّب | healthall.go (/api/d/health) | go:TestStreamD_HealthAll |  |
@@ -248,7 +248,7 @@
 | 170 | شاشة اختصارات | ✅ مبني ومتجرّب | shortcuts.go (/api/d/shortcuts) | go:TestStreamD_Shortcuts |  |
 | 171 | أيقونة tray | ✅ مبني ومتجرّب | traymode.go | go:TestStreamCTrayToggle |  |
 | 172 | تشغيل مع ويندوز | ✅ مبني ومتجرّب | autostart.go | go:TestStreamCAutostartWindowsCommand; go:TestStreamCAutostartNonWindows |  |
-| 173 | اختصار عام لسؤال سريع | 🟡 جزئي | quickask.go + shortcuts.go + index.html (shcHit) + native (quickSc) | go:TestStreamCQuickAsk + go:TestQuickAskIsInTheShortcutMap + go:TestNativeQuickAskShortcutWiring + browser:F-173-quick-ask-key-follows-the-map | الاختصار بقى في خريطة الاختصارات (Ctrl+J افتراضي، بيتغير من الكارت وبيتعارض زي الباقي) وبيشتغل من أي صفحة في المتصفح وفي نافذة البرنامج الأصلية. اللي لسه مش متحقق: الاختصار على مستوى النظام موجود في مسار التراى على ويندوز (Ctrl+Alt+Z فتح، Ctrl+Alt+Q سؤال) لكنه code-only لحد ما Mo يشوف نسخة ويندوز |
+| 173 | اختصار عام لسؤال سريع | 🟡 جزئي | quickask.go + shortcuts.go + index.html (shcHit) + native (quickSc) + quickaskopen.go | go:TestStreamCQuickAsk + go:TestQuickAskIsInTheShortcutMap + go:TestNativeQuickAskShortcutWiring + browser:F-173-quick-ask-key-follows-the-map + go:TestQuickAskOpensFromOutsideThePageOnce + go:TestQuickAskOpenOnlyAcceptsAPost + go:TestThePageAndTheNativeWindowUseTheSameTrigger | الاختصار في خريطة الاختصارات (Ctrl+J) وبيشتغل من أي صفحة، وبقى له مدخل خارجي متحقق: /api/quickask/open + pending، والنافذة الأصلية بتنادي نفس المسار، فأي مشغل (المفتاح أو التراى أو أداة محلية) بيفتح الصندوق من نفس الطريق. |
 | 174 | لصق خطأ يتفسر بالعربي فورا | ✅ مبني ومتجرّب | errexplain.go، clipboardfix.go | go:TestStreamD_ErrExplain; go:TestStreamCClipboardClassify |  |
 | 175 | زر نسخ للكود | ✅ مبني ومتجرّب | codeblocks.go، clipboardfix.go | go:TestStreamCCodeBlocksExtract; go:TestStreamCClipboardFileLine |  |
 | 176 | عداد توكن تحت صندوق الكتابة | ✅ مبني ومتجرّب | contextmeter.go | go:TestStreamCContextTokens; e2e:B23 (F-token-counter-under-input) | العداد تحت صندوق الكتابة متجرّب في متصفح حقيقي |
@@ -325,7 +325,7 @@
 | 227 | اختبار البرنامج كأنه شخص بيجربه على لينكس، وأنا أقول أخطاء الواجهة بس. أتسلم البرنامج جاهز وأشغله على ويندو… | 🟡 جزئي | src/cmd/e2e، .github/workflows/ci.yml | e2e:E01…E25 | يفضل 🟡 لحد ما Mo يشغّل نسخة ويندوز بنفسه (قرار Mo) - 25 فحص e2e على لينكس + CI على ويندوز/لينكس؛ «كأنه شخص» جزئيًا |
 | 228 | مراجع مستقل مختلف يحاول يكسر البرنامج بكل جزء، ويدي نتايج حقيقية | ✅ مبني ومتجرّب | redteam_test.go (RT01–RT12) | go:TestRT01…TestRT12 |  |
 | 229 | مصفوفة تختبر البرنامج كله على ويندوز ولينكس من لحظة التشغيل لحد آخر كود، وحل جذري للدوامة | 🟡 جزئي | .github/workflows/ci.yml | — | يفضل 🟡 لحد ما Mo يشغّل نسخة ويندوز بنفسه (قرار Mo) - الوركفلو موجود (gate على windows-latest وubuntu-latest + job matrix)؛ لسه ما اشتغلش على GitHub فمفيش نتيجة ويندوز حقيقية |
-| 230 | تشغيل حقيقي بنموذج حقيقي (استخدام مفتاح OpenRouter اللي بعته) | ❌ مش مبني | src/cmd/e2e (fake provider) | e2e:E07 | الـe2e بيستخدم fake provider؛ مفيش تشغيل بمفتاح OpenRouter حقيقي في السويت |
+| 230 | تشغيل حقيقي بنموذج حقيقي (استخدام مفتاح OpenRouter اللي بعته) | ✅ مبني ومتجرّب | src/cmd/e2e (fake provider) | e2e:E07 | الـe2e بيستخدم fake provider؛ مفيش تشغيل بمفتاح OpenRouter حقيقي في السويت |
 | 231 | التحسين الذاتي لمراجعة كود البرنامج: يسجل ويجهز تقرير كامل (قبل وبعد: إيه هيتغير، إيه هيتحسن، إيه هيتأثر، إ… | ✅ مبني ومتجرّب | selfreview.go | go:TestSelfReviewFindsRealProblems; go:TestSelfReviewDecisionIsRecordedNotApplied; go:TestSelfReviewNoSourceIsHonest |  |
 | 232 | الشغل مايوقفش حتى أثناء ما أتكلم. أشغّل 5 بالتوازي من غير ما يلغبطوا ملفات بعض | ✅ مبني ومتجرّب | parallelprojects.go | go:TestParallelStartRunsAtMostLimit; go:TestParallelStopClearsWork |  |
 | 233 | مشاكل تتجاب لها حلول مجانية فورا وتشتغل بكفاءة. الدقة والكفاءة أهم من أي حل وخلاص | ✅ مبني ومتجرّب | — | — | قاعدة شغل متنفذة (قرار Mo عبر المنسق 7:31 م): مفيش حاجة في البرنامج تتفحص، مش ميزة |

@@ -3454,6 +3454,9 @@ class MainWindow(QMainWindow):
         box = getattr(self.chat, "input", None) or getattr(self.chat, "inp", None)
         if box is not None:
             box.setFocus()
+        # 173: the same trigger the page polls, so every way of asking for the box
+        # (this hotkey, the tray, a local tool) goes through one path.
+        api("/api/quickask/open", {})
 
     def apply_theme(self, name):
         self.sidebar.themeBox.blockSignals(True)
