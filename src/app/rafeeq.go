@@ -52,6 +52,7 @@ func (g *Gateway) rafeeqHandler() http.Handler {
 	mux.HandleFunc("/api/update/check", g.handleUpdateCheck)
 	mux.HandleFunc("/api/update/apply", g.handleUpdateApply)
 	mux.HandleFunc("/api/update/rollback", g.handleUpdateRollback)
+	mux.HandleFunc("/api/update/interval", g.handleUpdateInterval)
 	mux.HandleFunc("/api/update/log", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]string{"note": "سجل التحديث في مجلد logs"})
 	})

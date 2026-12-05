@@ -61,33 +61,36 @@ func TestSuccessfulSwapReplacesTheOldFailure(t *testing.T) {
 	}
 }
 
-// The label on screen must state the real cadence.
+// The panel must state the cadence the app is really keeping and which path is running,
+// instead of one fixed sentence that goes stale the moment the interval is adjustable.
 func TestAutoUpdateLabelStatesTheRealInterval(t *testing.T) {
-	for _, p := range []string{filepath.Join("ui", "index.html"), filepath.Join("..", "..", "native", "zaynox_native.py")} {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue // the shell is a sibling folder in the repo, not part of the Go module
-			}
-			t.Fatalf("read %s: %v", p, err)
+	html, err := os.ReadFile(filepath.Join("ui", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(html)
+	for _, want := range []string{`id="ualbl"`, `id="uev"`, `id="updmode"`, `value="5"`, `value="15"`, `value="30"`, "updCadence(i)", "i.check_every", "i.check_mode", "/api/update/interval"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("the settings page is missing %s", want)
 		}
-		s := string(b)
-		i := strings.Index(s, "حدّث تلقائي")
-		if i < 0 {
-			t.Fatalf("%s has no auto-update label", p)
+	}
+	if strings.Contains(s, "كل ١٥ دقيقة تقريبًا") {
+		t.Fatal("the page still hardcodes a cadence the app may not be keeping")
+	}
+	py, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
+	if err != nil {
+		if !os.IsNotExist(err) {
+			t.Fatal(err)
 		}
-		label := s[i:]
-		if j := strings.IndexAny(label, "\n"); j >= 0 {
-			label = label[:j]
+		return // the shell is a sibling folder in the repo, not part of the Go module
+	}
+	q := string(py)
+	for _, want := range []string{"everyBox", "modeLbl", "check_every", "check_mode", "/api/update/interval"} {
+		if !strings.Contains(q, want) {
+			t.Fatalf("the native settings page is missing %s", want)
 		}
-		if len(label) > 160 {
-			label = label[:160]
-		}
-		if strings.Contains(label, "كل دقيقة") {
-			t.Fatalf("%s still says the check runs every minute: %q", p, label)
-		}
-		if !strings.Contains(label, "١٥ دقيقة") {
-			t.Fatalf("%s does not state the 15-minute cadence: %q", p, label)
-		}
+	}
+	if strings.Contains(q, "كل ١٥ دقيقة تقريبًا") {
+		t.Fatal("the native shell still hardcodes a cadence the app may not be keeping")
 	}
 }

@@ -339,6 +339,7 @@
 /api/uiprefs
 /api/update/apply
 /api/update/check
+/api/update/interval
 /api/update/log
 /api/update/retry
 /api/update/rollback

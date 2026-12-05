@@ -94,6 +94,19 @@ type UpdateConfig struct {
 	// BlockedUntil is when the update source said checks may resume. It is saved so a
 	// restart does not walk straight back into a 403.
 	BlockedUntil string `json:"blocked_until,omitempty"`
+	// CheckEveryMinutes is the owner's choice from the settings page: 5, 15 or 30. It only
+	// sets the floor of the FREE path (the atom feed). The API path keeps its 15-minute
+	// floor whatever this says, because the API is what has a quota.
+	CheckEveryMinutes int `json:"check_every_minutes,omitempty"`
+}
+
+// everyMinutes is the chosen check interval, defaulting to 5 with the feed.
+func (c UpdateConfig) everyMinutes() int {
+	switch c.CheckEveryMinutes {
+	case 5, 15, 30:
+		return c.CheckEveryMinutes
+	}
+	return 5
 }
 
 type UpdateInfo struct {
@@ -112,8 +125,13 @@ type UpdateInfo struct {
 	RateLimited bool   `json:"rate_limited,omitempty"`
 	NextCheck   string `json:"next_check,omitempty"`
 	Message     string `json:"message,omitempty"`
-	zipURL      string
-	sumURL      string
+	// CheckMode says which path the last check used: "feed" is the atom feed, a static page
+	// that costs no API quota, "api" is the fallback. The panel says which one is live, so
+	// the owner is never told a cadence the app is not actually keeping.
+	CheckMode  string `json:"check_mode,omitempty"`
+	CheckEvery int    `json:"check_every,omitempty"`
+	zipURL     string
+	sumURL     string
 }
 
 func (g *Gateway) updateCfgPath() string { return filepath.Join(g.P.Config(), "update.json") }
@@ -122,13 +140,14 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 	c := UpdateConfig{Repo: DefaultRepo, APIBase: pinnedAPIBase, WebBase: pinnedWebBase, Auto: true}
 	if b, err := os.ReadFile(g.updateCfgPath()); err == nil {
 		var f struct {
-			Repo         string `json:"repo"`
-			Auto         *bool  `json:"auto"`
-			AutoSet      bool   `json:"auto_set"`
-			APIBase      string `json:"api_base"`
-			WebBase      string `json:"web_base"`
-			ETagNative   string `json:"etag_native"`
-			BlockedUntil string `json:"blocked_until"`
+			Repo              string `json:"repo"`
+			Auto              *bool  `json:"auto"`
+			AutoSet           bool   `json:"auto_set"`
+			APIBase           string `json:"api_base"`
+			WebBase           string `json:"web_base"`
+			ETagNative        string `json:"etag_native"`
+			BlockedUntil      string `json:"blocked_until"`
+			CheckEveryMinutes int    `json:"check_every_minutes"`
 		}
 		if json.Unmarshal(b, &f) == nil {
 			if r := strings.TrimSpace(f.Repo); r != "" {
@@ -147,6 +166,10 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 			}
 			if f.BlockedUntil != "" {
 				c.BlockedUntil = f.BlockedUntil
+			}
+			switch f.CheckEveryMinutes {
+			case 5, 15, 30:
+				c.CheckEveryMinutes = f.CheckEveryMinutes
 			}
 			// updates always auto-install (zero clicks is a hard requirement);
 			// any saved auto=false comes from an old UI and is ignored on purpose
@@ -369,6 +392,9 @@ func latestTagFast(cfg UpdateConfig) (string, error) {
 const (
 	updateCheckFloor  = 15 * time.Minute
 	updateCheckJitter = 2 * time.Minute
+	// the free path (atom feed) may run at the owner's chosen cadence; its jitter is smaller
+	// because the base interval is
+	updateFeedJitter  = 1 * time.Minute
 	rateLimitFallback = 30 * time.Minute // no usable header: wait this long
 	rateLimitMax      = 90 * time.Minute // never stop checking longer than this
 )
@@ -438,8 +464,19 @@ func (g *Gateway) nextCheckDelay(info UpdateInfo) time.Duration {
 	if info.Error != "" && !info.RateLimited {
 		return updateCheckBackoff
 	}
+	base, jitter := updateCheckFloor, updateCheckJitter
+	if info.CheckMode == "feed" {
+		// the feed is a static page: the owner's choice is the floor, and no quota is spent
+		if n := g.loadUpdateCfg().everyMinutes(); n > 0 {
+			base = time.Duration(n) * time.Minute
+		}
+		jitter = updateFeedJitter
+	}
+	if base < jitter {
+		base = jitter
+	}
 	// jitter keeps every copy of the app from hitting the source in the same second
-	return updateCheckFloor + time.Duration(time.Now().UnixNano()%int64(updateCheckJitter))
+	return base + time.Duration(time.Now().UnixNano()%int64(jitter))
 }
 
 // CheckUpdate answers from a short cache so UI polls never hit the network, and keeps a
@@ -519,7 +556,10 @@ type ghRelease struct {
 // served by the web CDN, NOT the rate-limited API) and returns the winbuild-N numbers in
 // it, taken from the entry links (.../releases/tag/<tag>), highest first. winbuild-N is a
 // HINT that native-win-N may exist (1:1 pairing, except winbuild-6 which has no release).
-func atomWinbuildHints(b []byte) []int {
+func atomWinbuildHints(b []byte) []int { return atomTagNums(b, "winbuild-") }
+
+// atomTagNums reads the release tags in the atom feed that start with prefix, highest first.
+func atomTagNums(b []byte, prefix string) []int {
 	var feed struct {
 		Entries []struct {
 			Links []struct {
@@ -532,13 +572,14 @@ func atomWinbuildHints(b []byte) []int {
 	}
 	seen := map[int]bool{}
 	var nums []int
+	marker := "/releases/tag/" + prefix
 	for _, e := range feed.Entries {
 		for _, l := range e.Links {
-			i := strings.LastIndex(l.Href, "/releases/tag/winbuild-")
+			i := strings.LastIndex(l.Href, marker)
 			if i < 0 {
 				continue
 			}
-			n, err := strconv.Atoi(l.Href[i+len("/releases/tag/winbuild-"):])
+			n, err := strconv.Atoi(l.Href[i+len(marker):])
 			if err == nil && !seen[n] {
 				seen[n] = true
 				nums = append(nums, n)
@@ -547,6 +588,92 @@ func atomWinbuildHints(b []byte) []int {
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(nums)))
 	return nums
+}
+
+// atomNativeNewest is the highest native-win-N the feed lists. The feed is a static page on
+// the web CDN, so this poll spends no API quota: it is the whole point of the frequent path.
+func (g *Gateway) atomNativeNewest(cfg UpdateConfig) (int, error) {
+	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
+	b, err := httpGetTimeout(url, 4<<20, updCheckTimeout)
+	if err != nil {
+		return 0, err
+	}
+	nums := atomTagNums(b, "native-win-")
+	if len(nums) == 0 {
+		return 0, errReleasesUnknown // an empty feed is "we do not know", not "no release"
+	}
+	return nums[0], nil
+}
+
+// apiReleaseByTag asks the API about ONE release. This only runs when the feed shows a tag
+// this build does not know, so it costs one request per release, never one per check.
+func (g *Gateway) apiReleaseByTag(cfg UpdateConfig, tag string) (ghRelease, error) {
+	u := cfg.APIBase + "/repos/" + cfg.Repo + "/releases/tags/" + url.PathEscape(tag)
+	req, _ := http.NewRequest("GET", u, nil)
+	req.Header.Set("User-Agent", "CompanyApp-updater")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := (&http.Client{Timeout: updCheckTimeout, Transport: updTransport}).Do(req)
+	if err != nil {
+		return ghRelease{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 403 || resp.StatusCode == 429 {
+		g.blockChecks(resp, time.Now()) // the source asked us to wait: honour it here too
+		return ghRelease{}, errors.New("rate limited")
+	}
+	if resp.StatusCode != 200 {
+		return ghRelease{}, errors.New("الرد " + resp.Status)
+	}
+	var rel ghRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel); err != nil {
+		return ghRelease{}, err
+	}
+	return rel, nil
+}
+
+// checkUpdateFeed is the frequent path the owner asked for: poll the atom feed, and only
+// when it shows a tag this build does not know ask the API for the asset details. When
+// allowAPI is false (the API is paused by a 403/429) the details come from the download
+// URLs with HEAD probes instead, which is free as well. ok=false means the feed itself
+// failed, so the caller uses the API path and its 15-minute floor.
+func (g *Gateway) checkUpdateFeed(cfg UpdateConfig, info UpdateInfo, allowAPI bool) (UpdateInfo, bool) {
+	newest, err := g.atomNativeNewest(cfg)
+	if err != nil {
+		return info, false
+	}
+	info.CheckMode = "feed"
+	info.CheckEvery = cfg.everyMinutes()
+	if cur, ok := nativeTagNum(Version); ok && newest <= cur {
+		return info, true // nothing newer than what runs here: no API call, no quota spent
+	}
+	tag := "native-win-" + strconv.Itoa(newest)
+	// the same tag we resolved a moment ago: reuse that answer instead of asking again
+	g.mu.Lock()
+	last, at := g.lastUpdate, g.lastCheckAt
+	g.mu.Unlock()
+	if last.Latest == tag && !at.IsZero() && time.Since(at) < 30*time.Minute {
+		out := last
+		out.Current, out.CheckMode, out.CheckEvery = Version, "feed", cfg.everyMinutes()
+		out.Error = ""
+		return out, true
+	}
+	if allowAPI {
+		if rel, err := g.apiReleaseByTag(cfg, tag); err == nil {
+			out := g.pickNativeRelease(info, []ghRelease{rel})
+			out.CheckMode = "feed"
+			return out, true
+		}
+	}
+	if rels, err := g.fetchReleasesAtom(cfg); err == nil {
+		out := g.pickNativeRelease(info, rels)
+		out.CheckMode = "feed"
+		return out, true
+	}
+	// the feed knows a release we cannot describe yet (the workflow may still be uploading,
+	// or the API is paused). Say that plainly and look again next time, never "you are current".
+	info.Latest = tag
+	info.Message = "ظهرت نسخة " + tag + " على المصدر، وبنحضر تفاصيلها. هحاول تاني بعد شوية."
+	return info, true
 }
 
 // fetchReleasesAtom: hint candidates from the atom feed plus current+1..current+6, then
@@ -701,6 +828,11 @@ type updateCheckFlight struct {
 }
 
 func (g *Gateway) checkUpdateNetOnce(cfg UpdateConfig, info UpdateInfo) UpdateInfo {
+	if out, ok := g.checkUpdateFeed(cfg, info, true); ok {
+		return out
+	}
+	info.CheckMode = "api"
+	info.CheckEvery = cfg.everyMinutes()
 	req, _ := http.NewRequest("GET", cfg.APIBase+"/repos/"+cfg.Repo+"/releases?per_page=10", nil)
 	req.Header.Set("User-Agent", "CompanyApp-updater")
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -1483,6 +1615,38 @@ func (g *Gateway) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 		apply["state_at"] = stAt.Format("15:04:05")
 	}
 	jsonOut(w, map[string]any{"info": info, "auto": cfg.Auto, "apply": apply})
+}
+
+// handleUpdateInterval saves the owner's check cadence. The feed path runs at this cadence;
+// the API fallback keeps its 15-minute floor whatever is chosen here, because the API is
+// what has a quota. A separate endpoint on purpose: changing the interval must not look
+// like a settings save that forces a check, and it must never reset the auto flag.
+func (g *Gateway) handleUpdateInterval(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "POST only")
+		return
+	}
+	var in struct {
+		Minutes int `json:"minutes"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in) != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	switch in.Minutes {
+	case 5, 15, 30:
+	default:
+		writeErr(w, 400, "الفاصل لازم يبقى ٥ أو ١٥ أو ٣٠ دقيقة")
+		return
+	}
+	cfg := g.loadUpdateCfg()
+	cfg.CheckEveryMinutes = in.Minutes
+	if err := g.saveUpdateCfg(cfg); err != nil {
+		writeErr(w, 500, "مقدرتش أحفظ الفاصل")
+		return
+	}
+	g.updateLog("check interval set to " + strconv.Itoa(in.Minutes) + " minutes")
+	jsonOut(w, map[string]any{"ok": "الفاصل بقى " + strconv.Itoa(in.Minutes) + " دقيقة", "minutes": in.Minutes})
 }
 
 func (g *Gateway) handleUpdateApply(w http.ResponseWriter, r *http.Request) {

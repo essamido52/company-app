@@ -115,11 +115,17 @@ func TestFailureModeUnwritableInstallDir(t *testing.T) {
 	}
 }
 
-// Two checks at the same instant must make one request, not two.
+// Two checks at the same instant must make one request each, not one per caller: the feed
+// poll and the API call are counted separately because the feed is free and the API is not.
 func TestFailureModeConcurrentChecksMakeOneRequest(t *testing.T) {
-	var hits int32
+	var hits, apiHits, feedHits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hits, 1)
+		if strings.HasSuffix(r.URL.Path, "/releases.atom") {
+			atomic.AddInt32(&feedHits, 1)
+		} else {
+			atomic.AddInt32(&apiHits, 1)
+		}
 		time.Sleep(50 * time.Millisecond)
 		w.Header().Set("ETag", `"v1"`)
 		w.Write([]byte(`[]`))
@@ -144,7 +150,13 @@ func TestFailureModeConcurrentChecksMakeOneRequest(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if n := atomic.LoadInt32(&hits); n > 1 {
-		t.Fatalf("%d concurrent checks made %d requests", 8, n)
+	if n := atomic.LoadInt32(&apiHits); n > 1 {
+		t.Fatalf("8 concurrent checks made %d API request(s)", n)
+	}
+	if n := atomic.LoadInt32(&feedHits); n > 1 {
+		t.Fatalf("8 concurrent checks made %d feed request(s)", n)
+	}
+	if n := atomic.LoadInt32(&hits); n == 0 {
+		t.Fatal("no request was made at all")
 	}
 }

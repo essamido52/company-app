@@ -2215,8 +2215,23 @@ class SettingsPage(QWidget):
         rrow.addWidget(self.repoIn)
         rrow.addStretch(1)
         l2.addLayout(rrow)
-        self.autoChk = QCheckBox("حدّث تلقائي (بيفحص كل ١٥ دقيقة تقريبًا وبيثبّت فورا لو مفيش مشروع شغال)")
+        self.autoChk = QCheckBox("حدّث تلقائي (شغال من الأول، وبيثبّت فورا لو مفيش مشروع شغال)")
         l2.addWidget(self.autoChk)
+        erow = QHBoxLayout()
+        erow.setSpacing(8)
+        elbl = QLabel("بيفحص كل:")
+        elbl.setObjectName("cellText")
+        erow.addWidget(elbl)
+        self.everyBox = QComboBox()
+        for _m, _t in ((5, "٥ دقايق"), (15, "١٥ دقيقة"), (30, "٣٠ دقيقة")):
+            self.everyBox.addItem(_t, _m)
+        erow.addWidget(self.everyBox)
+        self.modeLbl = QLabel("")
+        self.modeLbl.setObjectName("projMeta")
+        self.modeLbl.setWordWrap(True)
+        erow.addWidget(self.modeLbl)
+        erow.addStretch(1)
+        l2.addLayout(erow)
         brow = QHBoxLayout()
         brow.setSpacing(10)
         self.saveBtn = QPushButton("احفظ وافحص دلوقتي")
@@ -2303,6 +2318,7 @@ class SettingsPage(QWidget):
         bl.addStretch(1)
 
         self.on_save_upd = None
+        self.on_save_every = None
         self.on_apply = None
         self.on_rollback = None
         self.on_diag = None
@@ -2312,6 +2328,7 @@ class SettingsPage(QWidget):
         self.cacheChk.toggled.connect(lambda c: self.on_save_settings and self.on_save_settings())
         self.saveBtn.clicked.connect(lambda: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip() or DEFAULT_REPO, self.autoChk.isChecked()))
         self.autoChk.toggled.connect(lambda c: self.on_save_upd and self.on_save_upd(self.repoIn.text().strip() or DEFAULT_REPO, c))
+        self.everyBox.currentIndexChanged.connect(lambda _i: self.on_save_every and self.on_save_every(self.everyBox.currentData()))
         self.rbBtn.clicked.connect(lambda: self.on_rollback and self.on_rollback())
         self.applyBtn.clicked.connect(lambda: self.on_apply and self.on_apply())
         self.diagBtn.clicked.connect(lambda: self.on_diag and self.on_diag())
@@ -2335,6 +2352,21 @@ class SettingsPage(QWidget):
         self.autoChk.blockSignals(True)
         self.autoChk.setChecked(bool(info.get("auto", True)))
         self.autoChk.blockSignals(False)
+        # the cadence and the path in use are shown, never assumed: the feed is free, the API
+        # is what has a quota, and the owner asked to see which one is running
+        ev = int(info.get("check_every") or 5)
+        feed = info.get("check_mode") == "feed"
+        self.everyBox.blockSignals(True)
+        _i = self.everyBox.findData(ev)
+        if _i >= 0:
+            self.everyBox.setCurrentIndex(_i)
+        self.everyBox.blockSignals(False)
+        self.modeLbl.setText(
+            "" if not info.get("repo") else (
+                ("دلوقتي: بيقرا الـatom feed (صفحة ثابتة، مش بتاخد من حصة GitHub) كل " + str(ev) + " دقايق.")
+                if feed else "دلوقتي: الـatom feed مش متاح، فبيرجع لـGitHub API كل ١٥ دقيقة على الأقل."
+            )
+        )
         if info:
             cur = info.get("current", "")
             chk = info.get("checked_at", "")
@@ -3345,6 +3377,7 @@ class MainWindow(QMainWindow):
         self.status.on_run = self.status_run
         self.status.on_weekly = self.weekly_report
         self.sett.on_save_upd = self.upd_save
+        self.sett.on_save_every = self.upd_every
         self.sett.on_apply = self.upd_apply
         self.sett.on_save_settings = self.settings_save
         self.sett.on_rollback = self.upd_rollback
@@ -3861,6 +3894,18 @@ class MainWindow(QMainWindow):
             self.sett.settMsg.setText("خطأ في الحفظ: " + str((r or {}).get("error", "مفيش رد")))
         else:
             self.sett.settMsg.setText("اتحفظ")
+
+    def upd_every(self, minutes):
+        try:
+            m = int(minutes)
+        except (TypeError, ValueError):
+            return
+        r = api("/api/update/interval", {"minutes": m}, timeout=20)
+        if not r or r.get("error"):
+            self.sett.updMsg.setText(str((r or {}).get("error", "مقدرتش أحفظ الفاصل")))
+            return
+        self.sett.updMsg.setText(str(r.get("ok") or "اتحفظ"))
+        self.refresh()
 
     def upd_save(self, repo, auto):
         self.sett.updMsg.setText("بفحص دلوقتي…")

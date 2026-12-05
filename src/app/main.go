@@ -347,6 +347,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.regAPI(mux, "/api/update/check", g.handleUpdateCheck)
 	g.regAPI(mux, "/api/update/apply", g.handleUpdateApply)
 	g.regAPI(mux, "/api/update/rollback", g.handleUpdateRollback)
+	g.regAPI(mux, "/api/update/interval", g.handleUpdateInterval)
 	g.regAPI(mux, "/api/update/retry", g.handleUpdateRetry)
 	g.regAPI(mux, "/api/update/selftest", g.handleUpdateSelfTest)
 	g.regAPI(mux, "/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })
