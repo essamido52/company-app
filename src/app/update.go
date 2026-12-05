@@ -201,8 +201,18 @@ func isNetErr(err error) bool {
 	if errors.As(err, &ne) && ne.Timeout() {
 		return true
 	}
+	// The OS error number, not the text. Windows says "connectex: No connection could be
+	// made because the target machine actively refused it" where Linux says "connection
+	// refused", so matching text left the owner staring at a raw dial error on the one
+	// platform he actually runs. syscall.ECONNREFUSED and friends carry the WSA numbers on
+	// Windows, so errors.Is classifies both platforms with no build tags.
+	for _, target := range []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ENETUNREACH, syscall.EHOSTUNREACH, syscall.ETIMEDOUT} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
 	s := err.Error()
-	for _, frag := range []string{"no such host", "connection refused", "network is unreachable", "connection reset", "i/o timeout"} {
+	for _, frag := range []string{"no such host", "connection refused", "actively refused", "network is unreachable", "unreachable host", "no route to host", "connection reset", "connection was aborted", "i/o timeout"} {
 		if strings.Contains(s, frag) {
 			return true
 		}
@@ -1307,13 +1317,35 @@ func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 
 func stagingErr(err error) error {
 	switch {
-	case errors.Is(err, os.ErrPermission):
+	case isPermErr(err):
 		return errors.New("مقدرتش أكتب في مجلد البرنامج (صلاحيات ويندوز أو antivirus بيمنع): " + err.Error() + " — النسخة الحالية شغالة زي ما هي")
-	case errors.Is(err, syscall.ENOSPC):
+	case isDiskFull(err):
 		return errors.New("مفيش مساحة كفاية على القرص: " + err.Error() + " — النسخة الحالية شغالة زي ما هي")
 	default:
 		return errors.New("مقدرتش أجهّز مجلد التثبيت: " + err.Error() + " — النسخة الحالية شغالة زي ما هي")
 	}
+}
+
+// isPermErr is a permission problem on either platform. errors.Is is enough here: Go maps
+// Windows ERROR_ACCESS_DENIED onto os.ErrPermission, so the same check works everywhere.
+func isPermErr(err error) bool {
+	return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM)
+}
+
+// isDiskFull is a full disk on either platform. Windows reports ERROR_DISK_FULL (112) and
+// ERROR_HANDLE_DISK_FULL (39), which Go does not map onto ENOSPC, so the numbers are
+// checked too. Those two numbers only mean "disk full" on Windows, so they are gated.
+func isDiskFull(err error) bool {
+	if errors.Is(err, syscall.ENOSPC) {
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		var errno syscall.Errno
+		if errors.As(err, &errno) && (int(errno) == 112 || int(errno) == 39) {
+			return true
+		}
+	}
+	return false
 }
 
 // downloadVerifiedZip fetches the update zip and checks it against the .sha256 asset.

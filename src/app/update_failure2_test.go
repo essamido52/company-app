@@ -5,6 +5,7 @@ package app
 // happened and what happens next. One test per failure mode.
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -473,5 +474,22 @@ func TestFailureModeClockSkewDoesNotParkTheUpdater(t *testing.T) {
 	}
 	if d > rateLimitMax+time.Minute {
 		t.Fatalf("a 72-hour pause was honoured in full (%v): a skewed clock would freeze updates", d)
+	}
+}
+
+// A refused connection must be recognised by its OS error number, not its wording: Windows
+// says "connectex: No connection could be made because the target machine actively refused
+// it" where Linux says "connection refused". Same errno (syscall.ECONNREFUSED carries the
+// WSA number 10061 on Windows), so the classifier has to work from the error, not the text.
+func TestFailureModeRefusedIsClassifiedOnEveryPlatform(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
+	if !isNetErr(refused) {
+		t.Fatal("a refused connection must be classified as a network problem on every platform")
+	}
+	if !isNetErr(errors.New("dial tcp 1.2.3.4:443: connectex: No connection could be made because the target machine actively refused it")) {
+		t.Fatal("the Windows wording must be recognised even when no errno is wrapped")
+	}
+	if isNetErr(errors.New("the release list is empty")) {
+		t.Fatal("a data problem must not be classified as a network problem")
 	}
 }

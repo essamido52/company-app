@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,6 +87,13 @@ func TestFailureModeInstallPathWithSpacesAndArabic(t *testing.T) {
 
 // No write permission next to the install: a plain error, the app keeps running.
 func TestFailureModeUnwritableInstallDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// chmod 0555 does not stop file creation on Windows, so this would pass there for
+		// the wrong reason. The Windows case (an ACL deny, antivirus) cannot be simulated in
+		// CI; what the Windows leg does prove is the message itself, through
+		// TestFailureModeDiskFullIsPlain, which checks the classifier both platforms use.
+		t.Skip("a read-only directory is a POSIX permission model: the Windows equivalent (ACL deny) is not reproducible in CI")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}

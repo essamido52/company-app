@@ -78,3 +78,25 @@ func TestDocTextRefusesBrokenAndJunctionLinks(t *testing.T) {
 		t.Fatal("a file read through a folder link that lands outside was allowed")
 	}
 }
+
+// A document whose zip entry names use backslashes (a Windows-produced archive) must still
+// read: the exact-name lookup used to find nothing and the document came out empty.
+func TestDocTextReadsBackslashEntryNames(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "win.docx")
+	writeZip(t, p, map[string]string{
+		`word\document.xml`: `<?xml version="1.0"?><w:document xmlns:w="w"><w:body>
+			<w:p><w:r><w:t>Validation للايميل</w:t></w:r></w:p>
+		</w:body></w:document>`,
+	})
+	text, kind, err := docTextFromFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != "docx" {
+		t.Fatalf("kind %q", kind)
+	}
+	if !strings.Contains(text, "Validation") {
+		t.Fatalf("a backslash entry name must still be read: %q", text)
+	}
+}

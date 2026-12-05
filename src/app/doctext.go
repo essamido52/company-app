@@ -82,8 +82,12 @@ func docTextFromFile(path string) (string, string, error) {
 
 // zipFileText reads one member as text, capped.
 func zipFileText(zr *zip.ReadCloser, name string) string {
+	// Same class as the repopack separator bug: a zip built on Windows can carry backslashes
+	// in its entry names, and an exact match then finds nothing and the document reads as
+	// empty. Compare with one spelling on both sides.
+	want := strings.ReplaceAll(name, "\\", "/")
 	for _, f := range zr.File {
-		if f.Name != name {
+		if strings.ReplaceAll(f.Name, "\\", "/") != want {
 			continue
 		}
 		rc, err := f.Open()
