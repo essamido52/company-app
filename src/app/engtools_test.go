@@ -58,9 +58,34 @@ func TestEngToolsRoutesAreServed(t *testing.T) {
 	}
 	manifest := strings.ReplaceAll(string(b), "\r\n", "\n") // the Windows checkout of this file has CRLF; match either way
 	for _, tool := range g.engToolList() {
-		if !strings.Contains(manifest, tool.Route+"\n") && !strings.HasSuffix(strings.TrimSpace(manifest), tool.Route) {
+		if !manifestHasRoute(manifest, tool.Route) {
 			t.Fatalf("%s: %s is not in routes_manifest.txt", tool.ID, tool.Route)
 		}
+	}
+}
+
+// manifestHasRoute asks whether the manifest lists a route. The file is edited on Windows
+// as well as here, so a checkout can carry CRLF line endings: the check reads lines, not
+// raw bytes, so a file that is right but saved with \r\n does not fail the gate.
+func manifestHasRoute(manifest, route string) bool {
+	for _, line := range strings.Split(strings.ReplaceAll(manifest, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(line) == route {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTheManifestCheckReadsWindowsLineEndings(t *testing.T) {
+	crlf := "/api/a\r\n/api/eng-tools\r\n/api/b\r\n"
+	if !manifestHasRoute(crlf, "/api/eng-tools") {
+		t.Fatal("a manifest saved with CRLF must still list its routes")
+	}
+	if manifestHasRoute(crlf, "/api/eng-tool") {
+		t.Fatal("a route that is only a prefix of a real line is not in the manifest")
+	}
+	if !manifestHasRoute("/api/eng-tools", "/api/eng-tools") {
+		t.Fatal("the last line of a file with no trailing newline still counts")
 	}
 }
 

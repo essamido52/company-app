@@ -470,7 +470,11 @@ try {
       await pg.waitForFunction(() => typeof go === 'function', null, { timeout: 8000 });
       await pg.evaluate(async () => { await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: 'midreq' }) }); });
       await pg.evaluate(() => go('plan'));
-      await pg.waitForSelector('#lr', { timeout: 8000 });
+      // #lr is an empty placeholder until the ledger answer lands, and an empty div has no
+      // box: waiting for it to be *visible* silently turned "the page drew" into "the ledger
+      // request finished in 8s", which is why this passed here and timed out on Windows.
+      // The check is about the page drawing, so wait for the element to be attached.
+      await pg.waitForSelector('#lr', { state: 'attached', timeout: 8000 });
       await pg.waitForTimeout(200);
       const before = errors.length;
       // hold the answer, then wait for the request to really leave the page before leaving it,
