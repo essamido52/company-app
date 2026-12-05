@@ -462,6 +462,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerTTS(mux)
 	g.registerQuickAskOpen(mux)
 	g.registerRunbook(mux)
+	g.registerDesignIdeas(mux)
 	g.registerPrivacyInfo(mux)
 	g.registerPDFExport(mux)
 	g.registerEmbeddings(mux)

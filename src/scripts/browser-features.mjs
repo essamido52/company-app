@@ -475,6 +475,29 @@ try {
     const fresh = errors.slice(before);
     check('F-A45-runbook-shows-numbered-steps-for-the-page-you-are-on', !fresh.length && info.one && info.two && info.title.indexOf('الخطة') >= 0, fresh.length ? fresh[0] : `title "${info.title}", steps 1 and 2 ${info.one && info.two ? 'shown' : 'missing'}, ${info.len} chars`);
   }
+  // 90 + 157: the design library is ideas with a trace, not templates to copy, and the brief
+  // it writes is a real file in the project
+  {
+    const before = errors.length;
+    const info = await page.evaluate(async () => {
+      await drefOpen();
+      await new Promise((r) => setTimeout(r, 700));
+      const b = document.getElementById('drb');
+      const t = b ? b.innerText : '';
+      const ideas = document.querySelectorAll('#drb > div > div').length;
+      const domains = ['تطبيقات', 'مواقع', 'فيديو', 'صور'].filter((d) => t.indexOf(d) >= 0).length;
+      let saved = '';
+      try {
+        const r = await api('/api/design/brief', { method: 'POST', body: JSON.stringify({ Project: 'demo', Save: true }) });
+        saved = r && r.path ? r.path : (r && r.error ? 'ERR ' + (r.error.message || '') : 'no path');
+      } catch (e) { saved = 'threw ' + e.message; }
+      if (typeof drefClose === 'function') drefClose();
+      return { domains, ideas, chars: t.length, saved };
+    });
+    const fresh = errors.slice(before);
+    check('F-A90-design-library-shows-ideas-with-their-trace-and-writes-the-brief', !fresh.length && info.domains === 4 && info.ideas >= 8 && /design-brief\.md$/.test(info.saved), fresh.length ? fresh[0] : `domains ${info.domains}/4, ideas ${info.ideas}, ${info.chars} chars, brief: ${info.saved}`);
+  }
+
   // Leaving a page while its own request is still in flight must not throw when the answer lands
   // (found in this sweep: the plan page wrote into #lr after the user had already navigated away).
   // 48/49/50 failed on Windows three times in a row here: the page was opened and navigated

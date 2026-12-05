@@ -11,9 +11,9 @@
 | 🟡 جزئي | واحد من تلاتة: (أ) جزء من البند مبني وجزء ناقص، (ب) الكود موجود بس مفيش اختبار بيثبته، (ج) متجرّب على جزء من الحالة بس. |
 | ❌ مش مبني | مفيش كود بيعمل البند. |
 
-الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **217 مبني ومتجرّب**، **17 جزئي**، **8 مش مبني** (نسبة التغطية الكاملة 89.7%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
+الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **219 مبني ومتجرّب**، **15 جزئي**، **8 مش مبني** (نسبة التغطية الكاملة 90.5%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
 
-ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 217 مبني ومتجرّب، 17 جزئي، 8 مش مبني (93.9%).
+ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 219 مبني ومتجرّب، 15 جزئي، 8 مش مبني (94.8%).
 
 ## الأرقام لكل قسم
 
@@ -25,15 +25,15 @@
 | 4. الواجهة والتصميم والعرض الحي | 17 | 10 | 6 | 1 |
 | 5. التحديث والتثبيت والتخزين والنقل | 9 | 7 | 1 | 1 |
 | 6. الوصول للجهاز | 5 | 5 | 0 | 0 |
-| 7. اقتراحات 2 ديسمبر | 19 | 17 | 2 | 0 |
-| 8. ميزات وإضافات 3 ديسمبر (8.1–8.5) | 108 | 105 | 2 | 1 |
+| 7. اقتراحات 2 ديسمبر | 19 | 18 | 1 | 0 |
+| 8. ميزات وإضافات 3 ديسمبر (8.1–8.5) | 108 | 106 | 1 | 1 |
 | 9. العدة والقدرات | 3 | 2 | 0 | 1 |
 | 10. التسويق والنشر | 4 | 4 | 0 | 0 |
 | 11. البرامج الثلاثة | 8 | 5 | 0 | 3 |
 | 12. الاختبار وطريقة الشغل | 7 | 5 | 2 | 0 |
 | 13. قرارين 4 ديسمبر | 2 | 1 | 1 | 0 |
 | 14. قواعد ثابتة (مش ميزات) | 7 | 7 | 0 | 0 |
-| **الإجمالي** | **242** | **217** | **17** | **8** |
+| **الإجمالي** | **242** | **219** | **15** | **8** |
 
 ## التفصيل بند بند
 
@@ -160,7 +160,7 @@
 | 87 | نقطة رجوع قبل كل تعديل وزرار يرجّعك | ✅ مبني ومتجرّب | memory.go، diffpreview.go، chatundo.go | go:TestBackupAndRestore; go:TestStreamCDiffApplyUndo; go:TestStreamD_ChatUndo |  |
 | 88 | مراجعة الفرق قبل التطبيق | ✅ مبني ومتجرّب | diffpreview.go | go:TestStreamCDiffPreviewNoWrite; go:TestStreamCDiffApplyUndo | بيتعارض مع قاعدة «من غير ضغطة» — محتاج قرار |
 | 89 | إشعار ويندوز لما الشغل يخلص أو يقف | ✅ مبني ومتجرّب | notify.go | go:TestStreamCNotifyOnlyForLongTasks; go:TestStreamCNotifyPlatformOnThisOS |  |
-| 90 | القوالب: مبيحبهاش كحاوية. وافق يتحولوا لكتالوج أفكار تصميم بدون قوالب. واتوضّحت 4 ديس 11:19: القوالب تفضل م… | 🟡 جزئي | templates.go | go:TestStreamCTemplatesApply; go:TestStreamCTemplatesNoOverwrite | مؤجل لبعد التسليم (قرار Mo) - لسه بيطبّق قوالب (نسخ)؛ المطلوب مرجع تصميم للتعلم من غير نسخ |
+| 90 | القوالب: مبيحبهاش كحاوية. وافق يتحولوا لكتالوج أفكار تصميم بدون قوالب. واتوضّحت 4 ديس 11:19: القوالب تفضل م… | ✅ مبني | designideas.go + /api/design/ideas + /api/design/brief + index.html (drefOpen) | go:TestEveryDesignIdeaHasATraceInTheCode + go:TestTheCatalogCoversTheFourKindsOfDesign + go:TestTheBriefQuotesTheValuesThePageReallyHas + go:TestTheDesignRoutesServeTheCatalogAndWriteTheBrief + go:TestTheWindowOpensTheDesignLibraryAndWritesTheBrief + browser:F-A90-design-library-shows-ideas-with-their-trace-and-writes-the-brief | القوالب بقت كتالوج أفكار تصميم (قرار Mo 4 ديسمبر 16:54): 11 فكرة في 4 مجالات (تطبيقات، مواقع، فيديو، صور)، كل فكرة فيها الدرس + التطبيق + مكانها في الكود. مفيش نسخ: الموجز بيتكتب من قيم الصفحة الحقيقية (توكنز الألوان لكل ثيم) كملف docs/design-brief.md جوه المشروع. القاعدة اللي منعت الكتالوج يبقى كلام: تست بيتأكد إن كل فكرة ليها أثر موجود فعلًا في الملف اللي بتشاور عليه. |
 | 91 | نظام ذاكرة للمشروع | ✅ مبني ومتجرّب | memory.go | go:TestLedgerNumbersAndFullText; go:TestIndexAndExactChunks |  |
 | 92 | مناظرة بين موديلين قبل ما الحل يتقبل | ✅ مبني ومتجرّب | debate.go | go:TestStreamD_Debate |  |
 | 93 | تقدير التكلفة والوقت قبل التشغيل | ✅ مبني ومتجرّب | costestimate.go | go:TestStreamD_CostEstimate; go:TestPlanEstimateFromRealData |  |
@@ -232,7 +232,7 @@
 | 154 | فاحص السياق: إيه بالظبط اتبعت للموديل | ✅ مبني ومتجرّب | contextmeter.go | go:TestStreamCContextMeterHandler; go:TestStreamCContextTokens |  |
 | 155 | استيراد repo من GitHub | ✅ مبني ومتجرّب | githubsync.go | go:TestStream3GitHubImport |  |
 | 156 | مقارنة مشروعين | ✅ مبني ومتجرّب | runcompare.go | go:TestStreamCCompareHandler | بيقارن تشغيل مشروعين |
-| 157 | قوالب مشاريع جاهزة، كمرجع تصميم يتعلم منه البرنامج | 🟡 جزئي | templates.go | go:TestStreamCTemplatesApply | مؤجل لبعد التسليم (قرار Mo) - قوالب موجودة كنسخ؛ مرجع تعلّم بدون نسخ مش مبني |
+| 157 | قوالب مشاريع جاهزة، كمرجع تصميم يتعلم منه البرنامج | ✅ مبني | designideas.go (نفس كتالوج 90) | go:TestEveryDesignIdeaHasATraceInTheCode + go:TestTheBriefQuotesTheValuesThePageReallyHas + browser:F-A90-design-library-shows-ideas-with-their-trace-and-writes-the-brief | اتحدّ مع 90 في بند واحد زي ما Mo قال: مرجع تصميم يتعلم منه البرنامج، من غير نسخ. الأفكار بتتقرا من مكانها في الكود وبتتحول لموجز تصميم حقيقي بيتكتب في المشروع. |
 | 158 | استيراد فولدر من جهازك كمشروع | ✅ مبني ومتجرّب | filepicker.go، /api/projects/create | go:TestStreamCFilePickerHandler; go:TestImportFolderIntoProject | الاستيراد كمشروع متجرّب من الـendpoint في الوضع المقفول |
 | 159 | لوحة كانبان للخطة | ✅ مبني ومتجرّب | index.html | go:TestGroupBIsWiredIntoThePages; go:TestA88ToA99UIFixes | متجرّب بمتصفح حقيقي (B23) وصورة اتفحصت: الأعمدة والكروت بتترسم. صفوف الخطة جت من الاختبار مش من خطة متولدة |
 | 160 | مولّد أفكار مشاريع بالمجاني | ✅ مبني ومتجرّب | ideagen.go | go:TestParseIdeaLines; go:TestIdeaGenUsesOneCallAndSavesNothing | الموديل stub |

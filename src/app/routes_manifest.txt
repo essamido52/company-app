@@ -236,6 +236,8 @@
 /api/quickask/open
 /api/quickask/pending
 /api/runbook
+/api/design/ideas
+/api/design/brief
 /api/quota
 /api/quota/reset
 /api/quota/set
