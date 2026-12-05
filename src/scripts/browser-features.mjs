@@ -349,6 +349,28 @@ try {
   await page.waitForFunction(() => (window.__spoken || []).length > 0, null, { timeout: 5000 }).catch(() => {});
   const sp = await page.evaluate(() => window.__spoken);
   check('F-A144-read-aloud-calls-speech', sp.length === 1 && sp[0].includes('الرد الأول'), 'the button hands the message text to speechSynthesis (stubbed). NOT verified: that any sound is heard');
+  // 144, the other direction: he talks and the program writes what it heard into the box.
+  // The recognizer is stubbed (a headless browser has no microphone), so this proves the
+  // wiring: the right language, the transcript in the composer, and the button saying it
+  // is listening. NOT verified: that a real microphone is heard.
+  await page.evaluate(() => {
+    window.__heard = [];
+    class FakeSR {
+      constructor() { window.__heard.push('new'); }
+      start() { window.__heard.push('start:' + this.lang); setTimeout(() => { if (this.onresult) this.onresult({ resultIndex: 0, results: [[{ transcript: 'اعمل لي خطة للمشروع' }]] }); }, 60); }
+      stop() { window.__heard.push('stop'); }
+    }
+    window.SpeechRecognition = FakeSR;
+    window.webkitSpeechRecognition = FakeSR;
+  });
+  // nothing may sit over the button: the quick-ask box is an overlay and a click that lands
+  // on it would prove nothing about the mic
+  await page.evaluate(() => { if (typeof qaClose === 'function') qaClose(); });
+  await page.click('#mic');
+  await page.waitForTimeout(400);
+  const heard = await page.evaluate(() => window.__heard);
+  const said = await page.evaluate(() => (document.getElementById('ct') ? document.getElementById('ct').value : ''));
+  check('F-A144-mic-writes-what-it-heard', heard.includes('start:ar-EG') && said.includes('خطة'), `the mic button listens in Arabic and puts the transcript in the composer (heard: ${heard.join(',')} · composer: ${said.slice(0, 60)})`);
   page.once('dialog', (d) => d.accept('اقصر من كده'));
   await page.locator('#cm .cmsg').nth(1).locator('button[title="حاول تاني بتوضيح"]').click();
   await page.waitForFunction(() => true); await page.waitForTimeout(800);

@@ -75,3 +75,41 @@ func TestTTSRefusesAnEmptyText(t *testing.T) {
 }
 
 var _ = httptest.NewRecorder
+
+// 144: talking to the app by voice. The composer's mic button has to be wired to the
+// listening function, and that function has to put what it heard into the composer.
+// A button that only looks like a microphone is worse than none: the person presses it
+// and nothing happens, and they cannot tell whether the app or their machine is at fault.
+func TestTheMicButtonListensAndFillsTheComposer(t *testing.T) {
+	page := uiIndex(t)
+	at := strings.Index(page, `id="mic"`)
+	if at < 0 {
+		t.Fatalf("there is no mic button")
+	}
+	open := strings.LastIndex(page[:at], "<button")
+	close := strings.Index(page[at:], ">")
+	if open < 0 || close < 0 {
+		t.Fatalf("cannot read the mic button's tag")
+	}
+	if tag := page[open : at+close]; !strings.Contains(tag, `onclick="mic()"`) {
+		t.Fatalf("the mic button must call mic(); a dead button tells the person nothing: %s", tag)
+	}
+	script := uiScript(t, page)
+	start := strings.Index(script, "function mic(){")
+	if start < 0 {
+		t.Fatalf("there is no mic() to call")
+	}
+	end := strings.Index(script[start:], "\n")
+	if end < 0 {
+		end = len(script) - start
+	}
+	body := script[start : start+end]
+	for _, want := range []string{"SpeechRecognition", "ar-EG", "$('ct').value+="} {
+		if !strings.Contains(body, want) {
+			t.Errorf("mic() must use %s: %s", want, body)
+		}
+	}
+	if !strings.Contains(script, "SpeechRecognition") || !strings.Contains(script, "webkitSpeechRecognition") {
+		t.Errorf("the page must accept both names browsers use for speech input")
+	}
+}

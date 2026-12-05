@@ -76,3 +76,41 @@ func TestThePageAndTheNativeWindowUseTheSameTrigger(t *testing.T) {
 		t.Fatal("173: the native window's quick-ask shortcut must use the same trigger")
 	}
 }
+
+// 173: the shortcut has to work from any program, not only inside Zaynox. On Windows that
+// means a real system-wide registration (RegisterHotKey) that is released when the window
+// closes; on any other system the window says so plainly instead of offering a key that
+// does nothing. The in-app Ctrl+J stays, because Ctrl+J belongs to other programs too.
+func TestTheNativeWindowRegistersASystemWideShortcutOnWindows(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
+	if err != nil {
+		t.Fatalf("the native window is part of this item: %v", err)
+	}
+	src := string(b)
+	start := strings.Index(src, "class GlobalHotkey")
+	if start < 0 {
+		t.Fatalf("173: there is no system-wide hotkey; a key that only works inside the program is half of what was promised")
+	}
+	end := strings.Index(src[start:], "\nclass BackendStarter")
+	if end < 0 {
+		t.Fatalf("cannot read the hotkey class")
+	}
+	cls := src[start : start+end]
+	for _, want := range []string{
+		"RegisterHotKey",                   // the system-wide registration itself
+		"UnregisterHotKey",                 // and it lets go of the key when the program closes
+		"WM_HOTKEY",                        // the message the system sends when the key is pressed
+		"sys.platform.startswith(\"win\")", // Windows only, said out loud
+		"pressed.emit()",                   // and it reaches the same quick-ask path as Ctrl+J
+	} {
+		if !strings.Contains(cls, want) {
+			t.Errorf("173: the system-wide shortcut must use %s", want)
+		}
+	}
+	if !strings.Contains(cls, "available = False") || !strings.Contains(cls, "self.note") {
+		t.Errorf("173: when the key cannot be registered the window must say so, not pretend")
+	}
+	if !strings.Contains(src, "self.hotkey.pressed.connect(self.quick_ask)") {
+		t.Errorf("173: the system-wide key must call the same quick_ask as the in-app key")
+	}
+}

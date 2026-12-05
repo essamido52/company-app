@@ -377,6 +377,84 @@ def backend_start_sync(bp, preferred):
     return {"ok": False, "error": "engine did not start" + (" — " + tail if tail else "")}
 
 
+class GlobalHotkey(QObject):
+    """173: الاختصار العام — يفتح صندوق السؤال وانت في أي برنامج تاني، مش جوه البرنامج بس.
+
+    ويندوز بيسجّل الاختصار على مستوى النظام بـ RegisterHotKey، وخيط لوحده بيقرا رسايل
+    ويندوز ويبعت الإشارة. لو التسجيل فشل (اختصار محجوز لبرنامج تاني) أو إحنا مش على
+    ويندوز، available=False و note بيقول السبب بصراحة — مفيش اختصار وهمي في الواجهة.
+    الاختصار جوه البرنامج (Ctrl+J) مش بيتأثر: Ctrl+J في المتصفحات بيفتح التنزيلات،
+    فالعام اختارنا له Ctrl+Alt+J عشان ما نسرقش اختصار مستخدم في كل مكان.
+    """
+
+    pressed = Signal()
+
+    def __init__(self, seq="Ctrl+Alt+J", parent=None):
+        super().__init__(parent)
+        self.seq = seq
+        self.available = False
+        self.note = "لسه ما اتسجّلش"
+        self._stop = threading.Event()
+        self._thread = None
+        self._id = 173
+
+    def start(self):
+        if not sys.platform.startswith("win"):
+            self.note = "الاختصار العام (وانت في برنامج تاني) متاح على ويندوز بس؛ هنا Ctrl+J شغال جوه البرنامج."
+            logline("173: " + self.note)
+            return self
+        try:
+            self._thread = threading.Thread(target=self._run, name="zx-hotkey", daemon=True)
+            self._thread.start()
+        except Exception as e:
+            self.note = "مش عارف أشغّل الاختصار العام: " + str(e)[:120]
+            logline("173: " + self.note)
+        return self
+
+    def _run(self):
+        try:
+            import ctypes
+            from ctypes import wintypes
+        except Exception as e:
+            self.note = "مش عارف أوصل لويندوز: " + str(e)[:120]
+            logline("173: " + self.note)
+            return
+        try:
+            user32 = ctypes.windll.user32
+        except Exception as e:
+            self.note = "مش عارف أوصل لويندوز: " + str(e)[:120]
+            logline("173: " + self.note)
+            return
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x0001, 0x0002, 0x4000
+        VK_J, WM_HOTKEY, PM_REMOVE = 0x4A, 0x0312, 0x0001
+        if not user32.RegisterHotKey(None, self._id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_J):
+            self.note = "Ctrl+Alt+J محجوز لبرنامج تاني على الجهاز، فالسؤال السريع من بره البرنامج مش متاح دلوقتي. جوه البرنامج Ctrl+J شغال."
+            logline("173: " + self.note)
+            return
+        self.available = True
+        self.note = "شغال من أي برنامج: Ctrl+Alt+J"
+        logline("173: الاختصار العام اتسجل: Ctrl+Alt+J")
+        msg = wintypes.MSG()
+        try:
+            while not self._stop.is_set():
+                if user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+                    if msg.message == WM_HOTKEY:
+                        self.pressed.emit()
+                    user32.TranslateMessage(ctypes.byref(msg))
+                    user32.DispatchMessageW(ctypes.byref(msg))
+                else:
+                    time.sleep(0.03)
+        finally:
+            try:
+                user32.UnregisterHotKey(None, self._id)
+            except Exception:
+                pass
+            self.available = False
+
+    def stop(self):
+        self._stop.set()
+
+
 class BackendStarter(QObject):
     done = Signal(object)
 
@@ -3402,6 +3480,10 @@ class MainWindow(QMainWindow):
         self.quickSc = QShortcut(QKeySequence("Ctrl+J"), self)
         self.quickSc.setContext(Qt.ApplicationShortcut)
         self.quickSc.activated.connect(self.quick_ask)
+        # 173: نفس الفعل من بره البرنامج (وانت في أي برنامج تاني) — الاختصار العام.
+        self.hotkey = GlobalHotkey()
+        self.hotkey.pressed.connect(self.quick_ask)
+        self.hotkey.start()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self._last_winevent = 0.0

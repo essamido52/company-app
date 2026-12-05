@@ -631,7 +631,7 @@ async function chatS(){await loadPL();lastH=null;
  <div class="mut" id="ctok" style="font-size:12px;min-height:16px"></div>
  <button class="g" style="margin:0 16px 6px" onclick="ctxShow()">🔍 مفتش السياق (شوف اللي اتبعت فعلاً)</button><div id="ctx" style="display:none;margin:0 16px 8px"></div>
  <div class="bar"><button class="g" id="catt" title="رفع ملف أو فيديو (حد 500MB)">${SVG_PAPERCLIP}</button><input type="file" id="cfile" style="display:none" multiple>
- <span class="mut" id="cst"></span><span class="sp"></span><button class="g" id="mic" title="كلام صوتي">${SVG_MIC}</button><button id="cs" onclick="chatSend()">إرسال</button></div></div>`:'<div class="soon" style="margin:16px">اعمل مشروع جديد من القايمة عشان تبدأ تحكي للشركة.</div>'}
+ <span class="mut" id="cst"></span><span class="sp"></span><button class="g" id="mic" title="كلام صوتي" onclick="mic()">${SVG_MIC}</button><button id="cs" onclick="chatSend()">إرسال</button></div></div>`:'<div class="soon" style="margin:16px">اعمل مشروع جديد من القايمة عشان تبدأ تحكي للشركة.</div>'}
  </div></div>`;
  if(!PRJ)return;
  chatLoad();specLoad();

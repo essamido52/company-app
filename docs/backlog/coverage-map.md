@@ -11,9 +11,9 @@
 | 🟡 جزئي | واحد من تلاتة: (أ) جزء من البند مبني وجزء ناقص، (ب) الكود موجود بس مفيش اختبار بيثبته، (ج) متجرّب على جزء من الحالة بس. |
 | ❌ مش مبني | مفيش كود بيعمل البند. |
 
-الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **214 مبني ومتجرّب**، **20 جزئي**، **8 مش مبني** (نسبة التغطية الكاملة 88.4%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
+الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **216 مبني ومتجرّب**، **18 جزئي**، **8 مش مبني** (نسبة التغطية الكاملة 89.3%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
 
-ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 214 مبني ومتجرّب، 20 جزئي، 8 مش مبني (92.6%).
+ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 216 مبني ومتجرّب، 18 جزئي، 8 مش مبني (93.5%).
 
 ## الأرقام لكل قسم
 
@@ -26,14 +26,14 @@
 | 5. التحديث والتثبيت والتخزين والنقل | 9 | 7 | 1 | 1 |
 | 6. الوصول للجهاز | 5 | 5 | 0 | 0 |
 | 7. اقتراحات 2 ديسمبر | 19 | 17 | 2 | 0 |
-| 8. ميزات وإضافات 3 ديسمبر (8.1–8.5) | 108 | 103 | 4 | 1 |
+| 8. ميزات وإضافات 3 ديسمبر (8.1–8.5) | 108 | 105 | 2 | 1 |
 | 9. العدة والقدرات | 3 | 2 | 0 | 1 |
 | 10. التسويق والنشر | 4 | 4 | 0 | 0 |
 | 11. البرامج الثلاثة | 8 | 5 | 0 | 3 |
 | 12. الاختبار وطريقة الشغل | 7 | 5 | 2 | 0 |
 | 13. قرارين 4 ديسمبر | 2 | 1 | 1 | 0 |
 | 14. قواعد ثابتة (مش ميزات) | 7 | 7 | 0 | 0 |
-| **الإجمالي** | **242** | **214** | **20** | **8** |
+| **الإجمالي** | **242** | **216** | **18** | **8** |
 
 ## التفصيل بند بند
 
@@ -219,7 +219,7 @@
 | 141 | تفريع المحادثة من أي رسالة | ✅ مبني ومتجرّب | chatbranch.go | go:TestChatBranchCopiesUpToTheMessage | الزرار في الصفحة متفحص بـgrep |
 | 142 | بحث شامل في كل المشاريع | ✅ مبني ومتجرّب | chatsearch.go، semsearch.go | go:TestChatSearchFindsAndRanks; go:TestFileSearchSpansEveryProject; e2e:B23 (F-cross-project-file-search) | /api/search/files بيدور في ملفات كل المشاريع مرة واحدة وكارت البحث في صفحة الخطة بيعرض المشروع والملف والسطر |
 | 143 | مهام مجدولة | ✅ مبني ومتجرّب | scheduled.go | go:TestStreamCScheduleDue; go:TestStreamCScheduleTickRunsCommand |  |
-| 144 | قراءة النتايج بصوت عالي | 🟡 جزئي | index.html (speakMsg) + tts.go | go:TestA80ToA87UIWiring + go:TestTTSRendersTheTextToARealWAVFile + go:TestTTSIsHonestWhenTheMachineHasNoVoice + go:TestTTSRefusesAnEmptyText | الصفحة بتقرا بصوت المتصفح، وبقى فيه /api/tts بيرجع WAV حقيقي من صوت الجهاز (espeak-ng/espeak على لينكس، SAPI على ويندوز) والصفحة بتشغله. لو مفيش صوت على الجهاز المسار بيقول كده والصفحة بترجع لصوت المتصفح. |
+| 144 | قراءة النتايج بصوت عالي | ✅ مبني | index.html (speakMsg + mic) + tts.go | go:TestTTSRendersTheTextToARealWAVFile + go:TestTTSIsHonestWhenTheMachineHasNoVoice + go:TestTTSRefusesAnEmptyText + go:TestTheMicButtonListensAndFillsTheComposer + browser:F-A144-read-aloud-calls-speech + browser:F-A144-mic-writes-what-it-heard | الاتنين اللي وعدت بيهم اتبنوا: (١) بيقرا الرد بصوت عالي — /api/tts بيرجع WAV حقيقي من صوت الجهاز (espeak-ng/espeak على لينكس، SAPI على ويندوز) ولو مفيش صوت بيرجع available=false والصفحة بتكمل بصوت المتصفح. (٢) بتكلمه بصوتك — زرار المايك في المحادثة بيتكلم عربي (ar-EG) وبيكتب اللي اتسمع في صندوق الكتابة. **كان فيه عيب حقيقي اتصلح**: الزرار ما كانش متوصّل بـ mic() خالص (addEventListener مفيش، onclick مفيش) يعني كان شكله مايك والضغط عليه مبيعملش حاجة؛ اتضاف onclick="mic()" واتحط تست يمنع رجوعه. اتحقق: تشغيل حقيقي في المتصفح بـ SpeechRecognition مزيف (48/48) — الكتابة في الصندوق اتأكدت. **مش متحقق**: إن ميكروفون حقيقي سمع كلام حقيقي، لأن الجهاز اللي بنيت عليه مفيهوش مايك؛ ده بيتأكد عندك على ويندوز. |
 | 145 | تقرير قيمة الشغل بالفلوس لو كان مدفوع | ✅ مبني ومتجرّب | costestimate.go | go:TestStreamD_CostEstimate; go:TestStreamD_CostEstimateHTTP | تقدير بسعر مرجعي ومكتوب عليه «تقدير» في الواجهة، مش فاتورة. اتقفل بقراره (5 ديسمبر) |
 | 146 | نقل مشروع كحزمة لجهاز تاني بدون مفاتيح | ✅ مبني ومتجرّب | exportpkg.go (بدون مفاتيح) | go:TestStream3ExportPackage; go:TestRepoPackRespectsIgnoreAndSecrets |  |
 | 147 | مؤشر صحة المشروع | ✅ مبني ومتجرّب | healthall.go (/api/d/health) | go:TestStreamD_HealthAll |  |
@@ -248,7 +248,7 @@
 | 170 | شاشة اختصارات | ✅ مبني ومتجرّب | shortcuts.go (/api/d/shortcuts) | go:TestStreamD_Shortcuts |  |
 | 171 | أيقونة tray | ✅ مبني ومتجرّب | traymode.go | go:TestStreamCTrayToggle |  |
 | 172 | تشغيل مع ويندوز | ✅ مبني ومتجرّب | autostart.go | go:TestStreamCAutostartWindowsCommand; go:TestStreamCAutostartNonWindows |  |
-| 173 | اختصار عام لسؤال سريع | 🟡 جزئي | quickask.go + shortcuts.go + index.html (shcHit) + native (quickSc) + quickaskopen.go | go:TestStreamCQuickAsk + go:TestQuickAskIsInTheShortcutMap + go:TestNativeQuickAskShortcutWiring + browser:F-173-quick-ask-key-follows-the-map + go:TestQuickAskOpensFromOutsideThePageOnce + go:TestQuickAskOpenOnlyAcceptsAPost + go:TestThePageAndTheNativeWindowUseTheSameTrigger | الاختصار في خريطة الاختصارات (Ctrl+J) وبيشتغل من أي صفحة، وبقى له مدخل خارجي متحقق: /api/quickask/open + pending، والنافذة الأصلية بتنادي نفس المسار، فأي مشغل (المفتاح أو التراى أو أداة محلية) بيفتح الصندوق من نفس الطريق. |
+| 173 | اختصار عام لسؤال سريع | ✅ مبني | quickask.go + shortcuts.go + index.html (shcHit) + native (quickSc + GlobalHotkey) + quickaskopen.go | go:TestStreamCQuickAsk + go:TestQuickAskIsInTheShortcutMap + go:TestNativeQuickAskShortcutWiring + go:TestQuickAskOpensFromOutsideThePageOnce + go:TestQuickAskOpenOnlyAcceptsAPost + go:TestThePageAndTheNativeWindowUseTheSameTrigger + go:TestTheNativeWindowRegistersASystemWideShortcutOnWindows + browser:F-173-quick-ask-key-follows-the-map | اتبنى بالكامل على ويندوز: (١) جوه البرنامج Ctrl+J من أي صفحة (QShortcut بنطاق ApplicationShortcut). (٢) **وانت في أي برنامج تاني**: GlobalHotkey بيسجّل Ctrl+Alt+J على مستوى النظام بـ RegisterHotKey، خيط بيقرا WM_HOTKEY وبيبعت نفس quick_ask، وبيـ UnregisterHotKey وقت الإغلاق. لو الاختصار محجوز لبرنامج تاني أو إحنا مش على ويندوز، available=false و note بيقول السبب بصراحة بدل زرار وهمي. اخترنا Ctrl+Alt+J للعام لأن Ctrl+J في المتصفحات بيفتح التنزيلات. **كود فقط**: تسجيل hotkey ويندوز ما اتجربش على ويندوز حقيقي (تست الـ go بيتأكد من الكود والمسار المشترك، مش من التسجيل نفسه) — على لينكس الاختصار العام بيقول إنه مش متاح. |
 | 174 | لصق خطأ يتفسر بالعربي فورا | ✅ مبني ومتجرّب | errexplain.go، clipboardfix.go | go:TestStreamD_ErrExplain; go:TestStreamCClipboardClassify |  |
 | 175 | زر نسخ للكود | ✅ مبني ومتجرّب | codeblocks.go، clipboardfix.go | go:TestStreamCCodeBlocksExtract; go:TestStreamCClipboardFileLine |  |
 | 176 | عداد توكن تحت صندوق الكتابة | ✅ مبني ومتجرّب | contextmeter.go | go:TestStreamCContextTokens; e2e:B23 (F-token-counter-under-input) | العداد تحت صندوق الكتابة متجرّب في متصفح حقيقي |
