@@ -439,25 +439,37 @@ try {
     const pg = await ctx.newPage();
     pg.setDefaultTimeout(8000);
     pg.on('pageerror', (e) => errors.push(e.message));
-    let madeProject = false, hits = 0, fresh = [], drew = 0;
+    const project = 'midreq';
+    let madeProject = false, seen = false, fresh = [], drew = 0, reason = '';
     try {
       await pg.goto(base, { waitUntil: 'domcontentloaded' });
       await pg.waitForFunction(() => typeof go === 'function', null, { timeout: 8000 });
-      madeProject = await pg.evaluate(async () => { const r = await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: 'midreq' }) }); return !!(r && r.ok); });
-      await pg.evaluate(() => go('plan'));
+      madeProject = await pg.evaluate(async (name) => { const r = await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: name }) }); return !!(r && r.ok); }, project);
+      // PRJ is set to the project we just made, so ledger() cannot skip the request for "no project".
+      await pg.evaluate((name) => { PRJ = name; localStorage.setItem('prj', name); go('plan'); }, project);
       await pg.waitForSelector('#lr', { timeout: 6000 });
       await pg.waitForTimeout(300);
       const before = errors.length;
-      await pg.route('**/api/ledger*', async (route) => { hits++; await new Promise((r) => setTimeout(r, 700)); await route.continue().catch(() => {}); });
-      await pg.evaluate(() => { ledger(); go('dash'); });
-      await pg.waitForTimeout(1600);
+      // Hold the answer for 900ms, so the page is still waiting for it when we navigate away.
+      await pg.route('**/api/ledger*', async (route) => { await new Promise((r) => setTimeout(r, 900)); await route.continue().catch(() => {}); });
+      // Arm the listener before ledger() runs, so a fast request cannot slip past unobserved.
+      const went = pg.waitForRequest((r) => r.url().includes('/api/ledger'), { timeout: 5000 }).then(() => true).catch(() => false);
+      await pg.evaluate(() => { ledger(); });
+      seen = await went;
+      if (!seen) {
+        reason = 'the delayed request never left the page: /api/ledger was not requested within 5s of calling ledger()';
+      } else {
+        // Only now leave the page, while its answer is still held by the route above.
+        await pg.evaluate(() => go('dash'));
+        await pg.waitForTimeout(1600);
+      }
       await pg.unroute('**/api/ledger*');
       fresh = errors.slice(before);
       drew = await pg.evaluate(() => (document.getElementById('v') ? document.getElementById('v').innerText.length : 0));
     } catch (e) {
       fresh = ['setup: ' + e.message.split('\n')[0]];
     } finally { await pg.close().catch(() => {}); }
-    check('F-leaving-a-page-mid-request-does-not-throw', madeProject && hits === 1 && fresh.length === 0 && drew > 10, !madeProject ? 'could not create the project the plan page needs, so nothing was proved' : hits !== 1 ? 'the delayed request never went out, so nothing was proved' : fresh.length ? `uncaught error after navigating away mid-request: ${fresh[0]}` : 'the late answer for a page you already left is dropped: no uncaught error and the new page stays drawn');
+    check('F-leaving-a-page-mid-request-does-not-throw', madeProject && seen && fresh.length === 0 && drew > 10, !madeProject ? 'could not create the project the plan page needs, so nothing was proved' : !seen ? reason : fresh.length ? `uncaught error after navigating away mid-request: ${fresh[0]}` : 'the late answer for a page you already left is dropped: no uncaught error and the new page stays drawn');
   }
   const mob = [];
   for (const [u, vp] of [['chat', { width: 1280, height: 900 }], ['chat', { width: 390, height: 800 }]]) {
