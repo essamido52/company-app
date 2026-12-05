@@ -123,4 +123,16 @@ func (g *Gateway) handleTTS(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) registerTTS(mux *http.ServeMux) {
 	g.regAPI(mux, "/api/tts", g.handleTTS)
+	// one honest answer about listening, for every surface: the page can, the native window
+	// cannot yet, so a mic button is drawn everywhere and says which is which
+	g.regAPI(mux, "/api/speech/support", g.handleSpeechSupport)
+}
+
+func (g *Gateway) handleSpeechSupport(w http.ResponseWriter, r *http.Request) {
+	jsonOut(w, map[string]any{
+		"ok":     true,
+		"web":    true,
+		"native": false,
+		"note":   "الكلام بصوتك شغال في واجهة الويب (Chrome). النافذة الأصلية مش بتسجل صوت لحد ما ده يتبني، والزرار بيقول كده بدل ما يختفي.",
+	})
 }

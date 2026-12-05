@@ -853,7 +853,15 @@ class ChatPage(QWidget):
         send = QPushButton("←")
         send.setObjectName("sendBtn")
         send.clicked.connect(self._send)
+        # 144: زرار المايك ظاهر دايماً، ولو الميزة مش مدعومة في النافذة الأصلية بيقولها
+        # بصراحة بدل ما يختفي
+        self.micBtn = QPushButton("🎤 مايك")
+        self.micBtn.setObjectName("ghostBtn")
+        self.micBtn.setFixedWidth(78)
+        self.micBtn.setToolTip("كلام بصوتك — لو الميزة مش مدعومة هنا هيقولك")
+        self.micBtn.clicked.connect(self.mic_press)
         cl.addWidget(self.input, 1)
+        cl.addWidget(self.micBtn)
         cl.addWidget(send)
         cvl.addLayout(cl)
         lay.addWidget(comp)
@@ -868,6 +876,14 @@ class ChatPage(QWidget):
 
     def _research(self):
         self.render(self._all_msgs, True)
+
+    def mic_press(self):
+        """144: الكلام بصوتك. الزرار ظاهر دايماً؛ لو السطح ده مش بيسجل صوت، بيقولها بصراحة."""
+        r = api("/api/speech/support") or {}
+        if r.get("native"):
+            self.rateMsg.setText("الصوت شغال")
+            return
+        self.rateMsg.setText((r.get("note") or "الصوت مش مدعوم في النافذة الأصلية").strip())
 
     def _send(self):
         text = self.input.text().strip()
