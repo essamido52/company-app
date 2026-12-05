@@ -154,8 +154,10 @@ for (const k of ['chat', 'plan', 'set']) {
 }
 }
 if (MODE !== 'empty') await sweepPages('', 'demo');
-// first-run leg: the demo project above has to go, and nothing else was ever written - exactly what a brand new Windows install looks like.
-if (MODE !== 'demo') { try { fs.rmSync(proj, { recursive: true, force: true }); } catch {} await sweepPages('-empty', '');
+// first-run leg: every project has to go, and nothing else was ever written - exactly what a brand new Windows install looks like.
+// The whole projects directory is cleared, not just demo: the scripts that run before this one on the same CI home leave their own
+// projects behind (browser-features creates pctdemo and mktdemo), and one leftover project makes this leg look like a normal install.
+if (MODE !== 'demo') { try { fs.rmSync(path.join(home, 'projects'), { recursive: true, force: true }); } catch {} fs.mkdirSync(path.join(home, 'projects'), { recursive: true }); await sweepPages('-empty', '');
   // with no project, the buttons that need one must be visibly disabled and the page must say why
   await openPage('chat', '');
   const np = await page.evaluate(() => { const names = ['specGen()', 'specOk()', 'planGen()', 'pinsToggle()', 'openFolderP()', 'renameP()', 'cloneP()', 'runStart()']; const bs = names.map((n) => document.querySelector(`#v button[onclick="${n}"]`)); return { found: bs.filter(Boolean).length, disabled: bs.filter((b) => b && b.disabled).length, note: !!document.getElementById('noprj') }; });
