@@ -477,21 +477,23 @@ try {
   }
   // Leaving a page while its own request is still in flight must not throw when the answer lands
   // (found in this sweep: the plan page wrote into #lr after the user had already navigated away).
+  // 48/49/50 failed on Windows three times in a row here: the page was opened and navigated
+  // before its first draw had finished, so the page that was already on its way replaced the
+  // one the check had asked for. The check now waits for the app's own readiness signal
+  // (window.__ready, set when the first draw completes) and starts on the hash the app reads
+  // at load, so the two draws cannot race. When it does fail it says what was on screen.
   {
     const pg = await ctx.newPage();
     pg.setDefaultTimeout(8000);
     pg.on('pageerror', (e) => errors.push(e.message));
-    let sawRequest = false, fresh = [], drew = 0, note = '';
+    const logs = [];
+    pg.on('console', (m) => { if (m.type() === 'error') logs.push(m.text().slice(0, 200)); });
+    let sawRequest = false, fresh = [], drew = 0, note = '', shot = '';
     try {
-      await pg.goto(base, { waitUntil: 'domcontentloaded' });
-      await pg.waitForFunction(() => typeof go === 'function', null, { timeout: 8000 });
-      await pg.evaluate(async () => { await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: 'midreq' }) }); });
-      await pg.evaluate(() => go('plan'));
-      // #lr is an empty placeholder until the ledger answer lands, and an empty div has no
-      // box: waiting for it to be *visible* silently turned "the page drew" into "the ledger
-      // request finished in 8s", which is why this passed here and timed out on Windows.
-      // The check is about the page drawing, so wait for the element to be attached.
+      await pg.goto(new URL('#plan', base).href, { waitUntil: 'domcontentloaded' });
+      await pg.waitForFunction(() => window.__ready === true, null, { timeout: 8000 });
       await pg.waitForSelector('#lr', { state: 'attached', timeout: 8000 });
+      await pg.evaluate(async () => { await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: 'midreq' }) }); });
       await pg.waitForTimeout(200);
       const before = errors.length;
       // hold the answer, then wait for the request to really leave the page before leaving it,
@@ -508,9 +510,28 @@ try {
       await pg.unroute('**/api/ledger*');
     } catch (e) {
       note = e.message.split('\n')[0];
+      // the next Windows run must say what was on screen, not just that it timed out
+      shot = path.join(out, 'midreq-failure.png');
+      try { await pg.screenshot({ path: shot }); } catch {}
+      let state = {};
+      try {
+        state = await pg.evaluate(() => ({
+          url: location.href,
+          ready: window.__ready === true,
+          hasV: !!document.getElementById('v'),
+          vText: (document.getElementById('v') ? document.getElementById('v').innerText : '').slice(0, 300),
+          lr: (document.getElementById('lr') ? document.getElementById('lr').outerHTML : 'NO #lr').slice(0, 300),
+          navKids: document.getElementById('nav') ? document.getElementById('nav').children.length : -1,
+          hash: location.hash,
+        }));
+      } catch (e2) { state = { evalError: e2.message.split('\n')[0] }; }
+      console.log('MIDREQ-FAILURE ' + JSON.stringify(state));
+      console.log('MIDREQ-CONSOLE ' + JSON.stringify(logs.slice(0, 6)));
     } finally { await pg.close().catch(() => {}); }
-    check('F-leaving-a-page-mid-request-does-not-throw', sawRequest && fresh.length === 0 && drew > 10, !sawRequest ? `setup failed, the ledger request never left the page: ${note || 'no request seen'}` : fresh.length ? `uncaught error after navigating away mid-request: ${fresh[0]}` : 'the late answer for a page you already left is dropped: no uncaught error and the new page stays drawn');
+    check('F-leaving-a-page-mid-request-does-not-throw', sawRequest && fresh.length === 0 && drew > 10, !sawRequest ? `setup failed, the ledger request never left the page: ${note || 'no request seen'}${shot ? ' (screenshot ' + shot + ')' : ''}` : fresh.length ? `uncaught error after navigating away mid-request: ${fresh[0]}` : 'the late answer for a page you already left is dropped: no uncaught error and the new page stays drawn');
   }
+
+
   const mob = [];
   for (const [u, vp] of [['chat', { width: 1280, height: 900 }], ['chat', { width: 390, height: 800 }]]) {
     const pg = await ctx.newPage(); await pg.setViewportSize(vp); const pe = [];
