@@ -235,6 +235,7 @@
 /api/quick-ask
 /api/quickask/open
 /api/quickask/pending
+/api/runbook
 /api/quota
 /api/quota/reset
 /api/quota/set

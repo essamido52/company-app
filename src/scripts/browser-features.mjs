@@ -458,6 +458,23 @@ try {
     }
   }
   check('F-sweep-all-pages-draw', bad.length === 0, `${NAVKEYS.length} pages x 2 (no project / with project): ` + (bad.length ? bad.join(' | ') : 'all drew with no uncaught error'));
+  // 45: the execution catalog opens for the page you are on and shows numbered steps
+  {
+    const before = errors.length;
+    await page.evaluate((k) => go(k), 'plan');
+    await page.waitForTimeout(300);
+    const info = await page.evaluate(async () => {
+      await rbOpen();
+      await new Promise((r) => setTimeout(r, 600));
+      const b = document.getElementById('rbb');
+      const t = b ? b.innerText : '';
+      const title = document.getElementById('rbt') ? document.getElementById('rbt').textContent : '';
+      if (typeof rbClose === 'function') rbClose();
+      return { title, one: /^\s*1\./m.test(t), two: /^\s*2\./m.test(t), len: t.length };
+    });
+    const fresh = errors.slice(before);
+    check('F-A45-runbook-shows-numbered-steps-for-the-page-you-are-on', !fresh.length && info.one && info.two && info.title.indexOf('الخطة') >= 0, fresh.length ? fresh[0] : `title "${info.title}", steps 1 and 2 ${info.one && info.two ? 'shown' : 'missing'}, ${info.len} chars`);
+  }
   // Leaving a page while its own request is still in flight must not throw when the answer lands
   // (found in this sweep: the plan page wrote into #lr after the user had already navigated away).
   {

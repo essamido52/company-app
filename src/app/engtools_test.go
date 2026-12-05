@@ -56,7 +56,10 @@ func TestEngToolsRoutesAreServed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := strings.ReplaceAll(string(b), "\r\n", "\n") // the Windows checkout of this file has CRLF; match either way
+	// the manifest is edited on Windows as well as here, so a checkout can carry CRLF line
+	// endings: the bytes are normalized the moment they are read (main 8d15d3e), before
+	// anything splits them into lines
+	manifest := strings.ReplaceAll(string(b), "\r\n", "\n")
 	for _, tool := range g.engToolList() {
 		if !manifestHasRoute(manifest, tool.Route) {
 			t.Fatalf("%s: %s is not in routes_manifest.txt", tool.ID, tool.Route)
