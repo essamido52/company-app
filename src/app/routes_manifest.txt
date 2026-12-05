@@ -67,6 +67,9 @@
 /api/d/limit-bars
 /api/d/limit-bars/set
 /api/d/mktchannels
+/api/mkt/beacon
+/api/mkt/youtube
+/api/mkt/scope
 /api/d/mktchannels/check
 /api/d/mktchannels/generate
 /api/d/mktchannels/publish
@@ -306,6 +309,15 @@
 /api/skills/suggestions
 /api/skills/toggle
 /api/skills/toggle-name
+/api/sources/check
+/api/check/halluc
+/api/d/productivity
+/api/project/autobuild
+/api/d/rafeeq-catalog
+/api/d/eng-tools
+/api/d/rafeeq-log
+/api/rafeeq/catalog
+/api/rafeeq/log
 /api/spec/approve
 /api/spec/generate
 /api/spec/get
@@ -327,6 +339,7 @@
 /api/templates
 /api/templates/apply
 /api/tools
+/api/engine/maxtokens
 /api/tools/explain
 /api/tools/list
 /api/tools/run

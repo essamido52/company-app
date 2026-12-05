@@ -65,10 +65,14 @@ const posted = {};
 await page.route('**/api/quick-ask', (r) => { posted.quick = r.request().postData(); r.fulfill(jsonBody({ answer: 'رد تجريبي من الاختبار' })); });
 await page.route('**/api/chat/send', (r) => { posted.send = r.request().postData(); r.fulfill(jsonBody({ ok: true })); });
 await page.route('**/api/chat/edit', (r) => { posted.edit = r.request().postData(); r.fulfill(jsonBody({ ok: true, resend: 'سؤال مع توضيح' })); });
-let history = [{ who: 'user', text: 'اعمللي صفحة دخول' }, { who: 'company', text: 'تمام، ده الرد الأول' }];
+let history = [{ who: 'user', text: 'اعمللي صفحة دخول' }, { who: 'company', text: 'تمام، ده الرد الأول راجع https://example.com/live وكمان https://example.com/dead' }];
 await page.route('**/api/chat/history*', (r) => r.fulfill(jsonBody(history)));
 let ledger = null;
 await page.route('**/api/ledger*', (r) => ledger ? r.fulfill(jsonBody(ledger)) : r.continue());
+await page.route('**/api/sources/check', (r) => r.fulfill(jsonBody({ ok: true, sources: [
+  { url: 'https://example.com/live', status: 200, ok: true, title: 'مثال شغال' },
+  { url: 'https://example.com/dead', status: 404, ok: false, error: 'الصفحة ردت 404' },
+] })));
 await page.route('**/api/d/lan', (r) => r.fulfill(jsonBody({ ok: true, urls: ['http://192.168.1.50:8787'], loopback_only: false, status: 'ok' })));
 await page.route('**/api/context/meter', (r) => r.fulfill(jsonBody({ meter: { tokens: 42, percent: 2, level: 'ok' } })));
 await page.route('**/api/usage/history*', (r) => r.fulfill(jsonBody({ days: [{ date: '2026-12-03', requests: 5, failures: 1, avg_ms: 120, providers: { groq: 3, google: 2 } }, { date: '2026-12-04', requests: 9, failures: 0, avg_ms: 90, providers: { groq: 9 } }] })));
@@ -97,6 +101,8 @@ try {
   const sz = await page.locator('#lanqr svg').first().boundingBox();
   check('F-A96-qr-draws', rects > 100 && sz && sz.width > 100, `dark modules=${rects} size=${sz && Math.round(sz.width)}x${sz && Math.round(sz.height)}; the QR is not scanned here, only drawn`);
   await page.locator('#lanqr').screenshot({ path: path.join(out, 'qr.png') });
+  const qrText = await txt('#lanqr');
+  check('F-A96b-qr-covers-chat-and-status', qrText.includes('/chat') && qrText.includes('/#dash'), 'the QR card offers both the chat page and the status page: ' + qrText.replace(/\s+/g, ' ').slice(0, 120));
 
   phase = 'A102 simple mode'; await goto_('set');
   await page.waitForFunction(() => document.getElementById('simplem') && document.getElementById('simplem').innerText.includes('مقفول'));
@@ -135,6 +141,170 @@ try {
   check('F-A103-ctrl-j-box', /TCP/.test(posted.quick || ''), 'Ctrl+J opened the box, Enter posted the question, the (test) answer showed');
   await page.press('#qaq', 'Escape');
   check('F-A103-escape-closes', !(await page.locator('#qa').isVisible()), 'Escape closes the box');
+
+  phase = '131 plan percentage';
+  await page.evaluate(() => fetch('/api/projects/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ Name: 'pctdemo' }) }));
+  await goto_('plan');
+  await page.waitForFunction(() => { const e = document.getElementById('planpct'); return e && e.textContent.trim().length > 0; }, { timeout: 15000 });
+  const pctText = await txt('#planpct');
+  check('F-131-plan-percentage-line', /%/.test(pctText) || /مفيش نسبة إنجاز/.test(pctText), 'the plan page states the real completion: ' + pctText.replace(/\s+/g, ' ').slice(0, 120));
+
+  phase = '47 source check button';
+  await goto_('chat');
+  await page.waitForSelector('button:has-text("المصادر")', { timeout: 15000 });
+  await page.locator('button:has-text("المصادر")').last().click();
+  await page.waitForSelector('#srcchk1', { timeout: 15000 });
+  const srcText = await txt('#srcchk1');
+  check('F-47-source-check-shows-live-and-dead', /✅/.test(srcText) && /❌/.test(srcText) && /404/.test(srcText) && /مش إن الكلام/.test(srcText),
+    'the box under the answer shows each link as live or dead with the real status: ' + srcText.replace(/\s+/g, ' ').slice(0, 160));
+
+  phase = '235 self review and 11 suggestions are visible and never applied alone';
+  await page.goto(base + '?r=235#gates'); await page.waitForTimeout(1200);
+  await page.waitForFunction(() => /مابيعدلش حاجة لوحده/.test(document.body.textContent), { timeout: 15000 });
+  await page.evaluate(() => srRun());
+  await page.waitForFunction(() => { const e = document.getElementById('srl'); return e && e.textContent.trim().length > 0; }, { timeout: 30000 });
+  const srText = await txt('#srl') + ' ' + await txt('#srm');
+  const srApi = await page.evaluate(() => fetch('/api/selfreview').then((r) => r.json()));
+  check('F-235-selfreview-card', !/object Object/.test(srText) && (srApi.proposals !== undefined) && (/هيتحسن/.test(srText) || /مفيش مقترحات|مصدر البرنامج مش موجود/.test(srText)),
+    `self review card: ${srText.replace(/\s+/g, ' ').slice(0, 150)}`);
+  const accBefore = await page.evaluate(() => fetch('/api/status').then((r) => r.json()).then((j) => (j.accounts || []).length));
+  await page.goto(base + '?r=11#prov'); await page.waitForTimeout(1500);
+  await page.waitForFunction(() => { const e = document.getElementById('sugl'); return e && e.textContent.trim() && !/بتحمّل/.test(e.textContent); }, { timeout: 15000 });
+  const sugText = await txt('#sugl');
+  const sugApi = await page.evaluate(() => fetch('/api/suggest').then((r) => r.json()));
+  const accAfter = await page.evaluate(() => fetch('/api/status').then((r) => r.json()).then((j) => (j.accounts || []).length));
+  check('F-11-suggestions-card', (sugApi.items || []).length >= 3 && accBefore === accAfter && !/object Object/.test(sugText) && /مش بتتضاف/.test(await txt('#sug')),
+    `suggestions card lists ${(sugApi.items || []).length} items and added none (accounts ${accBefore} -> ${accAfter})`);
+
+  phase = '218 rafeeq log and marketing scope';
+  await page.evaluate(() => fetch('/api/owner/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ Username: 'mo', Password: 'Zaynox-test-2026' }) }).then((r) => r.json()).catch(() => ({})));
+  await page.goto(base + '?r=218#friends'); await page.waitForTimeout(1200);
+  await page.waitForFunction(() => { const e = document.getElementById('rq_log'); return e && e.textContent.trim() && !/بتحمّل/.test(e.textContent); }, { timeout: 15000 });
+  const logText = await txt('#rq_log');
+  const logApi = await page.evaluate(() => fetch('/api/d/rafeeq-log?limit=5').then((r) => r.json()));
+  check('F-218-rafeeq-log-card', logText.length > 5 && (logApi.events !== undefined) && !/sk-[A-Za-z0-9]{8}/.test(logText) && !/object Object/.test(logText),
+    `friends page log card: ${logText.replace(/\s+/g, ' ').slice(0, 140)}`);
+  await page.goto(base + '?r=218b#mkt'); await page.waitForTimeout(1500);
+  await page.waitForFunction(() => { const e = document.getElementById('mkscope'); return e && e.textContent.trim() && !/بتحمّل/.test(e.textContent); }, { timeout: 15000 });
+  const scopeText = await txt('#mkscope');
+  const scopeApi = await page.evaluate(() => fetch('/api/mkt/scope').then((r) => r.json()));
+  check('F-218-marketing-scope', /داخل النطاق/.test(scopeText) && /محتاج حسابك/.test(scopeText) && /خارج النطاق/.test(scopeText) && /Google/.test(scopeText) && (scopeApi.in || []).length >= 4,
+    `marketing scope card: ${scopeText.replace(/\s+/g, ' ').slice(0, 160)}`);
+
+  phase = '215 youtube video package from a script';
+  await page.goto(base + '?r=215#mkt'); await page.waitForTimeout(1500);
+  await page.waitForFunction(() => document.getElementById('yts') !== null, { timeout: 15000 });
+  await page.fill('#ytt', 'شرح زينوكس في دقيقة');
+  await page.fill('#yts', 'زينوكس بيجمع كل حساباتك في مكان واحد.\nلما حساب يخلص بيحول لواحد تاني من غير ما تقطع.\nوفيه فحص للمشروع بيقولك إيه الناقص قبل التسليم.\nكل حاجة بتشتغل على جهازك.');
+  await page.evaluate(() => ytMake());
+  await page.waitForFunction(() => { const o = document.getElementById('ytout'); return o && o.textContent.trim() && o.textContent.trim() !== 'بيجهّز...'; }, { timeout: 60000 });
+  const ytText = await txt('#ytout');
+  check('F-215-youtube-video-package', /مشهد|ثانية|ffmpeg/.test(ytText) && !/object Object|undefined/.test(ytText) && /\d+s → \d+s/.test(ytText),
+    `the marketing page built a youtube package: ${ytText.replace(/\s+/g, ' ').slice(0, 180)}`);
+
+  phase = '202 the twelve engineering tools on the kit page';
+  await page.goto(base + '?r=202#kit'); await page.waitForTimeout(1500);
+  await page.waitForFunction(() => { const t = document.getElementById('tk'); return t && t.querySelectorAll('tr').length >= 12; }, { timeout: 15000 });
+  const kitText = await txt('#tk');
+  const kitApi = await page.evaluate(() => fetch('/api/d/eng-tools').then((r) => r.json()));
+  const names = ['semgrep', 'gitleaks', 'ast-grep', 'osv-scanner', 'golangci-lint', 'keploy', 'CrewAI', 'promptfoo', 'LightRAG', 'Context7', 'LLMLingua', 'Langfuse'];
+  const missing = names.filter((n) => !kitText.includes(n));
+  check('F-202-eng-tools-list', (kitApi.tools || []).length === 12 && missing.length === 0 && /جاهزة|مقفولة/.test(kitText) && !/sk-[A-Za-z0-9]{8}/.test(kitText),
+    `kit page lists ${(kitApi.tools || []).length} tools, missing from the page: ${missing.join(',') || 'none'}`);
+  await page.evaluate(() => tkRun(11));
+  await page.waitForFunction(() => { const o = document.getElementById('tkout'); return o && o.textContent.trim() && o.textContent.trim() !== 'بيشتغل...'; }, { timeout: 20000 });
+  const traceOut = await txt('#tkout');
+  check('F-202-eng-tools-run-trace', traceOut.length > 3 && !/مش عارف/.test(traceOut) && !/object Object/.test(traceOut),
+    `running the trace tool on the page returned: ${traceOut.replace(/\s+/g, ' ').slice(0, 120)}`);
+
+  phase = '220 rafeeq catalog on the friends page';
+  await page.evaluate(() => fetch('/api/owner/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ Username: 'mo', Password: 'Zaynox-test-2026' }) }).then((r) => r.json()).catch(() => ({})));
+  await page.goto(base + '?r=220#friends'); await page.waitForTimeout(1200);
+  await page.waitForFunction(() => { const e = document.getElementById('rq_cat'); return e && e.textContent.trim().length > 0 && !/بتحمّل/.test(e.textContent); }, { timeout: 15000 });
+  const catText = await txt('#rq_cat');
+  const catApi = await page.evaluate(() => fetch('/api/d/rafeeq-catalog').then((r) => r.json()));
+  check('F-220-rafeeq-catalog-sections', /المزودين/.test(catText) && /الإضافات والأدوات/.test(catText) && (catApi.sections || []).length === 2 && /مش بتظهر هنا|من غير أي مفتاح/.test(await txt('#v')),
+    `friends page lists what a friend sees: ${catText.replace(/\s+/g, ' ').slice(0, 160)}`);
+
+  phase = '216 marketing visits and stop point';
+  await page.evaluate(() => fetch('/api/projects/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ Name: 'mktdemo' }) }));
+  await page.evaluate(() => fetch('/api/mkt/beacon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'mktdemo', path: '/preview/mktdemo/', pct: 100, visitor: 'browser-visitor-1' }) }).then((r) => r.json()));
+  await page.evaluate(() => localStorage.setItem('prj', 'mktdemo'));
+  await page.goto(base + '?r=216#mkt'); await page.waitForTimeout(1200);
+  await page.waitForFunction(() => { const b = document.getElementById('mktBody'); return b && /زائر مختلف/.test(b.textContent); }, { timeout: 15000 });
+  const mktText = await txt('#mktBody');
+  const mktStats = await page.evaluate(() => fetch('/api/marketing/stats?project=mktdemo').then((r) => r.json()));
+  check('F-216-marketing-visits-and-stop-point', /زائر مختلف/.test(mktText) && /أبعد نقطة/.test(mktText) && mktStats.visits >= 1 && (mktStats.scroll || []).some((x) => x.max_pct === 100),
+    `marketing card shows visits=${mktStats.visits} and stop point=${JSON.stringify((mktStats.scroll || [])[0] || {})}`);
+
+  phase = '100 auto build panel';
+  await page.goto(base + '?r=100#run'); await page.waitForTimeout(900);
+  await page.waitForFunction(() => { const e = document.getElementById('ab'); return e && e.textContent.trim().length > 0; }, { timeout: 15000 });
+  const abText = await txt('#ab');
+  const abApi = await page.evaluate(() => fetch('/api/project/autobuild?project=').then((r) => r.json()));
+  const abOff = await page.evaluate(() => fetch('/api/project/autobuild', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: false }) }).then((r) => r.json()));
+  const abBack = await page.evaluate(() => fetch('/api/project/autobuild', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: true }) }).then((r) => r.json()));
+  check('F-100-auto-build-panel', /البناء التلقائي/.test(abText) && /ابنِ دلوقتي/.test(abText) && abApi.enabled === true && abOff.enabled === false && abBack.enabled === true,
+    `run page shows "${abText.replace(/\s+/g, ' ').slice(0, 120)}", toggle off=${abOff.enabled}, back on=${abBack.enabled}`);
+
+  phase = '57 preview device frames + live refresh';
+  await page.goto(base + '?r=57#run'); await page.waitForTimeout(900);
+  await page.waitForSelector('#pf', { timeout: 15000 });
+  await page.click('#pv-phone'); await page.waitForTimeout(150);
+  const wPhone = await page.evaluate(() => document.getElementById('pf').style.width);
+  await page.click('#pv-desk'); await page.waitForTimeout(150);
+  const wDesk = await page.evaluate(() => document.getElementById('pf').style.width);
+  await page.click('#pv-live');
+  await page.waitForTimeout(3600);
+  const live = await page.evaluate(() => ({ ticks: window._pvTicks || 0, src: document.getElementById('pf').getAttribute('src') || '', label: document.getElementById('pv-live').textContent }));
+  await page.click('#pv-live'); await page.waitForTimeout(200);
+  check('F-57-preview-device-frames-and-live-refresh', wPhone === '390px' && wDesk === '100%' && live.ticks >= 1 && /_pv=/.test(live.src) && /وقف/.test(live.label),
+    `phone frame=${wPhone}, desktop=${wDesk}, live refresh ticks=${live.ticks} src has cache-buster=${/_pv=/.test(live.src)}, button says "${live.label}"`);
+
+  phase = '167 productivity panel';
+  await page.goto(base + '?r=167#dash'); await page.waitForTimeout(900);
+  await page.waitForFunction(() => { const e = document.getElementById('d_prod'); return e && e.textContent.trim().length > 0; }, { timeout: 15000 });
+  const prodText = await txt('#d_prod');
+  const prodApi = await page.evaluate(() => fetch('/api/d/productivity?days=14').then((r) => r.json()));
+  check('F-167-productivity-panel', Array.isArray(prodApi.days) && prodApi.days.length === 14 && /(مفيش نشاط في الفترة دي|طلب)/.test(prodText) && /لوجات/.test(prodText),
+    'the dashboard panel draws one row per day from the real request logs (14 days): ' + prodText.replace(/\s+/g, ' ').slice(0, 160));
+
+  phase = '122 hallucination check button';
+  await page.goto(base + '?r=122#chat'); await page.waitForTimeout(900);
+  await page.waitForSelector('button:has-text("كشف الهلوسة")', { timeout: 15000 });
+  await page.locator('button:has-text("كشف الهلوسة")').last().click();
+  await page.waitForSelector('[id^=hallchk]', { timeout: 15000 });
+  const hallText = await txt('[id^=hallchk]');
+  check('F-122-hallucination-check-button', /(الفحص:|مفيش ادعاءات)/.test(hallText) && /مش بيحكم/.test(hallText),
+    'the box under the answer lists what the answer claims and whether the project has it: ' + hallText.replace(/\s+/g, ' ').slice(0, 200));
+
+  phase = '173 quick ask key follows the shortcut map';
+  await page.evaluate(() => fetch('/api/d/shortcuts/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'quickask', keys: 'Ctrl+Shift+J' }) }));
+  await page.reload(); await page.waitForTimeout(900);
+  await page.keyboard.press('Control+Shift+j'); await page.waitForTimeout(250);
+  const openedNew = await page.locator('#qa').isVisible().catch(() => false);
+  if (openedNew) await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+j'); await page.waitForTimeout(250);
+  const openedOld = await page.locator('#qa').isVisible().catch(() => false);
+  if (openedOld) await page.keyboard.press('Escape');
+  check('F-173-quick-ask-key-follows-the-map', openedNew && !openedOld, `key changed to Ctrl+Shift+J: new key opened=${openedNew}, old key opened=${openedOld}`);
+  await page.evaluate(() => fetch('/api/d/shortcuts/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'quickask', keys: '' }) }));
+
+  phase = '27 token cap in settings';
+  await page.goto(base + '?r=27#set'); await page.waitForTimeout(800);
+  await page.waitForFunction(() => { const e = document.getElementById('mtok'); return e && e.value; }, { timeout: 15000 });
+  const cap0 = await page.inputValue('#mtok');
+  await page.fill('#mtok', '512');
+  await page.locator('#mtok').locator('xpath=following-sibling::button[1]').click();
+  await page.waitForTimeout(500);
+  const capSaved = await page.evaluate(() => fetch('/api/engine/maxtokens').then((r) => r.json()));
+  await page.goto(base + '?r=27b#set'); await page.waitForTimeout(900);
+  await page.waitForFunction(() => { const e = document.getElementById('mtok'); return e && e.value; }, { timeout: 15000 });
+  const capAfterReload = await page.inputValue('#mtok');
+  const capNote = await txt('#mtokm');
+  check('F-27-token-cap-card', cap0 === '4096' && capSaved.max_tokens === 512 && capAfterReload === '512' && /4096/.test(capNote),
+    `default shown=${cap0}, saved=${capSaved.max_tokens}, after reload=${capAfterReload}, note="${capNote}"`);
+  await page.evaluate(() => fetch('/api/engine/maxtokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ max_tokens: 0 }) }));
 
   phase = 'A107 key guess + A111 cap + A185 filter'; await goto_('prov');
   await page.waitForSelector('#key');
@@ -263,6 +433,32 @@ try {
     }
   }
   check('F-sweep-all-pages-draw', bad.length === 0, `${NAVKEYS.length} pages x 2 (no project / with project): ` + (bad.length ? bad.join(' | ') : 'all drew with no uncaught error'));
+  // Leaving a page while its own request is still in flight must not throw when the answer lands
+  // (found in this sweep: the plan page wrote into #lr after the user had already navigated away).
+  {
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(8000);
+    pg.on('pageerror', (e) => errors.push(e.message));
+    let madeProject = false, hits = 0, fresh = [], drew = 0;
+    try {
+      await pg.goto(base, { waitUntil: 'domcontentloaded' });
+      await pg.waitForFunction(() => typeof go === 'function', null, { timeout: 8000 });
+      madeProject = await pg.evaluate(async () => { const r = await api('/api/projects/create', { method: 'POST', body: JSON.stringify({ Name: 'midreq' }) }); return !!(r && r.ok); });
+      await pg.evaluate(() => go('plan'));
+      await pg.waitForSelector('#lr', { timeout: 6000 });
+      await pg.waitForTimeout(300);
+      const before = errors.length;
+      await pg.route('**/api/ledger*', async (route) => { hits++; await new Promise((r) => setTimeout(r, 700)); await route.continue().catch(() => {}); });
+      await pg.evaluate(() => { ledger(); go('dash'); });
+      await pg.waitForTimeout(1600);
+      await pg.unroute('**/api/ledger*');
+      fresh = errors.slice(before);
+      drew = await pg.evaluate(() => (document.getElementById('v') ? document.getElementById('v').innerText.length : 0));
+    } catch (e) {
+      fresh = ['setup: ' + e.message.split('\n')[0]];
+    } finally { await pg.close().catch(() => {}); }
+    check('F-leaving-a-page-mid-request-does-not-throw', madeProject && hits === 1 && fresh.length === 0 && drew > 10, !madeProject ? 'could not create the project the plan page needs, so nothing was proved' : hits !== 1 ? 'the delayed request never went out, so nothing was proved' : fresh.length ? `uncaught error after navigating away mid-request: ${fresh[0]}` : 'the late answer for a page you already left is dropped: no uncaught error and the new page stays drawn');
+  }
   const mob = [];
   for (const [u, vp] of [['chat', { width: 1280, height: 900 }], ['chat', { width: 390, height: 800 }]]) {
     const pg = await ctx.newPage(); await pg.setViewportSize(vp); const pe = [];

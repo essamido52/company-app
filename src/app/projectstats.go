@@ -65,6 +65,14 @@ func (g *Gateway) registerProjectStats(mux *http.ServeMux) {
 			return
 		}
 		f, l, langs := sdProjectStats(dir)
-		jsonOut(w, map[string]any{"ok": true, "files": f, "lines": l, "languages": langs})
+		out := map[string]any{"ok": true, "files": f, "lines": l, "languages": langs}
+		// 131: the real completion of the plan, counted from the plan items themselves.
+		// No plan means no percentage, not 100%.
+		if g.Mem != nil {
+			if a, t, err := g.Mem.Progress(name); err == nil && t > 0 {
+				out["plan"] = map[string]any{"accepted": a, "total": t, "percent": a * 100 / t}
+			}
+		}
+		jsonOut(w, out)
 	})
 }

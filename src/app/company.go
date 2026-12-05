@@ -532,10 +532,11 @@ func (g *Gateway) handlePreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if strings.HasPrefix(ct, "text/html") {
 		s := string(b)
+		extra := pickerScript + g.beaconScript(parts[0])
 		if i := strings.LastIndex(strings.ToLower(s), "</body>"); i >= 0 {
-			s = s[:i] + pickerScript + s[i:]
+			s = s[:i] + extra + s[i:]
 		} else {
-			s += pickerScript
+			s += extra
 		}
 		b = []byte(s)
 	}

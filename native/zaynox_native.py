@@ -22,7 +22,7 @@ import urllib.error
 from PySide6.QtCore import Qt, QTimer, QSize, QObject, Signal
 from PySide6.QtGui import (
     QFont, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
-    QPainterPath, QPixmap, QBrush, QPen,
+    QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -3396,6 +3396,12 @@ class MainWindow(QMainWindow):
         self.owner.on_unlock = self.owner_unlock
 
         self.goto("home")
+        # 173: سؤال سريع من أي صفحة. الاختصار ده شغال جوه البرنامج كله (ApplicationShortcut)
+        # وبيرفع النافذة ويفتح المحادثة ويركّز على صندوق الكتابة. النظام العام
+        # (وانت في برنامج تاني) محتاج تسجيل hotkey مع ويندوز، وده مش مبني لسه.
+        self.quickSc = QShortcut(QKeySequence("Ctrl+J"), self)
+        self.quickSc.setContext(Qt.ApplicationShortcut)
+        self.quickSc.activated.connect(self.quick_ask)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self._last_winevent = 0.0
@@ -3438,6 +3444,16 @@ class MainWindow(QMainWindow):
     def goto(self, key):
         self.sidebar.set_active(key)
         self.stack.setCurrentWidget(self.pages.get(key, self.home))
+
+    def quick_ask(self):
+        """173: Ctrl+J من أي صفحة — رفع النافذة وفتح المحادثة على صندوق الكتابة."""
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.goto("chat")
+        box = getattr(self.chat, "input", None) or getattr(self.chat, "inp", None)
+        if box is not None:
+            box.setFocus()
 
     def apply_theme(self, name):
         self.sidebar.themeBox.blockSignals(True)

@@ -19,10 +19,70 @@ import (
 )
 
 func (m *Memory) LogView(project, path, kind string) {
+	m.LogViewBy(project, path, kind, "")
+}
+
+// LogViewBy records a page view together with the visitor who made it, so the
+// marketing numbers can tell views from visits (216). A visitor is a random id the
+// served page keeps in localStorage: no IP, no cookie, no fingerprint.
+func (m *Memory) LogViewBy(project, path, kind, visitor string) {
 	if m == nil || m.DB == nil {
 		return
 	}
-	m.DB.Exec(`INSERT INTO pageviews(project,path,ts,kind) VALUES(?,?,?,?)`, project, path, time.Now().Format(time.RFC3339), kind)
+	m.DB.Exec(`INSERT INTO pageviews(project,path,ts,kind,visitor) VALUES(?,?,?,?,?)`, project, path, time.Now().Format(time.RFC3339), kind, visitor)
+}
+
+// LogScroll keeps the deepest point a visitor reached on a page.
+func (m *Memory) LogScroll(project, path string, pct int, visitor string) {
+	if m == nil || m.DB == nil {
+		return
+	}
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	m.DB.Exec(`INSERT INTO scroll_stops(project,path,ts,pct,visitor) VALUES(?,?,?,?,?)`, project, path, time.Now().Format(time.RFC3339), pct, visitor)
+}
+
+type scrollStat struct {
+	Path    string `json:"path"`
+	Samples int    `json:"samples"`
+	MaxPct  int    `json:"max_pct"`
+	AvgPct  int    `json:"avg_pct"`
+}
+
+// ScrollStats says, per page, how far readers actually got: the deepest point and
+// the average stopping point, from the page's own beacon.
+func (m *Memory) ScrollStats(project string) []scrollStat {
+	if m == nil || m.DB == nil {
+		return nil
+	}
+	rows, err := m.DB.Query(`SELECT path, COUNT(*), MAX(pct), AVG(pct) FROM scroll_stops WHERE project=? GROUP BY path ORDER BY 2 DESC`, project)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []scrollStat
+	for rows.Next() {
+		var v scrollStat
+		var avg float64
+		rows.Scan(&v.Path, &v.Samples, &v.MaxPct, &avg)
+		v.AvgPct = int(avg + 0.5)
+		out = append(out, v)
+	}
+	return out
+}
+
+// Visits counts distinct visitors per project (empty visitor ids do not count).
+func (m *Memory) Visits(project string) int {
+	if m == nil || m.DB == nil {
+		return 0
+	}
+	var n int
+	m.DB.QueryRow(`SELECT COUNT(DISTINCT visitor) FROM pageviews WHERE project=? AND visitor IS NOT NULL AND visitor<>''`, project).Scan(&n)
+	return n
 }
 
 type viewStat struct {
@@ -132,6 +192,8 @@ func (g *Gateway) seoProject(project string) []seoReport {
 }
 
 func (g *Gateway) registerMarketing(mux *http.ServeMux) {
+	mux.HandleFunc("/api/mkt/youtube", g.handleYouTube)
+	mux.HandleFunc("/api/mkt/scope", g.handleMktScope)
 	mux.HandleFunc("/api/marketing/stats", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("project")
 		if !g.okProject(w, p) {
@@ -157,13 +219,50 @@ func (g *Gateway) registerMarketing(mux *http.ServeMux) {
 				never = append(never, f)
 			}
 		}
+		visits, scroll := 0, []scrollStat(nil)
+		if g.Mem != nil {
+			visits = g.Mem.Visits(p)
+			scroll = g.Mem.ScrollStats(p)
+		}
 		jsonOut(w, map[string]any{
 			"pages":        views,
 			"never_viewed": never,
 			"total_views":  total,
+			"visits":       visits,
+			"scroll":       scroll,
 			"downloads":    downloads,
 			"note":         "إحصائيات حقيقية من سيرفر البرنامج نفسه (صفحات المعاينة). حضورك على جوجل والسوشيال محتاج حساباتك، دي مراحل جاية بموافقتك.",
 		})
+	})
+	// 216: the served page reports itself: a random visitor id it keeps locally, and
+	// the deepest point the reader reached. No IP, no cookie, no fingerprint.
+	mux.HandleFunc("/api/mkt/beacon", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			writeErr(w, 405, "method")
+			return
+		}
+		var in struct {
+			Project string `json:"project"`
+			Path    string `json:"path"`
+			Pct     int    `json:"pct"`
+			Visitor string `json:"visitor"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		if !projectNameRe.MatchString(in.Project) || g.Mem == nil {
+			writeErr(w, 400, "مشروع غير سليم")
+			return
+		}
+		if len(in.Path) > 300 {
+			in.Path = in.Path[:300]
+		}
+		if len(in.Visitor) > 64 {
+			in.Visitor = in.Visitor[:64]
+		}
+		g.Mem.LogViewBy(in.Project, in.Path, "page", in.Visitor)
+		g.Mem.LogScroll(in.Project, in.Path, in.Pct, in.Visitor)
+		jsonOut(w, map[string]string{"ok": "اتسجل"})
 	})
 	mux.HandleFunc("/api/marketing/seo", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("project")
@@ -175,4 +274,11 @@ func (g *Gateway) registerMarketing(mux *http.ServeMux) {
 			"note":  "فحص on-page حقيقي على ملفات HTML المشروع: عنوان، وصف، h1، صور بدون alt، لغة، موبايل.",
 		})
 	})
+}
+
+// beaconScript is what the served page runs: one random id kept in localStorage, the
+// deepest scroll point reached, and a send on the way out. It sends nothing but the
+// project name, the page path, that percentage and the random id.
+func (g *Gateway) beaconScript(project string) string {
+	return fmt.Sprintf(`<script>(function(){try{var k='zx_v',v=localStorage.getItem(k);if(!v){v=Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem(k,v)}var max=0;function calc(){var d=document.documentElement,h=(d.scrollHeight-window.innerHeight);max=Math.max(max,h>0?Math.min(100,Math.round(100*((window.scrollY||d.scrollTop)/h))):100)}function send(){try{var b=new Blob([JSON.stringify({project:%q,path:location.pathname,pct:max,visitor:v})],{type:'application/json'});navigator.sendBeacon('/api/mkt/beacon',b)}catch(e){}}calc();window.addEventListener('scroll',calc,{passive:true});window.addEventListener('pagehide',send);document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')send()})}catch(e){}})()</script>`, project)
 }

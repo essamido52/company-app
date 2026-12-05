@@ -19,6 +19,7 @@ type appSettings struct {
 	DebateMode   bool   `json:"debate_mode"`
 	DailyReport  bool   `json:"daily_report"`
 	AutoBackup   bool   `json:"auto_backup"`
+	AutoBuild    bool   `json:"auto_build"`               // 100: build the project by itself when a run finishes
 	DiagRepo     string `json:"diag_repo,omitempty"`      // owner/repo للتشخيص (private بس)
 	DiagAutoSend bool   `json:"diag_auto_send,omitempty"` // opt-in بس
 	DiagTokenEnc string `json:"diag_token_enc,omitempty"` // مشفر بمفتاح الجهاز، مش plaintext أبدا
@@ -31,7 +32,7 @@ type appSettings struct {
 }
 
 func defaultSettings() appSettings {
-	return appSettings{RedactPII: true, SemCache: false, UsageCount: true}
+	return appSettings{RedactPII: true, SemCache: false, UsageCount: true, AutoBuild: true}
 }
 
 func (g *Gateway) loadSettings() {

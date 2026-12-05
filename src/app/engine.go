@@ -83,12 +83,80 @@ func (g *Gateway) recentCalls() []reqRec {
 	return append([]reqRec(nil), g.reqLog...)
 }
 
+// 27: one engine step must not be able to ask for the whole model budget. The cap is
+// per step, it is sent as max_tokens (the provider translators already carry it), and
+// the owner can change it. It only ever applies to the engine's own calls: a request
+// that comes in from outside is passed through exactly as it was written.
+const (
+	defaultStepMaxTokens = 4096
+	minStepMaxTokens     = 256
+	maxStepMaxTokens     = 32000
+)
+
+type engineCfg struct {
+	MaxTokens int `json:"max_tokens"`
+}
+
+func clampStepTokens(n int) int {
+	if n < minStepMaxTokens {
+		return minStepMaxTokens
+	}
+	if n > maxStepMaxTokens {
+		return maxStepMaxTokens
+	}
+	return n
+}
+
+// stepMaxTokens is the ceiling for one engine step: the saved value, or the default.
+func (g *Gateway) stepMaxTokens() int {
+	b, err := os.ReadFile(filepath.Join(g.P.Data(), "engine.json"))
+	if err != nil {
+		return defaultStepMaxTokens
+	}
+	var c engineCfg
+	if json.Unmarshal(b, &c) != nil || c.MaxTokens <= 0 {
+		return defaultStepMaxTokens
+	}
+	return clampStepTokens(c.MaxTokens)
+}
+
+func (g *Gateway) handleEngineMaxTokens(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		jsonOut(w, map[string]any{"max_tokens": g.stepMaxTokens(), "default": defaultStepMaxTokens,
+			"min": minStepMaxTokens, "max": maxStepMaxTokens})
+	case http.MethodPost:
+		var in struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		cfg := engineCfg{}
+		if in.MaxTokens > 0 {
+			cfg.MaxTokens = clampStepTokens(in.MaxTokens)
+		}
+		b, _ := json.Marshal(cfg)
+		if err := os.WriteFile(filepath.Join(g.P.Data(), "engine.json"), b, 0o600); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		jsonOut(w, map[string]any{"ok": true, "max_tokens": g.stepMaxTokens()})
+	default:
+		writeErr(w, 405, "method")
+	}
+}
+
 func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
 	var ms []map[string]string
 	for _, m := range msgs {
 		ms = append(ms, map[string]string{"role": m.Role, "content": m.Content})
 	}
-	b, _ := json.Marshal(map[string]any{"model": model, "messages": ms})
+	body := map[string]any{"model": model, "messages": ms}
+	if mt := g.stepMaxTokens(); mt > 0 {
+		body["max_tokens"] = mt
+	}
+	b, _ := json.Marshal(body)
 	req := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b)).WithContext(ctx)
 	if project != "" {
 		req.Header.Set("X-Project", project)
@@ -719,6 +787,7 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
 			e.emit(project, "done", "النظام", "", 0, "كل نقاط الخطة اتقبلت بعد نجاح الفحوصات.")
 			e.g.fireDoneWebhook(project)
+			e.g.autoBuildStep(project)
 			return
 		}
 		it := items[0]

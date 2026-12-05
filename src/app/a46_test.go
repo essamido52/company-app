@@ -1,111 +1,62 @@
 package app
 
-// A24 part 2: new free models come only from a provider's public list, only on the button,
-// with the source and time; nothing is added, nothing is deleted, no key is sent.
+// 46: the "what you may have forgotten" list also reads the declared dependencies and
+// points out the ones the code never uses. It is a hint from the project's own files,
+// no model call and no request spent, and it stays quiet when everything is used.
 
 import (
-	"net/http"
-	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
-func nfServer(t *testing.T, body *atomic.Value, code *atomic.Int32, auth *atomic.Value) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth.Store(r.Header.Get("Authorization"))
-		if c := code.Load(); c != 0 {
-			w.WriteHeader(int(c))
-			return
+func TestForgottenHintsFindUnusedDeclaredDependencies(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "package.json"), []byte(`{"dependencies":{"express":"^4","lodash":"^4"},"devDependencies":{"jest":"^29"}}`), 0o644)
+	os.WriteFile(filepath.Join(d, "requirements.txt"), []byte("requests==2.31.0\nflask>=3\n# comment\n-r base.txt\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "app.js"), []byte("const express = require('express');\napp.listen(3000);\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "main.py"), []byte("import requests\nprint(requests.get('x'))\n"), 0o644)
+	for _, f := range []string{"README.md", ".gitignore", "SPEC.md", "app.test.js", "test_main.py"} {
+		os.WriteFile(filepath.Join(d, f), []byte("x"), 0o644)
+	}
+
+	var hint string
+	for _, it := range forgottenInProject(d) {
+		if it.ID == "unuseddep" {
+			hint = it.Why
 		}
-		w.Write([]byte(body.Load().(string)))
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
+	}
+	if hint == "" {
+		t.Fatal("46: the unused declared dependencies must be reported")
+	}
+	for _, want := range []string{"lodash", "flask", "jest"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("46: %s is declared and never used, it must be named: %s", want, hint)
+		}
+	}
+	for _, no := range []string{"express", "requests"} {
+		if strings.Contains(hint, no) {
+			t.Errorf("46: %s is used in the code and must not be reported: %s", no, hint)
+		}
+	}
 
-func TestNewFreeFindsOnlyUnknownFreeModelsAndSendsNoKey(t *testing.T) {
-	var body, auth atomic.Value
-	var code atomic.Int32
-	auth.Store("")
-	body.Store(`{"data":[{"id":"a/known:free"},{"id":"b/new:free"},{"id":"c/paid","pricing":{"prompt":"0.1","completion":"0.2"}},{"id":"d/zero","pricing":{"prompt":"0","completion":"0"}}]}`)
-	srv := nfServer(t, &body, &code, &auth)
-	g := testGW(t)
-	g.Models = map[string][]string{"openrouter": {"a/known:free"}}
-
-	st := g.nfRefresh(srv.URL)
-	if st.LastErr != "" || st.Last == "" {
-		t.Fatalf("a readable list must be recorded with its time: %+v", st)
-	}
-	if auth.Load().(string) != "" {
-		t.Fatal("no key may leave the program on a public list read")
-	}
-	if _, ok := st.Items["openrouter|b/new:free"]; !ok {
-		t.Fatalf("a new free model must be a candidate: %+v", st.Items)
-	}
-	if _, ok := st.Items["openrouter|d/zero"]; !ok {
-		t.Fatal("a model the list prices at zero is free")
-	}
-	if _, ok := st.Items["openrouter|a/known:free"]; ok {
-		t.Fatal("a model the program already knows is not a discovery")
-	}
-	if _, ok := st.Items["openrouter|c/paid"]; ok {
-		t.Fatal("a paid model must never be a candidate")
-	}
-	if c := st.Items["openrouter|b/new:free"]; c.Source != srv.URL || c.FirstSeen == "" {
-		t.Fatalf("every candidate carries its source and time: %+v", c)
+	// everything used: the hint goes away
+	os.WriteFile(filepath.Join(d, "app.js"), []byte("const express=require('express');const lodash=require('lodash');const jest=require('jest');\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "main.py"), []byte("import requests\nimport flask\n"), 0o644)
+	for _, it := range forgottenInProject(d) {
+		if it.ID == "unuseddep" {
+			t.Fatalf("46: nothing is unused now, the hint must go away: %s", it.Why)
+		}
 	}
 }
 
-func TestNewFreeKeepsWhatLeftAndChangesNothingOnAFailedRead(t *testing.T) {
-	var body, auth atomic.Value
-	var code atomic.Int32
-	body.Store(`{"data":[{"id":"b/new:free"}]}`)
-	srv := nfServer(t, &body, &code, &auth)
-	g := testGW(t)
-	g.nfRefresh(srv.URL)
-
-	body.Store(`{"data":[{"id":"z/other:free"}]}`)
-	st := g.nfRefresh(srv.URL)
-	if c := st.Items["openrouter|b/new:free"]; c == nil || c.State != "gone" {
-		t.Fatalf("a model no longer listed is marked gone and kept: %+v", st.Items)
-	}
-
-	code.Store(500)
-	before := g.nfLoad()
-	st = g.nfRefresh(srv.URL)
-	if st.LastErr == "" {
-		t.Fatal("a failed read must say so")
-	}
-	if len(st.Items) != len(before.Items) || st.Items["openrouter|z/other:free"].State != "new" || st.Last != before.Last {
-		t.Fatalf("a failed read must change no candidate and not move the scan time: %+v", st)
-	}
-}
-
-func TestNewFreeEndpointsAreButtonOnly(t *testing.T) {
-	var body, auth atomic.Value
-	var code atomic.Int32
-	body.Store(`{"data":[{"id":"b/new:free"}]}`)
-	srv := nfServer(t, &body, &code, &auth)
-	g := testGW(t)
-	g.nfURL = srv.URL
-	mux := http.NewServeMux()
-	g.registerNewFree(mux)
-
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/newfree/refresh", nil))
-	if w.Code != 405 {
-		t.Fatalf("a GET must never trigger an outbound read: %d", w.Code)
-	}
-	w = httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/newfree/refresh", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":true`) {
-		t.Fatalf("the button read must work: %d %s", w.Code, w.Body.String())
-	}
-	w = httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/newfree", nil))
-	if !strings.Contains(w.Body.String(), "b/new:free") || !strings.Contains(w.Body.String(), "last_scan") {
-		t.Fatalf("the stored candidates must be served with their time: %s", w.Body.String())
+func TestForgottenHintsStayQuietWithoutADependencyFile(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "main.go"), []byte("package main\n"), 0o644)
+	for _, it := range forgottenInProject(d) {
+		if it.ID == "unuseddep" {
+			t.Fatalf("46: no dependency file means no unused-dependency hint: %+v", it)
+		}
 	}
 }

@@ -50,8 +50,12 @@ CREATE TABLE IF NOT EXISTS lessons(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, category TEXT, cause TEXT NOT NULL, signature TEXT,
   fix TEXT, rule TEXT, uses INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS pageviews(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, path TEXT NOT NULL, ts TEXT NOT NULL, kind TEXT);
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, path TEXT NOT NULL, ts TEXT NOT NULL, kind TEXT, visitor TEXT);
 CREATE INDEX IF NOT EXISTS pv_idx ON pageviews(project,path);
+CREATE TABLE IF NOT EXISTS scroll_stops(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, path TEXT NOT NULL, ts TEXT NOT NULL,
+  pct INTEGER NOT NULL, visitor TEXT);
+CREATE INDEX IF NOT EXISTS ss_idx ON scroll_stops(project,path);
 `
 
 func OpenMemory(root string) (*Memory, error) {
@@ -69,6 +73,10 @@ func OpenMemory(root string) (*Memory, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	// 216: an older database already has pageviews without the visitor column. The
+	// ALTER fails when the column is there, which is exactly what we want on a fresh
+	// one, so the error is ignored on purpose.
+	db.Exec(`ALTER TABLE pageviews ADD COLUMN visitor TEXT`)
 	return &Memory{DB: db, Root: root}, nil
 }
 

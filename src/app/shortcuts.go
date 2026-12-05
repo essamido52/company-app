@@ -21,6 +21,7 @@ var sdDefaultShortcuts = []sdShortcut{
 	{"search", "Ctrl+K", "بحث سريع"},
 	{"stop", "Esc", "وقّف الرد الحالي"},
 	{"settings", "Ctrl+,", "افتح الإعدادات"},
+	{"quickask", "Ctrl+J", "سؤال سريع"},
 }
 
 func sdMergeShortcuts(over map[string]string) (list []sdShortcut, conflicts []string) {

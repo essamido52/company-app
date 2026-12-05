@@ -42,6 +42,8 @@ type selfProposal struct {
 	Line     int    `json:"line"`
 	Evidence string `json:"evidence"`
 	Proposal string `json:"proposal"`
+	Gain     string `json:"gain"`
+	Impact   string `json:"impact"`
 	Status   string `json:"status"`
 	Decided  string `json:"decided_at,omitempty"`
 	Note     string `json:"note,omitempty"`
@@ -98,10 +100,41 @@ func selfID(rule, path, evidence string) string {
 	return hex.EncodeToString(h[:])[:16]
 }
 
+// selfGainImpact answers the two questions Mo asked for before anything is
+// decided: what gets better if this is applied, and what else is touched. The
+// program never applies a change itself; it explains and stops.
+func selfGainImpact(rule, path string) (string, string) {
+	switch rule {
+	case "hardcoded_secret":
+		return "المفتاح بيخرج من الكود، فلو الملف اتنشر أو اتشارك مفيش سر بيتكشف", "الملف " + path + " والمكان اللي المفتاح بيتقرا منه، ولازم المفتاح يتغير بعد النقل"
+	case "todo_marker":
+		return "الشغل المؤجل بيبان في الخطة بدل ما ينسى", "تعليق واحد في " + path + "، ومفيش سلوك بيتغير"
+	case "long_line":
+		return "السطر بيبقى مقروء ومراجعه أسهل", "تنسيق في " + path + " بس، المنطق زي ما هو"
+	case "long_function":
+		return "الدالة بتتقسم لقطع صغيرة كل واحدة ليها اسم، فالتست والمراجعة أسهل", "الدالة في " + path + " واللي بينادي عليها، والسلوك لازم يفضل نفسه"
+	case "deep_nesting":
+		return "الفروع بتبقى أفقية والقراءة أسرع", "الفروع في " + path + "، ومفيش تغيير في النتيجة"
+	case "panic_in_code":
+		return "البرنامج بيرجع خطأ بدل ما يقفل كله", "مسار الخطأ في " + path + " واللي بينادي عليه"
+	case "empty_error_block":
+		return "الخطأ بيتسجل أو بيترجع بدل ما يختفي", "مسار الخطأ في " + path + "، وأي حد بيعتمد على إنه صامت"
+	case "route_no_method":
+		return "المسار بيرد 405 على النوع الغلط بدل ما ينفذ", "هاندلر المسار في " + path + " وكل عميل بينادي عليه"
+	case "missing_test":
+		return "أي تعديل بعد كده بيبان لو كسر الملف ده", "بيتضاف ملف اختبار جديد جنب " + path + "، والكود نفسه مش بيتغير"
+	case "duplicate_block":
+		return "الكود المتكرر بيتجمع في مكان واحد، فأي تعديل بيحصل مرة", "المواضع المتكررة في " + path + " واللي بيستخدمها"
+	}
+	return "الكود بيبقى أوضح والمراجعة أسهل", "الملف " + path + " بس"
+}
+
 func selfPropose(rule, path string, line int, title, evidence, proposal string) selfProposal {
+	gain, impact := selfGainImpact(rule, path)
 	return selfProposal{
 		ID: selfID(rule, path, evidence), Rule: rule, Severity: selfSev(rule), Title: title,
 		Path: path, Line: line, Evidence: trunc(strings.TrimSpace(evidence), 300), Proposal: proposal,
+		Gain: gain, Impact: impact,
 	}
 }
 
@@ -375,10 +408,12 @@ func selfMissingTest(rel, ext string, byDir map[string]map[string]bool) *selfPro
 			return nil
 		}
 	}
+	gain, impact := selfGainImpact("missing_test", rel)
 	return &selfProposal{
 		ID: selfID("missing_test", rel, rel), Rule: "missing_test", Severity: selfSev("missing_test"),
 		Title: "ملف من غير اختبار", Path: rel, Line: 1, Evidence: "مفيش " + strings.Join(want, " ولا "),
 		Proposal: "الملف ده مفيهوش اختبار جنبه. الاقتراح: اختبار حقيقي يغطي أهم حالة فيه، عشان أي تعديل بعد كده يبان لو كسر حاجة.",
+		Gain:     gain, Impact: impact,
 	}
 }
 

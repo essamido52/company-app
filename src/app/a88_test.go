@@ -57,6 +57,18 @@ func TestQRAndTrayWiring(t *testing.T) {
 	}
 }
 
+// 190: the phone QR card used to point at /chat only. The status page is what a phone
+// should open first, so the card now carries both links. The real proof that both QR
+// images draw is the browser check F-A96b in scripts/browser-features.mjs; this keeps the
+// wiring from regressing silently in a build that never opens a browser.
+func TestQROffersChatAndStatusPages(t *testing.T) {
+	s := uiIndex(t)
+	uiWant(t, s, "['/chat','المحادثة مع الشركة']", "['/#dash','صفحة الحالة (الرئيسية)']")
+	if strings.Contains(s, "const link=u+'/chat';el.innerHTML=") {
+		t.Fatal("190: the QR card must cover the status page too, not only /chat")
+	}
+}
+
 func TestTrayRefusesOffWindowsAndDoesNotSaveOn(t *testing.T) {
 	if traySupported {
 		t.Skip("windows: the real icon is not created in tests")

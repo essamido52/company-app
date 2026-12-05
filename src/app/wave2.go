@@ -21,6 +21,41 @@ type feedbackEntry struct {
 	Project string `json:"project"`
 	Rating  int    `json:"rating"` // 1..5
 	Note    string `json:"note,omitempty"`
+	// 138: which model answered the last thing in this project when the owner rated it.
+	// The rating is what the owner felt about that answer, so it is recorded with the
+	// model that produced it, and the router reads the average back as a tiebreaker.
+	Model string `json:"model,omitempty"`
+}
+
+// modelTaste turns the owner's own ratings into a small preference per model, from -1
+// (he keeps rating it badly) to +1 (he keeps rating it well). A model needs at least two
+// ratings before it is allowed to move anything, so one moody click changes nothing.
+func (g *Gateway) modelTaste() map[string]float64 {
+	out := map[string]float64{}
+	b, err := os.ReadFile(filepath.Join(g.P.Data(), "feedback.jsonl"))
+	if err != nil {
+		return out
+	}
+	sum := map[string]int{}
+	n := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if line == "" {
+			continue
+		}
+		var e feedbackEntry
+		if json.Unmarshal([]byte(line), &e) != nil || e.Model == "" || e.Rating < 1 || e.Rating > 5 {
+			continue
+		}
+		sum[e.Model] += e.Rating
+		n[e.Model]++
+	}
+	for m, c := range n {
+		if c < 2 {
+			continue
+		}
+		out[m] = (float64(sum[m])/float64(c) - 3) / 2
+	}
+	return out
 }
 
 func (g *Gateway) handleFeedback(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +69,14 @@ func (g *Gateway) handleFeedback(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		in.Time = g.now().Format("2006-01-02 15:04:05")
+		if in.Model == "" { // which model answered last in this project, from the real call log
+			for _, c := range g.recentCalls() {
+				if c.Model != "" && (in.Project == "" || c.Project == in.Project) {
+					in.Model = c.Model
+					break
+				}
+			}
+		}
 		b, _ := json.Marshal(in)
 		os.MkdirAll(g.P.Data(), 0o755)
 		f, err := os.OpenFile(filepath.Join(g.P.Data(), "feedback.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)

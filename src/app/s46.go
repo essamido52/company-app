@@ -6,11 +6,13 @@ package app
 // leftover TODO/FIXME markers, secrets-looking lines. Each hint names the file that proves it.
 
 import (
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -39,6 +41,7 @@ func forgottenInProject(dir string) []forgotItem {
 	}
 	var code, tests, todos, envUse, secrets int
 	secretFile := ""
+	var codeText strings.Builder // the code itself, for the declared-but-unused check
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -69,6 +72,10 @@ func forgottenInProject(dir string) []forgotItem {
 			return nil
 		}
 		s := string(b)
+		if codeText.Len() < 4<<20 {
+			codeText.WriteString(s)
+			codeText.WriteString("\n")
+		}
 		if forgotTodoRe.MatchString(s) {
 			todos++
 		}
@@ -102,10 +109,73 @@ func forgottenInProject(dir string) []forgotItem {
 	if todos > 0 {
 		add("todo", "فيه TODO/FIXME متسابين", itoa(todos)+" ملف فيه علامات شغل ناقص")
 	}
+	if unused := forgotUnusedDeps(dir, codeText.String()); len(unused) > 0 {
+		add("unuseddep", "حزم متسجلة ومش مستخدمة", strings.Join(unused, "، ")+": مكتوبة في ملف الحزم ومش لاقيها في الكود")
+	}
 	if !has("SPEC.md") {
 		add("spec", "مفيش SPEC.md", "المواصفات مش مكتوبة، فالبرنامج مش هيقدر يراجع الشغل عليها")
 	}
 	return out
+}
+
+// forgotUnusedDeps reads the declared dependencies from package.json and
+// requirements.txt and returns the ones the code never mentions. It is a hint, not a
+// verdict: a package loaded at run time by name (a plugin, a CLI tool) can be real
+// without being imported, so the wording says "not found in the code".
+func forgotUnusedDeps(dir, code string) []string {
+	var declared []string
+	if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
+		var pj struct {
+			Dependencies    map[string]string `json:"dependencies"`
+			DevDependencies map[string]string `json:"devDependencies"`
+		}
+		if json.Unmarshal(b, &pj) == nil {
+			for k := range pj.Dependencies {
+				declared = append(declared, k)
+			}
+			for k := range pj.DevDependencies {
+				declared = append(declared, k)
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "requirements.txt")); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "-") {
+				continue
+			}
+			name := line
+			for _, sep := range []string{"==", ">=", "<=", "~=", "[", " ", ";"} {
+				if i := strings.Index(name, sep); i > 0 {
+					name = name[:i]
+				}
+			}
+			if name != "" {
+				declared = append(declared, name)
+			}
+		}
+	}
+	var unused []string
+	seen := map[string]bool{}
+	for _, d := range declared {
+		if seen[d] || len(d) < 2 {
+			continue
+		}
+		seen[d] = true
+		// the import of a package always spells its name; a scoped npm name counts by its base
+		base := d
+		if i := strings.LastIndex(base, "/"); i >= 0 {
+			base = base[i+1:]
+		}
+		if !strings.Contains(code, base) {
+			unused = append(unused, d)
+		}
+	}
+	sort.Strings(unused)
+	if len(unused) > 6 {
+		unused = append(unused[:6], "و"+itoa(len(unused)-6)+" كمان")
+	}
+	return unused
 }
 
 func (g *Gateway) registerForgotten(mux *http.ServeMux) {

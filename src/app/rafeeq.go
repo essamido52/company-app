@@ -37,15 +37,11 @@ func (g *Gateway) rafeeqHandler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(rafeeqHTML)
 	})
-	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" {
-			writeErr(w, 405, "POST only")
-			return
-		}
-		g.Proxy(w, r)
-	})
+	mux.HandleFunc("/v1/chat/completions", g.rafeeqChat) // 218: logs one line per request
+	mux.HandleFunc("/api/rafeeq/log", g.handleRafeeqLogFriend)
 	mux.HandleFunc("/v1/models", g.handleV1Models)
 	mux.HandleFunc("/api/status", g.handleStatus)
+	mux.HandleFunc("/api/rafeeq/catalog", g.handleRafeeqCatalog) // 220: names only, behind the gate
 	mux.HandleFunc("/api/account/add", g.handleAdd)
 	mux.HandleFunc("/api/account/delete", g.handleDelete)
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })

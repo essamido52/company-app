@@ -59,6 +59,26 @@ func (g *Gateway) dropModel(p Provider, model, reason string) {
 	g.async(g.saveState)
 }
 
+// busyModelSignal decides whether an upstream error means "this model is under
+// pressure right now" (overloaded / at capacity) rather than "this account used up
+// its quota". The two need different reactions: pressure cools that one model for a
+// short while and the router moves to another model on the same key, while a quota
+// limit cools the account. Providers say it in different words, so the match is on
+// the body text, not only the status code (some send 429, some 503, some 529).
+func busyModelSignal(body string) bool {
+	lb := strings.ToLower(strings.ReplaceAll(body, `\"`, `"`))
+	for _, p := range []string{
+		"overloaded", "at capacity", "over capacity", "capacity exceeded",
+		"model is busy", "server is busy", "temporarily busy", "no capacity",
+		"الموديل مشغول",
+	} {
+		if strings.Contains(lb, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // unusableModelSignal decides whether an upstream error means "this model does not
 // exist or cannot be used by this key" (permanent drop), as opposed to billing or a
 // rate limit. Per-provider rules, from each provider's documented error contract:

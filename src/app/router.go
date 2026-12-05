@@ -260,6 +260,7 @@ func (g *Gateway) candidates(req string) []candidate {
 	}
 	auto := req == "" || req == "auto" || req == "auto-build" || req == "auto-strong"
 	quality := g.modelQuality()
+	taste := g.modelTaste()
 	light := req == "auto-light"
 	for pi, p := range provs {
 		if !p.Enabled || (wantProv != "" && p.ID != wantProv) {
@@ -319,6 +320,12 @@ func (g *Gateway) candidates(req string) []candidate {
 				// real-run quality: a model that keeps failing drops behind one that works
 				if q, known := quality[m]; known {
 					sc += int((1 - q) * 5)
+				}
+				// 138: the owner's own ratings, as a tiebreaker inside the same tier. The
+				// weight is small on purpose: taste may reorder two equally good models,
+				// never move a weaker model ahead of a stronger one.
+				if t, ok := taste[m]; ok {
+					sc -= int(t * 3)
 				}
 				// The two agreed rules share one order: provider, then account,
 				// then the strongest model of that account. What makes them
@@ -821,6 +828,13 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 	case c.Prov.ID == pollProviderID && (status == 413 || status == 422):
 		g.mhNoteFail(c.Prov.ID, c.Model, "المزود رفض الطول ("+strconv.Itoa(status)+"): الـprompt لحد 16000 حرف والرد لحد 1500 token")
 		return "limit"
+	case (status == 429 || status == 503 || status == 529) && busyModelSignal(body):
+		// 14: the model itself is under pressure, not the account's quota. Cool that
+		// model briefly and keep the account healthy, so the next attempt is another
+		// model on the same key instead of a false "your account hit its limit".
+		g.setCooldown(c.Prov, c.Acc, c.Model, 45*time.Second, true)
+		g.mhNoteFail(c.Prov.ID, c.Model, "الموديل عليه ضغط دلوقتي، بنجرب موديل تاني")
+		return "busy"
 	case status == 429:
 		d := retryAfter(h, def)
 		g.setCooldown(c.Prov, c.Acc, c.Model, d, c.Prov.LimitScope == "model")

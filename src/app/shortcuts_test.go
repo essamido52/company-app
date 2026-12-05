@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestStreamD_Shortcuts(t *testing.T) {
 	list, conf := sdMergeShortcuts(nil)
@@ -29,4 +32,22 @@ func TestStreamD_Shortcuts(t *testing.T) {
 	if len(o["conflicts"].([]any)) != 0 {
 		t.Fatal("reset to default")
 	}
+}
+
+// 173: the quick question has a default key in the map, so it shows in the shortcuts
+// card, can be changed by the owner, and is checked for conflicts like the rest.
+func TestQuickAskIsInTheShortcutMap(t *testing.T) {
+	list, _ := sdMergeShortcuts(nil)
+	for _, s := range list {
+		if s.ID == "quickask" {
+			if s.Keys != "Ctrl+J" {
+				t.Fatalf("173: default quick question key is %q, want Ctrl+J", s.Keys)
+			}
+			if strings.TrimSpace(s.Desc) == "" {
+				t.Fatal("173: the quick question row needs a description for the card")
+			}
+			return
+		}
+	}
+	t.Fatal("173: quickask is missing from the shortcut map")
 }
