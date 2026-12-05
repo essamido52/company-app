@@ -475,6 +475,57 @@ try {
     const fresh = errors.slice(before);
     check('F-A45-runbook-shows-numbered-steps-for-the-page-you-are-on', !fresh.length && info.one && info.two && info.title.indexOf('الخطة') >= 0, fresh.length ? fresh[0] : `title "${info.title}", steps 1 and 2 ${info.one && info.two ? 'shown' : 'missing'}, ${info.len} chars`);
   }
+  // 54 + 63: the calm theme colours every page, not only the one you switched it on
+  {
+    const before = errors.length;
+    const seen = [];
+    await page.evaluate(() => setTheme('calm'));
+    for (const k of ['dash', 'chat', 'plan']) {
+      await page.evaluate((x) => go(x), k);
+      await page.waitForTimeout(250);
+      seen.push(await page.evaluate(() => {
+        const bg = getComputedStyle(document.body).backgroundColor;
+        const card = document.querySelector('#v .card');
+        const cbg = card ? getComputedStyle(card).backgroundColor : 'none';
+        return { bg, cbg };
+      }));
+    }
+    await page.evaluate(() => setTheme('dark'));
+    const fresh = errors.slice(before);
+    // the chat page draws its own message list, not #v .card, so a page without a card is
+    // not a failure: what must hold is the page background everywhere and the card colour
+    // wherever a card exists
+    const cards = seen.filter((x) => x.cbg !== 'none');
+    const calm = seen.every((x) => x.bg === 'rgb(10, 14, 16)') && cards.length >= 2 && cards.every((x) => x.cbg !== x.bg);
+    check('F-A54-calm-theme-colours-every-page', !fresh.length && calm, fresh.length ? fresh[0] : JSON.stringify(seen));
+  }
+
+  // 55: the motion really runs, and it stops when the system asks for less of it
+  {
+    const running = await page.evaluate(() => document.getAnimations().length);
+    const rctx = await browser.newContext({ reducedMotion: 'reduce' });
+    const rpg = await rctx.newPage();
+    await rpg.goto(base, { waitUntil: 'domcontentloaded' });
+    await rpg.waitForFunction(() => window.__ready === true, null, { timeout: 8000 }).catch(() => {});
+    await rpg.waitForTimeout(600);
+    const quiet = await rpg.evaluate(() => document.getAnimations().length);
+    await rctx.close();
+    check('F-A55-motion-runs-and-stops-when-the-system-asks-for-less', running > 0 && quiet === 0, `animations running ${running}, with reduced motion ${quiet}`);
+  }
+
+  // 64: the logo is a mark with both names, the English one bigger
+  {
+    const logo = await page.evaluate(() => {
+      const svg = document.querySelector('#brandlogo svg');
+      if (!svg) return null;
+      const texts = [...svg.querySelectorAll('text')].map((t) => ({ txt: t.textContent, h: t.getBBox().height }));
+      return { hasPath: !!svg.querySelector('path'), texts, box: svg.getBoundingClientRect().width };
+    });
+    const en = logo && logo.texts.find((t) => t.txt === 'Zaynox');
+    const ar = logo && logo.texts.find((t) => t.txt === 'زاينوكس');
+    check('F-A64-logo-shows-both-names-with-the-english-bigger', !!(logo && logo.hasPath && en && ar && en.h > ar.h && logo.box > 100), logo ? `mark ${logo.hasPath}, en ${en && en.h.toFixed(1)}, ar ${ar && ar.h.toFixed(1)}, width ${logo.box}` : 'no logo');
+  }
+
   // 90 + 157: the design library is ideas with a trace, not templates to copy, and the brief
   // it writes is a real file in the project
   {

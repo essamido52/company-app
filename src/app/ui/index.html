@@ -4,11 +4,15 @@
 <script>document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark'</script>
 <style>
 *{box-sizing:border-box}
-:root{--bg:#0f1419;--p:#151c24;--c:#18212b;--card:#18212b;--b:#2a3440;--g:#4ade80;--t:#e6edf3;--txt:#e6edf3;--m:#a8b4c2;--mut:#a8b4c2;--y:#fbbf24;--r:#f87171;--ubbg:#fbbf24;--ubfg:#14100a}
-html[data-theme="light"]{--bg:#eef1f4;--p:#ffffff;--c:#ffffff;--card:#ffffff;--b:#c3ccd6;--g:#14833b;--t:#161d25;--txt:#161d25;--m:#4d5a68;--mut:#4d5a68;--y:#8a5b00;--r:#b91c1c;--ubbg:#ffe08a;--ubfg:#241a00}
-html[data-theme="hc"]{--bg:#000000;--p:#000000;--c:#0a0a0a;--card:#0a0a0a;--b:#ffffff;--g:#00ff7f;--t:#ffffff;--txt:#ffffff;--m:#e6e6e6;--mut:#e6e6e6;--y:#ffd700;--r:#ff6b6b;--ubbg:#ffd700;--ubfg:#000000}
+:root{--bg:#0f1419;--p:#151c24;--c:#18212b;--card:#18212b;--b:#2a3440;--g:#4ade80;--t:#e6edf3;--txt:#e6edf3;--m:#a8b4c2;--mut:#a8b4c2;--y:#fbbf24;--r:#f87171;--ubbg:#fbbf24;--ubfg:#14100a;--bl:#60a5fa}
+html[data-theme="light"]{--bg:#eef1f4;--p:#ffffff;--c:#ffffff;--card:#ffffff;--b:#c3ccd6;--g:#14833b;--t:#161d25;--txt:#161d25;--m:#4d5a68;--mut:#4d5a68;--y:#8a5b00;--r:#b91c1c;--ubbg:#ffe08a;--ubfg:#241a00;--bl:#1d4ed8}
+html[data-theme="hc"]{--bg:#000000;--p:#000000;--c:#0a0a0a;--card:#0a0a0a;--b:#ffffff;--g:#00ff7f;--t:#ffffff;--txt:#ffffff;--m:#e6e6e6;--mut:#e6e6e6;--y:#ffd700;--r:#ff6b6b;--ubbg:#ffd700;--ubfg:#000000;--bl:#00b7ff}
+html[data-theme="calm"]{--bg:#0a0e10;--p:#101619;--c:#101619;--card:#111a1d;--b:#243036;--g:#3ddc97;--t:#cfe0da;--txt:#cfe0da;--m:#9db3ac;--mut:#9db3ac;--y:#f5c451;--r:#ff7a7a;--ubbg:#f5c451;--ubfg:#14100a;--bl:#5ec8f5}
 body{margin:0;font-family:Tahoma,"Segoe UI",sans-serif;background:var(--bg);color:var(--t);font-size:16px;display:flex;min-height:100vh}
 .side{width:220px;background:var(--p);border-left:1px solid var(--b);padding:14px 10px;flex:none;position:sticky;top:0;height:100vh;overflow:auto}
+.card{transition:transform .15s ease,box-shadow .2s ease}
+.card:hover{transform:translateY(-1px);box-shadow:0 2px 10px rgba(0,0,0,.25)}
+@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
 .logo{font-weight:700;font-size:20px;color:var(--g);margin:4px 8px 16px}
 .ni{padding:10px 12px;border-radius:8px;margin:2px 0;color:var(--m);font-size:15px;cursor:pointer;transition:background .15s,transform .15s}
 .ni:hover{background:var(--b);transform:translateX(-3px)}.ni.on{background:var(--g);color:#000;font-weight:700}
@@ -76,11 +80,11 @@ code{direction:ltr;unicode-bidi:embed;background:var(--b);padding:1px 6px;border
 #cprog div{height:100%;background:var(--g);width:0;transition:width .2s}
 @media(max-width:760px){.cside{display:none}}
 </style></head><body>
-<div class="side"><div class="logo">الشركة البرمجية</div><div id="nav"></div><div class="mut" id="ver" style="margin:18px 8px;font-size:12px"></div></div>
-<div class="main"><div class="bar"><b style="color:var(--g)">Zaynox</b> <b id="ttl"></b><span class="sp"></span><select id="thsel" title="شكل البرنامج" onchange="setTheme(this.value)" style="font-size:13px;padding:4px 6px"><option value="dark">داكن</option><option value="light">فاتح</option><option value="hc">تباين عالي</option></select><span class="live">● شغال</span><span class="mut" id="clock"></span></div><div class="cnt"><div id="ub"></div><div id="v"></div></div></div>
+<div class="side"><div class="logo" id="brandlogo"><svg width="132" height="38" viewBox="0 0 132 38" role="img" aria-label="Zaynox زاينوكس" direction="ltr" style="display:block;max-width:100%"><path d="M5 3h19l-10 14h10l-14 16 3-12H4z" fill="var(--g)"/><text x="36" y="18" font-family="Segoe UI,Tahoma,sans-serif" font-size="17" font-weight="700" fill="var(--t)">Zaynox</text><text x="36" y="33" font-family="Tahoma,sans-serif" font-size="11" fill="var(--bl)">زاينوكس</text></svg></div><div id="nav"></div><div class="mut" id="ver" style="margin:18px 8px;font-size:12px"></div></div>
+<div class="main"><div class="bar"><b style="color:var(--g)">Zaynox</b> <b id="ttl"></b><span class="sp"></span><select id="thsel" title="شكل البرنامج" onchange="setTheme(this.value)" style="font-size:13px;padding:4px 6px"><option value="dark">داكن</option><option value="light">فاتح</option><option value="hc">تباين عالي</option><option value="calm">مريح للعين (أخضر وأزرق)</option></select><span class="live">● شغال</span><span class="mut" id="clock"></span></div><div class="cnt"><div id="ub"></div><div id="v"></div></div></div>
 <script>
 const $=id=>document.getElementById(id);
-function setTheme(t){document.documentElement.dataset.theme=t;localStorage.setItem('theme',t)}
+function setTheme(t){document.documentElement.dataset.theme=t;localStorage.setItem('theme',t);const e=$('thsel');if(e)e.value=t}
 try{const q=new URLSearchParams(location.search).get('theme');if(q)setTheme(q)}catch(e){}
 addEventListener('DOMContentLoaded',()=>{const e=$('thsel');if(e)e.value=document.documentElement.dataset.theme||'dark'});
 const esc=s=>(s==null?'':String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));

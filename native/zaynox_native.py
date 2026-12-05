@@ -455,6 +455,63 @@ class GlobalHotkey(QObject):
         self._stop.set()
 
 
+class MiniWindow(QWidget):
+    """184: نافذة مصغرة فوق كل النوافذ — آخر رد، وسؤال سريع من غير ما تفتح البرنامج كله.
+
+    Qt.WindowStaysOnTopHint هي اللي بتخليها فوق، وFramelessWindowHint بتشيل الإطار،
+    وQt.Tool بتخليها متظهرش في شريط المهام. بتتفتح من Ctrl+Shift+M، وبتتقفل بالزرار أو
+    بنفس الاختصار. التأكيد النهائي إنها فوق البرامج التانية لازم يكون على ويندوز حقيقي.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(None, Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.Tool)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setFixedWidth(360)
+        self.setStyleSheet("background:#111a1d;border:1px solid #243036;border-radius:10px")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 10)
+        head = QHBoxLayout()
+        self.title = QLabel("سؤال سريع — فوق كل البرامج")
+        self.title.setStyleSheet("color:#3ddc97;font-weight:700;font-size:12px")
+        close = QPushButton("×")
+        close.setFixedWidth(26)
+        close.clicked.connect(self.hide)
+        head.addWidget(self.title)
+        head.addStretch(1)
+        head.addWidget(close)
+        lay.addLayout(head)
+        self.answer = QLabel("آخر رد هيظهر هنا.")
+        self.answer.setWordWrap(True)
+        self.answer.setStyleSheet("color:#cfe0da;font-size:13px")
+        self.answer.setMinimumHeight(60)
+        lay.addWidget(self.answer)
+        self.ask = QLineEdit()
+        self.ask.setPlaceholderText("اكتب سؤالك واضغط Enter")
+        self.ask.returnPressed.connect(self._send)
+        lay.addWidget(self.ask)
+        self._parent = parent
+
+    def show_last(self, text):
+        if text:
+            self.answer.setText(str(text)[:1200])
+
+    def _send(self):
+        q = self.ask.text().strip()
+        if not q:
+            return
+        self.ask.clear()
+        self.answer.setText("بيسأل…")
+        self._parent.quick_ask_from_mini(q)
+
+    def toggle(self):
+        if self.isVisible():
+            self.hide()
+        else:
+            self.show()
+            self.raise_()
+            self.ask.setFocus()
+
+
 class BackendStarter(QObject):
     done = Signal(object)
 
@@ -3484,6 +3541,11 @@ class MainWindow(QMainWindow):
         self.hotkey = GlobalHotkey()
         self.hotkey.pressed.connect(self.quick_ask)
         self.hotkey.start()
+        # 184: نافذة مصغرة فوق كل النوافذ (Ctrl+Shift+M)
+        self.mini = MiniWindow(self)
+        self.miniSc = QShortcut(QKeySequence("Ctrl+Shift+M"), self)
+        self.miniSc.setContext(Qt.ApplicationShortcut)
+        self.miniSc.activated.connect(self.mini.toggle)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self._last_winevent = 0.0
@@ -3539,6 +3601,14 @@ class MainWindow(QMainWindow):
         # 173: the same trigger the page polls, so every way of asking for the box
         # (this hotkey, the tray, a local tool) goes through one path.
         api("/api/quickask/open", {})
+
+    def quick_ask_from_mini(self, text):
+        """184: السؤال من النافذة المصغرة بيمشي على نفس مسار السؤال السريع بتاع الصفحة."""
+        r = api("/api/quick-ask", {"text": text}, timeout=120)
+        if r and not r.get("error"):
+            self.mini.show_last((r.get("answer") or "").strip() or "مفيش رد")
+        else:
+            self.mini.show_last("فشل: " + str((r or {}).get("error") or "مفيش رد من المحرك")[:200])
 
     def apply_theme(self, name):
         self.sidebar.themeBox.blockSignals(True)
