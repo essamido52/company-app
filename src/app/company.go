@@ -179,6 +179,9 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		if g.simpleModeOn() {
 			msgs = append(msgs, Msg{"system", simpleModeSystem})
 		}
+		if les := g.lessonsBeforeStep(); les != "" { // 5: الدروس المفتوحة بتتقرا قبل كل خطوة
+			msgs = append(msgs, Msg{"system", les})
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()
 		txt, model, err := e().llm(ctx, "auto", in.Project, msgs)
@@ -190,7 +193,9 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			return
 		}
 		g.addChat(in.Project, "company", txt)
-		jsonOut(w, map[string]string{"reply": txt, "model": model})
+		// 46: the company speaks up while it answers, and every hint it says has a trace
+		hints := chatHints(filepath.Join(g.P.Root, "projects", in.Project), in.Text, txt)
+		jsonOut(w, map[string]any{"reply": txt, "model": model, "hints": hints})
 	})
 	mux.HandleFunc("/api/spec/get", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("project")
@@ -422,6 +427,31 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		jsonOut(w, map[string]any{"item": n})
 	})
 	mux.HandleFunc("/api/lessons", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" { // 5: سجّل خطأ، أو اقفل درس بتست رجوع
+			var in struct {
+				What, Rule string
+				Close      int64
+				Test       string
+			}
+			if !readJSONBody(w, r, &in) {
+				return
+			}
+			if in.Close > 0 {
+				if err := g.closeLessonRow(in.Close, in.Test); err != nil {
+					writeErr(w, 422, err.Error())
+					return
+				}
+				jsonOut(w, map[string]any{"ok": true, "closed": in.Close, "test": in.Test})
+				return
+			}
+			id, err := g.addLessonRow(in.What, in.Rule)
+			if err != nil {
+				writeErr(w, 422, err.Error())
+				return
+			}
+			jsonOut(w, map[string]any{"ok": true, "id": id})
+			return
+		}
 		l, err := g.Mem.Lessons(100)
 		if err != nil {
 			writeErr(w, 500, err.Error())

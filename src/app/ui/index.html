@@ -708,7 +708,10 @@ async function chatSend(){const t=$('ct').value.trim();if(!t&&!chatAtts.length)r
  const atts=chatAtts;chatAtts=[];drawChips();$('ct').value='';$('ct').style.height='auto';
  const r=await api('/api/chat/send',{method:'POST',body:JSON.stringify({Project:PRJ,Text:t,Atts:atts})});
  $('cs').disabled=false;$('cst').textContent=r.error?' '+r.error.message:'';
- chatLoad();specLoad()}
+ try{await chatLoad()}catch(e){}specLoad();
+ if(r&&r.hints&&r.hints.length)hintShow(r.hints);else{const o=$('chh');if(o)o.remove()}}
+// 46: الشركة بتقول اللي فاتك جوه الشات نفسه، وكل حاجة بتقولها معاها مصدرها
+function hintShow(list){const cm=$('cm');if(!cm)return;let box=$('chh');if(!box){box=document.createElement('div');box.id='chh';box.className='card';box.style.cssText='margin:8px 0;font-size:13px';cm.appendChild(box)}const K={forgot:'فاتك',result:'النتيجة',idea:'فكرة',swap:'ممكن نبدل'};box.innerHTML='<b>قبل ما تكمّل</b>'+list.map(h=>`<div style="margin:5px 0"><span class="mut">${esc(K[h.kind]||h.kind)}:</span> <span dir="auto">${esc(h.text)}</span> <span class="mut" style="font-size:11px" dir="auto">(${esc(h.trace||'')})</span></div>`).join('')}
 let rec=null;async function mic(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){let n='';try{const r=await api('/api/speech/support');n=(r&&r.note)||''}catch(e){}toast(n||'المتصفح ده مش بيدعم الصوت. افتح البرنامج من Chrome.',1);return}if(rec){rec.stop();return}rec=new SR();rec.lang='ar-EG';rec.interimResults=false;rec.continuous=true;rec.onresult=e=>{let t='';for(let i=e.resultIndex;i<e.results.length;i++)t+=e.results[i][0].transcript+' ';$('ct').value+=t};rec.onerror=e=>toast('الصوت: '+e.error,1);rec.onend=()=>{rec=null;if($('mic'))$('mic').textContent='🎤 صوت'};rec.start();$('mic').textContent='⏹ وقف'}
 async function specGen(){$('sm2').textContent='بكتب المواصفات...';const r=await api('/api/spec/generate',{method:'POST',body:JSON.stringify({Project:PRJ})});if(r.error){$('sm2').textContent=r.error.message;return}specLoad()}
 async function specOk(){const r=await api('/api/spec/approve',{method:'POST',body:JSON.stringify({Project:PRJ})});toast(r.error?r.error.message:r.ok,!!r.error);specLoad()}

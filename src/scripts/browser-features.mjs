@@ -63,7 +63,7 @@ fs.writeFileSync(path.join(proj, 'main.py'), 'import os\nk = os.getenv("X")\n# T
 const jsonBody = (o) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(o) });
 const posted = {};
 await page.route('**/api/quick-ask', (r) => { posted.quick = r.request().postData(); r.fulfill(jsonBody({ answer: 'رد تجريبي من الاختبار' })); });
-await page.route('**/api/chat/send', (r) => { posted.send = r.request().postData(); r.fulfill(jsonBody({ ok: true })); });
+await page.route('**/api/chat/send', (r) => { posted.send = r.request().postData(); r.fulfill(jsonBody({ ok: true, reply: 'تمام', model: 'm', hints: [{ kind: 'forgot', text: 'انت قلت «الفاتورة» والرد ما رجعش ليها.', trace: 'كلامك: هبعتلك الفاتورة' }, { kind: 'swap', text: 'ممكن نبدل axios بـfetch: fetch موجود في المتصفح وفي Node', trace: 'package.json' }] })); });
 await page.route('**/api/chat/edit', (r) => { posted.edit = r.request().postData(); r.fulfill(jsonBody({ ok: true, resend: 'سؤال مع توضيح' })); });
 let history = [{ who: 'user', text: 'اعمللي صفحة دخول' }, { who: 'company', text: 'تمام، ده الرد الأول راجع https://example.com/live وكمان https://example.com/dead' }];
 await page.route('**/api/chat/history*', (r) => r.fulfill(jsonBody(history)));
@@ -375,6 +375,19 @@ try {
   await page.locator('#cm .cmsg').nth(1).locator('button[title="حاول تاني بتوضيح"]').click();
   await page.waitForFunction(() => true); await page.waitForTimeout(800);
   check('F-A109-retry-with-clarification', /توضيح: اقصر من كده/.test(posted.edit || '') && /سؤال مع توضيح/.test(posted.send || ''), 'edit body carried the clarification, then the resend went to /api/chat/send (both answered by the test)');
+
+  // 46: the company speaks up inside the chat itself, and every line it says shows where it
+  // came from. The reply is answered by the test; the hints are the ones the endpoint sends.
+  phase = 'chat hints';
+  await goto_('chat');
+  await page.waitForSelector('#ct');
+  await page.fill('#ct', 'هبعتلك الفاتورة');
+  await page.evaluate(() => { window.__errs = []; window.addEventListener('error', (e) => window.__errs.push(String(e.message))); });
+  await page.click('#cs');
+  await page.waitForTimeout(2500);
+  const hintsText = await page.evaluate(() => { const e = document.getElementById('chh'); return e ? e.innerText : ''; });
+  const diag = await page.evaluate(() => ({ cst: (document.getElementById('cst') || {}).textContent || '', errs: window.__errs || [], hasHintShow: typeof hintShow === 'function', cm: (document.getElementById('cm') || {}).children ? document.getElementById('cm').children.length : -1 }));
+  check('F-A46-chat-hints-under-the-reply', hintsText.includes('فاتك') && hintsText.includes('الفاتورة') && hintsText.includes('ممكن نبدل') && hintsText.includes('package.json'), `the chat shows what he missed and what could be swapped, each with its trace: ${hintsText.replace(/\n/g, ' · ').slice(0, 160)} [diag ${JSON.stringify(diag)}]`);
 
   phase = 'privacy card'; await goto_('set');
   await page.waitForFunction(() => { const e = document.getElementById('privc'); return e && e.innerText.includes('Node.js') && e.innerText.includes('GitHub') && e.innerText.includes('Pollinations'); });
