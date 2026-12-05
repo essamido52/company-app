@@ -14,7 +14,7 @@ import (
 )
 
 func TestRequirementRefsResolveToRealChecks(t *testing.T) {
-	tsv, err := os.ReadFile(filepath.Join("..", "docs", "requirements.tsv"))
+	tsv, err := os.ReadFile(filepath.Join("..", "..", "docs", "requirements.tsv"))
 	if err != nil {
 		t.Fatal(err)
 	}
