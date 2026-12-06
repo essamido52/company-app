@@ -481,6 +481,15 @@ try {
   await page.waitForTimeout(4600);
   check('F-toast-leaves-by-itself-in-4s', (await page.locator('body > .card.toast').count()) === 0, 'gone after about 4 seconds');
 
+  // 45: open the home page first and confirm every control there shows its line, before the
+  // 17-page sweep (the sweep measures the same thing on every page, including this one).
+  phase = 'home explanations';
+  await goto_('dash');
+  await page.waitForTimeout(300);
+  await page.waitForFunction(() => document.querySelectorAll('#v .ehint').length >= 5, null, { timeout: 5000 }).catch(() => {});
+  const dashHints = await page.evaluate(() => Array.from(document.querySelectorAll('#v .ehint')).map((e) => e.textContent.trim()).filter(Boolean));
+  check('F-A45-home-controls-each-show-their-line', dashHints.length >= 5 && dashHints.every((t) => t.includes('·')), `الرئيسية: ${dashHints.length} سطر شرح ظاهر، مثال: ${(dashHints[0] || '').slice(0, 80)}`);
+
   phase = 'sweep: every page';
   // Every page in the side menu must draw without an uncaught error, with and without a project.
   // A page that throws stops the gate (found: the chat page threw on an undeclared constant).
@@ -493,7 +502,12 @@ try {
     for (const k of NAVKEYS) {
       const before = errors.length;
       await page.evaluate((k) => go(k), k);
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(150);
+      // 45: wait for the lines to be painted instead of assuming a fixed delay is enough on a
+      // page that draws from several requests (the settings page does); the cap keeps a page
+      // that genuinely never paints from hanging the suite.
+      await page.waitForFunction(() => document.querySelectorAll('#v .ehint').length > 0 ||
+        !document.querySelector('#v button, #v input, #v select, #v textarea, #v a[href], #v [onclick]'), null, { timeout: 4000 }).catch(() => {});
       // 45: every interactive control must have its own line right under it, painted from the catalog.
       const m = await page.evaluate(() => {
         const v = document.getElementById('v');
@@ -511,14 +525,7 @@ try {
       if (!withProject) { hintCount += m.hints; if (m.miss.length) missingHints.push(`${k}: ${m.miss.length} بلا شرح (${m.miss.slice(0, 3).join(',')})`); }
     }
   }
-  // 45: the two checks read what the sweep above measured on all 17 real pages.
-  phase = 'control explanations';
   check('F-A45-every-control-has-its-line-on-every-page', missingHints.length === 0 && hintCount > 100, `سطور الشرح على 17 صفحة: ${hintCount} سطر` + (missingHints.length ? ' | ناقص: ' + missingHints.join(' | ') : ' · كل عنصر تفاعلي جنبه سطره'));
-  await goto_('dash');
-  await page.waitForTimeout(700);
-  const dashHints = await page.evaluate(() => Array.from(document.querySelectorAll('#v .ehint')).map((e) => e.textContent.trim()).filter(Boolean));
-  check('F-A45-home-controls-each-show-their-line', dashHints.length >= 5 && dashHints.every((t) => t.includes('·')), `الرئيسية: ${dashHints.length} سطر شرح ظاهر، مثال: ${(dashHints[0] || '').slice(0, 80)}`);
-
   check('F-sweep-all-pages-draw', bad.length === 0, `${NAVKEYS.length} pages x 2 (no project / with project): ` + (bad.length ? bad.join(' | ') : 'all drew with no uncaught error'));
   // 45: the execution catalog opens for the page you are on and shows numbered steps
   {

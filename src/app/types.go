@@ -162,6 +162,7 @@ type Gateway struct {
 	checkFlight    *updateCheckFlight
 	updState       string // live update-apply step, shown in settings (see setUpdateState)
 	updStateAt     time.Time
+	dlGot, dlTotal int64 // update download progress in bytes (total -1 until the server says)
 	probe          *probeState
 	benchSt        *benchState
 	lastProbe      time.Time

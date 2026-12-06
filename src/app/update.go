@@ -4,8 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -288,6 +286,11 @@ func dohLookupVia(endpoints []string, host string) ([]string, error) {
 // fails with a visible error and the next pass retries. Downloads get their own,
 // much longer budget in ApplyUpdate.
 var updCheckTimeout = 20 * time.Second
+
+// updFeedTimeout is the budget for the free atom feed. It is a static page on the web CDN,
+// not the rate-limited API, so it gets a longer one: on a slow line 20 seconds cut it and
+// the app fell back to the API, which the owner saw as "the atom feed is not available".
+var updFeedTimeout = 60 * time.Second
 
 // updTransport dials normally, but when the system DNS cannot resolve a host it retries
 // through DNS-over-HTTPS, so a broken local DNS never blocks updates. TLS still verifies
@@ -594,7 +597,7 @@ func atomTagNums(b []byte, prefix string) []int {
 // the web CDN, so this poll spends no API quota: it is the whole point of the frequent path.
 func (g *Gateway) atomNativeNewest(cfg UpdateConfig) (int, error) {
 	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
-	b, err := httpGetTimeout(url, 4<<20, updCheckTimeout)
+	b, err := httpGetTimeout(url, 4<<20, updFeedTimeout)
 	if err != nil {
 		return 0, err
 	}
@@ -683,7 +686,7 @@ func (g *Gateway) checkUpdateFeed(cfg UpdateConfig, info UpdateInfo, allowAPI bo
 func (g *Gateway) fetchReleasesAtom(cfg UpdateConfig) ([]ghRelease, error) {
 	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
 	cands := map[int]bool{}
-	if b, err := httpGetTimeout(url, 4<<20, updCheckTimeout); err == nil {
+	if b, err := httpGetTimeout(url, 4<<20, updFeedTimeout); err == nil {
 		for _, n := range atomWinbuildHints(b) {
 			cands[n] = true
 		}
@@ -1125,13 +1128,25 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 	if !info.Available {
 		return errors.New("مفيش نسخة جديدة جاهزة")
 	}
-	zb, err := downloadVerifiedZip(info)
+	zipPath, err := g.downloadToFile(info)
 	if err != nil {
 		g.updateLog("apply: download/verify failed: " + err.Error())
 		return err
 	}
-	g.updateLog(fmt.Sprintf("apply: zip ok (%d bytes, sha256 verified)", len(zb)))
-	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
+	defer os.Remove(zipPath)
+	if fi, ferr := os.Stat(zipPath); ferr == nil {
+		g.updateLog(fmt.Sprintf("apply: zip ok (%d bytes, sha256 verified)", fi.Size()))
+	}
+	zf, err := os.Open(zipPath)
+	if err != nil {
+		return err
+	}
+	defer zf.Close()
+	zfi, err := zf.Stat()
+	if err != nil {
+		return err
+	}
+	zr, err := zip.NewReader(zf, zfi.Size())
 	if err != nil {
 		return errors.New("ملف التحديث تالف")
 	}
@@ -1199,14 +1214,17 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 // (<install>/_internal/zaynox-backend.exe in the PyInstaller bundle).
 func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 	g.setUpdateState("بينزّل النسخة الجديدة " + info.Latest + "…")
-	zb, err := downloadVerifiedZip(info)
+	zipPath, err := g.downloadToFile(info)
 	if err != nil {
 		g.setUpdateState("فشل التنزيل: " + err.Error())
 		return err
 	}
-	g.updateLog(fmt.Sprintf("native apply: zip ok (%d bytes, sha256 verified)", len(zb)))
+	defer os.Remove(zipPath)
+	if fi, ferr := os.Stat(zipPath); ferr == nil {
+		g.updateLog(fmt.Sprintf("native apply: zip ok (%d bytes, sha256 verified)", fi.Size()))
+	}
 	g.setUpdateState("النسخة اتحققت (sha256)، بيتم تجهيز التثبيت…")
-	script, err := stageNativeUpdate(zb, exePath, info.Latest)
+	script, err := stageNativeUpdateFile(zipPath, exePath, info.Latest)
 	if err != nil {
 		// keep the verified zip next to the install: a manual finish (extract +
 		// rename the folder) then needs no re-download
@@ -1215,7 +1233,7 @@ func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 			dir = filepath.Dir(dir)
 		}
 		zp := dir + "-update.zip"
-		_ = os.WriteFile(zp, zb, 0o644)
+		_ = copyFileTo(zipPath, zp)
 		g.setUpdateState("فشل تجهيز التثبيت: " + err.Error() + " — النسخة متنزلة ومتأكد منها في " + zp)
 		return err
 	}
@@ -1239,6 +1257,27 @@ func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 	g.saveState()
 	exitFn(0)
 	return nil
+}
+
+// applyPayload is what the settings card reads: the last attempt, the live step, and the
+// download progress in bytes so the owner sees the bar moving instead of a silent wait.
+func applyPayload(la, st string, got, tot int64) map[string]string {
+	m := map[string]string{"msg": la, "state": st}
+	if got > 0 {
+		m["dl_got"] = strconv.FormatInt(got, 10)
+		if tot > 0 {
+			m["dl_total"] = strconv.FormatInt(tot, 10)
+			pct := got * 100 / tot
+			if pct > 100 {
+				pct = 100
+			}
+			m["dl_pct"] = strconv.Itoa(int(pct))
+			m["dl"] = fmt.Sprintf("بيتنزّل %s من %s ميجا (%d%%)", mbText(got), mbText(tot), pct)
+		} else {
+			m["dl"] = fmt.Sprintf("بيتنزّل %s ميجا", mbText(got))
+		}
+	}
+	return m
 }
 
 // setUpdateState makes every apply step visible: the settings page reads it from
@@ -1273,7 +1312,26 @@ var exitFn = os.Exit
 // stageNativeUpdate extracts the bundle zip into <install>.new and writes the swap
 // script <install>-swap.bat next to it. Returns the script path.
 func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
-	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
+	return stageNativeZip(bytes.NewReader(zb), int64(len(zb)), exePath, latest)
+}
+
+// stageNativeUpdateFile stages straight from the downloaded file: the zip is read with
+// ReadAt, so the whole bundle never has to be held in memory to unpack it.
+func stageNativeUpdateFile(path, exePath, latest string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	return stageNativeZip(f, fi.Size(), exePath, latest)
+}
+
+func stageNativeZip(r io.ReaderAt, size int64, exePath, latest string) (string, error) {
+	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return "", errors.New("ملف التحديث تالف")
 	}
@@ -1482,28 +1540,12 @@ func isDiskFull(err error) bool {
 
 // downloadVerifiedZip fetches the update zip and checks it against the .sha256 asset.
 func downloadVerifiedZip(info UpdateInfo) ([]byte, error) {
-	sumRaw, err := httpGetTimeout(info.sumURL, 1<<16, time.Minute)
+	path, err := downloadToFile(info, nil)
 	if err != nil {
 		return nil, err
 	}
-	fields := strings.Fields(string(sumRaw))
-	if len(fields) == 0 || len(fields[0]) != 64 {
-		return nil, errors.New("ملف الـ sha256 مش سليم")
-	}
-	want := strings.ToLower(fields[0])
-	zb, err := httpGet(info.zipURL, 300<<20)
-	if err != nil && isNetErr(err) {
-		time.Sleep(3 * time.Second)
-		zb, err = httpGet(info.zipURL, 300<<20)
-	}
-	if err != nil {
-		return nil, err
-	}
-	got := sha256.Sum256(zb)
-	if hex.EncodeToString(got[:]) != want {
-		return nil, errors.New("البصمة (sha256) مش مطابقة، التحديث اتلغى والنسخة الحالية سليمة")
-	}
-	return zb, nil
+	defer os.Remove(path)
+	return os.ReadFile(path)
 }
 
 // renameRetry renames with retries: on Windows an antivirus or the search indexer can
@@ -1607,7 +1649,10 @@ func (g *Gateway) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	la, laAt := g.lastApply, g.lastApplyAt
 	st, stAt := g.updState, g.updStateAt
 	g.mu.Unlock()
-	apply := map[string]string{"msg": la, "state": st}
+	g.mu.Lock()
+	got, tot := g.dlGot, g.dlTotal
+	g.mu.Unlock()
+	apply := applyPayload(la, st, got, tot)
 	if !laAt.IsZero() {
 		apply["at"] = laAt.Format("15:04:05")
 	}
@@ -1770,23 +1815,27 @@ func (g *Gateway) handleUpdateSelfTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	steps = append(steps, step{"فحص GitHub", true, "لقى نسخة " + info.Latest + " (عندك " + Version + ")"})
-	zb, err := downloadVerifiedZip(info)
+	zipPath, err := g.downloadToFile(info)
 	if err != nil {
 		steps = append(steps, step{"تنزيل الأصل والتحقق من sha256", false, err.Error()})
 		jsonOut(w, map[string]any{"ok": false, "steps": steps, "current": Version, "latest": info.Latest})
 		return
 	}
-	sh := sha256.Sum256(zb)
-	sum := hex.EncodeToString(sh[:])
+	defer os.Remove(zipPath)
+	sum, _ := fileSHA(zipPath)
+	zsize := int64(0)
+	if fi, ferr := os.Stat(zipPath); ferr == nil {
+		zsize = fi.Size()
+	}
 	steps = append(steps, step{"تنزيل الأصل والتحقق من sha256", true,
-		fmt.Sprintf("اتنزل %d بايت، البصمة %s… وطابقت المعلن", len(zb), sum[:16])})
+		fmt.Sprintf("اتنزل %d بايت، البصمة %s… وطابقت المعلن", zsize, firstN(sum, 16))})
 	exe, exErr := exePathFn()
 	if exErr != nil {
 		steps = append(steps, step{"تجهيز النسخة في مجلد التحديث", false, "مقدرتش أحدد مسار البرنامج: " + exErr.Error()})
 		jsonOut(w, map[string]any{"ok": false, "steps": steps, "current": Version, "latest": info.Latest})
 		return
 	}
-	script, stErr := stageNativeUpdate(zb, exe, info.Latest)
+	script, stErr := stageNativeUpdateFile(zipPath, exe, info.Latest)
 	if stErr != nil {
 		steps = append(steps, step{"تجهيز النسخة في مجلد التحديث", false, stErr.Error()})
 		jsonOut(w, map[string]any{"ok": false, "steps": steps, "current": Version, "latest": info.Latest})
@@ -1794,7 +1843,7 @@ func (g *Gateway) handleUpdateSelfTest(w http.ResponseWriter, r *http.Request) {
 	}
 	steps = append(steps, step{"تجهيز النسخة في مجلد التحديث", true, "اتجهزت في " + filepath.Dir(script)})
 	steps = append(steps, step{"التبديل", false, "متوقف بالسؤال ده: الفحص بيسيب النسخة مجهزة ومابيبدلش حاجة. البرنامج الحالي زي ما هو."})
-	jsonOut(w, map[string]any{"ok": true, "steps": steps, "current": Version, "latest": info.Latest, "bytes": len(zb)})
+	jsonOut(w, map[string]any{"ok": true, "steps": steps, "current": Version, "latest": info.Latest, "bytes": zsize})
 }
 
 // updateTmpName is the staging name for the downloaded exe. The version check starts
