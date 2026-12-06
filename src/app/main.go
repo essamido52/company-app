@@ -460,7 +460,8 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerAccountLimits(mux)
 	g.registerForgotten(mux)
 	g.registerTTS(mux)
-	g.registerPortable(mux) // 75: نسخة متنقلة للبرنامج كله
+	g.registerPortable(mux)    // 75: نسخة متنقلة للبرنامج كله
+	g.registerCalibration(mux) // 5: معايرة البروتوكولات جوه البرنامج
 	g.registerQuickAskOpen(mux)
 	g.registerRunbook(mux)
 	g.registerDesignIdeas(mux)

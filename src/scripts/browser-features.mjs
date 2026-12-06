@@ -389,6 +389,24 @@ try {
   const diag = await page.evaluate(() => ({ cst: (document.getElementById('cst') || {}).textContent || '', errs: window.__errs || [], hasHintShow: typeof hintShow === 'function', cm: (document.getElementById('cm') || {}).children ? document.getElementById('cm').children.length : -1 }));
   check('F-A46-chat-hints-under-the-reply', hintsText.includes('فاتك') && hintsText.includes('الفاتورة') && hintsText.includes('ممكن نبدل') && hintsText.includes('package.json'), `the chat shows what he missed and what could be swapped, each with its trace: ${hintsText.replace(/\n/g, ' · ').slice(0, 160)} [diag ${JSON.stringify(diag)}]`);
 
+  // 5: the protocol calibration runs inside the program with the stored key. This machine has
+  // no account, so the honest answer is "no key stored", not a silent failure and not a fake run.
+  phase = 'calibration without a key';
+  await goto_('set');
+  await page.waitForSelector('#pcalc button');
+  await page.click('#pcalc button');
+  await page.waitForFunction(() => { const e = document.getElementById('pcal'); return e && /مفيش مفتاح مخزّن/.test(e.innerText); }, null, { timeout: 8000 });
+  const calibNoKey = await page.evaluate(() => document.getElementById('pcal').innerText);
+  check('F-A5-calibration-says-when-there-is-no-stored-key', /مفيش مفتاح مخزّن/.test(calibNoKey) && /0 طلب/.test(calibNoKey), `the calibration says plainly that no key is stored and makes no call: ${calibNoKey.replace(/\n/g, ' · ').slice(0, 140)}`);
+  const calibRows = await page.evaluate(() => {
+    calibRender({ calls: 2, saved: '/tmp/x.json', note: 'n', rows: [
+      { protocol: 'OpenAI-compatible', provider: 'p', model: 'm-small', ok: true, ms: 412, reply: 'OK' },
+      { protocol: 'Anthropic', provider: 'a', model: 'haiku-x', ok: false, ms: 88, error_kind: 'المفتاح مرفوض' },
+    ] });
+    return document.getElementById('pcal').innerText;
+  });
+  check('F-A5-calibration-table-shows-model-time-and-error', /m-small/.test(calibRows) && /412ms/.test(calibRows) && /المفتاح مرفوض/.test(calibRows) && /رد/.test(calibRows) && /فشل/.test(calibRows), `the calibration table shows the model, the time and the error kind: ${calibRows.replace(/\n/g, ' · ').slice(0, 150)}`);
+
   // 75: the portable bundle is made from the real data and the card reports real numbers.
   phase = 'portable bundle';
   await goto_('set');
