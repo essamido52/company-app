@@ -389,6 +389,15 @@ try {
   const diag = await page.evaluate(() => ({ cst: (document.getElementById('cst') || {}).textContent || '', errs: window.__errs || [], hasHintShow: typeof hintShow === 'function', cm: (document.getElementById('cm') || {}).children ? document.getElementById('cm').children.length : -1 }));
   check('F-A46-chat-hints-under-the-reply', hintsText.includes('فاتك') && hintsText.includes('الفاتورة') && hintsText.includes('ممكن نبدل') && hintsText.includes('package.json'), `the chat shows what he missed and what could be swapped, each with its trace: ${hintsText.replace(/\n/g, ' · ').slice(0, 160)} [diag ${JSON.stringify(diag)}]`);
 
+  // 75: the portable bundle is made from the real data and the card reports real numbers.
+  phase = 'portable bundle';
+  await goto_('set');
+  await page.waitForSelector('#portc button');
+  await page.click('#portc button');
+  await page.waitForFunction(() => { const e = document.getElementById('portm'); return e && /sha256/.test(e.innerText); }, null, { timeout: 8000 });
+  const portText = await page.evaluate(() => document.getElementById('portm').innerText);
+  check('F-A75-portable-bundle-reports-real-numbers', /تم: \d+ ملف/.test(portText) && /sha256/.test(portText) && /\d+ مشروع/.test(portText), `the portable card reports the real bundle: ${portText.replace(/\n/g, ' · ').slice(0, 150)}`);
+
   phase = 'privacy card'; await goto_('set');
   await page.waitForFunction(() => { const e = document.getElementById('privc'); return e && e.innerText.includes('Node.js') && e.innerText.includes('GitHub') && e.innerText.includes('Pollinations'); });
   check('F-privacy-card-shows-languages-and-outbound', true, 'settings card lists Go/Python/Node.js, GitHub, providers, Pollinations');

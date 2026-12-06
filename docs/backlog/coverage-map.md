@@ -11,9 +11,9 @@
 | 🟡 جزئي | واحد من تلاتة: (أ) جزء من البند مبني وجزء ناقص، (ب) الكود موجود بس مفيش اختبار بيثبته، (ج) متجرّب على جزء من الحالة بس. |
 | ❌ مش مبني | مفيش كود بيعمل البند. |
 
-الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **224 مبني ومتجرّب**، **10 جزئي**، **8 مش مبني** (نسبة التغطية الكاملة 92.6%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
+الأرقام (محدّثة 4 ديسمبر بعد z22، وآخر إعادة قياس بند بند 5 ديسمبر 13:18): **242 بند** في الأقسام 1–14. منهم **225 مبني ومتجرّب**، **9 جزئي**، **8 مش مبني** (نسبة التغطية الكاملة 93.0%). الخريطة الأصلية كانت عند كوميت 8476a02 وبتتحدّث قسم قسم.
 
-ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 224 مبني ومتجرّب، 10 جزئي، 8 مش مبني (97.4%).
+ملحوظة مهمة: 7 بنود في القسم 14 قواعد إجرائية على المساعد مش ميزات في البرنامج (وبند 4 و70 و208 و209 و233 قواعد نطاق برضه). لو شيلناهم من الحساب: **230 بند قابل للبناء**، منهم 225 مبني ومتجرّب، 9 جزئي، 8 مش مبني (97.4%).
 
 ## الأرقام لكل قسم
 
@@ -23,7 +23,7 @@
 | 2. التبديل التلقائي والترتيب والاختبار | 15 | 15 | 0 | 0 |
 | 3. الشركة: فرق ومدير وقواعد وذاكرة | 19 | 18 | 1 | 0 |
 | 4. الواجهة والتصميم والعرض الحي | 17 | 14 | 2 | 1 |
-| 5. التحديث والتثبيت والتخزين والنقل | 9 | 7 | 1 | 1 |
+| 5. التحديث والتثبيت والتخزين والنقل | 9 | 8 | 0 | 1 |
 | 6. الوصول للجهاز | 5 | 5 | 0 | 0 |
 | 7. اقتراحات 2 ديسمبر | 19 | 18 | 1 | 0 |
 | 8. ميزات وإضافات 3 ديسمبر (8.1–8.5) | 108 | 107 | 0 | 1 |
@@ -33,7 +33,7 @@
 | 12. الاختبار وطريقة الشغل | 7 | 5 | 2 | 0 |
 | 13. قرارين 4 ديسمبر | 2 | 1 | 1 | 0 |
 | 14. قواعد ثابتة (مش ميزات) | 7 | 7 | 0 | 0 |
-| **الإجمالي** | **242** | **224** | **10** | **8** |
+| **الإجمالي** | **242** | **225** | **9** | **8** |
 
 ## التفصيل بند بند
 
@@ -96,7 +96,7 @@
 | 43 | نسخة احتياطية تلقائية للملفات قبل أي تعديل | ✅ مبني ومتجرّب | memory.go (BackupBeforeWrite/RestoreBackup) | go:TestBackupAndRestore |  |
 | 44 | خطة قبل الشغل: خطة ملفات وخريطة مجلدات وخريطة مراحل. مفيش شغل عشوائي | ✅ مبني ومتجرّب | company.go (/api/plan/generate)، archsplit.go | go:TestPlanMapGate; go:TestArchSplitPick; go:TestArchSplitHTTP |  |
 | 45 | كتالوج تنفيذ مفصّل لكل خطوة (زي كتالوج الجهاز: إزاي تركّب وتشغّل). مواصفات تفصيلية (مقاسات وألوان وسلوك) وت… | ✅ مبني | runbook.go + /api/runbook + index.html (rbOpen) | go:TestRunbookHasAPageForEveryPageTheWindowDraws + go:TestRunbookStepsAreNumberedAndNameControlsThatExist + go:TestRunbookRouteServesOnePageOrTheWholeCatalog + go:TestThePageCanOpenTheRunbookForThePageYouAreOn + browser:F-A45-runbook-shows-numbered-steps-for-the-page-you-are-on | كتالوج تنفيذ جوه البرنامج لكل صفحة (قرار Mo 4 ديسمبر 16:54): 17 صفحة، كل واحدة بخطوات مرقّمة — اعمل إيه / هتشوف إيه / لو مش مظبوط تعمل إيه. البيانات في runbook.go والواجهة بتفتحه من قايمة الأوامر (دليل الخطوات) على الصفحة اللي انت فيها. تست بيمنع أي صفحة بتترسم من غير كتالوج، وتست تاني بيمنع أي خطوة بتحوّل المستخدم لعنصر (#id) مش موجود في الصفحة. |
-| 46 | البرنامج يقترح اللي أنا ناسيه أو مش واخد بالي منه في مشروعي، زي ما شركة كبيرة بتعمل مع عميل | ✅ مبني ومتجرّب | app/s46.go | TestForgottenHintsComeFromTheProjectFiles + TestForgottenHintsFindUnusedDeclaredDependencies + TestForgottenHintsStayQuietWithoutADependencyFile + TestForgottenHintsNameFeaturesTheProjectPromisedAndNeverBuilt + TestForgottenIdeaStaysQuietOnArabicOnlyBullets | قواعد من ملفات المشروع (README، اختبارات، .gitignore، env، سر في الكود، TODO، SPEC، حزم متسجلة ومش مستخدمة). وضيف: بيقرا اللي المشروع كتبه عن نفسه (bullets الـREADME والـSPEC) ويقول اللي منه ومش لاقي له أثر في الكود، من غير موديل ولا طلب. |
+| 46 | البرنامج يقترح اللي أنا ناسيه أو مش واخد بالي منه في مشروعي، زي ما شركة كبيرة بتعمل مع عميل | ✅ مبني ومتجرّب | app/s46.go | TestForgottenHintsComeFromTheProjectFiles + TestForgottenHintsFindUnusedDeclaredDependencies + TestForgottenHintsStayQuietWithoutADependencyFile + TestForgottenHintsNameFeaturesTheProjectPromisedAndNeverBuilt + TestForgottenIdeaStaysQuietOnArabicOnlyBullets | قواعد من ملفات المشروع (README، اختبارات، .gitignore، env، سر في الكود، TODO، SPEC، حزم متسجلة ومش مستخدمة). وضيف: بيقرا اللي المشروع كتبه عن نفسه (bullets الـREADME والـSPEC) ويقول اللي منه ومش لاقي له أثر في الكود، من غير موديل ولا طلب.. اتضاف الجزء اللي طلبه في 5 ديسمبر جوه الشات: مع كل رد بييجي تلميحات ومصدرها مكتوب — اللي قاله وما اتردش عليه، ونواقص ملفات المشروع، وفكرة مكتوبة وملها أثر، وحاجة ممكن تتبدل بأحسن (بس لو الحزمة متسجلة فعلًا)، والنتيجة بعدّ ملفات الكود. لو مفيش حاجة حقيقية مفيش تلميح. app/s46chat.go + /api/chat/send بيرجّع hints + hintShow() في الصفحة. شيك متصفح F-A46-chat-hints-under-the-reply PASS. |
 | 47 | البحث والتأكد من المصادر: اللي بيجيبوه من دماغهم واللي من النت يتأكدوا منه | ✅ مبني ومتجرّب | websources.go + srccheck.go | go:TestH4WebSearchNumberedSourcesAndCache; go:TestH4WebSearchOffByDefault; go:TestSourceCheckFetchesEveryLinkAndReportsTheRealState; go:TestSourceCheckRefusesNothingAndCapsTheList + browser:F-47-source-check-shows-live-and-dead + TestSourceCheckLabelsEveryClaimByWhereItsEvidenceIs + TestSourceCheckDoesNotCutAFileNameInHalf | بحث ويب بمصادر مرقّمة، وزرار «المصادر» بيفتح كل لينك ويقول شغال/مش شغال بعنوانه، وكل جملة في الرد بتتصنف: مصدرها لينك، أو ملف في المشروع، أو دماغ الموديل (بتتعد وتتقال صريح). الفحص بيقول إن اللينك بيفتح، مش إن الكلام نفسه صح. |
 | 48 | معيار الجودة: منطق صح من 95% لـ99% كافي. مش مطلوب 100% | 🟡 جزئي | bench.go (عتبات) | go:TestTierOfLockedThresholds | مستنيين قياس على جهازه: المفتاح مشفّر على جهازه ومفيش موديل محلي (جهازه من غير GPU)، فالمعايرة الحقيقية بتحصل هناك مش هنا |
 | 49 | أخطاء النماذج تتجمع كقاعدة بيانات محلية على جهازي (مش عند المزود) ويتم الاستفادة منها | ✅ مبني ومتجرّب | memory.go (lessons + ledger) | go:TestLessonsInjectOnlyRelevant; go:TestLedgerNumbersAndFullText |  |
@@ -135,7 +135,7 @@
 | 72 | فحص التحديث كل دقيقة (مش كل 30 ثانية، علشان الحظر) | ✅ مبني ومتجرّب | update.go (nextCheckDelay) | go:TestUpdateCheckCachesPendingAndSurvivesErrors; go:TestCheckEveryChoiceIsHonouredAndSaved; go:TestFeedModeChecksWithoutTheAPI; go:TestFeedDownFallsBackToAPIWithTheOldFloor | اتغير بقرار Mo (٥ ديسمبر): الفحص المتكرر على الـfeed كل ٥ دقايق افتراضيًا (قابل للتغيير ٥/١٥/٣٠) من غير ما ياخد حصة، والـAPI بحد أدنى ١٥ دقيقة، و403/429 بيوقفوا زي ما هو |
 | 73 | مصدر التحديث: ريبو GitHub بتاعي، مؤقتا لحد ما نخلص البناء. بعدها مش مربوطين بـGitHub | ✅ مبني ومتجرّب | update.go (DefaultRepo) | go:TestUpdateNoRepoConfigured; go:TestRT05_UpdateSourceCannotBeChangedByRequest |  |
 | 74 | أي حاجة اتصلحت واتثبتت ما تتلمسش تاني ولا تتكسر. الأساسيات تتثبت. لو في خطأ بسيط، الخطأ يتصلح بس | ✅ مبني ومتجرّب | update.go، watchdog.go | go:TestEndToEndBadUpdateRollsBack; go:TestUpdateAppliesAndKeepsData | قاعدة شغل متنفذة (قرار Mo عبر المنسق 7:31 م): مفيش حاجة في البرنامج تتفحص، مش ميزة |
-| 75 | نقل البرنامج بكل ملفاته لأي جهاز، بمجلدات منظمة، من غير ما أبدأ من الأول | 🟡 جزئي | storage.go، exportpkg.go | go:TestPackViewRestoreAndSizes; go:TestStream3ExportPackage | الوصول للجهاز كله يفضل مقفول والمسح مش هيتعمل (قرار Mo) - تصدير/استرجاع المشروع موجود؛ «نقل البرنامج كله بمجلداته» مش ميزة متجرّبة |
+| 75 | نقل البرنامج بكل ملفاته لأي جهاز، بمجلدات منظمة، من غير ما أبدأ من الأول | ✅ مبني ومتجرّب | portable.go + /api/portable/export + /api/portable/import + كارت في الإعدادات | go:TestPortableBundleCarriesTheWorkAndNeverTheKeys + go:TestPortableImportRestoresIntoAFreshDevice + go:TestPortableImportRefusesAFileThatIsNotABundle + go:TestThePortableRoutesServeExportAndImport + browser:F-A75-portable-bundle-reports-real-numbers | الوصول للجهاز كله يفضل مقفول والمسح مش هيتعمل (قرار Mo) - تصدير/استرجاع المشروع موجود؛ «نقل البرنامج كله بمجلداته» مش ميزة متجرّبة. اتضاف (6 ديسمبر): النسخة المتنقلة بقت ميزة حقيقية — ملف zip واحد فيه ملفات كل مشروع + الخطة + المحادثات + الدروس + المانيفست اللي بيقول إيه جواه وإيه اللي محتاج يتعمل تاني. المفاتيح مش جوه النسخة أبدًا: الحساب بيتنقل باسمه ومزوده بس، والمانيفست بيعدّ المفاتيح اللي محتاج تتكتب تاني. الاسترجاع بيعمل معاينة الأول (مفيش كتابة)، وبعدين بيرجع الملفات والسطور، وما بيضاعفش حاجة لو اتعمل تاني، وما بيكتبش فوق ملف موجود. اتجرّب بنسخة من جهاز ونفس الجهاز بمجلد بيانات فاضي (مش جهاز تاني فعلي، ونفس نظام التشغيل). كارت في الإعدادات بيقول الأرقام الحقيقية. |
 | 76 | تخزين بأقل مساحة (باينري/هكس) ومحوّل يرجّعه كلام أقدر أقراه | ✅ مبني ومتجرّب | storage.go | go:TestPackViewRestoreAndSizes; go:TestZstdBeatsStdlibGzip; go:TestSQLiteBeatsJSONStoreOnRealSizes |  |
 | 77 | بعد ما نخلص الشغل: أي ملفات مؤقتة أو تجارب تتمسح، ماعدا ملف أخطاء المشاريع يفضل | ✅ مبني ومتجرّب | janitor.go | go:TestCleanupPassRemovesOnlyTemp; go:TestCleanupArchivesOldSelfTestProjects |  |
 | 78 | في آخر المراحل بعد التسليم: النسخة ترجع 0.01 كأول نسخة | ❌ مش مبني | — | — | النسخة بتتحدد بـldflags؛ مفيش رجوع لـ0.01 في آخر المراحل |

@@ -383,3 +383,5 @@
 /v1/chat/completions
 /v1/embeddings
 /v1/models
+/api/portable/export
+/api/portable/import
