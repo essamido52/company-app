@@ -23,6 +23,7 @@ func engGW(t *testing.T, llm LLM) (*Gateway, *Engine) {
 	g.Mem = m
 	e := g.engine()
 	e.llm = llm
+	e.realLLM = false
 	e.Retry = 20 * time.Millisecond
 	return g, e
 }

@@ -319,6 +319,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			jsonOut(w, map[string]string{"ok": "تمام"})
 		}
 	}
+	mux.HandleFunc("/api/run/preflight", g.handleRunPreflight)
 	mux.HandleFunc("/api/run/start", run(func(p string) error { return e().Start(p) }))
 	mux.HandleFunc("/api/run/pause", run(func(p string) error { e().Pause(p, true); return nil }))
 	mux.HandleFunc("/api/run/resume", run(func(p string) error { e().Pause(p, false); return nil }))

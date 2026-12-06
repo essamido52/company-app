@@ -268,6 +268,7 @@
 /api/run/log
 /api/run/logs
 /api/run/pause
+/api/run/preflight
 /api/run/resume
 /api/run/start
 /api/run/state

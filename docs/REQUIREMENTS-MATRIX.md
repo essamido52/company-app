@@ -2,7 +2,7 @@
 
 **Summary: 199 requirements, 196 covered, 3 not built (deferred 2, declined 1), 0 uncovered, 100.0% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): 8.
 
-Whole go test run: 988 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
+Whole go test run: 992 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
 
 Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).
 
@@ -252,7 +252,7 @@ The user cancelled these. They are not deferred, not covered and not uncovered: 
 
 ## Routes
 
-389 routes are registered in the source. 348 of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.
+390 routes are registered in the source. 349 of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.
 
 | route | named in a test |
 |---|---|
@@ -538,6 +538,7 @@ The user cancelled these. They are not deferred, not covered and not uncovered: 
 | /api/run/log | true |
 | /api/run/logs | true |
 | /api/run/pause | true |
+| /api/run/preflight | true |
 | /api/run/resume | true |
 | /api/run/start | true |
 | /api/run/state | true |

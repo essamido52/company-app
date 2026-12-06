@@ -100,6 +100,7 @@ func auditGateway(t *testing.T) (*Gateway, *auditClient) {
 	e := g.engine()
 	e.Retry = 20 * time.Millisecond
 	e.llm = func(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
+		e.realLLM = false
 		sys := msgs[0].Content
 		switch {
 		case strings.Contains(sys, "فريق استقبال"):

@@ -253,13 +253,14 @@ type Run struct {
 }
 
 type Engine struct {
-	g      *Gateway
-	llm    LLM
-	mu     sync.Mutex
-	runs   map[string]*Run
-	Retry  time.Duration // wait when no model is available
-	MaxTry int
-	Gates  func(dir string) ([]GateResult, error)
+	g       *Gateway
+	llm     LLM
+	realLLM bool // true when llm is the gateway's own chat path: only then is a missing provider key a blocker
+	mu      sync.Mutex
+	runs    map[string]*Run
+	Retry   time.Duration // wait when no model is available
+	MaxTry  int
+	Gates   func(dir string) ([]GateResult, error)
 	// SelfReview is the self-review pass that runs after an item is accepted.
 	// Nil means the real one (g.selfReviewRun); tests replace it to watch the call.
 	SelfReview func(target, dir string) ([]selfProposal, int, error)
@@ -278,7 +279,7 @@ func (g *Gateway) engine() *Engine {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.Eng == nil {
-		g.Eng = &Engine{g: g, llm: g.chatLLM, runs: map[string]*Run{}, Retry: 60 * time.Second, MaxTry: 5, Gates: RunGates, MinPass: 3}
+		g.Eng = &Engine{g: g, llm: g.chatLLM, realLLM: true, runs: map[string]*Run{}, Retry: 60 * time.Second, MaxTry: 5, Gates: RunGates, MinPass: 3}
 	}
 	return g.Eng
 }
@@ -507,12 +508,25 @@ func (e *Engine) Start(project string) error {
 		return errors.New("الذاكرة مش شغالة")
 	}
 	dir := e.projDir(project)
+	// the whole chain in one answer: key, spec, approval, plan, writable folder. A first
+	// run must never stop on a single bare line and leave the rest to be discovered.
+	if steps, ready := e.g.runPreflight(project); !ready {
+		if !e.realLLM { // a replaced model path (tests) needs no provider key
+			kept := steps[:0]
+			for _, st := range steps {
+				if st.Key != "key" {
+					kept = append(kept, st)
+				}
+			}
+			steps = kept
+		}
+		if msg := preflightSummary(steps); msg != "" {
+			return errors.New(msg)
+		}
+	}
 	spec, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
 	if err != nil {
 		return errors.New("مفيش مواصفات للمشروع ده لسه")
-	}
-	if !specApproved(dir, spec) {
-		return errors.New("المواصفات لازم تتوافق عليها الأول (قبل أي تنفيذ)")
 	}
 	next, err := e.g.Mem.NextItems(project, 1)
 	if err != nil {

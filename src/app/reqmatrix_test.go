@@ -287,6 +287,7 @@ func TestRealGatewayWaitsForTheLimitThenContinues(t *testing.T) {
 
 	g, e := engGW(t, nil)
 	e.llm = g.chatLLM // the real path: the engine talks to the gateway, not a stub
+	e.realLLM = false
 	setup(g, []Provider{{ID: "p1", BaseURL: up.URL, Enabled: true, LimitScope: "model", RotateAccounts: true, CooldownSec: 1}},
 		[]Account{{ID: "a1", Provider: "p1", Label: "A", Key: "K", Enabled: true}},
 		map[string][]string{"p1": {"deepseek-v3"}})
@@ -359,6 +360,7 @@ func TestCheckpointSavedWhenTheRunStops(t *testing.T) {
 
 	g, e := engGW(t, nil)
 	e.llm = g.chatLLM
+	e.realLLM = false
 	e.MaxTry = 1
 	setup(g, []Provider{{ID: "p1", BaseURL: up.URL, Enabled: true, LimitScope: "model", RotateAccounts: true, CooldownSec: 1}},
 		[]Account{{ID: "a1", Provider: "p1", Label: "A", Key: "K", Enabled: true}},
