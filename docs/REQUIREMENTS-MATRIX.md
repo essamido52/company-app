@@ -2,7 +2,7 @@
 
 **Summary: 199 requirements, 196 covered, 3 not built (deferred 2, declined 1), 0 uncovered, 100.0% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): 8.
 
-Whole go test run: 977 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
+Whole go test run: 981 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
 
 Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).
 

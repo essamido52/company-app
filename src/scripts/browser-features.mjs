@@ -486,17 +486,39 @@ try {
   // A page that throws stops the gate (found: the chat page threw on an undeclared constant).
   const NAVKEYS = await page.evaluate(() => NAV.map((x) => x[0]));
   const bad = [];
+  const missingHints = [];
+  let hintCount = 0;
   for (const withProject of [false, true]) {
     await page.evaluate((w) => { PRJ = w ? 'demo' : ''; }, withProject);
     for (const k of NAVKEYS) {
       const before = errors.length;
       await page.evaluate((k) => go(k), k);
       await page.waitForTimeout(450);
-      const len = await page.evaluate(() => (document.getElementById('v') ? document.getElementById('v').innerText.length : 0));
+      // 45: every interactive control must have its own line right under it, painted from the catalog.
+      const m = await page.evaluate(() => {
+        const v = document.getElementById('v');
+        const els = Array.from(document.querySelectorAll('#v button, #v input, #v select, #v textarea, #v a[href], #v [onclick]')).filter((el) => !el.closest('#rb'));
+        const miss = [];
+        els.forEach((el) => {
+          const nxt = el.nextElementSibling;
+          if (!(nxt && nxt.classList && nxt.classList.contains('ehint') && nxt.textContent.trim().length > 10)) miss.push((el.id || (el.innerText || el.placeholder || el.tagName)).trim().slice(0, 18));
+        });
+        return { len: v ? v.innerText.length : 0, miss, hints: document.querySelectorAll('#v .ehint').length };
+      });
+      const len = m.len;
       const fresh = errors.slice(before);
       if (fresh.length || len < 10) bad.push(`${k}${withProject ? '+project' : ''}: ${fresh.length ? fresh[0] : 'empty page'}`);
+      if (!withProject) { hintCount += m.hints; if (m.miss.length) missingHints.push(`${k}: ${m.miss.length} بلا شرح (${m.miss.slice(0, 3).join(',')})`); }
     }
   }
+  // 45: the two checks read what the sweep above measured on all 17 real pages.
+  phase = 'control explanations';
+  check('F-A45-every-control-has-its-line-on-every-page', missingHints.length === 0 && hintCount > 100, `سطور الشرح على 17 صفحة: ${hintCount} سطر` + (missingHints.length ? ' | ناقص: ' + missingHints.join(' | ') : ' · كل عنصر تفاعلي جنبه سطره'));
+  await goto_('dash');
+  await page.waitForTimeout(700);
+  const dashHints = await page.evaluate(() => Array.from(document.querySelectorAll('#v .ehint')).map((e) => e.textContent.trim()).filter(Boolean));
+  check('F-A45-home-controls-each-show-their-line', dashHints.length >= 5 && dashHints.every((t) => t.includes('·')), `الرئيسية: ${dashHints.length} سطر شرح ظاهر، مثال: ${(dashHints[0] || '').slice(0, 80)}`);
+
   check('F-sweep-all-pages-draw', bad.length === 0, `${NAVKEYS.length} pages x 2 (no project / with project): ` + (bad.length ? bad.join(' | ') : 'all drew with no uncaught error'));
   // 45: the execution catalog opens for the page you are on and shows numbered steps
   {

@@ -1,0 +1,1575 @@
+{
+ "dash": [
+  {
+   "key": "id:mn",
+   "tag": "INPUT",
+   "label": "الاسم (docs)",
+   "id": "mn"
+  },
+  {
+   "key": "id:mc",
+   "tag": "INPUT",
+   "label": "الأمر (npx)",
+   "id": "mc"
+  },
+  {
+   "key": "id:ma",
+   "tag": "INPUT",
+   "label": "الأرجومنتس (-y @scope/server)",
+   "id": "ma"
+  },
+  {
+   "key": "label:احفظ السيرفر",
+   "tag": "BUTTON",
+   "label": "احفظ السيرفر",
+   "id": ""
+  },
+  {
+   "key": "id:ow_user",
+   "tag": "INPUT",
+   "label": "اسم المستخدم",
+   "id": "ow_user"
+  },
+  {
+   "key": "id:ow_pass",
+   "tag": "INPUT",
+   "label": "باسورد قوي (12 حرف على الأقل، حروف كبيرة",
+   "id": "ow_pass"
+  },
+  {
+   "key": "label:سجّل ملكيتك",
+   "tag": "BUTTON",
+   "label": "سجّل ملكيتك",
+   "id": ""
+  },
+  {
+   "key": "id:rq_user",
+   "tag": "INPUT",
+   "label": "اسم المستخدم",
+   "id": "rq_user"
+  },
+  {
+   "key": "id:rq_pass",
+   "tag": "INPUT",
+   "label": "باسورد (12 حرف على الأقل)",
+   "id": "rq_pass"
+  },
+  {
+   "key": "label:سجّل مالك رفيق",
+   "tag": "BUTTON",
+   "label": "سجّل مالك رفيق",
+   "id": ""
+  },
+  {
+   "key": "label:افتح",
+   "tag": "BUTTON",
+   "label": "افتح",
+   "id": ""
+  },
+  {
+   "key": "label:★",
+   "tag": "BUTTON",
+   "label": "★",
+   "id": ""
+  },
+  {
+   "key": "label:★★",
+   "tag": "BUTTON",
+   "label": "★★",
+   "id": ""
+  },
+  {
+   "key": "label:★★★",
+   "tag": "BUTTON",
+   "label": "★★★",
+   "id": ""
+  },
+  {
+   "key": "label:★★★★",
+   "tag": "BUTTON",
+   "label": "★★★★",
+   "id": ""
+  },
+  {
+   "key": "label:★★★★★",
+   "tag": "BUTTON",
+   "label": "★★★★★",
+   "id": ""
+  },
+  {
+   "key": "id:ideat",
+   "tag": "INPUT",
+   "label": "فكرة تيجي في بالك...",
+   "id": "ideat"
+  },
+  {
+   "key": "label:احفظ",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:ولّدلي أفكار",
+   "tag": "BUTTON",
+   "label": "ولّدلي أفكار",
+   "id": ""
+  },
+  {
+   "key": "label:أضف 9Router يدوي (http://localhost:20128",
+   "tag": "BUTTON",
+   "label": "أضف 9Router يدوي (http://localhost:20128",
+   "id": ""
+  },
+  {
+   "key": "label:ضيف حساب أو مفتاح",
+   "tag": "BUTTON",
+   "label": "ضيف حساب أو مفتاح",
+   "id": ""
+  }
+ ],
+ "chat": [
+  {
+   "key": "label:+ مشروع جديد",
+   "tag": "BUTTON",
+   "label": "+ مشروع جديد",
+   "id": ""
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم المشروع (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:استيراد مشروع من zip",
+   "tag": "BUTTON",
+   "label": "استيراد مشروع من zip",
+   "id": ""
+  },
+  {
+   "key": "id:zipf",
+   "tag": "INPUT",
+   "label": "file",
+   "id": "zipf"
+  },
+  {
+   "key": "label:استيراد فولدر من الجهاز",
+   "tag": "BUTTON",
+   "label": "استيراد فولدر من الجهاز",
+   "id": ""
+  },
+  {
+   "key": "id:flp",
+   "tag": "INPUT",
+   "label": "المسار الكامل للفولدر",
+   "id": "flp"
+  },
+  {
+   "key": "label:استورد الفولدر",
+   "tag": "BUTTON",
+   "label": "استورد الفولدر",
+   "id": ""
+  },
+  {
+   "key": "label:اكتب المواصفات",
+   "tag": "BUTTON",
+   "label": "اكتب المواصفات",
+   "id": ""
+  },
+  {
+   "key": "label:أوافق على المواصفات",
+   "tag": "BUTTON",
+   "label": "أوافق على المواصفات",
+   "id": ""
+  },
+  {
+   "key": "label:اعمل الخطة",
+   "tag": "BUTTON",
+   "label": "اعمل الخطة",
+   "id": ""
+  },
+  {
+   "key": "label:📌 المثبتة",
+   "tag": "BUTTON",
+   "label": "📌 المثبتة",
+   "id": ""
+  },
+  {
+   "key": "label:📂 افتح الفولدر",
+   "tag": "BUTTON",
+   "label": "📂 افتح الفولدر",
+   "id": ""
+  },
+  {
+   "key": "label:✏️ اسم المشروع",
+   "tag": "BUTTON",
+   "label": "✏️ اسم المشروع",
+   "id": ""
+  },
+  {
+   "key": "label:⧉ نسخة من المشروع",
+   "tag": "BUTTON",
+   "label": "⧉ نسخة من المشروع",
+   "id": ""
+  },
+  {
+   "key": "label:ابدأ التشغيل",
+   "tag": "BUTTON",
+   "label": "ابدأ التشغيل",
+   "id": ""
+  }
+ ],
+ "run": [
+  {
+   "key": "id:ps",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "ps"
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم مشروع جديد (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:مشروع جديد",
+   "tag": "BUTTON",
+   "label": "مشروع جديد",
+   "id": ""
+  },
+  {
+   "key": "label:ابدأ",
+   "tag": "BUTTON",
+   "label": "ابدأ",
+   "id": ""
+  },
+  {
+   "key": "label:وقف مؤقت",
+   "tag": "BUTTON",
+   "label": "وقف مؤقت",
+   "id": ""
+  },
+  {
+   "key": "label:كمّل",
+   "tag": "BUTTON",
+   "label": "كمّل",
+   "id": ""
+  },
+  {
+   "key": "label:وقف المشروع",
+   "tag": "BUTTON",
+   "label": "وقف المشروع",
+   "id": ""
+  },
+  {
+   "key": "label:وقف كل حاجة",
+   "tag": "BUTTON",
+   "label": "وقف كل حاجة",
+   "id": ""
+  },
+  {
+   "key": "label:تجربة كاملة بمشروع صغير",
+   "tag": "BUTTON",
+   "label": "تجربة كاملة بمشروع صغير",
+   "id": ""
+  },
+  {
+   "key": "id:dk",
+   "tag": "BUTTON",
+   "label": "معاينة قبل الكتابة",
+   "id": "dk"
+  },
+  {
+   "key": "label:نزّل تقرير PDF",
+   "tag": "BUTTON",
+   "label": "نزّل تقرير PDF",
+   "id": ""
+  },
+  {
+   "key": "label:ابنِ دلوقتي",
+   "tag": "BUTTON",
+   "label": "ابنِ دلوقتي",
+   "id": ""
+  },
+  {
+   "key": "label:اقفل البناء التلقائي",
+   "tag": "BUTTON",
+   "label": "اقفل البناء التلقائي",
+   "id": ""
+  },
+  {
+   "key": "id:pk",
+   "tag": "BUTTON",
+   "label": "اختار عنصر",
+   "id": "pk"
+  },
+  {
+   "key": "id:pv-phone",
+   "tag": "BUTTON",
+   "label": "موبايل",
+   "id": "pv-phone"
+  },
+  {
+   "key": "id:pv-tab",
+   "tag": "BUTTON",
+   "label": "تابلت",
+   "id": "pv-tab"
+  },
+  {
+   "key": "id:pv-desk",
+   "tag": "BUTTON",
+   "label": "ديسكتوب",
+   "id": "pv-desk"
+  },
+  {
+   "key": "id:pv-live",
+   "tag": "BUTTON",
+   "label": "بث حي",
+   "id": "pv-live"
+  },
+  {
+   "key": "label:حدّث",
+   "tag": "BUTTON",
+   "label": "حدّث",
+   "id": ""
+  },
+  {
+   "key": "id:et",
+   "tag": "INPUT",
+   "label": "التعديل المطلوب بالعربي",
+   "id": "et"
+  },
+  {
+   "key": "label:ابعت التعديل",
+   "tag": "BUTTON",
+   "label": "ابعت التعديل",
+   "id": ""
+  }
+ ],
+ "plan": [
+  {
+   "key": "id:ps",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "ps"
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم مشروع جديد (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:مشروع جديد",
+   "tag": "BUTTON",
+   "label": "مشروع جديد",
+   "id": ""
+  },
+  {
+   "key": "id:fsq",
+   "tag": "INPUT",
+   "label": "كلمة أو جملة...",
+   "id": "fsq"
+  },
+  {
+   "key": "label:ابحث",
+   "tag": "BUTTON",
+   "label": "ابحث",
+   "id": ""
+  },
+  {
+   "key": "id:cpa",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "cpa"
+  },
+  {
+   "key": "id:cpb",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "cpb"
+  },
+  {
+   "key": "label:قارن",
+   "tag": "BUTTON",
+   "label": "قارن",
+   "id": ""
+  }
+ ],
+ "team": [
+  {
+   "key": "id:ps",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "ps"
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم مشروع جديد (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:مشروع جديد",
+   "tag": "BUTTON",
+   "label": "مشروع جديد",
+   "id": ""
+  }
+ ],
+ "prov": [
+  {
+   "key": "id:prov",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "prov"
+  },
+  {
+   "key": "id:label",
+   "tag": "INPUT",
+   "label": "اسم للحساب (اختياري)",
+   "id": "label"
+  },
+  {
+   "key": "id:key",
+   "tag": "INPUT",
+   "label": "المفتاح (API key)",
+   "id": "key"
+  },
+  {
+   "key": "label:إضافة وفحص",
+   "tag": "BUTTON",
+   "label": "إضافة وفحص",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#2",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#3",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#4",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#5",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#6",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#7",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#8",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#9",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#10",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:فعّل المحدد",
+   "tag": "BUTTON",
+   "label": "فعّل المحدد",
+   "id": ""
+  },
+  {
+   "key": "label:وقّف المحدد",
+   "tag": "BUTTON",
+   "label": "وقّف المحدد",
+   "id": ""
+  },
+  {
+   "key": "label:ابدأ اختبار الجودة",
+   "tag": "BUTTON",
+   "label": "ابدأ اختبار الجودة",
+   "id": ""
+  },
+  {
+   "key": "label:وقّف",
+   "tag": "BUTTON",
+   "label": "وقّف",
+   "id": ""
+  },
+  {
+   "key": "label:حدّث السجل دلوقتي",
+   "tag": "BUTTON",
+   "label": "حدّث السجل دلوقتي",
+   "id": ""
+  },
+  {
+   "key": "label:اقرا القايمة العامة دلوقتي",
+   "tag": "BUTTON",
+   "label": "اقرا القايمة العامة دلوقتي",
+   "id": ""
+  },
+  {
+   "key": "label:اعمل تقرير أثر",
+   "tag": "BUTTON",
+   "label": "اعمل تقرير أثر",
+   "id": ""
+  },
+  {
+   "key": "label:ابعت طلب حقيقي واحد",
+   "tag": "BUTTON",
+   "label": "ابعت طلب حقيقي واحد",
+   "id": ""
+  },
+  {
+   "key": "id:provq",
+   "tag": "INPUT",
+   "label": "ابحث في قايمة المزودين...",
+   "id": "provq"
+  },
+  {
+   "key": "label:سجّل من هنا#11",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_openrouter",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_openrouter"
+  },
+  {
+   "key": "label:احفظ",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#12",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله#2",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_nvidia",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_nvidia"
+  },
+  {
+   "key": "label:احفظ#2",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#13",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله#3",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_google",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_google"
+  },
+  {
+   "key": "label:احفظ#3",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#14",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله#4",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_cloudflare",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_cloudflare"
+  },
+  {
+   "key": "label:احفظ#4",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#15",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله#5",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_puter",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_puter"
+  },
+  {
+   "key": "label:احفظ#5",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#16",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:فعّله",
+   "tag": "BUTTON",
+   "label": "فعّله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_groq",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_groq"
+  },
+  {
+   "key": "label:احفظ#6",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#17",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله#6",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_cerebras",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_cerebras"
+  },
+  {
+   "key": "label:احفظ#7",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#18",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله#7",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_mistral",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_mistral"
+  },
+  {
+   "key": "label:احفظ#8",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#19",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:اقفله#8",
+   "tag": "BUTTON",
+   "label": "اقفله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_huggingface",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_huggingface"
+  },
+  {
+   "key": "label:احفظ#9",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:فعّله#2",
+   "tag": "BUTTON",
+   "label": "فعّله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_custom",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_custom"
+  },
+  {
+   "key": "label:احفظ#10",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:سجّل من هنا#20",
+   "tag": "A",
+   "label": "سجّل من هنا",
+   "id": ""
+  },
+  {
+   "key": "label:فعّله#3",
+   "tag": "BUTTON",
+   "label": "فعّله",
+   "id": ""
+  },
+  {
+   "key": "id:cap_pollinations",
+   "tag": "INPUT",
+   "label": "مش مسجل",
+   "id": "cap_pollinations"
+  },
+  {
+   "key": "label:احفظ#11",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:افحص الموديلات (بيبعت طلب صغير لكل موديل",
+   "tag": "BUTTON",
+   "label": "افحص الموديلات (بيبعت طلب صغير لكل موديل",
+   "id": ""
+  },
+  {
+   "key": "label:حدّث قايمة الموديلات المجانية",
+   "tag": "BUTTON",
+   "label": "حدّث قايمة الموديلات المجانية",
+   "id": ""
+  },
+  {
+   "key": "label:صفّر الانتظار",
+   "tag": "BUTTON",
+   "label": "صفّر الانتظار",
+   "id": ""
+  }
+ ],
+ "gates": [
+  {
+   "key": "id:ps",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "ps"
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم مشروع جديد (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:مشروع جديد",
+   "tag": "BUTTON",
+   "label": "مشروع جديد",
+   "id": ""
+  },
+  {
+   "key": "label:شغّل الفحوصات",
+   "tag": "BUTTON",
+   "label": "شغّل الفحوصات",
+   "id": ""
+  },
+  {
+   "key": "label:راجع دلوقتي",
+   "tag": "BUTTON",
+   "label": "راجع دلوقتي",
+   "id": ""
+  }
+ ],
+ "mkt": [
+  {
+   "key": "id:ps",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "ps"
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم مشروع جديد (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:مشروع جديد",
+   "tag": "BUTTON",
+   "label": "مشروع جديد",
+   "id": ""
+  }
+ ],
+ "kit": [
+  {
+   "key": "id:kt",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "kt"
+  },
+  {
+   "key": "id:kin",
+   "tag": "TEXTAREA",
+   "label": "192.168.1.0/24",
+   "id": "kin"
+  },
+  {
+   "key": "label:شغّل",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "label:اشرحلي الأداة",
+   "tag": "BUTTON",
+   "label": "اشرحلي الأداة",
+   "id": ""
+  },
+  {
+   "key": "id:lq",
+   "tag": "INPUT",
+   "label": "ابحث: XSS، subnetting، T1059، brute forc",
+   "id": "lq"
+  },
+  {
+   "key": "label:استعرض",
+   "tag": "BUTTON",
+   "label": "استعرض",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت#2",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت#3",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت#4",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت#5",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت#6",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت#7",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "label:ثبّت#8",
+   "tag": "BUTTON",
+   "label": "ثبّت",
+   "id": ""
+  },
+  {
+   "key": "id:tki0",
+   "tag": "INPUT",
+   "label": "text",
+   "id": "tki0"
+  },
+  {
+   "key": "label:شغّل#2",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki1",
+   "tag": "INPUT",
+   "label": "text",
+   "id": "tki1"
+  },
+  {
+   "key": "label:شغّل#3",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki2",
+   "tag": "INPUT",
+   "label": "مثال: fmt.Println($$$ARGS)",
+   "id": "tki2"
+  },
+  {
+   "key": "label:شغّل#4",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki3",
+   "tag": "INPUT",
+   "label": "text",
+   "id": "tki3"
+  },
+  {
+   "key": "label:شغّل#5",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki4",
+   "tag": "INPUT",
+   "label": "text",
+   "id": "tki4"
+  },
+  {
+   "key": "label:شغّل#6",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "label:شغّل#7",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki6",
+   "tag": "INPUT",
+   "label": "text",
+   "id": "tki6"
+  },
+  {
+   "key": "label:شغّل#8",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "label:شغّل#9",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki8",
+   "tag": "INPUT",
+   "label": "مثال: buildProjectGraph",
+   "id": "tki8"
+  },
+  {
+   "key": "label:شغّل#10",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki9",
+   "tag": "INPUT",
+   "label": "مثال: react",
+   "id": "tki9"
+  },
+  {
+   "key": "label:شغّل#11",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "id:tki10",
+   "tag": "INPUT",
+   "label": "الصق البرومبت الطويل",
+   "id": "tki10"
+  },
+  {
+   "key": "label:شغّل#12",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  },
+  {
+   "key": "label:شغّل#13",
+   "tag": "BUTTON",
+   "label": "شغّل",
+   "id": ""
+  }
+ ],
+ "err": [
+  {
+   "key": "id:ps",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "ps"
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم مشروع جديد (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:مشروع جديد",
+   "tag": "BUTTON",
+   "label": "مشروع جديد",
+   "id": ""
+  },
+  {
+   "key": "id:eex",
+   "tag": "TEXTAREA",
+   "label": "الصق الخطأ هنا",
+   "id": "eex"
+  },
+  {
+   "key": "label:اشرحهولي",
+   "tag": "BUTTON",
+   "label": "اشرحهولي",
+   "id": ""
+  }
+ ],
+ "rules": [
+  {
+   "key": "id:rc",
+   "tag": "TEXTAREA",
+   "label": "textarea",
+   "id": "rc"
+  },
+  {
+   "key": "label:احفظ",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "id:ps",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "ps"
+  },
+  {
+   "key": "id:np",
+   "tag": "INPUT",
+   "label": "اسم مشروع جديد (إنجليزي)",
+   "id": "np"
+  },
+  {
+   "key": "label:مشروع جديد",
+   "tag": "BUTTON",
+   "label": "مشروع جديد",
+   "id": ""
+  },
+  {
+   "key": "id:rp",
+   "tag": "TEXTAREA",
+   "label": "textarea",
+   "id": "rp"
+  },
+  {
+   "key": "label:احفظ#2",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  }
+ ],
+ "friends": [],
+ "res": [
+  {
+   "key": "label:اضغط القديم دلوقتي",
+   "tag": "BUTTON",
+   "label": "اضغط القديم دلوقتي",
+   "id": ""
+  },
+  {
+   "key": "label:اطلع نسخة مقروءة من كل المضغوط",
+   "tag": "BUTTON",
+   "label": "اطلع نسخة مقروءة من كل المضغوط",
+   "id": ""
+  },
+  {
+   "key": "label:اعرض",
+   "tag": "BUTTON",
+   "label": "اعرض",
+   "id": ""
+  }
+ ],
+ "feat": [
+  {
+   "key": "label:اختبر",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#2",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#3",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#4",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#5",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#6",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#7",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#8",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#9",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#10",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#11",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#12",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#13",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#14",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#15",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#16",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#17",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#18",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#19",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#20",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر#21",
+   "tag": "BUTTON",
+   "label": "اختبر",
+   "id": ""
+  }
+ ],
+ "docs": [],
+ "score": [],
+ "set": [
+  {
+   "key": "label:radio",
+   "tag": "INPUT",
+   "label": "radio",
+   "id": ""
+  },
+  {
+   "key": "label:radio#2",
+   "tag": "INPUT",
+   "label": "radio",
+   "id": ""
+  },
+  {
+   "key": "label:radio#3",
+   "tag": "INPUT",
+   "label": "radio",
+   "id": ""
+  },
+  {
+   "key": "id:accp",
+   "tag": "INPUT",
+   "label": "مسار كامل لفولدر",
+   "id": "accp"
+  },
+  {
+   "key": "label:ضيف",
+   "tag": "BUTTON",
+   "label": "ضيف",
+   "id": ""
+  },
+  {
+   "key": "id:ur",
+   "tag": "INPUT",
+   "label": "owner/repo",
+   "id": "ur"
+  },
+  {
+   "key": "id:ua",
+   "tag": "INPUT",
+   "label": "checkbox",
+   "id": "ua"
+  },
+  {
+   "key": "id:uev",
+   "tag": "SELECT",
+   "label": "select-one",
+   "id": "uev"
+  },
+  {
+   "key": "label:احفظ وافحص دلوقتي",
+   "tag": "BUTTON",
+   "label": "احفظ وافحص دلوقتي",
+   "id": ""
+  },
+  {
+   "key": "label:اختبر التحديث (من غير تثبيت)",
+   "tag": "BUTTON",
+   "label": "اختبر التحديث (من غير تثبيت)",
+   "id": ""
+  },
+  {
+   "key": "label:جرّب النسخة دي تاني",
+   "tag": "BUTTON",
+   "label": "جرّب النسخة دي تاني",
+   "id": ""
+  },
+  {
+   "key": "label:ارجع للنسخة القديمة",
+   "tag": "BUTTON",
+   "label": "ارجع للنسخة القديمة",
+   "id": ""
+  },
+  {
+   "key": "label:نزّل تقرير التشخيص",
+   "tag": "BUTTON",
+   "label": "نزّل تقرير التشخيص",
+   "id": ""
+  },
+  {
+   "key": "id:mtok",
+   "tag": "INPUT",
+   "label": "number",
+   "id": "mtok"
+  },
+  {
+   "key": "label:احفظ",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "id:idle_on",
+   "tag": "INPUT",
+   "label": "checkbox",
+   "id": "idle_on"
+  },
+  {
+   "key": "id:idle_pr",
+   "tag": "INPUT",
+   "label": "text",
+   "id": "idle_pr"
+  },
+  {
+   "key": "id:idle_min",
+   "tag": "INPUT",
+   "label": "number",
+   "id": "idle_min"
+  },
+  {
+   "key": "id:idle_bud",
+   "tag": "INPUT",
+   "label": "number",
+   "id": "idle_bud"
+  },
+  {
+   "key": "label:احفظ#2",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "label:اقترح دلوقتي للمشروع الحالي",
+   "tag": "BUTTON",
+   "label": "اقترح دلوقتي للمشروع الحالي",
+   "id": ""
+  },
+  {
+   "key": "label:شغّله",
+   "tag": "BUTTON",
+   "label": "شغّله",
+   "id": ""
+  },
+  {
+   "key": "label:شغّله#2",
+   "tag": "BUTTON",
+   "label": "شغّله",
+   "id": ""
+  },
+  {
+   "key": "id:whurl",
+   "tag": "INPUT",
+   "label": "https://example.com/hook",
+   "id": "whurl"
+  },
+  {
+   "key": "label:احفظ#3",
+   "tag": "BUTTON",
+   "label": "احفظ",
+   "id": ""
+  },
+  {
+   "key": "id:bkp",
+   "tag": "INPUT",
+   "label": "مسار الفلاشة (زي /media/usb)",
+   "id": "bkp"
+  },
+  {
+   "key": "label:انسخ دلوقتي",
+   "tag": "BUTTON",
+   "label": "انسخ دلوقتي",
+   "id": ""
+  },
+  {
+   "key": "id:fsz",
+   "tag": "INPUT",
+   "label": "range",
+   "id": "fsz"
+  },
+  {
+   "key": "id:ehbox",
+   "tag": "INPUT",
+   "label": "checkbox",
+   "id": "ehbox"
+  },
+  {
+   "key": "id:sndd",
+   "tag": "INPUT",
+   "label": "checkbox",
+   "id": "sndd"
+  },
+  {
+   "key": "id:snde",
+   "tag": "INPUT",
+   "label": "checkbox",
+   "id": "snde"
+  },
+  {
+   "key": "label:اعمل المعايرة",
+   "tag": "BUTTON",
+   "label": "اعمل المعايرة",
+   "id": ""
+  },
+  {
+   "key": "label:اعمل النسخة",
+   "tag": "BUTTON",
+   "label": "اعمل النسخة",
+   "id": ""
+  },
+  {
+   "key": "label:غيّر",
+   "tag": "BUTTON",
+   "label": "غيّر",
+   "id": ""
+  },
+  {
+   "key": "label:غيّر#2",
+   "tag": "BUTTON",
+   "label": "غيّر",
+   "id": ""
+  },
+  {
+   "key": "label:غيّر#3",
+   "tag": "BUTTON",
+   "label": "غيّر",
+   "id": ""
+  },
+  {
+   "key": "label:غيّر#4",
+   "tag": "BUTTON",
+   "label": "غيّر",
+   "id": ""
+  },
+  {
+   "key": "label:غيّر#5",
+   "tag": "BUTTON",
+   "label": "غيّر",
+   "id": ""
+  },
+  {
+   "key": "label:غيّر#6",
+   "tag": "BUTTON",
+   "label": "غيّر",
+   "id": ""
+  },
+  {
+   "key": "label:غيّر#7",
+   "tag": "BUTTON",
+   "label": "غيّر",
+   "id": ""
+  },
+  {
+   "key": "label:افحص من جديد (من غير كاش)",
+   "tag": "BUTTON",
+   "label": "افحص من جديد (من غير كاش)",
+   "id": ""
+  }
+ ]
+}

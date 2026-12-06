@@ -118,7 +118,9 @@ func (g *Gateway) registerRunbook(mux *http.ServeMux) {
 		want := r.URL.Query().Get("page")
 		pages := runbookPages()
 		if want == "" {
-			jsonOut(w, map[string]any{"ok": true, "pages": pages, "count": len(pages)})
+			// 45: the per-control lines travel with the pages, so the page paints them from this
+			// catalog and there is never a second copy in the HTML
+			jsonOut(w, map[string]any{"ok": true, "pages": pages, "count": len(pages), "elements": elemHelp()})
 			return
 		}
 		for _, p := range pages {
