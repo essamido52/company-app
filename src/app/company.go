@@ -125,6 +125,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		}
 		jsonOut(w, out)
 	})
+	g.registerChatStream(mux)
 	mux.HandleFunc("/api/chat/send", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Project, Text string

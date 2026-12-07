@@ -803,21 +803,22 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 				provs = append(provs, t.Provider)
 			}
 		}
-		msg := "كل المحاولات فشلت لأسباب مش حد استخدام."
+		// رقم واحد للمحاولات: العدد الفعلي اللي اتجرب، مش رقم لكل سبب
+		msg := "كل المحاولات فشلت بعد " + arPlural(len(tried), "محاولة", "محاولتين", "محاولات") + "."
 		if len(provs) > 0 {
 			msg += " المزودين اللي اتجربوا: " + strings.Join(provs, "، ") + "."
 		}
 		if netFails > 0 {
-			msg += " " + arPlural(netFails, "محاولة", "محاولتين", "محاولات") + " اتصالها بالمزود فشل (المزود مش موصول)."
+			msg += " السبب: اتصالنا بالمزود فشل (المزود مش موصول)."
 		}
 		if authFails > 0 {
-			msg += " المفتاح مرفوض في " + arPlural(authFails, "محاولة", "محاولتين", "محاولات") + " (401/403)."
+			msg += " السبب: المفتاح مرفوض (401/403)."
 		}
 		if bodyFails > 0 {
-			msg += " في " + arPlural(bodyFails, "محاولة", "محاولتين", "محاولات") + " المزود رد برد مش JSON."
+			msg += " السبب: المزود رد بصيغة مش مفهومة."
 		}
 		if otherFails > bodyFails {
-			msg += " وفي " + arPlural(otherFails-bodyFails, "محاولة", "محاولتين", "محاولات") + " المزود رجّع خطأ."
+			msg += " السبب: المزود رجّع خطأ."
 		}
 		switch {
 		case netFails > 0 && authFails == 0:

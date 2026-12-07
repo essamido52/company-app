@@ -29,6 +29,7 @@
 /api/chat/export-md
 /api/chat/history
 /api/chat/send
+/api/chat/stream
 /api/chat2/create
 /api/chat2/delete
 /api/chat2/file
@@ -37,6 +38,7 @@
 /api/chat2/rename
 /api/chat2/send
 /api/chat2/upload
+/api/check/halluc
 /api/clipboard/analyze
 /api/codeblocks
 /api/compress/stats
@@ -56,6 +58,7 @@
 /api/d/data-size
 /api/d/debate
 /api/d/deps
+/api/d/eng-tools
 /api/d/error-explain
 /api/d/explain
 /api/d/health
@@ -67,9 +70,6 @@
 /api/d/limit-bars
 /api/d/limit-bars/set
 /api/d/mktchannels
-/api/mkt/beacon
-/api/mkt/youtube
-/api/mkt/scope
 /api/d/mktchannels/check
 /api/d/mktchannels/generate
 /api/d/mktchannels/publish
@@ -80,12 +80,15 @@
 /api/d/personas/save
 /api/d/playground
 /api/d/playground/models
+/api/d/productivity
 /api/d/project-stats
 /api/d/prompts
 /api/d/prompts/render
 /api/d/prompts/save
 /api/d/provider-icon.svg
 /api/d/provider-icons
+/api/d/rafeeq-catalog
+/api/d/rafeeq-log
 /api/d/reset-calendar
 /api/d/retry-policy
 /api/d/settings/export
@@ -98,6 +101,8 @@
 /api/d/whatsnew/seen
 /api/decisions
 /api/depsaudit
+/api/design/brief
+/api/design/ideas
 /api/designrefs
 /api/designrefs/add
 /api/designrefs/check
@@ -116,6 +121,7 @@
 /api/doctext/status
 /api/edit
 /api/embeddings/status
+/api/engine/maxtokens
 /api/env
 /api/env/action
 /api/errors
@@ -178,6 +184,9 @@
 /api/mcp/enable
 /api/md/render
 /api/mentions/parse
+/api/mkt/beacon
+/api/mkt/scope
+/api/mkt/youtube
 /api/modelhealth
 /api/modelhealth/refresh
 /api/models/probe
@@ -207,10 +216,13 @@
 /api/plugin-tools
 /api/plugin-tools/run
 /api/pollinations
+/api/portable/export
+/api/portable/import
 /api/priority/clear
 /api/priority/list
 /api/priority/set
 /api/privacy-info
+/api/project/autobuild
 /api/project/clone
 /api/project/export-manifest
 /api/project/export-package
@@ -223,6 +235,8 @@
 /api/projects/import-folder
 /api/projects/import-zip
 /api/promptcompress
+/api/protocols/calibrate
+/api/protocols/calibration
 /api/provider/account-limit
 /api/provider/rotate
 /api/provider/terms
@@ -235,12 +249,11 @@
 /api/quick-ask
 /api/quickask/open
 /api/quickask/pending
-/api/runbook
-/api/design/ideas
-/api/design/brief
 /api/quota
 /api/quota/reset
 /api/quota/set
+/api/rafeeq/catalog
+/api/rafeeq/log
 /api/ratings
 /api/ratings/add
 /api/readme/gen
@@ -274,6 +287,7 @@
 /api/run/state
 /api/run/stop
 /api/run/stopall
+/api/runbook
 /api/runs/compare
 /api/schedule
 /api/schedule/tick
@@ -316,14 +330,6 @@
 /api/skills/toggle
 /api/skills/toggle-name
 /api/sources/check
-/api/check/halluc
-/api/d/productivity
-/api/project/autobuild
-/api/d/rafeeq-catalog
-/api/d/eng-tools
-/api/d/rafeeq-log
-/api/rafeeq/catalog
-/api/rafeeq/log
 /api/spec/approve
 /api/spec/generate
 /api/spec/get
@@ -331,6 +337,8 @@
 /api/specialize/recommend
 /api/specialize/record
 /api/specialize/stats
+/api/speech/support
+/api/speech/transcribe
 /api/status
 /api/store/export
 /api/store/list
@@ -344,11 +352,7 @@
 /api/teamroles
 /api/templates
 /api/templates/apply
-/api/tts
-/api/speech/support
-/api/speech/transcribe
 /api/tools
-/api/engine/maxtokens
 /api/tools/explain
 /api/tools/list
 /api/tools/run
@@ -358,6 +362,7 @@
 /api/tray
 /api/triggers
 /api/triggers/fire
+/api/tts
 /api/uiprefs
 /api/update/apply
 /api/update/check
@@ -385,7 +390,3 @@
 /v1/chat/completions
 /v1/embeddings
 /v1/models
-/api/portable/export
-/api/portable/import
-/api/protocols/calibrate
-/api/protocols/calibration

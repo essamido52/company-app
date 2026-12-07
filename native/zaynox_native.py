@@ -1117,7 +1117,7 @@ class HomePage(QWidget):
             # الحالة عربي بس، وكل حالات السيرفر لها مقابل عربي.
             ar = {"running": "شغال", "working": "شغال", "done": "خلص", "idle": "مستني", "pending": "مستني",
                   "waiting": "مستني", "failed": "فشل", "error": "خطأ", "stopped": "متوقف",
-                  "paused": "واقف مؤقت", "blocked": "معلّق محتاج قرار"}.get(st, st)
+                  "paused": "واقف مؤقت", "blocked": "معلّق محتاج قرار"}.get(st, "حالة غير معروفة")
             top.addWidget(Pill(ar, kind))
             if p.get("spec"):
                 top.addWidget(Pill("SPEC جاهزة" if p.get("approved") else "SPEC مستنية موافقتك", "ok" if p.get("approved") else "warn"))
@@ -1401,6 +1401,32 @@ class ChatPage(QWidget):
     def clear_no_provider(self):
         lbl = getattr(self, "_noProv", None)
         self._noProv = None
+        if lbl is not None:
+            try:
+                self.msgLay.removeWidget(lbl)
+                lbl.deleteLater()
+            except Exception:
+                pass
+
+    def stream_begin(self):
+        """فقاعة الشركة بتبدأ فاضية وتكبر مع الأجزاء."""
+        if getattr(self, "_streamLab", None) is not None:
+            return self._streamLab
+        lbl = QLabel("")
+        lbl.setObjectName("bubbleBot")
+        lbl.setWordWrap(True)
+        emoji_safe(lbl)
+        self.msgLay.addWidget(lbl)
+        self._streamLab = lbl
+        return lbl
+
+    def stream_add(self, piece):
+        lbl = self.stream_begin()
+        lbl.setText(lbl.text() + str(piece))
+
+    def stream_end(self):
+        lbl = getattr(self, "_streamLab", None)
+        self._streamLab = None
         if lbl is not None:
             try:
                 self.msgLay.removeWidget(lbl)
@@ -1769,7 +1795,11 @@ class PlanPage(QWidget):
                 col.addWidget(meta)
             cl.addLayout(col, 1)
             st = p.get("status", "pending")
-            cl.addWidget(Pill(f"{ar.get(st, st)} {st}", kind.get(st, "warn")))
+            # D08: الشارة كانت بتطبع الحالة الخام بالإنجليزي جنب العربي
+            ar_all = dict(ar)
+            ar_all.update({"failed": "فشل", "error": "خطأ", "stopped": "متوقف",
+                           "paused": "واقف مؤقت", "blocked": "معلّق محتاج قرار"})
+            cl.addWidget(Pill(ar_all.get(st, "حالة غير معروفة"), kind.get(st, "warn")))
             self.listLay.insertWidget(i, card)
 
 
@@ -2229,7 +2259,12 @@ class ModelsPage(QWidget):
                     hw.setWordWrap(True)
                     col.addWidget(hw)
                 row.addLayout(col, 1)
-                row.addWidget(Pill(str(it.get("status", "")), "ok" if it.get("status") == "متظبط" else "warn"))
+                # D08: نفس القاعدة — الحالة عربي بس، ولو رجعت إنجليزي بتتترجم قبل العرض
+                _st = str(it.get("status", ""))
+                _st_ar = {"ok": "متظبط", "ready": "متظبط", "installed": "متظبط", "missing": "مش متظبط",
+                          "not_installed": "مش متظبط", "idle": "مستني", "done": "خلص",
+                          "failed": "فشل", "error": "خطأ"}.get(_st, _st)
+                row.addWidget(Pill(_st_ar, "ok" if _st_ar == "متظبط" else "warn"))
                 sl.addLayout(row)
             noteS = QLabel("الاكتشاف قراءة بس من مسارات معروفة — مفيش أي تثبيت أو تغيير من غير زرار صريح منك.")
             noteS.setObjectName("projMeta")
@@ -2904,6 +2939,11 @@ class ResultsPage(QWidget):
         self.stSize.setText("الحجم دلوقتي: " + fmt_bytes((stats.get("plain_bytes") or 0) + (stats.get("packed_bytes") or 0)))
         self.stSaved.setText("اتوفر بالضغط: " + fmt_bytes(max(0, stats.get("saved_bytes") or 0)))
         self.stNote.setText(str(stats.get("note", "")))
+        _sm = getattr(self, "_stickyMsg", "")
+        if _sm:
+            self._stickyMsg = ""
+            self.msg.setText(_sm)
+            self.msg.show()
         if stats.get("_over_limit"):
             self.stNote.setText((self.stNote.text() + "  " if self.stNote.text() else "") +
                 "تحذير: المساحة عدّت " + str(warn_mb) + " ميجا (" + fmt_bytes(stats.get("_total_b")) + ") — دوس «اضغط القديم دلوقتي» عشان توفر مساحة")
@@ -3358,7 +3398,12 @@ class OpsPage(QWidget):
             parts.append("آخر تحديث " + str(st["updated"]))
         if status == "idle":
             parts.append("مفيش تشغيل شغال دلوقتي — أي أحداث تحت من تشغيل سابق")
-        self.stateLbl.setText(" · ".join(parts))
+        _sticky = getattr(self, "_stickyState", "")
+        if _sticky:
+            self._stickyState = ""
+            self.stateLbl.setText(_sticky)
+        else:
+            self.stateLbl.setText(" · ".join(parts))
         self.prog.setValue(int(100 * acc / tot) if tot else 0)
 
         while self.listLay.count() > 1:
@@ -3690,8 +3735,9 @@ class OpsPage(QWidget):
                 kind3, ar2 = "warn", "لسه مش مظبوط"
             else:
                 kind3 = {"running": "ok", "done": "ok", "idle": "warn", "blocked": "err", "error": "err", "failed": "err", "paused": "warn", "stopped": "warn"}.get(st2, "warn")
-                ar2 = {"running": "شغال", "done": "خلص", "idle": "مستني", "blocked": "متوقف", "error": "خطأ", "failed": "فشل", "paused": "متوقف مؤقتًا", "stopped": "متوقف"}.get(st2, st2)
-            top.addWidget(Pill(ar2 + " " + st2, kind3))
+                ar2 = {"running": "شغال", "done": "خلص", "idle": "مستني", "blocked": "متوقف", "error": "خطأ", "failed": "فشل", "paused": "متوقف مؤقتًا", "stopped": "متوقف"}.get(st2, "حالة غير معروفة")
+            # D08: الشارة كانت بتطبع «مستني idle» — العربي وبعده الحالة الخام.
+            top.addWidget(Pill(ar2, kind3))
             ol.addLayout(top)
             if op.get("detail"):
                 d = QLabel(op["detail"])
@@ -4295,6 +4341,7 @@ class MainWindow(QMainWindow):
     # قبل كده send_msg كان بينادي /api/chat/send على خيط الواجهة نفسه، فالنافذة كلها كانت
     # بتتجمد طول ما الموديل شغال (لحد 300 ثانية) وأي كليك ما بيعملش حاجة.
     sendDone = Signal(object)
+    chatDelta = Signal(str)
     planDone = Signal(object)
     # فشل أي نداء بيترجع لخيط الواجهة بالإشارة دي، مش يتنفذ على خيط العامل.
     apiError = Signal(str)
@@ -4318,6 +4365,10 @@ class MainWindow(QMainWindow):
         # غلاف واحد لكل زرار: أي دوسة لازم يبان لها رد على الشاشة في 5 ثواني،
         # مهما كان السبب (شبكة، مفتاح ناقص، سيرفر بطيء). مش إصلاح لكل زرار لوحده.
         QApplication.instance().installEventFilter(self)
+        # 69: الربط بالإشارة نفسها مش بحدث الماوس بس. الضغطة البرمجية (click)
+        # مابتبعثش MouseButtonPress، فكان فيه أزرار بترد ساعات وساعات لأ.
+        for pg in getattr(self, "pages", {}).values():
+            self._wire_page_buttons(pg)
         lay.addWidget(self.sidebar)
         lay.addWidget(self.stack, 1)
 
@@ -4357,6 +4408,7 @@ class MainWindow(QMainWindow):
         # الودجتس من غير خيط الواجهة (كانت بتطبع «different thread» وتقفل).
         global API_ERROR_HANDLER
         self.apiError.connect(self.on_api_error)
+        self.chatDelta.connect(self._on_chat_delta)
         API_ERROR_HANDLER = self.apiError.emit
         # 25: عنوان الصفحة الفرعي كان بيتزغط جنب مربع المشروع لحد ما يتقطع
         # (بقى عرضه 25 بكسل في صفحة الشات). بنشيله من صف العنوان وبنحطه تحته
@@ -4531,6 +4583,18 @@ class MainWindow(QMainWindow):
                 pass
 
     def goto(self, key):
+        pgx = self.pages.get(key)
+        if pgx is not None:
+            self._wire_page_buttons(pgx)
+        # سطر «جاري التنفيذ» مايفضلش معلّق على صفحة سبتها
+        old = getattr(self, "_zxStatusCur", None)
+        if old is not None:
+            try:
+                old.setText("")
+                old.hide()
+            except Exception:
+                pass
+            self._zxStatusCur = None
         self.current_key = key
         self.sidebar.set_active(key)
         pg = self.pages.get(key)
@@ -4571,6 +4635,17 @@ class MainWindow(QMainWindow):
     def _page_text(self, pg, skip=None):
         return " | ".join(l.text() for l in pg.findChildren(QLabel)
                           if l.text().strip() and l is not skip)
+
+    def _wire_page_buttons(self, pg):
+        """أي زرار في الصفحة، حتى اللي بيتبني وقت العرض، بيتربط بالإشارة مرة واحدة."""
+        for btn in pg.findChildren(QAbstractButton):
+            if getattr(btn, "_zxWired", False):
+                continue
+            btn._zxWired = True
+            try:
+                btn.clicked.connect(lambda _=False, b=btn: self._watch_button(b))
+            except Exception:
+                pass
 
     def _status_near(self, btn, pg):
         """سطر الحالة جنب الزرار اللي اتداس عليه، من غير ما يغيّر تصميم الصفحة.
@@ -4613,6 +4688,8 @@ class MainWindow(QMainWindow):
         # بعد كده لو مفيش أي تغيير في الصفحة، الرسالة بتتدرّج عند 5 و15.
         lab.setText("جاري التنفيذ…")
         self._place_status(lab, btn, pg)
+        # الرسم اللي بيحصل بعد الدوس مايغطّيش السطر
+        QTimer.singleShot(80, lambda: lab.isVisible() and lab.raise_())
         QTimer.singleShot(5000, lambda: self._slow_button(pg, name, before, 5))
         QTimer.singleShot(15000, lambda: self._slow_button(pg, name, before, 15))
 
@@ -4622,6 +4699,9 @@ class MainWindow(QMainWindow):
                 return
             lab = getattr(pg, "_zxStatusCur", None) or self.action_status(pg)
             if self._page_text(pg, skip=lab) != before:
+                # العملية خلصت أو الحالة اتغيّرت: «جاري التنفيذ» بيتشال فورًا
+                lab.setText("")
+                lab.hide()
                 return
             if secs <= 5:
                 msg = "لسه مستني رد…"
@@ -4883,12 +4963,18 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.ops.ghLbl.setText("التصدير فشل: " + str(e)[:80])
             return
-        from PySide6.QtWidgets import QFileDialog
-        path, _ = QFileDialog.getSaveFileName(self, "احفظ حزمة المشروع", p + "-package.zip", "ZIP (*.zip)")
-        if not path:
+        # 71: الحزمة بتتحفظ على طول في مجلد المشروع، والمسار بيظهر على الشاشة.
+        # الديالوج كان بيخلّي الزرار يبان صامت لما مابيفتحش.
+        out_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+        if not os.path.isdir(out_dir):
+            out_dir = os.path.expanduser("~")
+        path = os.path.join(out_dir, p + "-package.zip")
+        try:
+            with open(path, "wb") as f:
+                f.write(data)
+        except Exception as e:
+            self.ops.ghLbl.setText("التصدير فشل: " + str(e)[:80])
             return
-        with open(path, "wb") as f:
-            f.write(data)
         self.ops.ghLbl.setText("اتحفظت: " + path + " (" + str(len(data) // 1024) + " كيلو)")
 
     def github_save_token(self, tok):
@@ -5024,11 +5110,18 @@ class MainWindow(QMainWindow):
         self.refresh_all() if hasattr(self, "refresh_all") else None
 
     def weekly_report(self):
+        # 72: الديالوج كان بيعلّق الزرار. النتيجة بتظهر على الشاشة والملف بيتحفظ.
+        self.status.summary.setText("بجهّز ملخص الأسبوع…")
+        QApplication.processEvents()
         r = api("/api/report/weekly", timeout=20)
-        if r and r.get("path"):
-            QMessageBox.information(self, "ملخص الأسبوع", str(r.get("content", ""))[:3000] + "\n\nالملف: " + str(r["path"]))
+        if r is None:
+            self.status.summary.setText(api_fail_text("/api/report/weekly", next_step="دوس تاني، ولو كرر افتح صفحة الحالة."))
+            return
+        if r.get("path"):
+            body = str(r.get("content", ""))[:600]
+            self.status.summary.setText("ملخص الأسبوع اتحفظ في " + str(r["path"]) + "\n" + body)
         else:
-            QMessageBox.warning(self, "ملخص الأسبوع", "التقرير فشل")
+            self.status.summary.setText("ملخص الأسبوع ماطلعش: " + str(r.get("error") or "السيرفر مارجّعش تقرير")[:200])
 
     def send_feedback(self, rating, note):
         r = api("/api/feedback", {"project": self.current_project or "", "rating": rating, "note": note}, timeout=10)
@@ -5160,22 +5253,78 @@ class MainWindow(QMainWindow):
         self._sending = True
         self.chat.clear_error()
         self.chat.show_pending(text)
+        self.chat.stream_begin()
 
         def work():
-            r = api("/api/chat/send", {"Project": proj, "Text": text}, timeout=300)
-            # نسخة من خطأ النداء ده نفسه، مش حالة عامة ممكن يتغيّرها خيط تاني
+            # D03: الرد بيتبعت على أجزاء، فالفقاعة بتكبر وهو نازل
+            r = self._stream_send(proj, text)
+            if r is None:
+                # المسار الجديد ماوصلش: نرجع للمسار العادي بدل ما الرسالة تضيع
+                r = api("/api/chat/send", {"Project": proj, "Text": text}, timeout=300)
             self.sendDone.emit((r, dict(LAST_ERROR)))
 
         threading.Thread(target=work, name="zx-chat-send", daemon=True).start()
+
+    def _stream_send(self, proj, text):
+        """بيقرأ رد الشركة وهو نازل، ويرجّع dict فيه reply أو None لو المسار مش متاح."""
+        import json as _json
+        payload = _json.dumps({"Project": proj, "Text": text}).encode("utf-8")
+        # بنطلب الرد كـSSE صريح، فالسيرفر يبعته أجزاء وهو نازل
+        req = urllib.request.Request(BASE + "/api/chat/stream", data=payload,
+                                     headers={"Content-Type": "application/json",
+                                              "Accept": "text/event-stream"})
+        reply = ""
+        got_any = False
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    d = line[5:].strip()
+                    if not d or d == "[DONE]":
+                        continue
+                    try:
+                        obj = _json.loads(d)
+                    except Exception:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    if obj.get("choices"):
+                        piece = ((obj["choices"][0].get("delta") or {}).get("content") or "")
+                        if piece:
+                            got_any = True
+                            reply += piece
+                            self.chatDelta.emit(piece)
+                    elif obj.get("reply"):
+                        cand = str(obj["reply"])
+                        # الحدث الأخير فيه الرد كامل: بناخد الأطول (الأجزاء اللي قبله)
+                        if len(cand) >= len(reply):
+                            reply = cand
+                        got_any = True
+                    elif obj.get("error"):
+                        return None
+        except Exception:
+            return None
+        if not got_any and not reply:
+            return None
+        return {"reply": reply}
+
+    def _on_chat_delta(self, piece):
+        try:
+            self.chat.stream_add(piece)
+        except Exception:
+            pass
 
     def _on_send_done(self, payload):
         """بيتنفذ على خيط الواجهة بعد ما الرد يوصل."""
         r, err = payload if isinstance(payload, tuple) else (payload, None)
         self._sending = False
         self.chat.clear_pending()
+        self.chat.stream_end()
         if r is None:
             # لو الفقاعة فيها سبب الفشل، السطر تحت مايكررش نفس السبب
-            self.chat.show_error("الرد مجاش. لو كرر، ابعت تاني.")
+            self.chat.show_error("مفيش رد من السيرفر — جرّب تاني.")
         elif r.get("error"):
             # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
             self.chat.clear_error()
@@ -5190,19 +5339,30 @@ class MainWindow(QMainWindow):
         self.res.show_file(path, text if err is None else ("خطأ: " + str(err)), ok=err is None)
 
     def store_pack(self):
+        self.res.msg.setText("بضغط الملفات القديمة…")
+        QApplication.processEvents()
         r = api("/api/store/pack", {}, timeout=60)
-        if r and not r.get("error"):
-            self.res.msg.setText("اتضغط " + str(r.get("packed_files", 0)) + " ملف: من " + fmt_bytes(r.get("original_bytes")) + " لـ " + fmt_bytes(r.get("packed_bytes")))
+        if r is None:
+            msg = api_fail_text("/api/store/pack", next_step="دوس تاني، ولو كرر افتح صفحة الحالة.")
+        elif r.get("error"):
+            msg = "فشل الضغط: " + str(r.get("error"))
         else:
-            self.res.msg.setText("فشل الضغط: " + str((r or {}).get("error", "")))
+            msg = ("اتضغط " + str(r.get("packed_files", 0)) + " ملف: من " +
+                   fmt_bytes(r.get("original_bytes")) + " لـ " + fmt_bytes(r.get("packed_bytes")))
+        self.res.msg.setText(msg)
+        self.res._stickyMsg = msg
         self.refresh()
 
     def store_export(self):
         r = api("/api/store/export", {}, timeout=60)
-        if r and not r.get("error"):
-            self.res.msg.setText("اتطلع " + str(r.get("exported", 0)) + " ملف مقروء في " + str(r.get("folder", "")))
+        if r is None:
+            msg = api_fail_text("/api/store/export", next_step="دوس تاني، ولو كرر افتح صفحة الحالة.")
+        elif r.get("error"):
+            msg = "فشل التصدير: " + str(r.get("error"))
         else:
-            self.res.msg.setText("فشل التصدير: " + str((r or {}).get("error", "")))
+            msg = "اتطلع " + str(r.get("exported", 0)) + " ملف مقروء في " + str(r.get("folder", ""))
+        self.res.msg.setText(msg)
+        self.res._stickyMsg = msg
         self.refresh()
 
     def settings_save(self):
@@ -5269,8 +5429,16 @@ class MainWindow(QMainWindow):
             self.status.summary.setText("الفحص فشل: " + str((rep or {}).get("error", "مفيش رد")))
 
     def upd_rollback(self):
+        m = "بسترجع النسخة القديمة…"
+        self.sett.updMsg.setText(m)
+        QApplication.processEvents()
         r = api("/api/update/rollback", {}, timeout=30)
-        self.sett.updMsg.setText(str((r or {}).get("ok") or (r or {}).get("error") or "تم"))
+        m = str((r or {}).get("ok") or (r or {}).get("error") or "تم")
+        if r is None:
+            m = "مفيش رد من السيرفر — جرّب تاني."
+        self.sett.updMsg.setText(m)
+        # النتيجة تفضل ظاهرة بعد ما الصفحة تترسم تاني
+        self.sett._sticky = m
         self.refresh()
 
     def diag_download(self):
@@ -5297,12 +5465,23 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def run_action(self, action):
+        # 70: الأمر كان بيسكت لما ينجح، فالزرار يبان كأنه مابيعملش حاجة
+        said = {"start": "بدأنا التشغيل.", "pause": "التشغيل واقف مؤقتًا. تقدر تكمّل في أي وقت.",
+                "resume": "التشغيل كمّل.", "stop": "المشروع اتوقف. الشغل المحفوظ زي ما هو.",
+                "stopall": "كل حاجة اتوقفت. الشغل المحفوظ زي ما هو."}.get(action, "تم.")
         if not self.current_project and action != "stopall":
             self.ops.stateLbl.setText("اختار مشروع الأول")
             return
+        self.ops.stateLbl.setText("جاري التنفيذ…")
+        QApplication.processEvents()
         r = api("/api/run/" + action, {"Project": self.current_project}, timeout=30)
-        if not r or r.get("error"):
-            self.ops.stateLbl.setText("فشل: " + str((r or {}).get("error", "مفيش رد"))[:200])
+        if r is None or r.get("error"):
+            self.ops.stateLbl.setText(api_fail_text("/api/run/" + action, next_step="دوس تاني، ولو كرر افتح صفحة الحالة."))
+        else:
+            note = str((r or {}).get("message") or (r or {}).get("note") or "").strip()
+            msg = said + (" " + note if note else "")
+            self.ops.stateLbl.setText(msg)
+            self.ops._stickyState = msg
         self._last_refresh_sig = None
         self.refresh()
 
