@@ -44,7 +44,7 @@ func (g *Gateway) rafeeqHandler() http.Handler {
 	mux.HandleFunc("/api/rafeeq/catalog", g.handleRafeeqCatalog) // 220: names only, behind the gate
 	mux.HandleFunc("/api/account/add", g.handleAdd)
 	mux.HandleFunc("/api/account/delete", g.handleDelete)
-	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, g.versionPayload()) })
 	mux.HandleFunc("/api/update/check", g.handleUpdateCheck)
 	mux.HandleFunc("/api/update/apply", g.handleUpdateApply)
 	mux.HandleFunc("/api/update/rollback", g.handleUpdateRollback)

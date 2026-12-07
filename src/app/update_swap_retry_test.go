@@ -38,6 +38,10 @@ func TestStagedSwapIsRetriedOnStart(t *testing.T) {
 	oldSpawn := spawnDetachedFn
 	spawnDetachedFn = func(script string) error { spawned = append(spawned, script); return nil }
 	defer func() { spawnDetachedFn = oldSpawn }()
+	exits := 0
+	oldExit := exitFn
+	exitFn = func(code int) { exits++ }
+	defer func() { exitFn = oldExit }()
 
 	g.appliedVersion = "0.12.74"
 	g.reconcileInstall()
@@ -50,11 +54,21 @@ func TestStagedSwapIsRetriedOnStart(t *testing.T) {
 	g.mu.Lock()
 	line, tries := g.lastApply, g.swapTries
 	g.mu.Unlock()
-	if strings.Contains(line, "اتثبت") || !strings.Contains(line, "بيحاول") {
-		t.Fatalf("the panel must say it is trying again, not that it installed: %q", line)
+	if strings.Contains(line, "اتثبت") || !strings.Contains(line, "بيعيد التبديل") {
+		t.Fatalf("the panel must say it is swapping again, not that it installed: %q", line)
 	}
 	if tries != 1 {
 		t.Fatalf("the attempt counter must move, got %d", tries)
+	}
+	// the retry must hand the process over exactly like the first hand-off does
+	if exits != 1 {
+		t.Fatalf("a retry must close the app so the helper can replace the files, exits=%d", exits)
+	}
+	g.mu.Lock()
+	applied := g.appliedVersion
+	g.mu.Unlock()
+	if applied != "0.12.74" {
+		t.Fatalf("the retry must record the hand-off it made, got %q", applied)
 	}
 
 	// after three attempts it stops retrying and reports the honest failure
@@ -99,6 +113,9 @@ func TestStagedSwapRetriesWithLabelVersions(t *testing.T) {
 	oldSpawn := spawnDetachedFn
 	spawnDetachedFn = func(string) error { spawned++; return nil }
 	defer func() { spawnDetachedFn = oldSpawn }()
+	oldExit := exitFn
+	exitFn = func(int) {}
+	defer func() { exitFn = oldExit }()
 	g.appliedVersion = "native-win-74"
 	g.reconcileInstall()
 	if spawned != 1 {
@@ -132,6 +149,9 @@ func TestStaleStagingIsNotRetried(t *testing.T) {
 	oldSpawn := spawnDetachedFn
 	spawnDetachedFn = func(string) error { spawned++; return nil }
 	defer func() { spawnDetachedFn = oldSpawn }()
+	oldExit := exitFn
+	exitFn = func(int) {}
+	defer func() { exitFn = oldExit }()
 
 	g.appliedVersion = "0.12.74"
 	g.reconcileInstall()
@@ -164,6 +184,10 @@ func TestStagedSwapRetriedWithoutHandoffFlag(t *testing.T) {
 	oldSpawn := spawnDetachedFn
 	spawnDetachedFn = func(script string) error { spawned = append(spawned, script); return nil }
 	defer func() { spawnDetachedFn = oldSpawn }()
+	exits := 0
+	oldExit := exitFn
+	exitFn = func(code int) { exits++ }
+	defer func() { exitFn = oldExit }()
 
 	// (أ) staged bundle with a different label and no hand-off flag at all
 	staging := install + ".new"
@@ -178,8 +202,11 @@ func TestStagedSwapRetriedWithoutHandoffFlag(t *testing.T) {
 	g.mu.Lock()
 	tries, line := g.swapTries, g.lastApply
 	g.mu.Unlock()
-	if tries != 1 || !strings.Contains(line, "بيحاول") {
+	if tries != 1 || !strings.Contains(line, "بيعيد التبديل") {
 		t.Fatalf("the attempt must be recorded: tries=%d line=%q", tries, line)
+	}
+	if exits != 1 {
+		t.Fatalf("the retry must close the app so the helper can replace the files, exits=%d", exits)
 	}
 
 	// (ب) a broken bundle (no exe inside) is ignored and removed, no helper is started
@@ -219,5 +246,42 @@ func TestStagedSwapRetriedWithoutHandoffFlag(t *testing.T) {
 	g.mu.Unlock()
 	if !strings.Contains(line, "فشل التبديل") {
 		t.Fatalf("after the cap the panel must say the swap failed plainly: %q", line)
+	}
+}
+
+// A complete staged bundle without a version label must still be tried: the bundle is the
+// evidence, and refusing to look at it because a small label file is missing is exactly
+// the "zero attempts" the Windows swap test hit.
+func TestStagedBundleWithoutLabelIsTried(t *testing.T) {
+	oldV := Version
+	Version = "native-win-65"
+	defer func() { Version = oldV }()
+	g, err := newTestGateway(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	install := filepath.Join(root, "Zaynox")
+	os.MkdirAll(filepath.Join(install, "_internal"), 0o755)
+	exe := filepath.Join(install, "_internal", "zaynox-backend.exe")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	oldExe := exePathFn
+	exePathFn = func() (string, error) { return exe, nil }
+	defer func() { exePathFn = oldExe }()
+	staging := install + ".new"
+	os.MkdirAll(filepath.Join(staging, "_internal"), 0o755)
+	os.WriteFile(filepath.Join(staging, "_internal", "zaynox-backend.exe"), []byte("new"), 0o755)
+	spawned := 0
+	oldSpawn := spawnDetachedFn
+	spawnDetachedFn = func(string) error { spawned++; return nil }
+	defer func() { spawnDetachedFn = oldSpawn }()
+	oldExit := exitFn
+	exitFn = func(int) {}
+	defer func() { exitFn = oldExit }()
+
+	g.appliedVersion = ""
+	g.reconcileInstall()
+	if spawned != 1 {
+		t.Fatalf("a complete bundle without a label must be tried, spawns=%d", spawned)
 	}
 }

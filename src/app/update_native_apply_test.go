@@ -245,7 +245,7 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 		"StartsWith('" + filepath.Join(dir, "Zaynox") + `\')`, // every process running from this install
 		`cd /d "%TEMP%"`,                          // never run from inside the folder being replaced
 		"swap helper started",                     // the very first line proves the helper ran at all
-		"waiting for the running app to exit",     // it waits for the process, it does not race it
+		"waiting for the window to exit", // the window, not just the engine: the files are its     // it waits for the process, it does not race it
 		"backing up the current bundle to .prev",  // the old bundle is copied, not moved
 		"copying the new files over the old ones", // file by file, so a locked folder cannot stop it
 		"copying the exe last",

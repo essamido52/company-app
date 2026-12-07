@@ -597,19 +597,92 @@ def api_text(path, timeout=10):
 BACKEND_PROC = None
 
 
+def install_version():
+    """النسخة المكتوبة في مجلد التثبيت.
+
+    المساعد بيسيب .zaynox-version جنب Zaynox.exe بعد أي تبديل، فالنافذة تعرف
+    النسخة اللي المفروض تكون شغالة من غير ما تسأل باك-إند ممكن يكون قديم.
+    """
+    try:
+        base = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+                else os.path.dirname(os.path.abspath(__file__)))
+    except Exception:
+        return ""
+    for cand in (os.path.join(base, ".zaynox-version"),
+                 os.path.join(base, "_internal", ".zaynox-version")):
+        try:
+            with open(cand, "r", encoding="utf-8") as f:
+                v = f.read().strip()
+            if v:
+                return v
+        except OSError:
+            continue
+    return ""
+
+
+def backend_is_stale(expected, answered):
+    """باكاند بيرد بنسخة غير اللي في مجلد التثبيت = باك-إند قديم معلّق على البورت."""
+    expected, answered = str(expected or "").strip(), str(answered or "").strip()
+    return bool(expected) and bool(answered) and expected != answered
+
+
+def kill_install_backends():
+    """يقتل أي zaynox-backend.exe شغال من مجلد التثبيت (مش أي باك-إند على الجهاز)."""
+    if os.name != "nt":
+        return 0
+    try:
+        base = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+                else os.path.dirname(os.path.abspath(__file__)))
+    except Exception:
+        return 0
+    if not base:
+        return 0
+    ps = ("$ErrorActionPreference='SilentlyContinue'; "
+          "$n=0; "
+          "Get-Process zaynox-backend | Where-Object { $_.Path -and $_.Path.StartsWith('" +
+          base.replace("'", "''") + "') } | ForEach-Object { $n++; Stop-Process -Id $_.Id -Force }; "
+          "$n")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
+                              "-Command", ps], capture_output=True, text=True, timeout=20)
+        return int((out.stdout or "0").strip() or 0)
+    except Exception as e:
+        logline("kill stale backend failed: " + str(e))
+        return 0
+
+
 def backend_start_sync(bp, preferred):
     """Attach to a running engine or launch the bundled one. Returns result dict."""
     global PORT, BASE, BACKEND_PROC
     logline("backend start: bp=%s preferred=%s" % (bp, preferred))
-    if api("/api/version", timeout=2) is not None:
-        logline("attach: engine already answering on " + str(preferred))
-        return {"ok": True, "port": str(preferred), "attached": True}
+    expected = install_version()
+    v = api("/api/version", timeout=2)
+    if v is not None:
+        answered = str((v or {}).get("version") or "")
+        if backend_is_stale(expected, answered):
+            # the new window must never talk to the previous install's engine: it holds
+            # the port, answers with the old version, and the panel then says "up to date"
+            logline("stale engine on " + str(preferred) + ": answers " + answered +
+                    ", install is " + expected + " — killing it")
+            killed = kill_install_backends()
+            logline("stale engine killed: " + str(killed))
+        else:
+            logline("attach: engine already answering on " + str(preferred))
+            return {"ok": True, "port": str(preferred), "attached": True}
     if not bp or not os.path.exists(bp):
         logline("no backend binary found")
         return {"ok": False, "error": "backend binary not found"}
     for port in range(int(preferred), int(preferred) + 10):
         p = str(port)
-        if api("/api/version", timeout=1, port=p) is not None:
+        probe = api("/api/version", timeout=1, port=p)
+        if probe is not None:
+            answered = str((probe or {}).get("version") or "")
+            if backend_is_stale(expected, answered):
+                # the kill above may have failed (protected process, or it restarted):
+                # never attach to the previous install's engine, skip the port instead
+                logline("port " + p + " still answered by a stale engine (" + answered +
+                        " vs " + expected + ") — skipping it")
+                continue
             PORT, BASE = p, "http://127.0.0.1:" + p
             logline("attach: engine answering on " + p)
             return {"ok": True, "port": p, "attached": True}
@@ -621,6 +694,8 @@ def backend_start_sync(bp, preferred):
             except OSError:
                 pass
             env = dict(os.environ, COMPANYAPP_NOBROWSER="1", COMPANYAPP_PORT=p, COMPANYAPP_HOME=home)
+            if expected:
+                env["COMPANYAPP_SHELL_VERSION"] = expected
             proc = subprocess.Popen([bp], env=env, stdout=logf, stderr=subprocess.STDOUT)
         except OSError as e:
             logline("launch failed on " + p + ": " + str(e))
@@ -638,6 +713,20 @@ def backend_start_sync(bp, preferred):
         if started:
             BACKEND_PROC = proc
             logline("engine started on " + p)
+            # أول تشغيل على تثبيت نضيف مفيش فيه .zaynox-version: بنسجّل نسخة الباك-إند
+            # اللي إحنا شغّليناه بنفسنا، فالإقلاع اللي بعده يعرف يفرّق القديم من الجديد
+            if not expected:
+                try:
+                    here = api("/api/version", timeout=1, port=p) or {}
+                    ver = str(here.get("version") or "").strip()
+                    base = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+                            else os.path.dirname(os.path.abspath(__file__)))
+                    if ver and base:
+                        with open(os.path.join(base, ".zaynox-version"), "w", encoding="utf-8") as f:
+                            f.write(ver)
+                        logline("recorded the install version: " + ver)
+                except OSError as e:
+                    logline("could not record the install version: " + str(e))
             return {"ok": True, "port": p, "attached": False}
         try:
             proc.terminate()

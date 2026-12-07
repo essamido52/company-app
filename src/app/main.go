@@ -290,8 +290,8 @@ func (g *Gateway) reconcileInstall() {
 	// the flag (or whose swap failed before the flag was written) tried the swap exactly
 	// once and then never again, with the finished bundle sitting right there.
 	if was == "" {
-		if g.retryStagedSwap() {
-			g.retryLine()
+		if ok, staged := g.retryStagedSwap(); ok {
+			g.retryLine(staged)
 			return
 		}
 		return
@@ -303,10 +303,11 @@ func (g *Gateway) reconcileInstall() {
 		}
 		g.lastApply, g.lastApplyAt = "اتثبت "+Version+" الساعة "+at.Format("15:04"), at
 		g.updateLog("install confirmed: running " + Version + " (handed off at " + at.Format("15:04") + ")")
-	} else if g.retryStagedSwap() {
+	} else if ok, staged := g.retryStagedSwap(); ok {
 		// the staged bundle is still on disk and this build is older: run the helper
 		// again instead of leaving the update lost until the owner does something
-		g.retryLine()
+		g.retryLine(staged)
+		return
 	} else {
 		// The swap was handed off but this process came up on the OLD build. Saying
 		// nothing here left the panel showing "اتثبت <new>" from before the exit,
@@ -321,70 +322,98 @@ func (g *Gateway) reconcileInstall() {
 	g.saveState()
 }
 
-// retryLine records one more attempt on the panel and in the log.
-func (g *Gateway) retryLine() {
+// versionPayload is what /api/version answers. When the window tells us which build it
+// is, that is what "version" reports: a window that started on the new files must never
+// show the old number just because a stale engine from the previous install is still
+// answering. The engine's own version always travels with it, and a mismatch is logged,
+// so a held port shows up as a line instead of as "you are already up to date".
+func (g *Gateway) versionPayload() map[string]string {
+	out := map[string]string{"version": Version, "backend_version": Version}
+	shell := strings.TrimSpace(os.Getenv("COMPANYAPP_SHELL_VERSION"))
+	if shell == "" {
+		return out
+	}
+	out["version"] = shell
+	if shell != Version {
+		g.updateLog("version mismatch: the window is " + shell + " and this engine is " + Version)
+	}
+	return out
+}
+
+// retryLine records one more attempt, then hands this process over to the helper exactly
+// like the first hand-off does. The helper needs these files released before it can
+// replace them: a retry that leaves the program open makes the helper wait for something
+// that is never going to happen, which is how every retry failed on Windows.
+func (g *Gateway) retryLine(staged string) {
 	g.swapTries++
-	g.lastApply = "التحديث لسه متجهّز — بيحاول يبدّل تاني لوحده (محاولة " + fmt.Sprint(g.swapTries) + " من 3)"
+	g.lastApply = "التحديث لسه متجهّز — بيعيد التبديل دلوقتي (محاولة " + fmt.Sprint(g.swapTries) + " من 3)"
 	g.lastApplyAt = g.now()
-	g.updateLog("retrying the staged swap (attempt " + fmt.Sprint(g.swapTries) + ")")
+	if staged != "" {
+		g.appliedVersion, g.appliedAt = staged, g.now()
+	}
+	g.updateLog("retrying the staged swap (attempt " + fmt.Sprint(g.swapTries) + ") — closing so the helper can replace the files")
 	g.saveState()
+	exitFn(0)
+	// only reached when something refused to close (a test fake, or a caller that cannot
+	// exit): say so and leave the attempt to the next start instead of spinning
+	g.updateLog("could not close the app for the retry — the attempt is left to the next start")
 }
 
 // retryStagedSwap puts the staged bundle in place again when this build is still older
 // than what was staged. A swap that failed once used to lose the update until the owner
 // did something by hand; now every start tries again, up to three times, and then says so.
-func (g *Gateway) retryStagedSwap() bool {
+func (g *Gateway) retryStagedSwap() (bool, string) {
 	if g.swapTries >= 3 {
 		g.updateLog("retry skipped: the three attempts are used up")
-		return false
+		return false, ""
 	}
 	exe, err := exePathFn()
 	if err != nil || exe == "" {
 		g.updateLog("retry skipped: the running exe path is unknown")
-		return false
+		return false, ""
 	}
 	dir := filepath.Dir(exe)
 	if strings.EqualFold(filepath.Base(dir), "_internal") {
 		dir = filepath.Dir(dir)
 	}
 	staging := dir + ".new"
-	latest, err := os.ReadFile(filepath.Join(staging, stagedVersionFile))
-	if err != nil {
-		// naming the path is the whole point: a bundle in another folder, or one without
-		// its version label, looks exactly like "nothing staged" from the outside
-		g.updateLog("retry skipped: no staged bundle at " + filepath.Join(staging, stagedVersionFile) + ": " + err.Error())
-		return false
-	}
-	// any staged bundle that is not this build is worth another try: version labels are
-	// not always semver (native-win-74, 0.12.74), so an equality check is the honest one
-	// and the three-attempt cap is what stops a loop
-	staged := strings.TrimSpace(string(latest))
-	if staged == "" {
-		// an unreadable label cannot be trusted: drop the bundle and keep running
-		g.dropStaged(staging, "لابل النسخة مش مقروء")
-		return false
-	}
-	if staged == Version {
-		g.updateLog("retry skipped: the staged bundle is this running build (" + staged + ")")
-		return false
+	// the bundle itself is the evidence: a label that is missing is not a reason to ignore
+	// a complete bundle, and a bundle that is not on disk at all is named with its path so
+	// "read the wrong folder" cannot look like "nothing staged"
+	if fi, err := os.Stat(staging); err != nil || !fi.IsDir() {
+		g.updateLog("retry skipped: no staged bundle at " + staging + ": " + fmt.Sprint(err))
+		return false, ""
 	}
 	// a staged bundle without the running exe can never be swapped in: drop it
 	// instead of starting a helper that is bound to fail
 	if !stagedHasFile(staging, filepath.Base(exe)) {
 		g.dropStaged(staging, "ناقص "+filepath.Base(exe))
-		return false
+		return false, ""
+	}
+	// any staged bundle that is not this build is worth another try: version labels are
+	// not always semver (native-win-74, 0.12.74), so an equality check is the honest one
+	// and the three-attempt cap is what stops a loop
+	staged := ""
+	if b, err := os.ReadFile(filepath.Join(staging, stagedVersionFile)); err == nil {
+		staged = strings.TrimSpace(string(b))
+	} else {
+		g.updateLog("retry: the bundle has no version label (" + err.Error() + ") — trying it anyway")
+	}
+	if staged == Version {
+		g.updateLog("retry skipped: the staged bundle is this running build (" + staged + ")")
+		return false, ""
 	}
 	g.updateLog("retrying the staged swap: bundle " + staged + " at " + staging)
 	script, err := writeSwapScript(dir, staging, exe)
 	if err != nil {
 		g.updateLog("retry: could not write the swap helper: " + err.Error())
-		return false
+		return false, ""
 	}
 	if err := spawnDetachedFn(script); err != nil {
 		g.updateLog("retry: could not start the swap helper: " + err.Error())
-		return false
+		return false, ""
 	}
-	return true
+	return true, staged
 }
 
 // dropStaged removes a staged bundle that cannot be swapped in, so every later start
@@ -526,7 +555,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.regAPI(mux, "/api/update/interval", g.handleUpdateInterval)
 	g.regAPI(mux, "/api/update/retry", g.handleUpdateRetry)
 	g.regAPI(mux, "/api/update/selftest", g.handleUpdateSelfTest)
-	g.regAPI(mux, "/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, map[string]string{"version": Version}) })
+	g.regAPI(mux, "/api/version", func(w http.ResponseWriter, r *http.Request) { jsonOut(w, g.versionPayload()) })
 	g.regAPI(mux, "/api/diag", g.handleDiag)
 	g.regAPI(mux, "/api/selfcheck", g.handleSelfCheck)
 	g.regAPI(mux, "/api/diagnostics/config", g.handleDiagConfig)

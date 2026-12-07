@@ -1486,11 +1486,24 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"cd /d \"%TEMP%\"",
 		// this line is the proof the helper ran at all
 		"echo %DATE% %TIME% swap helper started >> " + logq,
-		"echo %DATE% %TIME% waiting for the running app to exit (pid " + pid + ") >> " + logq,
+		// the window is what the owner sees, and it is the process whose files have to be
+		// released: waiting only for the engine left the helper spinning while the window
+		// stayed open. The window pid is used only when it really is Zaynox.exe, so a
+		// backend started from a terminal never makes the helper wait for that terminal.
+		"set WINPID=" + ppid,
+		"tasklist /FI \"PID eq %WINPID%\" /NH 2>nul | find /I \"Zaynox.exe\" >nul",
+		"if errorlevel 1 set WINPID=0",
+		"echo %DATE% %TIME% waiting for the window to exit (window pid %WINPID%, engine pid " + pid + ") >> " + logq,
 		"set WAITN=0",
 		":waitpid",
+		"set BUSY=0",
 		"tasklist /FI \"PID eq " + pid + "\" /NH 2>nul | find \"" + pid + "\" >nul",
-		"if errorlevel 1 goto pidgone",
+		"if not errorlevel 1 set BUSY=1",
+		"if \"%WINPID%\"==\"0\" goto waitcheck",
+		"tasklist /FI \"PID eq %WINPID%\" /NH 2>nul | find \"%WINPID%\" >nul",
+		"if not errorlevel 1 set BUSY=1",
+		":waitcheck",
+		"if %BUSY%==0 goto pidgone",
 		"set /a WAITN+=1",
 		"if %WAITN% GEQ 240 goto pidgone",
 		"ping -n 2 127.0.0.1 >nul",
@@ -1499,7 +1512,9 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% the app exited, waits used %WAITN% >> " + logq,
 		"echo %DATE% %TIME% stopping anything still running from the install folder >> " + logq,
 		"taskkill /PID " + pid + " /F >> " + logq + " 2>&1",
-		"taskkill /PID " + ppid + " /T /F >> " + logq + " 2>&1",
+		"if \"%WINPID%\"==\"0\" goto nokillwin",
+		"taskkill /PID %WINPID% /T /F >> " + logq + " 2>&1",
+		":nokillwin",
 		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('` + installDir + `\') } | Stop-Process -Force" >> ` + logq + ` 2>&1`,
 		"ping -n 2 127.0.0.1 >nul",
 		"echo %DATE% %TIME% backing up the current bundle to .prev >> " + logq,
@@ -1512,6 +1527,25 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"if errorlevel 1 goto again",
 		"echo %DATE% %TIME% copying the exe last >> " + logq,
 		"copy /Y \"" + filepath.Join(staging, exeRel) + "\" \"" + filepath.Join(installDir, exeRel) + "\" >> " + logq + " 2>&1",
+		// A stale engine from this folder keeps the port and answers with the old
+		// version: the new window then looks up to date forever. Kill it by path
+		// (never every backend on the machine), wait for the port to come free, and
+		// carry on after a bounded wait with the reason in the log.
+		"echo %DATE% %TIME% stopping any engine still running from this folder >> " + logq,
+		"set KBE=0",
+		":killbe",
+		"powershell -NoProfile -Command \"$ErrorActionPreference='SilentlyContinue'; $p=@(Get-Process zaynox-backend | Where-Object { $_.Path -and $_.Path.StartsWith('" + installDir + "\\') }); if ($p.Count -gt 0) { $p | Stop-Process -Force; exit 1 } else { exit 0 }\" >> " + logq + " 2>&1",
+		"if not errorlevel 1 goto befree",
+		"set /a KBE+=1",
+		"if %KBE% GEQ 20 goto bestuck",
+		"ping -n 2 127.0.0.1 >nul",
+		"goto killbe",
+		":befree",
+		"echo %DATE% %TIME% the port is free, no engine from this folder is running >> " + logq,
+		"goto startnew",
+		":bestuck",
+		"echo %DATE% %TIME% an engine from this folder is still running after %KBE% tries (the port may still be held) — starting the new build anyway >> " + logq,
+		":startnew",
 		"echo %DATE% %TIME% starting the new build >> " + logq,
 		"start \"\" \"" + shell + "\"",
 		"echo %DATE% %TIME% checking the new build is still running after 20 seconds >> " + logq,
