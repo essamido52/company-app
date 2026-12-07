@@ -92,6 +92,7 @@ jobs:
           $env:COMPANYAPP_HOME = $home2
           # the window writes what it measured into %COMPANYAPP_HOME%: the sidebar width and every row
           $env:ZAYNOX_LAYOUT_DEBUG = '1'
+          $env:COMPANYAPP_PORT = '8897'
 
           Add-Type -AssemblyName System.Drawing, System.Windows.Forms
           Add-Type @"
@@ -251,6 +252,23 @@ jobs:
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
               $f = Join-Path $shots $n
               if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND" }
+            }
+            # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
+            try {
+              $base = 'http://127.0.0.1:8897'
+              $body = @{ channel = 'telegram'; credentials = @{ bot_token = '123456:FAKE-TOKEN-FOR-THE-SMOKE'; chat_id = '@smoke' } } | ConvertTo-Json -Depth 4
+              $r = Invoke-RestMethod -Method Post -Uri "$base/api/d/mktchannels/save" -ContentType 'application/json' -Body $body -TimeoutSec 30
+              "dpapi save: " + ($r | ConvertTo-Json -Compress -Depth 4)
+            } catch { "dpapi save failed: $($_.Exception.Message)" }
+            $enc = Join-Path $home2 'mkt_channels.enc'
+            if (Test-Path $enc) {
+              $bytes = [System.IO.File]::ReadAllBytes($enc)
+              $txt = [System.Text.Encoding]::UTF8.GetString($bytes)
+              "mkt_channels.enc: $($bytes.Length) bytes, first bytes $([BitConverter]::ToString($bytes[0..7]))"
+              "mkt_channels.enc holds the token in plain text: $($txt -like '*FAKE-TOKEN-FOR-THE-SMOKE*')"
+            } else {
+              "mkt_channels.enc: NOT FOUND under $home2"
+              Get-ChildItem -Recurse $home2 -File -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object { "  home file: $($_.FullName)" }
             }
             $navf = Join-Path $shots 'layout-debug-nav.txt'
             if ((Test-Path $navf) -and (Select-String -Path $navf -Pattern 'CLIPPED' -SimpleMatch -Quiet)) {
