@@ -547,6 +547,11 @@ jobs:
             $locks = @(Get-ChildItem -Path $install, $installDir -Filter '*lock*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
             "=== after ${at}s: swap helpers running = $($helpers.Count), lock files = $($locks -join ', '), /api/version = $(GetVersion) ==="
             foreach ($h in $helpers) { "    helper pid $($h.ProcessId): $($h.CommandLine)" }
+            # keep a copy now: the helper or the app may remove the log later
+            if (Test-Path $swapLog) {
+              "    swap log lines so far: $((Get-Content $swapLog).Count)"
+              Copy-Item -Force $swapLog (Join-Path $install ("Zaynox-swap-$at.log"))
+            } else { "    no swap log yet" }
           }
 
           $case1 = ""
@@ -656,4 +661,7 @@ jobs:
             C:\zay test\Zaynox-swap.log
             C:\zay test\Zaynox-update.log
             C:\zay test\Zaynox-update2.log
+            C:\zay test\Zaynox-swap-10.log
+            C:\zay test\Zaynox-swap-30.log
+            C:\zay test\Zaynox-swap-60.log
           if-no-files-found: warn
