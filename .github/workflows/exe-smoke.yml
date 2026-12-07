@@ -213,7 +213,7 @@ jobs:
             }
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
               $f = Join-Path $shots $n
-              if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "$n: NOT FOUND" }
+              if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND" }
             }
             $navf = Join-Path $shots 'layout-debug-nav.txt'
             if ((Test-Path $navf) -and (Select-String -Path $navf -Pattern 'CLIPPED' -SimpleMatch -Quiet)) {
