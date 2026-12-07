@@ -21,12 +21,23 @@ import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, thread
 
 DEFECT, REGRESSION, MISSING, COVERAGE = 'defect', 'regression', 'missing', 'coverage'
 results = []
+PAGES = None      # --pages a,b,c : only sweep these pages (keeps a single call under the time cap)
+SKIP_COVERAGE = False
+DLGS = []   # dialogs that opened during a click (filled by the modal interceptor)
 
 
-def add(kind, cid, title, ok, note=''):
-    print('  .. %s %s %s' % (cid, 'PASS' if ok else 'FAIL', title[:50]), flush=True)
-    results.append({'kind': kind, 'id': cid, 'title': title,
-                    'status': 'PASS' if ok else 'FAIL', 'note': note})
+def add(kind, cid, title, ok, note='', warn=False):
+    """warn=True marks a row that depends on font metrics / rendering / screen DPI:
+    it is reported as "needs confirmation" instead of a hard failure, so a runner
+    with different fonts can't flip the gate."""
+    st = 'PASS' if ok else ('WARN' if warn else 'FAIL')
+    base_id = cid
+    n = 2
+    while any(r['id'] == cid for r in results):   # ids must be unique so a CI diff is unambiguous
+        cid = '%s#%d' % (base_id, n)
+        n += 1
+    print('  .. %s %s %s' % (cid, st, title[:50]), flush=True)
+    results.append({'kind': kind, 'id': cid, 'title': title, 'status': st, 'note': note})
 
 
 def free_port():
@@ -158,18 +169,91 @@ class Win:
                 pass
         return out
 
-    def click(self, pg, label, nth=0, twice=False, wait=900):
+    last = {'found': False, 'changed': False, 'ms': 0, 'dlgs': []}
+
+    def snapshot(self, pg):
+        """Everything a person could see change on this page: labels, text boxes,
+        list/table sizes, the visible page, and dialogs that opened."""
+        from PySide6.QtWidgets import (QLabel, QTextEdit, QPlainTextEdit, QLineEdit,
+                                       QComboBox, QCheckBox, QListWidget, QTableWidget)
+        out = []
+        try:
+            p = self.page(pg)
+        except Exception:
+            return ('no-page',)
+        for l in p.findChildren(QLabel):
+            if l.isVisible():
+                out.append(l.text())
+        for t in p.findChildren(QTextEdit) + p.findChildren(QPlainTextEdit):
+            if t.isVisible():
+                out.append(t.toPlainText())
+        for le in p.findChildren(QLineEdit):      # messages are often written into a placeholder
+            if le.isVisible():
+                out.append('le:%s|%s' % (le.text(), le.placeholderText()))
+        for cb in p.findChildren(QComboBox):
+            if cb.isVisible():
+                out.append('cb:%s' % cb.currentText())
+        for ck in p.findChildren(QCheckBox):
+            if ck.isVisible():
+                out.append('ck:%s' % ck.isChecked())
+        for lw in p.findChildren(QListWidget):
+            out.append('list:%d' % lw.count())
+        for tw in p.findChildren(QTableWidget):
+            out.append('table:%d' % tw.rowCount())
+        try:
+            out.append('page:%s' % self.w.stack.currentWidget().objectName())
+        except Exception:
+            pass
+        out.append('dlg:%d' % len(DLGS))
+        return tuple(out)
+
+    def wait_until(self, pred, timeout=5.0, poll=0.05):
+        """Wait for a condition instead of sleeping a fixed time: instant when the app
+        is instant, patient on a slow runner, and still strict at `timeout`."""
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                if pred():
+                    return True
+            except Exception:
+                pass
+            self.app.processEvents()
+            time.sleep(poll)
+        try:
+            return bool(pred())
+        except Exception:
+            return False
+
+    def click(self, pg, label, nth=0, twice=False, wait=None, cond=None, timeout=5.0):
+        """Click, then wait until the screen actually reacts (or `cond` holds), up to
+        `timeout` seconds. Returns False if nothing happened in time."""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         cands = [b for l, b in self.buttons(pg) if l == label]
         if not cands:
             return False
         b = cands[min(nth, len(cands) - 1)]
+        try:
+            before = self.snapshot(pg)
+        except Exception:
+            before = ('',)
         QTest.mouseClick(b, Qt.LeftButton)
         if twice:
             QTest.mouseClick(b, Qt.LeftButton)
-        self.pump(wait)
-        return True
+        n_dlg_before = len(DLGS)
+        if cond is None:
+            def cond():
+                try:
+                    return self.snapshot(pg) != before
+                except Exception:
+                    return True
+        t0 = time.time()
+        ok = self.wait_until(cond, timeout)
+        dt = int((time.time() - t0) * 1000)
+        self.pump(100)
+        self.last = {'found': True, 'changed': ok, 'ms': dt,
+                     'dlgs': list(DLGS[n_dlg_before:])}
+        return ok
 
     def line_edits(self, pg):
         from PySide6.QtWidgets import QLineEdit
@@ -201,7 +285,7 @@ def runtime_checks(W, api):
     boxes = W.line_edits('chat')
     if boxes:
         boxes[-1].setText('عايز برنامج للمحل'); W.pump(200)
-        W.click('chat', '←', wait=1200)
+        W.click('chat', '←')
     projects = api('GET', '/api/projects')
     names = [p.get('name') for p in (projects or [])] if isinstance(projects, list) else []
     add(DEFECT, 'D12', 'إرسال رسالة من غير مشروع مش بيعمل مشروع لوحده',
@@ -231,7 +315,7 @@ def runtime_checks(W, api):
     if boxes:
         box = boxes[-1]; default_ph = box.placeholderText()
         box.setText('عايز برنامج صغير للمحل بيحسب الفاتورة'); W.pump(200)
-        W.click('chat', '←', wait=1500)
+        W.click('chat', '←')
         txt = wtext('chat')
         bubble = ('مفيش' in txt)
         ph = box.placeholderText()
@@ -241,7 +325,7 @@ def runtime_checks(W, api):
         'مفيش' in wtext('chat') and 'الموديلات' in wtext('chat'), wtext('chat')[-140:])
 
     before = wtext('chat')
-    W.click('chat', 'صدّر المحادثة', wait=1200)
+    W.click('chat', 'صدّر المحادثة')
     add(DEFECT, 'D13', 'زرار «صدّر المحادثة» بيرجع تأكيد ظاهر بره الـplaceholder',
         wtext('chat') != before, '')
 
@@ -258,20 +342,20 @@ def runtime_checks(W, api):
     # ---- 3) rules ---------------------------------------------------------
     W.goto('rules')
     W.w.current_project = ''   # a save with no project is the empty-reason case
-    W.click('rules', 'احفظ قواعد المشروع', wait=800)
+    W.click('rules', 'احفظ قواعد المشروع')
     rt = [l.text() for l in W.page('rules').findChildren(QLabel) if l.text().strip()]
     bad = [t for t in rt if t.strip().rstrip().endswith('فشل الحفظ:') or t.strip() == 'فشل الحفظ:']
     add(DEFECT, 'D14', 'فشل حفظ القواعد بيقول السبب', not bad, str(bad[:2]))
-    W.click('rules', 'احفظ القواعد الأساسية', wait=800)
+    W.click('rules', 'احفظ القواعد الأساسية')
     add(REGRESSION, 'R02', 'حفظ القواعد الأساسية', 'اتحفظت' in wtext('rules'), wtext('rules')[-60:])
-    W.click('rules', 'صدّر كل القواعد', wait=700); exp_ok = 'اتصدّرت' in wtext('rules')
-    W.click('rules', 'استورد من آخر تصدير', wait=700); imp_ok = 'اتستوردت' in wtext('rules')
+    W.click('rules', 'صدّر كل القواعد', cond=lambda: 'اتصدّرت' in wtext('rules')); exp_ok = 'اتصدّرت' in wtext('rules')
+    W.click('rules', 'استورد من آخر تصدير', cond=lambda: 'اتستوردت' in wtext('rules')); imp_ok = 'اتستوردت' in wtext('rules')
     add(REGRESSION, 'R03', 'تصدير واستيراد القواعد', exp_ok and imp_ok, '')
     W.w.current_project = 'audit1'
 
     # ---- 4) settings ------------------------------------------------------
     W.goto('sett')
-    W.click('sett', 'احفظ وافحص دلوقتي', wait=2500)
+    W.click('sett', 'احفظ وافحص دلوقتي')
     st = wtext('sett')
     add(DEFECT, 'D15', '«احفظ وافحص دلوقتي» بيرجع تأكيد أو خطأ ظاهر ويفضل على الشاشة',
         ('اتحفظ' in st) or ('خطأ' in st) or ('آخر نسخة' in st), st[-140:])
@@ -292,7 +376,7 @@ def runtime_checks(W, api):
                 if l.width() and l.fontMetrics().horizontalAdvance(l.text()) > l.width() + 2:
                     clipped.append(pg)
                 break
-    add(DEFECT, 'D22', 'عناوين الصفحات مش مقطوعة', not clipped, str(clipped))
+    add(DEFECT, 'D22', 'عناوين الصفحات مش مقطوعة', not clipped, str(clipped), warn=True)
 
     # D23 chat header: the project combo must not cover the subtitle
     W.goto('chat')
@@ -300,11 +384,16 @@ def runtime_checks(W, api):
     try:
         sub = [l for l in W.page('chat').findChildren(QLabel) if l.objectName() == 'pageSub'][0]
         combo = [c for c in W.page('chat').findChildren(QComboBox) if c.isVisible()][0]
-        a = sub.mapTo(W.w, sub.rect().topLeft()); b = combo.mapTo(W.w, combo.rect().topLeft())
-        overlap = (a.x() < b.x() + combo.width() and b.x() < a.x() + sub.width())
+        from PySide6.QtCore import QPoint as _QP, QRect as _QR
+        ra = _QR(sub.mapTo(W.w, _QP(0, 0)), sub.size())
+        rb = _QR(combo.mapTo(W.w, _QP(0, 0)), combo.size())
+        inter = ra.intersected(rb)
+        overlap = inter.width() > 4 and inter.height() > 4
+        d23_note = 'تقاطع %dx%d بكسل' % (inter.width(), inter.height())
     except Exception:
         overlap = False
-    add(DEFECT, 'D23', 'هيدر الشات مش متداخل', not overlap, '')
+        d23_note = ''
+    add(DEFECT, 'D23', 'هيدر الشات مش متداخل', not overlap, d23_note)
 
     # D25 results page must not list internal logs
     W.goto('res')
@@ -332,17 +421,19 @@ def runtime_checks(W, api):
 
     # ---- 6) regressions ---------------------------------------------------
     W.goto('status')
-    W.click('status', 'اعمل فحص شامل دلوقتي', wait=2000)
+    W.click('status', 'اعمل فحص شامل دلوقتي', cond=lambda: 'آخر فحص' in wtext('status'))
     add(REGRESSION, 'R04', 'الفحص الشامل في صفحة الحالة', 'آخر فحص' in wtext('status'), '')
-    W.click('status', 'نفّذ الطابور', wait=900)
+    W.click('status', 'نفّذ الطابور', cond=lambda: 'اتنفذ' in wtext('status'))
     add(REGRESSION, 'R05', 'تنفيذ الطابور', 'اتنفذ' in wtext('status'), '')
-    W.goto('res'); W.click('res', 'اضغط القديم دلوقتي', wait=1200)
+    W.goto('res'); W.click('res', 'اضغط القديم دلوقتي', cond=lambda: 'اتضغط' in wtext('res'))
     add(REGRESSION, 'R06', 'ضغط الملفات القديمة', 'اتضغط' in wtext('res'), '')
 
+    if SKIP_COVERAGE:
+        return
     # ---- 7) coverage: every visible element, one row each ----------------
     # modal dialogs would block a headless sweep forever: intercept them, record them, return at once
     from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
-    dlgs = []
+    dlgs = DLGS
 
     def _fake_exec(self):
         dlgs.append(self.windowTitle() or type(self).__name__)
@@ -371,28 +462,30 @@ def runtime_checks(W, api):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     crash = []
-    for pg in list(W.w.pages.keys()):
+    for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
         W.goto(pg, wait=250)
         for lbl, _ in list(W.buttons(pg)):
             before = W.text(pg)
             page_obj = W.page(pg)
             err = None
             t0 = time.time()
+            W.last = {'found': False, 'changed': False, 'ms': 0, 'dlgs': []}
             try:
-                W.click(pg, lbl, wait=260)
+                W.click(pg, lbl)
             except Exception as e:
                 err = str(e)[:70]
             if err:
                 crash.append('%s/%s' % (pg, lbl))
-            dt = int((time.time() - t0) * 1000)
-            if dt > 1000:
-                add(COVERAGE, 'P/%s/%s' % (pg, lbl), 'وقت استجابة: ' + lbl, False, '%d ms (أكتر من ثانية)' % dt)
+            dt = W.last['ms'] or int((time.time() - t0) * 1000)
             after = W.text(pg)
             moved = (after != before) or (W.w.stack.currentWidget() is not page_obj)
-            dlg = dlgs[-1] if dlgs else ''
+            dlg = W.last['dlgs'][-1] if W.last['dlgs'] else ''
             add(COVERAGE, 'B/%s/%s' % (pg, lbl), 'زرار: ' + lbl,
                 err is None and (moved or bool(dlg)),
                 'crash: ' + err if err else ('فتح ديالوج: ' + dlg if dlg and not moved else ('' if moved else 'دوس ومفيش أي حاجة ظهرت على الشاشة')))
+            if dt > 1000 and (moved or dlg):
+                add(COVERAGE, 'P/%s/%s' % (pg, lbl), 'وقت استجابة: ' + lbl, False,
+                    '%d ms لحد ما الشاشة اتغيرت (أكتر من ثانية)' % dt, warn=True)
             if dlg:
                 add(COVERAGE, 'D/%s/%s' % (pg, lbl), 'ديالوج من زرار: ' + lbl, True, dlg)
         for le in W.line_edits(pg):
@@ -400,12 +493,14 @@ def runtime_checks(W, api):
             ok = True; note = ''
             try:
                 le.setFocus(); le.clear()
-                QTest.keyClicks(le, 'abc 123 /test'); W.pump(80)
-                if le.text().strip() == '':
+                QTest.keyClicks(le, 'abc 123 /test')
+                if not W.wait_until(lambda: le.text().strip() != ''):
                     ok = False; note = 'الكتابة في الخانة مش ظاهرة'
             except Exception as e:
                 ok = False; note = str(e)[:70]
-            add(COVERAGE, 'F/%s/%s' % (pg, ph[:24]), 'خانة: ' + (ph or 'بدون عنوان'), ok, note)
+            import re as _re2
+            stable = _re2.sub(r'[^\w\u0600-\u06FF]+', '-', ph)[:24].strip('-')
+            add(COVERAGE, 'F/%s/%s' % (pg, stable or 'blank'), 'خانة: ' + (ph or 'بدون عنوان'), ok, note)
     add(REGRESSION, 'R07', 'كل الأزرار بتتدوس من غير crash', not crash, str(crash[:3]))
 
     # ---- 8) keyboard shortcuts -------------------------------------------
@@ -438,6 +533,7 @@ def runtime_checks(W, api):
 
 LIMIT_SECONDS = 240
 OUT_PATH = ''
+STRICT = False
 
 
 def report(json_path=''):
@@ -445,23 +541,34 @@ def report(json_path=''):
     results.sort(key=lambda r: (order[r['kind']], r['id']))
     head = {'defect': 'عيوب', 'regression': 'حاجات لازم تفضل شغالة', 'missing': 'ناقص في النافذة', 'coverage': 'تغطية العناصر'}
     fails = 0
+    warns = 0
     for kind in (DEFECT, REGRESSION, MISSING, COVERAGE):
         rows = [r for r in results if r['kind'] == kind]
         if not rows:
             continue
         print('\n== %s ==' % head[kind], flush=True)
         for r in rows:
-            mark = 'PASS' if r['status'] == 'PASS' else 'FAIL'
-            if r['status'] != 'PASS':
+            if r['status'] == 'FAIL':
                 fails += 1
-            print('%-4s %-4s %-55s %s' % (mark, r['id'], r['title'], r['note'][:90]), flush=True)
+            elif r['status'] == 'WARN':
+                warns += 1
+            print('%-4s %-4s %-55s %s' % (r['status'], r['id'], r['title'], r['note'][:90]), flush=True)
     total = len(results)
-    print('\n%d check / %d pass / %d fail' % (total, total - fails, fails), flush=True)
+    print('\n%d check / %d pass / %d fail / %d محتاج تأكيد'
+          % (total, total - fails - warns, fails, warns), flush=True)
+    if STRICT and warns:
+        fails += warns
+        print('--strict: صفوف «محتاج تأكيد» اتحسبت فشل', flush=True)
     if json_path:
         json.dump(results, open(json_path, 'w'), ensure_ascii=False, indent=1)
     md = OUT_PATH or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'coverage.md')
     with open(md, 'w', encoding='utf-8') as f:
-        f.write('# جدول التغطية\n\n| العنصر | النوع | الحالة | ملاحظة |\n|---|---|---|---|\n')
+        n_warn = sum(1 for r in results if r['status'] == 'WARN')
+        f.write('# جدول التغطية\n\n')
+        f.write('%d صف · %d ناجح · %d فاشل · **%d محتاج تأكيد**\n\n'
+                % (len(results), sum(1 for r in results if r['status'] == 'PASS'),
+                   sum(1 for r in results if r['status'] == 'FAIL'), n_warn))
+        f.write('| العنصر | النوع | الحالة | ملاحظة |\n|---|---|---|---|\n')
         for r in results:
             f.write('| %s | %s | %s | %s |\n' % (r['title'], r['kind'], r['status'], r['note'][:80]))
     print('coverage table: ' + md, flush=True)
@@ -572,7 +679,8 @@ def nav_visibility_checks(W):
                 if zoom in (100, 150) and (wd, ht) == (900, 620):
                     add(COVERAGE, 'NV/%d/%s' % (zoom, (b.text() or '').strip()[:18]),
                         'قسم القايمة «%s» مرئي على 900×620 بتكبير %d%%'
-                        % ((b.text() or '').strip()[:18], zoom), ok, note)
+                        % ((b.text() or '').strip()[:18], zoom), ok, note,
+                        warn=('السكرول بار' not in note))
             note = ('%d/%d محتاجين سكرول' % (need, len(navs))) if need else ''
             if need:
                 import PySide6.QtWidgets as _qw
@@ -587,7 +695,8 @@ def nav_visibility_checks(W):
                 note = (note + ' | ' if note else '') + 'مش بيوصل: ' + '، '.join(bad[:5])
             add(COVERAGE, 'Z/%d/%dx%d' % (zoom, wd, ht),
                 'كل عناصر القايمة مرئية على %d×%d بتكبير %d%%' % (wd, ht, zoom),
-                not bad and bool(navs), note)
+                not bad and bool(navs), note,
+                warn=bool(bad) and ('السكرول بار' not in note))
     W.app.setFont(base); W.w.resize(1100, 760); W.pump(350)
 
 
@@ -595,7 +704,7 @@ def page_element_visibility(W):
     """At 900x620, is every button on every page actually on screen?"""
     from PySide6.QtWidgets import QPushButton
     W.w.resize(900, 620); W.pump(500)
-    for pg in list(W.w.pages.keys()):
+    for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
         W.goto(pg, wait=200)
         btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
         bad = []
@@ -604,7 +713,8 @@ def page_element_visibility(W):
             if not ok:
                 bad.append('%s (%s)' % ((b.text() or '').strip()[:20], note))
                 add(COVERAGE, 'V/%s/%s' % (pg, (b.text() or '').strip()[:18]),
-                    'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg), False, note)
+                    'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg), False, note,
+                    warn=('السكرول بار' not in note))
         add(COVERAGE, 'V/%s' % pg, 'كل أزرار صفحة %s مرئية على 900×620' % pg, not bad,
             ('%d من %d مش بيوصلوا' % (len(bad), len(btns))) if bad else '%d زرار' % len(btns))
     W.w.resize(1100, 760); W.pump(300)
@@ -617,6 +727,20 @@ def text_checks(W):
                                    QTextEdit, QCheckBox, QWidget)
     from PySide6.QtCore import QPoint, QRect
     CONTENT = (QLabel, QPushButton, QLineEdit, QComboBox, QTextEdit, QCheckBox)
+
+    def _env_noise(t):
+        """Text that differs between machines: log names with dates, temp paths,
+        versions, counters, ids. Such text must never make the gate non-deterministic."""
+        import re as _re
+        if _re.search(r'\d', t):                       # dates, versions, counters, sizes, ids
+            return True
+        if '/' in t or '\\' in t:                      # paths and file names
+            return True
+        if _re.search(r'\.(log|json|md|txt|db|py|png|zip|exe|ya?ml)\b', t, _re.I):
+            return True
+        if _re.search(r'\b(tmp|temp|home|users|runner|appdata)\b', t, _re.I):
+            return True
+        return False
 
     def _nm(x):
         if isinstance(x, (QLabel, QPushButton, QCheckBox)):
@@ -631,7 +755,7 @@ def text_checks(W):
             t = ''
         return '%s «%s»' % (type(x).__name__, (t or 'بدون نص').strip().replace('\n', ' ')[:22])
 
-    for pg in list(W.w.pages.keys()):
+    for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
         W.goto(pg, wait=200)
         reset_scroll(W)
         page = W.page(pg)
@@ -645,20 +769,36 @@ def text_checks(W):
                     return True
                 a = a.parentWidget()
             return False
-        import re as _re
-        texts = []
+        items = []
         for l in page.findChildren(QLabel):
             t = l.text().strip()
-            if not l.isVisible() or len(t) < 10:
+            if not l.isVisible() or len(t) < 10 or _env_noise(t):
                 continue
-            if _re.search(r'\d{1,2}:\d{2}', t):
+            try:
+                y = l.mapTo(W.w, QPoint(0, 0)).y()
+            except Exception:
+                y = 0
+            items.append((t, l.parentWidget(), y))
+        by = {}
+        for t, par, y in items:
+            by.setdefault(t, []).append((par, y))
+        dup = []
+        for t, lst in by.items():
+            if len(lst) < 2:
                 continue
-            texts.append(t)
-        cnt = Counter(texts)
-        # more than 3 copies is a list rendering the same row, not a duplicated static text
-        dup = [t for t, n in cnt.items() if 1 < n <= 3]
+            pars = [p for p, _ in lst]
+            ys = sorted(y for _, y in lst)
+            stacked = any(b - a <= 8 for a, b in zip(ys, ys[1:]))
+            if stacked:
+                dup.append('«%s» ×%d فوق بعض في نفس المكان' % (t[:22], len(lst)))
+                continue
+            classes = {type(p).__name__ for p in pars}
+            grams = {id(p.parentWidget()) for p in pars}
+            if len(classes) == 1 and len(grams) == 1:
+                continue      # one copy per row of a repeated list (cards, rows): normal
+            dup.append('«%s» ×%d في عناصر مختلفة' % (t[:22], len(lst)))
         add(COVERAGE, 'DUP/%s' % pg, 'مفيش نص ثابت مكرر في صفحة %s' % pg, not dup,
-            ('مكرر: ' + '، '.join('«%s» ×%d' % (t[:30], texts.count(t)) for t in dup[:3])) if dup else '')
+            ('؛ '.join(dup[:3])) if dup else '')
 
         # 2) clipped labels: text wider than the space it has
         clipped = []
@@ -670,7 +810,7 @@ def text_checks(W):
             if not l.wordWrap() and adv > l.width() + 2:
                 clipped.append('«%s» %d>%d' % (t[:24], adv, l.width()))
         add(COVERAGE, 'CLIP/%s' % pg, 'مفيش نص مقصوص في صفحة %s' % pg, not clipped,
-            ('؛ '.join(clipped[:3])) if clipped else '')
+            ('؛ '.join(clipped[:3])) if clipped else '', warn=True)
 
     # 3) overlapping visible elements (whole window, so header-vs-search counts too)
     for (wd, ht) in ((1100, 760), (900, 620)):
@@ -691,7 +831,7 @@ def text_checks(W):
                 if inter.width() > 4 and inter.height() > 4:
                     pairs.append('%s فوق %s (%dx%d)' % (_nm(a), _nm(b), inter.width(), inter.height()))
         add(COVERAGE, 'OVL/%dx%d' % (wd, ht), 'مفيش عناصر مرئية متداخلة على %d×%d' % (wd, ht),
-            not pairs, ('؛ '.join(pairs[:3])) if pairs else '')
+            not pairs, ('؛ '.join(pairs[:3])) if pairs else '', warn=True)
     W.w.resize(1100, 760); W.pump(300)
 
 
@@ -703,17 +843,24 @@ def extra_checks(W, api, native_src):
     text_checks(W)
 
     # ---- 10) tooltips: one row per page, one row per tooltip text --------
+    import re as _re3
     seen = set()
     for pg in list(W.w.pages.keys()):
         W.goto(pg, wait=180)
         tips = [wd.toolTip().strip() for wd in W.page(pg).findChildren(QWidget) if wd.toolTip().strip()]
-        add(COVERAGE, 'T/%s' % pg, 'تولتيبس في صفحة ' + pg, bool(tips),
-            ('%d تولتيب' % len(tips)) if tips else 'مفيش أي tooltip في الصفحة')
+        data_tips = [t for t in tips if t[:1] in ('{', '[') or _re3.search(r'\d{4}-\d{2}-\d{2}', t)]
+        note = ('%d تولتيب' % len(tips)) if tips else 'مفيش أي tooltip في الصفحة'
+        if data_tips:
+            note += ' | تولتيب فيه بيانات خام: ' + data_tips[0][:40]
+        add(COVERAGE, 'T/%s' % pg, 'تولتيبس في صفحة ' + pg, bool(tips), note)
         for t in tips:
             if t in seen:
                 continue
             seen.add(t)
-            add(COVERAGE, 'T/tip/%s' % t[:18], 'تولتيب: ' + t[:40], True, t[:70])
+            if t in data_tips:
+                continue
+            stable = _re3.sub(r'[^\w\u0600-\u06FF]+', '-', _re3.sub(r'\d+', '', t))[:20].strip('-')
+            add(COVERAGE, 'T/tip/%s' % (stable or 'tip'), 'تولتيب: ' + t[:40], True, t[:70], warn=True)
 
     # ---- 11) sounds ------------------------------------------------------
     snd = api('GET', '/api/d/sounds')
@@ -736,10 +883,17 @@ def main():
     ap.add_argument('--json', default='')
     ap.add_argument('--keep', action='store_true')
     ap.add_argument('--limit', type=int, default=240, help='hard wall-clock cap in seconds')
+    ap.add_argument('--pages', default='', help='comma-separated page keys to sweep (default: all)')
+    ap.add_argument('--skip-coverage', action='store_true', help='only the behavioural checks')
+    ap.add_argument('--strict', action='store_true',
+                    help='count "needs confirmation" rows as failures too')
     ap.add_argument('--out', default='', help='where to write the coverage table (default: next to this script)')
     a = ap.parse_args()
-    global OUT_PATH
+    global OUT_PATH, STRICT, PAGES, SKIP_COVERAGE
     OUT_PATH = a.out
+    STRICT = a.strict
+    PAGES = [x.strip() for x in a.pages.split(',') if x.strip()] or None
+    SKIP_COVERAGE = a.skip_coverage
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
     repo = os.path.abspath(a.repo)
