@@ -26,6 +26,18 @@ jobs:
       - name: Install PyInstaller and PySide6
         run: pip install pyinstaller PySide6-Essentials==6.12.1
 
+      - name: Ensure QtMultimedia (the microphone) is installed
+        shell: pwsh
+        run: |
+          python -c "import PySide6.QtMultimedia"
+          if ($LASTEXITCODE -eq 0) { Write-Host "QtMultimedia already installed"; exit 0 }
+          $ver = (python -c "import PySide6; print(PySide6.__version__)").Trim()
+          Write-Host "PySide6.QtMultimedia is missing: installing PySide6-Addons==$ver"
+          python -m pip install --disable-pip-version-check --no-input "PySide6-Addons==$ver"
+          if ($LASTEXITCODE -ne 0) { throw "PySide6-Addons could not be installed: PySide6.QtMultimedia is missing, so the native window would have no microphone" }
+          python -c "import PySide6.QtMultimedia"
+          if ($LASTEXITCODE -ne 0) { throw "PySide6.QtMultimedia is still missing after PySide6-Addons: the native window would have no microphone" }
+
       - name: Build Go backend (windows gui)
         run: go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=${{ inputs.version }}" -o build\zaynox-backend.exe .\cmd\zaynox
 
@@ -50,6 +62,23 @@ jobs:
           rmdir /s /q PySide6\Qt\translations PySide6\Qt\qml 2>nul
           cd ..\..
           powershell Compress-Archive -Path Zaynox -DestinationPath Zaynox-windows-amd64-native.zip
+
+      - name: Assert QtMultimedia is inside the bundle and the zip
+        shell: pwsh
+        run: |
+          $mm = Get-ChildItem -Path build/dist/Zaynox/_internal -Recurse -Filter *Multimedia* -ErrorAction SilentlyContinue
+          if (-not $mm) { throw "the bundle has no QtMultimedia: the native window would have no microphone" }
+          $plug = Get-ChildItem -Path build/dist/Zaynox/_internal -Recurse -Filter *mediaplugin.dll -ErrorAction SilentlyContinue
+          if (-not $plug) { throw "the bundle has no multimedia plugin: recording would fail at runtime" }
+          $mb = [math]::Round((($mm | Measure-Object Length -Sum).Sum / 1MB), 2)
+          Write-Host "QtMultimedia in the bundle: $($mm.Count) files, $mb MB"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path build/dist/Zaynox-windows-amd64-native.zip))
+          try {
+            $n = @($z.Entries | Where-Object { $_.FullName -like "*Multimedia*" }).Count
+            if ($n -eq 0) { throw "the zip has no QtMultimedia: the installed build would have no microphone" }
+            Write-Host "QtMultimedia in the zip: $n entries"
+          } finally { $z.Dispose() }
 
       - uses: actions/upload-artifact@v4
         with:
