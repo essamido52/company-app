@@ -34,7 +34,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:RUNNER_TEMP 'rel'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          New-Item -ItemType Directory -Force -Path $dir
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
           $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -Uri $api
@@ -67,11 +67,11 @@ jobs:
           $app = Join-Path $env:RUNNER_TEMP 'app'
           $exe = Join-Path $app 'Zaynox\Zaynox.exe'
           $shots = Join-Path $env:RUNNER_TEMP 'shots'
-          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          New-Item -ItemType Directory -Force -Path $shots
           $out = Join-Path $env:RUNNER_TEMP 'exe-stdout.log'
           $err = Join-Path $env:RUNNER_TEMP 'exe-stderr.log'
           $home2 = Join-Path $env:RUNNER_TEMP 'zxhome'
-          New-Item -ItemType Directory -Force -Path $home2 | Out-Null
+          New-Item -ItemType Directory -Force -Path $home2
           $env:COMPANYAPP_HOME = $home2
           # the window writes what it measured into %COMPANYAPP_HOME%: the sidebar width and every row
           $env:ZAYNOX_LAYOUT_DEBUG = '1'
@@ -217,15 +217,15 @@ jobs:
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
               ResizeW $sz.w $sz.h
               $tag = "w$($sz.w)"
-              NavLabel 'الشغل اليومي' | Out-Null
-              NavLabel 'الشات' | Out-Null
+              NavLabel 'الشغل اليومي'
+              NavLabel 'الشات'
               Shot "$tag-chat"
-              NavLabel 'الإدارة' | Out-Null
-              NavLabel 'قنوات التسويق' | Out-Null
+              NavLabel 'الإدارة'
+              NavLabel 'قنوات التسويق'
               Shot "$tag-marketing-channels"
-              NavLabel 'الموديلات' | Out-Null
+              NavLabel 'الموديلات'
               Shot "$tag-models"
-              NavLabel 'الإدارة' | Out-Null
+              NavLabel 'الإدارة'
             }
             "SHOTS_DONE"
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
