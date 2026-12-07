@@ -510,8 +510,14 @@ jobs:
           "started the original build, pid $($p1.Id)"
           if (-not (WaitVersion $env:ORIGVER 120)) { throw "the original build never answered /api/version with $env:ORIGVER (last: $(GetVersion))" }
           "before the swap: /api/version = $(GetVersion), pid $($p1.Id)"
+          # killing the shell leaves the backend child running: it keeps answering
+          # /api/version and holds the port, so the next start never reaches the retry
           Stop-Process -Id $p1.Id -Force
-          Start-Sleep -Seconds 3
+          StopAll
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Date) -lt $deadline -and (GetVersion)) { Start-Sleep -Milliseconds 500 }
+          if (GetVersion) { throw "the app still answers /api/version after the stop: $(GetVersion)" }
+          "stopped the first build cleanly: /api/version is silent"
 
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
