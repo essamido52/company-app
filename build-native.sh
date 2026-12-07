@@ -16,7 +16,7 @@ pyinstaller --noconfirm --clean --windowed --name Zaynox \
   --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets \
   --exclude-module PySide6.QtWebEngine --exclude-module PySide6.QtPdf \
   --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick \
-  --exclude-module PySide6.Qt3DCore --exclude-module PySide6.QtMultimedia \
+  --exclude-module PySide6.Qt3DCore \
   zaynox_native.py
 cd dist/Zaynox/_internal
 rm -f PySide6/Qt/lib/libQt6Quick* PySide6/Qt/lib/libQt6Qml* PySide6/Qt/lib/libQt6Pdf* PySide6/Qt/lib/libQt6WebEngine* PySide6/Qt/lib/libQt6VirtualKeyboard* 2>/dev/null || true
