@@ -64,7 +64,7 @@ func (e *Engine) DryRun(ctx context.Context, project string) DryRunResult {
 		return res
 	}
 	if len(items) == 0 {
-		res.Error = "مفيش نقاط في الخطة، أو كلها اتقبلت"
+		res.Error = planEmptyReason(e.g.Mem, project)
 		return res
 	}
 	it := items[0]

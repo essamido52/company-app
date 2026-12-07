@@ -533,7 +533,7 @@ func (e *Engine) Start(project string) error {
 		return err
 	}
 	if len(next) == 0 {
-		return errors.New("مفيش نقاط في الخطة، أو كلها اتقبلت")
+		return errors.New(planEmptyReason(e.g.Mem, project))
 	}
 	e.mu.Lock()
 	if r := e.runs[project]; r != nil && (r.st.Status == "running" || r.st.Status == "waiting" || r.st.Status == "paused") {

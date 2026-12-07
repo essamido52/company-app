@@ -47,10 +47,12 @@ navs = [b for b in sb.findChildren(QPushButton) if b.objectName() == "navBtn"]
 heads = [b for b in sb.findChildren(QPushButton) if b.objectName() == "navGroup"]
 check(len(heads) == 5, "لازم 5 مجموعات، لقيت %d" % len(heads))
 check(len(navs) == 16, "لازم 16 قسم، لقيت %d" % len(navs))
-check(all(not b.isVisible() for b in navs), "كل المجموعات لازم تبدأ مقفولة")
 check(all(h.isVisible() for h in heads), "عناوين المجموعات لازم تبان وهي مقفولة")
 
 titles = [h.text()[2:] for h in heads]
+# 37: مجموعة واحدة بس مفتوحة في الأول، وهي «الشغل اليومي»
+check(sb.open_groups() == [titles[0]], "لازم «الشغل اليومي» تكون مفتوحة في الأول: %r" % (sb.open_groups(),))
+check(len([b for b in navs if b.isVisible()]) == 3, "أقسام «الشغل اليومي» بس هي الظاهرة في الأول")
 
 # فتح مستقل: افتح اتنين، الاتنين يفضلوا مفتوحين
 sb.toggle_group(titles[0], force=True)

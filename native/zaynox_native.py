@@ -20,13 +20,13 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-from PySide6.QtCore import Qt, QTimer, QSize, QObject, Signal
+from PySide6.QtCore import Qt, QTimer, QSize, QObject, Signal, QEvent
 from PySide6.QtGui import (
     QFont, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
     QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout,
     QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox,
 )
@@ -351,7 +351,7 @@ def server_error_text(raw):
     try:
         d = json.loads(raw)
     except ValueError:
-        return raw.strip()[:400]
+        return lat_digits(raw.strip()[:400])
     if isinstance(d, dict):
         err = d.get("error")
         if isinstance(err, dict):
@@ -391,6 +391,24 @@ def api_fail_text(path=None, status=None, server_text=None):
     return "فشل: %s — %s — الخطوة الجاية: %s" % (api_action(path), reason, next_step_for(status))
 
 
+def fail_text(r, path=None, action="الحفظ"):
+    """جملة فشل فيها السبب دايماً. مفيش نقطتين ورا بعض ومفيش سبب فاضي.
+
+    r ممكن تكون None (api رجعت None لما السيرفر يرفض) أو dict فيه error.
+    """
+    if r is None:
+        return api_fail_text(path)
+    why = ""
+    if isinstance(r, dict):
+        err = r.get("error") or r.get("message") or ""
+        if isinstance(err, dict):
+            err = err.get("message") or json.dumps(err, ensure_ascii=False)
+        why = str(err).strip()
+    if not why:
+        why = (LAST_ERROR.get("text") or "").strip() or "السيرفر مردّش بسبب واضح"
+    return "%s فشل: %s — الخطوة الجاية: %s" % (action, why[:200], next_step_for(LAST_ERROR.get("status")))
+
+
 def _report_api_error(path):
     p = (path or "").split("?")[0]
     if API_ERROR_HANDLER is None or p in QUIET_PATHS:
@@ -413,11 +431,11 @@ def api(path, payload=None, timeout=5, port=None):
     try:
         if payload is None:
             with urllib.request.urlopen(url, timeout=timeout) as r:
-                return json.loads(r.read().decode("utf-8"))
+                return lat_deep(json.loads(r.read().decode("utf-8")))
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
+            return lat_deep(json.loads(r.read().decode("utf-8")))
     except urllib.error.HTTPError as e:
         # لازم قبل URLError: HTTPError وارث منه، ولما كنا بنمسكه كـURLError
         # كان رد السيرفر (400/409/503...) بيضيع بالكامل.
@@ -696,6 +714,27 @@ def logo_pixmap(size=40, p=None):
     return pm
 
 
+# 40: أرقام عربية-هندية (٠١٢…) جنب لاتينية في نفس الشاشة. قاعدة واحدة على مستوى
+# البرنامج: أي نص بيتعرض بيتحوّل للاتيني، سواء جاء من السيرفر أو من الكود.
+AR_DIGITS = {ord(c): str(i) for i, c in enumerate("٠١٢٣٤٥٦٧٨٩")}
+AR_DIGITS.update({ord(c): str(i) for i, c in enumerate("۰۱۲۳۴۵۶۷۸۹")})
+
+
+def lat_digits(t):
+    return t.translate(AR_DIGITS) if isinstance(t, str) else t
+
+
+def lat_deep(o):
+    """نفس القاعدة على أي رد من السيرفر: قواميس وقوايم ونصوص."""
+    if isinstance(o, str):
+        return lat_digits(o)
+    if isinstance(o, list):
+        return [lat_deep(x) for x in o]
+    if isinstance(o, dict):
+        return {k: lat_deep(v) for k, v in o.items()}
+    return o
+
+
 class Pill(QLabel):
     def __init__(self, text, kind="ok"):
         super().__init__(text)
@@ -799,7 +838,7 @@ class Sidebar(QWidget):
         scroll.setWidget(navw)
         lay.addWidget(scroll, 1)  # nav scrolls if the window is short; the header never gets squeezed
 
-        cap = QLabel("الثيم Theme")
+        cap = QLabel("الثيم")
         self.themeCap = cap
         cap.setObjectName("sideCaption")
         cap.setMinimumHeight(18)
@@ -815,6 +854,8 @@ class Sidebar(QWidget):
         self.verLbl.setObjectName("sideCaption")
         self.verLbl.setMinimumHeight(18)
         navLay.addWidget(self.verLbl)
+        # 37: أول ما البرنامج يفتح لازم يبان اسم صفحة واحد على الأقل
+        self.toggle_group(NAV_GROUPS[0][0], force=True)
         self.sync_nav()
 
     def toggle_group(self, title, force=None):
@@ -877,6 +918,10 @@ class Sidebar(QWidget):
     def set_active(self, key):
         for k, b in self.nav.items():
             b.setChecked(k == key)
+        # 37: مجموعة الصفحة اللي المستخدم فيها بتتفتح لوحدها. مفيش مجموعة بتقفل غيرها.
+        for title, g in self.groups.items():
+            if key in g["keys"] and not g["head"].isChecked():
+                self.toggle_group(title, force=True)
 
 
 class HomePage(QWidget):
@@ -897,8 +942,8 @@ class HomePage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(12)
         self.chips = {}
-        for key, lbl in (("status", "الحالة Status"), ("version", "الإصدار Version"),
-                         ("projects", "المشاريع Projects"), ("done", "المهام المنجزة Done")):
+        for key, lbl in (("status", "الحالة"), ("version", "الإصدار"),
+                         ("projects", "المشاريع"), ("done", "المهام المنجزة")):
             chip = QFrame()
             chip.setObjectName("chip")
             cl = QVBoxLayout(chip)
@@ -1025,7 +1070,7 @@ class ChatPage(QWidget):
         t = QLabel("الشات")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("كلم الشركة مباشرة — talk to your company")
+        s = QLabel("كلم الشركة مباشرة")
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
@@ -1098,7 +1143,7 @@ class ChatPage(QWidget):
         cl.setSpacing(8)
         self.input = QLineEdit()
         self.input.setObjectName("composerInput")
-        self.input.setPlaceholderText("اكتب رسالتك هنا… type your message")
+        self.input.setPlaceholderText("اكتب رسالتك هنا…")
         self.input.returnPressed.connect(self._send)
         # 20: الزرار كان سهم لوحده من غير كلمة ولا tooltip. الكلمة والتلميح بيقولوا وظيفته
         # والاختصار، والاسم المقروء بيساعد قارئ الشاشة.
@@ -1729,7 +1774,7 @@ class ModelsPage(QWidget):
         provs = data.get("providers", [])
         accs = data.get("accounts", [])
 
-        sec1 = QLabel("المزودين Providers")
+        sec1 = QLabel("المزودين")
         sec1.setObjectName("section")
         self.bodyLay.addWidget(sec1)
         if not provs:
@@ -1770,7 +1815,7 @@ class ModelsPage(QWidget):
             cl.addWidget(Pill("فيه حساب ✓" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "مفيش حساب", "ok" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "warn"))
             self.bodyLay.addWidget(card)
 
-        sec2 = QLabel("الحسابات Accounts")
+        sec2 = QLabel("الحسابات")
         sec2.setObjectName("section")
         self.bodyLay.addWidget(sec2)
         if not accs:
@@ -3025,7 +3070,7 @@ class OpsPage(QWidget):
         t = QLabel("التشغيل")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("ابدأ وتابع شغل الشركة الحقيقي — live run")
+        s = QLabel("ابدأ وتابع شغل الشركة الحقيقي")
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
@@ -3040,27 +3085,27 @@ class OpsPage(QWidget):
         cl = QVBoxLayout(ctrl)
         cl.setContentsMargins(18, 14, 18, 14)
         cl.setSpacing(8)
-        brow = QHBoxLayout()
-        brow.setSpacing(8)
+        # 38: صف واحد بـ6 أزرار كان بيقص النص عند 900×620 («افتح فولدر المش…»،
+        # «وقف كل حا…»). بقى شبكة 3×2 وكل زرار بعرض نصه.
+        brow = QGridLayout()
+        brow.setHorizontalSpacing(8)
+        brow.setVerticalSpacing(8)
         self.startBtn = QPushButton("ابدأ")
         self.startBtn.setObjectName("primaryBtn")
-        brow.addWidget(self.startBtn)
         self.pauseBtn = QPushButton("وقف مؤقت")
         self.pauseBtn.setObjectName("ghostBtn")
-        brow.addWidget(self.pauseBtn)
         self.resumeBtn = QPushButton("كمّل")
         self.resumeBtn.setObjectName("ghostBtn")
-        brow.addWidget(self.resumeBtn)
         self.stopBtn = QPushButton("وقف المشروع")
         self.stopBtn.setObjectName("ghostBtn")
-        brow.addWidget(self.stopBtn)
         self.stopAllBtn = QPushButton("وقف كل حاجة")
         self.stopAllBtn.setObjectName("ghostBtn")
-        brow.addWidget(self.stopAllBtn)
         self.folderBtn = QPushButton("افتح فولدر المشروع")
         self.folderBtn.setObjectName("ghostBtn")
-        brow.addWidget(self.folderBtn)
-        brow.addStretch(1)
+        for _i, _b in enumerate((self.startBtn, self.pauseBtn, self.resumeBtn,
+                                  self.stopBtn, self.stopAllBtn, self.folderBtn)):
+            _b.setMinimumWidth(_b.fontMetrics().horizontalAdvance(_b.text()) + 30)
+            brow.addWidget(_b, _i // 3, _i % 3)
         cl.addLayout(brow)
         state_row = QHBoxLayout()
         self.statePill = None
@@ -3505,7 +3550,7 @@ class FriendsPage(QWidget):
         t = QLabel("الأصدقاء")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("وافق على أجهزة أصحابك بعبارة الملكية — signed friend approvals")
+        s = QLabel("وافق على أجهزة أصحابك بعبارة الملكية")
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
@@ -3645,7 +3690,7 @@ class OwnerPage(QWidget):
 
         t = QLabel("المالك")
         t.setObjectName("pageTitle")
-        s = QLabel("تسجيل وفتح ملكية البرنامج — owner registration and unlock")
+        s = QLabel("تسجيل وفتح ملكية البرنامج")
         s.setObjectName("pageSub")
         lay.addWidget(t)
         lay.addWidget(s)
@@ -3949,7 +3994,7 @@ class FeaturePage(QWidget):
         lay.setSpacing(12)
         t = QLabel("كل الميزات")
         t.setObjectName("pageTitle")
-        s = QLabel("كل حاجة كانت في واجهة الويب بس، بقت هنا في النافذة")
+        s = QLabel("19 أداة جوه البرنامج، كل واحدة بزرها ونتيجتها — من غير ما تفتح المتصفح")
         s.setObjectName("pageSub")
         # كل ميزة كانت موجودة في واجهة الويب وبس، بقت هنا في النافذة الأصلية بنفس
         # الاسم اللي المستخدم عارفه، وكل كارت فيه خانة الإدخال اللي الميزة محتاجاها
@@ -4099,6 +4144,9 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.sidebar = Sidebar(self.goto, self.apply_theme)
+        # غلاف واحد لكل زرار: أي دوسة لازم يبان لها رد على الشاشة في 5 ثواني،
+        # مهما كان السبب (شبكة، مفتاح ناقص، سيرفر بطيء). مش إصلاح لكل زرار لوحده.
+        QApplication.instance().installEventFilter(self)
         lay.addWidget(self.sidebar)
         lay.addWidget(self.stack, 1)
 
@@ -4334,6 +4382,58 @@ class MainWindow(QMainWindow):
         else:
             self.mini.show_last("فشل: " + str((r or {}).get("error") or "مفيش رد من المحرك")[:200])
 
+    # ---- غلاف الزرار: ردّ ظاهر في 5 ثواني لأي زرار ---------------------
+    def eventFilter(self, obj, ev):
+        try:
+            if ev.type() == QEvent.MouseButtonPress and isinstance(obj, QAbstractButton):
+                self._watch_button(obj)
+        except Exception:
+            pass
+        return super().eventFilter(obj, ev)
+
+    def _page_text(self, pg, skip=None):
+        return " | ".join(l.text() for l in pg.findChildren(QLabel)
+                          if l.text().strip() and l is not skip)
+
+    def _watch_button(self, btn):
+        pg = self.stack.currentWidget()
+        if pg is None:
+            return
+        name = (btn.text() or "").strip() or btn.objectName() or "زرار"
+        before = self._page_text(pg, skip=self.action_status(pg))
+        QTimer.singleShot(5000, lambda: self._slow_button(pg, name, before, 5))
+        QTimer.singleShot(15000, lambda: self._slow_button(pg, name, before, 15))
+
+    def _slow_button(self, pg, name, before, secs):
+        try:
+            if self.stack.currentWidget() is not pg:
+                return
+            if self._page_text(pg, skip=self.action_status(pg)) != before:
+                return
+            if secs <= 5:
+                msg = ("«%s» — جاري التنفيذ… مستني رد من السيرفر (المهلة 120 ثانية). "
+                       "مفيش حاجة اتلغت." % name)
+            else:
+                msg = ("«%s» — مفيش رد ظاهر بعد 15 ثانية. لو فضل كده، افتح صفحة الأخطاء والدروس "
+                       "وابعت آخر سطر منها؛ الشغل اللي في السيرفر مكمّل." % name)
+            self.action_status(pg).setText(msg)
+        except Exception:
+            pass
+
+    def action_status(self, pg):
+        """سطر حالة ثابت أول الصفحة، بيتعمل أول مرة تحتاجه بس."""
+        lab = getattr(pg, "_actionStatus", None)
+        if lab is None:
+            lab = QLabel("")
+            lab.setObjectName("projMeta")
+            lab.setWordWrap(True)
+            lab.setMinimumWidth(1)
+            lay = pg.layout()
+            if lay is not None:
+                lay.insertWidget(0, lab)
+            pg._actionStatus = lab
+        return lab
+
     def apply_theme(self, name):
         self.sidebar.themeBox.blockSignals(True)
         self.sidebar.themeBox.setCurrentText(name)
@@ -4392,9 +4492,11 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
         r = api("/api/spec/generate", {"Project": self.current_project}, timeout=280)
         if not r or r.get("error"):
-            self.spec.actMsg.setText("فشل التوليد: " + str((r or {}).get("error", "مفيش رد من الموديل"))[:200])
+            self.spec.actMsg.setText(fail_text(r, "/api/spec/generate", "توليد المواصفات"))
         else:
             self.spec.actMsg.setText("اتولّدت ✓")
+            # 36: الموافقة تتفتح في نفس اللحظة، مش بعد ما الـrefresh يلف تاني
+            self.spec.approveBtn.setEnabled(True)
         self._last_refresh_sig = None
         self.refresh()
 
@@ -4437,7 +4539,7 @@ class MainWindow(QMainWindow):
         if ok:
             m = str(r.get("message") or "اتضاف ✓")
             if r.get("free_models"):
-                m += " — " + str(r["free_models"]) + " موديل اتلاقى"
+                m += " — اتلاقوا " + str(r["free_models"]) + " موديل"
             if r.get("note"):
                 m += "\n" + str(r["note"])
             self.models.addMsg.setText(m)
@@ -4620,7 +4722,7 @@ class MainWindow(QMainWindow):
             self.ops.gwKeyIn.clear()
             self.ops.gwLbl.setText("المفتاح اتحفظ مشفر ✓ (الجهاز المحلي مش محتاجه)")
         else:
-            self.ops.gwLbl.setText("الحفظ فشل: " + str((r or {}).get("error", ""))[:60])
+            self.ops.gwLbl.setText(fail_text(r, "/api/gateway/key", "حفظ المفتاح"))
 
     def refresh_compress(self):
         st = api("/api/compress/stats") or {}
@@ -4672,7 +4774,7 @@ class MainWindow(QMainWindow):
         if r and (r.get("ok") or r.get("project")):
             self.ops.prioLbl.setText("أولوية %s اتحفظت" % n)
         else:
-            self.ops.prioLbl.setText("الحفظ فشل: " + str((r or {}).get("error", ""))[:80])
+            self.ops.prioLbl.setText(fail_text(r, "/api/priority/set", "حفظ الأولوية"))
 
     def flush_queue(self):
         r = api("/api/queue/flush", {}, timeout=60)
@@ -4738,9 +4840,12 @@ class MainWindow(QMainWindow):
         if not username or not password:
             return
         r = api("/api/owner/register", {"Username": username, "Password": password}, timeout=10)
+        # 32: الرفض كان بيعدي في صمت (الباسورد قصير مثلاً). دلوقتي السبب بيظهر.
         if r and r.get("phrase"):
             warn = r.get("warning", "احفظ العبارة دي — مش هتظهر تاني")
             self.owner.phraseLbl.setText(" ".join(r["phrase"]) + "\n\n" + warn)
+        else:
+            self.owner.phraseLbl.setText(fail_text(r, "/api/owner/register", "تسجيل الملكية"))
         self.refresh()
 
     def owner_unlock(self, password):
@@ -4748,7 +4853,8 @@ class MainWindow(QMainWindow):
             return
         r = api("/api/owner/unlock", {"Password": password}, timeout=10)
         ok = bool(r and r.get("ok"))
-        self.owner.unMsg.setText("اتفتح ✓" if ok else "الباسورد غلط")
+        # 47: 403 معناه «مفيش مالك متسجل» مش «الباسورد غلط». نص السيرفر هو اللي يظهر.
+        self.owner.unMsg.setText("اتفتح ✓" if ok else fail_text(r, "/api/owner/unlock", "فتح الملكية"))
         if ok:
             self.owner.unPassIn.clear()
         self.refresh()
@@ -4970,6 +5076,11 @@ class MainWindow(QMainWindow):
             self.friends.show_result(False, "كمّل الاسم والـ Device ID وبصمة الجهاز وعبارة الملكية")
             return
         r = api("/api/friends/approve", {"name": name, "device": device, "machine": machine, "phrase": phrase.split()}, timeout=15)
+        # 31: api() بترجع None لما السيرفر يرفض. قبل كده كان None بيتحول {} ويتقرأ كنجاح.
+        if r is None:
+            self.friends.show_result(False, api_fail_text("/api/friends/approve"))
+            self.refresh()
+            return
         r = r or {}
         if r.get("error") or r.get("message"):
             err = r.get("error")
@@ -4984,6 +5095,10 @@ class MainWindow(QMainWindow):
         if not ok or not phrase.strip():
             return
         r = api("/api/friends/revoke", {"device": device, "phrase": phrase.strip().split()}, timeout=15)
+        if r is None:
+            self.friends.show_result(False, api_fail_text("/api/friends/revoke"))
+            self.refresh()
+            return
         r = r or {}
         if r.get("error") or r.get("message"):
             err = r.get("error")
@@ -4999,6 +5114,18 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, e):
         self._last_winevent = time.monotonic()
         super().resizeEvent(e)
+
+    def fill_proj(self, box, names):
+        """49: خانة المشروع مايفضلش مستطيل فاضي. لو مفيش مشاريع بتقول السبب والعمل."""
+        box.blockSignals(True)
+        box.clear()
+        if names:
+            box.addItems(names)
+            box.setToolTip("اختار المشروع اللي بتشتغل عليه")
+        else:
+            box.addItem("اختار مشروع")
+            box.setToolTip("مفيش مشاريع لسه — اعمل مشروع من «الرئيسية»، وبعدها القايمة دي هتتفتح")
+        box.blockSignals(False)
 
     def refresh(self, sync=False):
         for pg in getattr(self, "pages", {}).values():
@@ -5071,18 +5198,14 @@ class MainWindow(QMainWindow):
         self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
         self.home.render(projects, online, version)
         names = [p.get("name", "") for p in projects]
-        self.chat.projBox.blockSignals(True)
         cur = self.chat.projBox.currentText()
-        self.chat.projBox.clear()
-        self.chat.projBox.addItems(names)
+        self.fill_proj(self.chat.projBox, names)
         want = self.current_project if self.current_project in names else (names[0] if names else "")
         if want:
             self.chat.projBox.setCurrentText(want)
             self.current_project = want
         self.chat.projBox.blockSignals(False)
-        self.spec.projBox.blockSignals(True)
-        self.spec.projBox.clear()
-        self.spec.projBox.addItems(names)
+        self.fill_proj(self.spec.projBox, names)
         if want:
             self.spec.projBox.setCurrentText(want)
         self.spec.projBox.blockSignals(False)
@@ -5090,9 +5213,7 @@ class MainWindow(QMainWindow):
         self.chat.render(msgs or [], online)
         spec_data = api("/api/spec/get?project=" + self.current_project) if self.current_project else {}
         self.spec.render(spec_data or {}, self.current_project)
-        self.plan.projBox.blockSignals(True)
-        self.plan.projBox.clear()
-        self.plan.projBox.addItems(names)
+        self.fill_proj(self.plan.projBox, names)
         if want:
             self.plan.projBox.setCurrentText(want)
         self.plan.projBox.blockSignals(False)
@@ -5104,9 +5225,7 @@ class MainWindow(QMainWindow):
         st_models["_cooldowns"] = data.get("cooldowns") or {}
         self.models.render(st_models, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
         for pg in (self.gates, self.rules, self.mkt, self.err, self.ops):
-            pg.projBox.blockSignals(True)
-            pg.projBox.clear()
-            pg.projBox.addItems(names)
+            self.fill_proj(pg.projBox, names)
             if want:
                 pg.projBox.setCurrentText(want)
             pg.projBox.blockSignals(False)

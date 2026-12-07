@@ -63,7 +63,7 @@ func (g *Gateway) runPreflight(project string) (steps []preflightStep, ready boo
 	}
 	steps = append(steps, preflightStep{
 		Key: "plan", OK: hasItems, What: "خطة فيها نقاط لسه فاضلة",
-		Why:  "مفيش نقاط في الخطة، أو كلها اتقبلت",
+		Why:  planEmptyReason(g.Mem, project),
 		Fix:  "من صفحة الخطة ضيف النقاط (استيراد خطة أو كتابة يدوية)",
 		Page: "plan",
 	})

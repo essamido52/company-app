@@ -695,3 +695,14 @@ func (m *Memory) Lessons(limit int) ([]Lesson, error) {
 	}
 	return out, rows.Err()
 }
+
+// planEmptyReason says which of the two cases it is instead of one message for both:
+// an empty plan, or a plan whose points were all accepted already.
+func planEmptyReason(m *Memory, project string) string {
+	if m != nil {
+		if all, err := m.Ledger(project); err == nil && len(all) > 0 {
+			return "كل نقاط الخطة اتقبلت — ضيف نقاط جديدة أو ولّد خطة تانية"
+		}
+	}
+	return "مفيش نقاط في الخطة لسه — ولّد الخطة الأول"
+}
