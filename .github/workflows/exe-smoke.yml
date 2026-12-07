@@ -55,7 +55,9 @@ jobs:
             $art = $arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' } | Select-Object -First 1
             if (-not $art) { throw "run $runId has no Zaynox-windows-amd64-native artifact" }
             $bundle = Join-Path $env:RUNNER_TEMP 'bundle.zip'
-            Invoke-WebRequest -Headers $h -Uri $art.archive_download_url -OutFile $bundle
+            # the artifact URL redirects to signed storage; curl keeps the token across the redirect
+            & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o $bundle $art.archive_download_url
+            if (-not (Test-Path $bundle) -or (Get-Item $bundle).Length -lt 1000000) { throw "the artifact download failed: $bundle" }
             Expand-Archive -Path $bundle -DestinationPath $dir -Force
           } else {
             $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
