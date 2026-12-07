@@ -1,8 +1,8 @@
 # Requirement to test matrix
 
-**Summary: 199 requirements, 196 covered, 3 not built (deferred 2, declined 1), 0 uncovered, 100.0% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): 8.
+**Summary: 200 requirements, 197 covered, 3 not built (deferred 2, declined 1), 0 uncovered, 100.0% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): 8.
 
-Whole go test run: 992 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
+Whole go test run: 996 tests with a result, 0 failed, 0 unexpected skips. e2e OS runs: linux.
 
 Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).
 
@@ -140,6 +140,7 @@ Rules: COVERED needs every listed test to exist, run and pass, and the test must
 | A119 | واجهة | لما مفيش مشروع (أول تشغيل) الأزرار اللي محتاجة مشروع في صفحة الشات بتبقى معطّلة بصريًا ومعاها سطر يقول «اعمل مشروع الأول»؛ واختبار الـnull على بيت فاضي مابيتأثرش بكاش ويندوز. | COVERED | go:TestEmptyHomeNoEndpointReturnsNullLists<br>e2e:B24-browser-buttons | فحص الأزرار (leg الفاضي) بيتأكد إن 8 من 8 معطّلين والسطر ظاهر. على لينكس؛ حكم ويندوز عند الـCI. |
 | A120 | تحديث | التحديث الذاتي في نسخة native: البرنامج بيلاقي إصدار أحدث في قايمة الـreleases، بينزّل الحزمة ويتحقق من sha256، بيفكها في مجلد تجهيز ويتأكد إنها كاملة، بيبدّل النسخة بعد ما يقفل نفسه (وبيقتل أي عملية شغالة من جوه مجلد التثبيت)، وبيرجع يفتح على النسخة الجديدة؛ وأي فشل في التبديل بيظهر في صفحة الإعدادات في أول تشغيل بعد كده مش في اللوج بس. | COVERED | go:TestStageNativeUpdate<br>go:TestStageRealWin17Zip<br>go:TestAutoUpdatePassNativeApplies<br>go:TestSwapScriptClearsTheInstallTree<br>go:TestSurfaceSwapFailureReportsIt | التبديل نفسه ويندوز فقط: الـCI job native-transition بيبدأ من حزمة native-win-20 المنشورة فعلًا، يخليها تلاقي أحدث إصدار وتثبته لوحدها، ويتأكد من النسخة بعد التبديل. على لينكس الفحص بيغطي التجهيز وسكربت التبديل والحالة. |
 | A121 | تحديث | الحزمة اللي بتتنشر بتتكتب بأسماء بشرطة مايلة (/) ومن غير directory entries، عشان أي نسخة متثبتة عند المستخدم تقدر تفكها وتثبّتها، حتى النسخ القديمة اللي بتتعامل مع entry المجلد كملف فاضل؛ والـsha256 بيتكتب ملف نصي فيه البصمة لوحدها. | COVERED | go:TestNativeZipShape<br>go:TestNativeZipInstallsWithTheOldExtractor | ده سبب فشل التثبيت عند Mo: حزمة Compress-Archive فيها entry اسمه PySide6\plugins\ والنسخة اللي عنده بتكتبه ملف فاضل فالملف اللي بعده بيفشل. الاختبار بيثبت إن النسخة القديمة بتفك حزمة nativezip وبتفشل في حزمة Compress-Archive. |
+| A166 | واجهة | النافذة الأصلية تسمع الكلام بصوت المالك: الغلاف بيسجل 16kHz مونو WAV من المايك بـQtMultimedia ويرفعه على POST /api/speech/transcribe، والتعرف بيتم على الجهاز بمحرك ويندوز (System.Speech) من غير مفتاح ولا إنترنت ولا خدمة برّه، والنص بيتكتب في خانة الشات. ولو مفيش محرك كلام متسطّب أو مفيش مايك، الرد بيقول السبب بالحرف وبيرجّع نص فاضي، ومابيدّعيش إن المايك شغال. والباندل بيشيل QtMultimedia بدل ما يستبعده. | COVERED | go:TestSpeechTranscribeIsHonestWhenTheEngineIsNotThere<br>go:TestSpeechTranscribeRejectsWhatIsNotAWAV<br>go:TestSpeechSupportSaysItWorksOnlyWhenTheEngineIsReallyThere<br>go:TestTheNativeShellRecordsAndPostsToTheEngine<br>go:TestSpeechSupportTellsTheTruthAboutEverySurface<br>go:TestTheNativeMicButtonIsAlwaysThereAndSaysWhenItCannotListen | التعرف نفسه على ويندوز بس: الاختبارات بتحرس الصدق والوصل والرفع، لكن محرك الكلام الحقيقي محتاج جهاز ويندوز، فالسلوك كود-فقط لغاية أول تجربة. QtMultimedia اتشال من قايمة الاستبعاد في build-native.bat و build-native.sh و build-native-windows.yml. |
 
 ## scope
 
@@ -252,7 +253,7 @@ The user cancelled these. They are not deferred, not covered and not uncovered: 
 
 ## Routes
 
-390 routes are registered in the source. 349 of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.
+391 routes are registered in the source. 350 of them appear by name in a test file or the e2e runner. This is a reference count only: a route that is mentioned is not proved correct.
 
 | route | named in a test |
 |---|---|
@@ -595,6 +596,7 @@ The user cancelled these. They are not deferred, not covered and not uncovered: 
 | /api/specialize/record | true |
 | /api/specialize/stats | true |
 | /api/speech/support | true |
+| /api/speech/transcribe | true |
 | /api/status | true |
 | /api/store/export | true |
 | /api/store/list | true |

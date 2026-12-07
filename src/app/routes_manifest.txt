@@ -346,6 +346,7 @@
 /api/templates/apply
 /api/tts
 /api/speech/support
+/api/speech/transcribe
 /api/tools
 /api/engine/maxtokens
 /api/tools/explain

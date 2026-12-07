@@ -30,6 +30,23 @@ from PySide6.QtWidgets import (
     QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox,
 )
 
+try:  # 144: QtMultimedia هو اللي بيخلي النافذة الأصلية تسمع. لازم يبقى في الباندل.
+    from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
+    HAVE_AUDIO = True
+except Exception:  # باندل قديم أو ناقص: نقول الحقيقة بدل ما الزرار يبان شغال
+    QAudioSource = QAudioFormat = QMediaDevices = None
+    HAVE_AUDIO = False
+
+
+def _wav_bytes(pcm, rate, channels):
+    """يلف PCM خام في هيدر WAV عشان الـengine يقدر يقراه."""
+    import struct
+    n = len(pcm)
+    return (b"RIFF" + struct.pack("<I", 36 + n) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * channels * 2, channels * 2, 16) +
+            b"data" + struct.pack("<I", n) + pcm)
+
+
 PORT = "8787"
 BASE = "http://127.0.0.1:" + PORT
 
@@ -862,6 +879,9 @@ class ChatPage(QWidget):
         self.micBtn.clicked.connect(self.mic_press)
         cl.addWidget(self.input, 1)
         cl.addWidget(self.micBtn)
+        self._audio_src = None
+        self._audio_io = None
+        self._audio_buf = bytearray()
         cl.addWidget(send)
         cvl.addLayout(cl)
         lay.addWidget(comp)
@@ -877,13 +897,108 @@ class ChatPage(QWidget):
     def _research(self):
         self.render(self._all_msgs, True)
 
+    def _mic_hint(self, msg):
+        self.rateMsg.setText(msg)
+
     def mic_press(self):
-        """144: الكلام بصوتك. الزرار ظاهر دايماً؛ لو السطح ده مش بيسجل صوت، بيقولها بصراحة."""
-        r = api("/api/speech/support") or {}
-        if r.get("native"):
-            self.rateMsg.setText("الصوت شغال")
+        """144: الكلام بصوتك جوه النافذة الأصلية.
+
+        بيسجل 16kHz مونو من المايك، وبيرفع الملف لـengine، والتعرف بيحصل على الجهاز
+        بمحرك ويندوز. لو مفيش محرك صوت في الباندل أو مفيش مايك، الزرار بيقول السبب
+        بالحرف بدل ما يبان شغال وهو مش شغال.
+        """
+        if not HAVE_AUDIO:
+            r = api("/api/speech/support") or {}
+            self._mic_hint((r.get("note") or "محرك الصوت مش موجود في النسخة دي").strip())
             return
-        self.rateMsg.setText((r.get("note") or "الصوت مش مدعوم في النافذة الأصلية").strip())
+        if self._audio_src is not None:
+            self._rec_stop()
+            return
+        self._rec_start()
+
+    def _rec_start(self):
+        try:
+            dev = QMediaDevices.defaultAudioInput()
+        except Exception:
+            dev = None
+        if dev is None or dev.isNull():
+            self._mic_hint("ويندوز مش شايف مايك. وصّل مايك أو اختار واحد من إعدادات الصوت.")
+            return
+        fmt = QAudioFormat()
+        fmt.setSampleRate(16000)
+        fmt.setChannelCount(1)
+        fmt.setSampleFormat(QAudioFormat.Int16)
+        try:
+            src = QAudioSource(dev, fmt, self)
+            io = src.start()
+        except Exception as e:
+            self._mic_hint("مقدرتش أفتح المايك: " + str(e))
+            return
+        if io is None:
+            self._mic_hint("المايك مفتحش. اتأكد من Settings > Privacy & security > Microphone إن تطبيقات سطح المكتب مسموحة، وبعدين جرّب تاني.")
+            return
+        self._audio_src, self._audio_io, self._audio_buf = src, io, bytearray()
+        io.readyRead.connect(self._rec_chunk)
+        self.micBtn.setText("⏹ وقف")
+        self._mic_hint("بسمع... اتكلم وبعدين دوس وقف")
+
+    def _rec_chunk(self):
+        io = self._audio_io
+        if io is None:
+            return
+        try:
+            self._audio_buf.extend(bytes(io.readAll()))
+        except Exception:
+            pass
+
+    def _rec_stop(self):
+        src, io = self._audio_src, self._audio_io
+        self._audio_src = None
+        self.micBtn.setText("🎤 مايك")
+        try:
+            if io is not None:
+                self._audio_buf.extend(bytes(io.readAll()))
+        except Exception:
+            pass
+        try:
+            if src is not None:
+                src.stop()
+        except Exception:
+            pass
+        self._audio_io = None
+        data = bytes(self._audio_buf or b"")
+        self._audio_buf = bytearray()
+        if len(data) < 3200:
+            self._mic_hint("التسجيل قصير جداً. دوس مايك، اتكلم، وبعدين وقف.")
+            return
+        self._mic_hint("بفرّغ الكلام...")
+        threading.Thread(target=self._rec_send, args=(data,), daemon=True).start()
+
+    def _rec_send(self, data):
+        text, err = "", ""
+        try:
+            req = urllib.request.Request(BASE + "/api/speech/transcribe", data=_wav_bytes(data, 16000, 1),
+                                         headers={"Content-Type": "audio/wav"}, method="POST")
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                out = json.loads(resp.read().decode("utf-8", "replace") or "{}")
+            text = (out.get("text") or "").strip()
+            if not out.get("available"):
+                err = (out.get("reason") or "التعرف على الكلام مش متاح على الجهاز ده").strip()
+        except Exception as e:
+            err = "مشكلة في الاتصال بالengine: " + str(e)
+        QTimer.singleShot(0, lambda: self._rec_done(text, err))
+
+    def _rec_done(self, text, err):
+        if err:
+            self._mic_hint(err)
+            return
+        if not text:
+            self._mic_hint("ماسمعتش كلام واضح. جرّب تاني.")
+            return
+        cur = self.input.text().strip()
+        self.input.setText((cur + " " + text).strip() if cur else text)
+        self.input.setFocus()
+        self._mic_hint("اتكتب في الخانة. راجعه قبل ما تبعته.")
 
     def _send(self):
         text = self.input.text().strip()
