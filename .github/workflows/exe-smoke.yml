@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: ${{ github.event.inputs.run_id }}
+      SMOKE_RUN_ID: '47876313417'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -46,7 +46,6 @@ jobs:
           # a dispatch cannot be fired with this token, so the run to test is a file in the repo:
           # change smoke-run-id.txt and the push runs this workflow against that run's artifact
           $runId = ''
-          if (Test-Path 'smoke-run-id.txt') { $runId = (Get-Content 'smoke-run-id.txt' -Raw).Trim() }
           if ($env:SMOKE_RUN_ID) { $runId = $env:SMOKE_RUN_ID.Trim() }
           "SMOKE_RUN_ID=$runId"
           if ($runId -match '^[0-9]+$' -and $runId -ne '0') {
