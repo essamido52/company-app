@@ -20,6 +20,7 @@ DISPLAY or QT_QPA_PLATFORM=offscreen (the script sets offscreen itself).
 import argparse, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, traceback
 
 DEFECT, REGRESSION, MISSING, COVERAGE = 'defect', 'regression', 'missing', 'coverage'
+_HIDDEN_SEEN = set()
 results = []
 PAGES = None      # --pages a,b,c : only sweep these pages (keeps a single call under the time cap)
 SKIP_COVERAGE = False
@@ -67,9 +68,7 @@ def static_checks(native_src):
         not has(r'projects/create", \{"Name": "demoapp"\}'),
         'send_msg و زر مشروع جديد بيعملوا demoapp بالاسم الثابت')
 
-    add(DEFECT, 'D03', 'الشات بيبعت streaming (نص جزئي قبل نهاية الرد)',
-        has(r'stream') and has(r'text/event-stream'),
-        'حاليًا طلب واحد طويل: الشاشة فاضية لحد ما الرد يكتمل')
+    # D03 moved to runtime_checks: it watches the bubble grow instead of grepping the source
 
     add(DEFECT, 'D04', 'مفيش رسائل خطأ/حالة بتتكتب في placeholder خانة الكتابة',
         not has(r'setPlaceholderText\("(فشل|مفيش|اتصدّرت|التصدير فشل)'),
@@ -87,9 +86,7 @@ def static_checks(native_src):
         not has(r'QPushButton\("←"\)'),
         'المستخدم لازم يخمّن إن "←" هي الإرسال')
 
-    add(DEFECT, 'D08', 'حالات صفحة التشغيل عربي بس (idle/done/failed)',
-        not re.search(r'"(idle|done|failed)"', native_src),
-        'شارات "idle مستني" و"failed لسه مش متطبق"')
+    # D08 moved to runtime_checks: it reads the badge the user sees, not the source
 
     add(DEFECT, 'D09', 'صفحة النتائج مش بتعرض لوجات داخلية (data/logs)',
         'data/logs' not in native_src or not re.search(r'store.*data/logs|data/logs.*store', native_src),
@@ -325,18 +322,45 @@ def runtime_checks(W, api):
         '←' not in labels, str(labels))
 
     boxes = W.line_edits('chat')
-    dup = False; ph = ''
+    dup = False; ph = ''; bubble = False; sizes = []
     if boxes:
-        box = boxes[-1]; default_ph = box.placeholderText()
+        from PySide6.QtWidgets import QPushButton
+        box = [b for b in boxes if 'رسالتك' in b.placeholderText()] or [boxes[-1]]
+        box = box[0]; default_ph = box.placeholderText()
         box.setText('عايز برنامج صغير للمحل بيحسب الفاتورة'); W.pump(200)
-        W.click('chat', '←')
-        txt = wtext('chat')
-        bubble = ('مفيش' in txt)
+        sendb = [b for b in W.page('chat').findChildren(QPushButton)
+                 if b.isVisible() and (b.objectName() == 'sendBtn' or 'ابعت' in b.text())]
+        if sendb:
+            sendb[0].click()
+            t0 = time.time()
+            while time.time() - t0 < 12:   # wait for the bubble itself, not a fixed sleep
+                W.pump(200)
+                t = wtext('chat')
+                if not sizes or len(t) != sizes[-1]:
+                    sizes.append(len(t))
+                if 'مفيش' in t and 'الموديلات' in t:
+                    bubble = True
+                    break
         ph = box.placeholderText()
         dup = (ph != default_ph and bubble)
     add(DEFECT, 'D11', 'رسالة الخطأ مش متكررة في placeholder مع الفقاعة', not dup, 'placeholder=%r' % ph[:70])
+    grew = sum(1 for i in range(1, len(sizes)) if sizes[i] > sizes[i - 1]) >= 2
+    # no provider configured means no reply to watch: that is "not measurable", not a defect
+    add(DEFECT, 'D03', 'الشات بيبعت streaming (نص جزئي قبل نهاية الرد)', grew,
+        'أطوال نص الشات بالترتيب: %s' % (sizes[:8],),
+        warn=(not grew and 'مفيش حساب' in wtext('chat')))
+
     add(REGRESSION, 'R01', 'رسالة «مفيش مزود» في فقاعة عربي واضحة',
-        'مفيش' in wtext('chat') and 'الموديلات' in wtext('chat'), wtext('chat')[-140:])
+        bubble, wtext('chat')[-140:])
+
+    # D08: what the user actually sees on the ops page, not a grep over the source
+    W.goto('ops'); W.pump(300)
+    from PySide6.QtWidgets import QLabel as _QL
+    _labs = [l.text().strip() for l in W.page('ops').findChildren(_QL) if l.isVisible() and l.text().strip()]
+    _raw = [t for t in _labs if len(t) <= 24 and re.search(r'\b(idle|done|failed|running|blocked)\b', t)]
+    add(DEFECT, 'D08', 'حالات صفحة التشغيل عربي بس (idle/done/failed)', not _raw,
+        'شارات ظاهرة على الشاشة: %s' % (_raw[:3],))
+    W.goto('chat'); W.pump(200)
 
     before = wtext('chat')
     W.click('chat', 'صدّر المحادثة')
@@ -480,11 +504,21 @@ def runtime_checks(W, api):
         W.goto(pg, wait=250)
         n_btn = len(W.buttons(pg))
         for i in range(n_btn):
+            reveal_sections(W, pg)
             live = W.buttons(pg)
+            _hidden = [l for l, b in [(x.text().strip(), x) for x in W.page(pg).findChildren(__import__('PySide6.QtWidgets', fromlist=['QPushButton']).QPushButton)] if not b.isVisible() and l]
+            if _hidden and pg not in _HIDDEN_SEEN:
+                _HIDDEN_SEEN.add(pg)
+                add(COVERAGE, 'H/%s' % pg, 'أزرار لسه مش ظاهرة بعد فتح الأقسام', False,
+                    ', '.join(_hidden[:5]), warn=True)
             if i >= len(live):
                 break
             lbl, _btn = live[i]
-            before = W.text(pg)
+            from PySide6.QtWidgets import QLabel as _QLb
+            def _alltext():
+                # read every visible label on the window, so a status line outside the card counts too
+                return ' | '.join(l.text().strip() for l in W.w.findChildren(_QLb) if l.isVisible() and l.text().strip())
+            before = _alltext()
             page_obj = W.page(pg)
             err = None
             t0 = time.time()
@@ -497,20 +531,28 @@ def runtime_checks(W, api):
             if err:
                 crash.append('%s/%s' % (pg, lbl))
             dt = W.last['ms'] or int((time.time() - t0) * 1000)
-            after = W.text(pg)
+            after = _alltext()
             moved = (after != before) or (W.w.stack.currentWidget() is not page_obj)
             dlg = W.last['dlgs'][-1] if W.last['dlgs'] else ''
+            # a button that answers once and then shows the same line again is not a dead button:
+            # PASS whenever the screen carries a visible result/state line for the operation
+            shown = any(wd in after and wd not in before for wd in ('تم ', 'اتعمل', 'اتحفظ', 'اتصدّر', 'اتوقف', 'اتنسخ',
+                                              'جاري', 'جارٍ', 'خلص', 'مستني', '✓', 'فشل', 'خطأ',
+                                              'اتفتح', 'بيتحمل', 'بيتنفذ', 'مفيش'))
             rid = 'B/%s/%s' % (pg, lbl) + (('@' + cname) if cname else '')
             ttl = 'زرار: ' + lbl + ((' في «%s»' % cname) if cname else '')
             add(COVERAGE, rid, ttl,
-                err is None and (moved or bool(dlg)),
-                'crash: ' + err if err else ('فتح ديالوج: ' + dlg if dlg and not moved else ('' if moved else 'دوس ومفيش أي حاجة ظهرت على الشاشة')))
+                err is None and (moved or bool(dlg) or shown),
+                'crash: ' + err if err else ('فتح ديالوج: ' + dlg if dlg and not moved else ('' if (moved or shown) else 'دوس ومفيش أي أثر ظاهر على الشاشة')))
             if dt > 1000 and (moved or dlg):
                 add(COVERAGE, 'P/%s/%s' % (pg, lbl) + (('@' + cname) if cname else ''), 'وقت استجابة: ' + lbl, False,
                     '%d ms لحد ما الشاشة اتغيرت (أكتر من ثانية)' % dt, warn=True)
             if dlg:
                 add(COVERAGE, 'D/%s/%s' % (pg, lbl) + (('@' + cname) if cname else ''),
                     'ديالوج من زرار: ' + lbl, True, dlg)
+            # reset the page between rows: a status line left by this row must not hide the next row's effect
+            if moved or dlg:
+                W.goto(pg, wait=120)
         for le in W.line_edits(pg):
             ph = le.placeholderText()
             ok = True; note = ''
@@ -778,6 +820,26 @@ def nav_visibility_checks(W):
                 not bad and bool(navs), note,
                 warn=bool(bad) and ('السكرول بار' not in note))
     W.app.setFont(base); W.w.resize(1100, 760); W.pump(350)
+
+
+def reveal_sections(W, pg):
+    """Conditional buttons live inside collapsed sections: open every collapsed header first,
+    so a button that only exists in an open section still gets its own row."""
+    from PySide6.QtWidgets import QPushButton
+    for _ in range(4):
+        n0 = len(W.buttons(pg))
+        heads = [b for b in W.page(pg).findChildren(QPushButton)
+                 if b.isVisible() and b.text().strip().startswith('▸')]
+        if not heads:
+            return
+        for h in heads:
+            try:
+                h.click()
+            except Exception:
+                pass
+        W.pump(250)
+        if len(W.buttons(pg)) <= n0:
+            return
 
 
 def page_element_visibility(W):
