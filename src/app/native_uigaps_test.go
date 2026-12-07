@@ -76,3 +76,65 @@ func TestARefusedSaveAlwaysSaysWhy(t *testing.T) {
 		t.Fatal("لازم يقول سبب مقروء في الحالتين")
 	}
 }
+
+// 12 و24: مفيش مكان ثابت للخطأ كان بيخلي الرسائل تروح في placeholder الخانة وتختفي أول
+// حرف، والخطأ نفسه كان بيتقال مرتين (فقاعة + خانة). دلوقتي فيه مكان واحد تحت الخانة،
+// والـplaceholder للـhint بس.
+func TestErrorsHaveOneFixedPlaceAndNeverAPlaceholder(t *testing.T) {
+	src := nativeSrc(t)
+	for _, want := range []string{
+		"self.errLine = QLabel(\"\")",
+		"def show_error(self, msg, kind=",
+		"def clear_error(self):",
+		"cvl.addWidget(self.errLine)",
+		`#composerStatus[kind="error"]`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("مكان الخطأ الثابت ناقص: %q", want)
+		}
+	}
+	for i, ln := range strings.Split(src, "\n") {
+		if !strings.Contains(ln, "setPlaceholderText") {
+			continue
+		}
+		for _, bad := range []string{"فشل", "مفيش رد", "اتصدّرت", "بيفكر", "اعمل مشروع", "مستني الرد"} {
+			if strings.Contains(ln, bad) {
+				t.Fatalf("سطر %d بيحط خطأ أو حالة في placeholder: %s", i+1, strings.TrimSpace(ln))
+			}
+		}
+	}
+	// الفقاعة بتحمل خطأ الموديل، فمايتقالش تاني في سطر الخطأ
+	start := strings.Index(src, "def _on_send_done(self, r):")
+	body := src[start : start+900]
+	if !strings.Contains(body, "self.chat.clear_error()") {
+		t.Fatal("لازم يسيب الفقاعة هي اللي تقول خطأ الموديل، من غير تكرار")
+	}
+}
+
+// 22 و23: عند 900×620 تلات أقسام كانت بتختفي من القايمة الجانبية من غير scroll، وقايمة
+// الثيم كانت بتتقطع. الأزرار دلوقتي ليها حد أدنى للارتفاع، والقايمة نفسها ليها حد أدنى
+// بيخلي QScrollArea تعمل scroll بدل ما تضغطهم لصفر.
+func TestTheSidebarScrollsInsteadOfHidingSections(t *testing.T) {
+	src := nativeSrc(t)
+	start := strings.Index(src, "class Sidebar(QWidget):")
+	end := strings.Index(src, "class HomePage(QWidget):")
+	if start < 0 || end < start {
+		t.Fatal("مش لاقي Sidebar")
+	}
+	body := src[start:end]
+	for _, want := range []string{
+		"b.setMinimumHeight(34)",
+		"navw.setMinimumHeight(navLay.sizeHint().height())",
+		"self.themeBox.setMinimumHeight(30)",
+		"QScrollArea()",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("القايمة الجانبية لازم تتحرك بدل ما تخفي أقسام، ناقص %q", want)
+		}
+	}
+	for _, key := range []string{`("err", "الأخطاء والدروس")`, `("res", "النتائج والنسخ")`, `("ops", "التشغيل")`} {
+		if !strings.Contains(body, key) {
+			t.Fatalf("القسم %s لازم يفضل في القايمة", key)
+		}
+	}
+}

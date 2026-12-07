@@ -79,6 +79,50 @@ func speechRecognizers() speechProbe {
 	return *speechCache
 }
 
+// hasArabicRecognizer is the gate: Arabic speech is only recognized with an Arabic model.
+// Handing Arabic audio to an English recognizer returns confident garbage, and the owner
+// reads that as "the mic is broken".
+func hasArabicRecognizer(cultures []string) bool {
+	for _, c := range cultures {
+		if strings.HasPrefix(strings.ToLower(c), "ar") {
+			return true
+		}
+	}
+	return false
+}
+
+// speechArabicReady is what "the native window can hear me" actually means: an Arabic
+// recognizer is installed. An English-only machine cannot transcribe Arabic, so it must
+// not claim it can.
+func speechArabicReady() bool {
+	pr := speechRecognizers()
+	return pr.Available && hasArabicRecognizer(pr.Cultures)
+}
+
+// arabicMissingMessage says exactly what is missing, and tells the owner the microphone
+// itself is fine when an English recognizer is there.
+func arabicMissingMessage(cultures []string) string {
+	msg := "ويندوز مفيهوش محرك كلام عربي متسطّب، فمش هحاول أفهم العربي بمحرك إنجليزي ويطلع كلام ملخبط. " +
+		"الحل: Settings > Time & language > Language & region، ضيف العربية، وفعّل حزمة الكلام (Speech) معاها، وبعدين افتح البرنامج تاني."
+	if hasEnglishRecognizer(cultures) {
+		msg += " المايك نفسه سليم: فيه محرك إنجليزي متسطّب والكلام الإنجليزي بيتعرف عادي."
+	} else {
+		msg += " ومفيش محرك إنجليزي كمان على الجهاز."
+	}
+	return msg
+}
+
+// hasEnglishRecognizer reports whether English dictation works here, which is how the
+// owner can tell a broken microphone from a missing language.
+func hasEnglishRecognizer(cultures []string) bool {
+	for _, c := range cultures {
+		if strings.HasPrefix(strings.ToLower(c), "en") {
+			return true
+		}
+	}
+	return false
+}
+
 // pickSpeechCulture prefers an Arabic recognizer when one is installed, because that is the
 // language the owner speaks; otherwise the first installed one.
 func pickSpeechCulture(cultures []string) string {
@@ -98,6 +142,9 @@ func transcribeWAV(ctx context.Context, wav []byte) (string, error) {
 	pr := speechRecognizers()
 	if !pr.Available {
 		return "", errors.New(pr.Reason)
+	}
+	if !hasArabicRecognizer(pr.Cultures) {
+		return "", errors.New(arabicMissingMessage(pr.Cultures))
 	}
 	dir, err := os.MkdirTemp("", "zx-speech-")
 	if err != nil {
@@ -159,16 +206,20 @@ func (g *Gateway) handleSpeechTranscribe(w http.ResponseWriter, r *http.Request)
 // speechSupportJSON is the one honest answer about listening, for every surface.
 func speechSupportJSON() map[string]any {
 	pr := speechRecognizers()
+	arabic := pr.Available && hasArabicRecognizer(pr.Cultures)
 	out := map[string]any{
-		"ok":     true,
-		"web":    true,
-		"native": pr.Available,
-		"note":   "الكلام بصوتك شغال في واجهة الويب (Chrome) بالتعرف بتاع المتصفح.",
+		"ok":      true,
+		"web":     true,
+		"native":  arabic, // "بتسمعني" معناها: فيه محرك عربي، مش أي محرك
+		"english": hasEnglishRecognizer(pr.Cultures),
+		"note":    "الكلام بصوتك شغال في واجهة الويب (Chrome) بالتعرف بتاع المتصفح.",
 	}
-	if pr.Available {
+	if arabic {
 		out["engine"] = "windows"
 		out["cultures"] = pr.Cultures
 		out["note"] = "الكلام بصوتك شغال هنا كمان: اضغط المايك واتكلم، والتعرف بيحصل على جهازك بمحرك ويندوز (" + pickSpeechCulture(pr.Cultures) + ") من غير إنترنت."
+	} else if pr.Available {
+		out["note"] = "النافذة الأصلية بتسجل من المايك، بس " + arabicMissingMessage(pr.Cultures)
 	} else {
 		out["note"] = "الكلام بصوتك شغال في واجهة الويب (Chrome). النافذة الأصلية مش بتسجل صوت على الجهاز ده: " + pr.Reason
 	}

@@ -203,6 +203,13 @@ def qss(p):
     #composerInput {{
         background: transparent; border: none; padding: 10px 14px; font-size: 14.5px; color: {p['text']};
     }}
+    /* 12: مكان واحد ثابت للأخطاء والحالة تحت خانة الكتابة، مابيتشالش بالكتابة ولا بالـrefresh */
+    #composerStatus {{
+        padding: 6px 10px; border-radius: 8px; font-size: 12.5px; color: {p['text']};
+        background: {p['card']}; border: 1px solid {p['cardBorder']};
+    }}
+    #composerStatus[kind="error"] {{ border-color: #b3261e; color: #ffb4ab; }}
+    #composerStatus[kind="info"] {{ border-color: #2e7d32; color: #a5d6a7; }}
     #sendBtn {{
         background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {p['accent']}, stop:1 {p['accentHi']});
         color: {p['onAccent']}; border: none; border-radius: 18px;
@@ -635,10 +642,14 @@ class Sidebar(QWidget):
             b = QPushButton(label)
             b.setObjectName("navBtn")
             b.setCheckable(True)
+            b.setMinimumHeight(34)  # 22: ممنوع يتعصر لصفر لما النافذة تبقى قصيرة
             b.clicked.connect(lambda _=False, k=key: on_nav(k))
             navLay.addWidget(b)
             self.nav[key] = b
         navLay.addStretch(1)
+        # 22: من غير الحد ده QScrollArea بتضغط الأزرار بدل ما تعمل scroll، فتلات أقسام
+        # بتختفي تماماً عند 900×620. الحد بيخلي القايمة تتحرك بدل ما تتقطع.
+        navw.setMinimumHeight(navLay.sizeHint().height())
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -648,15 +659,18 @@ class Sidebar(QWidget):
 
         cap = QLabel("الثيم Theme")
         cap.setObjectName("sideCaption")
+        cap.setMinimumHeight(18)
         lay.addWidget(cap)
         lay.addSpacing(2)
         self.themeBox = QComboBox()
+        self.themeBox.setMinimumHeight(30)  # 23: مايتقطعش من حد النافذة
         self.themeBox.addItems(list(THEMES.keys()))
         self.themeBox.currentTextChanged.connect(on_theme)
         lay.addWidget(self.themeBox)
         lay.addSpacing(6)
         self.verLbl = QLabel("Zaynox")
         self.verLbl.setObjectName("sideCaption")
+        self.verLbl.setMinimumHeight(18)
         lay.addWidget(self.verLbl)
 
     def set_active(self, key):
@@ -862,6 +876,14 @@ class ChatPage(QWidget):
         rateRow.addWidget(self.rateBtn)
         rateRow.addWidget(self.rateMsg)
         cvl.addLayout(rateRow)
+        # 12: مكان واحد ثابت للأخطاء والحالة، تحت خانة الكتابة. الـplaceholder للـhint بس،
+        # لأن أي نص فيه بيختفي أول ما المستخدم يكتب حرف.
+        self.errLine = QLabel("")
+        self.errLine.setObjectName("composerStatus")
+        self.errLine.setWordWrap(True)
+        self.errLine.hide()
+        cvl.addWidget(self.errLine)
+
         cl = QHBoxLayout()
         cl.setSpacing(8)
         self.input = QLineEdit()
@@ -1001,6 +1023,21 @@ class ChatPage(QWidget):
         self.input.setText((cur + " " + text).strip() if cur else text)
         self.input.setFocus()
         self._mic_hint("اتكتب في الخانة. راجعه قبل ما تبعته.")
+
+    def show_error(self, msg, kind="error"):
+        """رسالة الحالة/الخطأ في مكانها الثابت. kind=info بيستخدم للنجاح والملاحظات."""
+        text = str(msg or "").strip()
+        if not text:
+            return
+        self.errLine.setText(("⚠ " if kind == "error" else "✓ ") + text)
+        self.errLine.setProperty("kind", kind)
+        self.errLine.style().unpolish(self.errLine)
+        self.errLine.style().polish(self.errLine)
+        self.errLine.show()
+
+    def clear_error(self):
+        self.errLine.setText("")
+        self.errLine.hide()
 
     def show_pending(self, text):
         """رسالتك تظهر فوراً، وتحتها سطر «بيفكر…» بدل شاشة ساكتة."""
@@ -3935,9 +3972,10 @@ class MainWindow(QMainWindow):
             return
         r = api("/api/chat/export?project=" + self.current_project, timeout=15)
         if r and r.get("path"):
-            self.chat.input.setPlaceholderText("اتصدّرت: " + str(r["path"]))
+            self.chat.show_error("اتصدّرت: " + str(r["path"]), "info")
         else:
-            self.chat.input.setPlaceholderText("التصدير فشل: " + str((r or {}).get("error", ""))[:100])
+            why = str((r or {}).get("error") or "").strip() or "مفيش رد من البرنامج"
+            self.chat.show_error("التصدير فشل: " + why[:140])
 
     def rules_export(self):
         r = api("/api/rules/export", timeout=15)
@@ -4261,18 +4299,18 @@ class MainWindow(QMainWindow):
     def send_msg(self, text):
         """الشات من غير ما تجمّد النافذة: الطلب في خيط، والحالة بتظهر على طول."""
         if not text.strip():
-            self.chat.input.setPlaceholderText("اكتب رسالة الأول…")
+            self.chat.show_error("اكتب رسالة الأول")
             return
         if self._sending:  # رسالة واحدة في المرة: الضغط التاني مش بيبعت رسالة تانية
-            self.chat.input.setPlaceholderText("مستني الرد اللي قبله…")
+            self.chat.show_error("مستني الرد اللي قبله", "info")
             return
         if not self.current_project:
             # مفيش مشروع: ما نعملش واحد باسم من عندنا، نطلب الاسم
-            self.chat.input.setPlaceholderText("اعمل مشروع الأول من الرئيسية: + مشروع جديد")
+            self.chat.show_error("اعمل مشروع الأول من الرئيسية: + مشروع جديد")
             return
         proj = self.current_project
         self._sending = True
-        self.chat.input.setPlaceholderText("بيفكر… اكتب اللي بعده وهو شغال")
+        self.chat.clear_error()
         self.chat.show_pending(text)
 
         def work():
@@ -4286,11 +4324,12 @@ class MainWindow(QMainWindow):
         self._sending = False
         self.chat.clear_pending()
         if r is None:
-            self.chat.input.setPlaceholderText("مفيش رد من الموديل — جرب تاني")
+            self.chat.show_error("مفيش رد من البرنامج — جرّب تاني")
         elif r.get("error"):
-            self.chat.input.setPlaceholderText("فشل الإرسال: " + str(r.get("error"))[:120])
+            # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
+            self.chat.clear_error()
         else:
-            self.chat.input.setPlaceholderText("اكتب رسالتك هنا… type your message")
+            self.chat.clear_error()
         self._last_refresh_sig = None
         self.refresh()
 

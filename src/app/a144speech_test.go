@@ -38,7 +38,7 @@ func TestSpeechSupportTellsTheTruthAboutEverySurface(t *testing.T) {
 	// النافذة الأصلية بقت بتسجل صوت (بند 144)، فالصدق مش "لأ" دايماً: الرد لازم يطابق
 	// المحرك اللي على الجهاز. على جهاز فيه محرك كلام native=true والملاحظة تقول إنه شغال
 	// هنا، وعلى جهاز مفيهوش false والملاحظة تقول السبب. الاتنين مرفوضين لو ادّعوا غير الحقيقة.
-	want := speechRecognizers().Available
+	want := speechArabicReady() // "بتسمعني" معناها محرك عربي، مش أي محرك
 	if out.Native != want {
 		t.Fatalf("الرد قال native=%v والمحرك على الجهاز ده %v: %s", out.Native, want, w.Body.String())
 	}
