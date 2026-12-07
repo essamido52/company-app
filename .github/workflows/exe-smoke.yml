@@ -299,8 +299,8 @@ jobs:
                 Start-Sleep -Milliseconds 600
                 $cy = HighlightCenterY
                 $moved = ($null -ne $cy) -and ([Math]::Abs($cy - ($y + $d)) -le 6)
-                if ($moved -and ($after -ne $before)) { "nav '$label': clicked at y=$($y + $d) (offset $d), row selected at $cy and the page changed"; return $true }
-                if ($moved) { "nav '$label': row selected at $cy but the page did not change" }
+                if ($moved -and ($after -ne $before)) { Write-Host ("nav '$label': clicked at y=$($y + $d) (offset $d), row selected at $cy and the page changed"); return $true }
+                if ($moved) { Write-Host ("nav '$label': row selected at $cy but the page did not change") }
               }
               Write-Host ("nav '$label': the row never got selected")
               return $false
