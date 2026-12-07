@@ -535,13 +535,14 @@ jobs:
             $swapped = WaitVersion $env:TESTVER 240
             "=== $swapLog ==="
             if (Test-Path $swapLog) { Get-Content $swapLog } else { "no swap log at $swapLog" }
-            if (-not $swapped) { throw "the swap never brought $env:TESTVER up (last /api/version: $(GetVersion))" }
             "=== state.json after the attempt ==="
             if (Test-Path $stateFile) { Get-Content $stateFile } else { "no state file at $stateFile" }
             "=== update.log ==="
             $upd = Join-Path $env:COMPANYAPP_HOME 'data\logs\update.log'
             if (Test-Path $upd) { Get-Content $upd } else { "no update log at $upd" }
             "=== staging still there: $(Test-Path $staging), prev: $(Test-Path $prevDir) ==="
+            if (Test-Path $upd) { Copy-Item -Force $upd (Join-Path $install 'Zaynox-update.log') }
+            if (-not $swapped) { throw "the swap never brought $env:TESTVER up (last /api/version: $(GetVersion))" }
             Start-Sleep -Seconds 4
             $p1.Refresh()
             if (-not $p1.HasExited) { throw "the original process $($p1.Id) is still running after the swap" }
@@ -621,5 +622,5 @@ jobs:
           name: exe-swap-${{ github.event.inputs.release_tag || 'native-win-78' }}
           path: |
             C:\zay test\Zaynox-swap.log
-            ${{ runner.temp }}\swaphome\data\logs\update.log
+            C:\zay test\Zaynox-update.log
           if-no-files-found: warn
