@@ -1,0 +1,200 @@
+name: exe smoke on real Windows
+
+# Proves the published Zaynox.exe opens on a real Windows desktop: it downloads the release asset
+# itself (not the tree), checks its sha256, unpacks it, starts Zaynox.exe, waits for a real window,
+# screenshots it on the real windows platform, walks the main pages and screenshots each one.
+# Runs when this file changes, and on demand with a release tag.
+
+on:
+  push:
+    paths:
+      - .github/workflows/exe-smoke.yml
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: release tag to test (the published asset)
+        required: false
+        default: native-win-70
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-70' }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download the published asset and check its sha256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'rel'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -Uri $api
+          "release $($rel.tag_name) id $($rel.id), prerelease $($rel.prerelease)" | Write-Host
+          foreach ($a in $rel.assets) {
+            Invoke-WebRequest -Headers $h -Uri $a.url -OutFile (Join-Path $dir $a.name)
+          }
+          Get-ChildItem $dir | ForEach-Object { "$($_.Name) $($_.Length) bytes" }
+          $want = (Get-Content (Join-Path $dir 'Zaynox-windows-amd64-native.zip.sha256') -Raw).Trim()
+          $got = (Get-FileHash (Join-Path $dir 'Zaynox-windows-amd64-native.zip') -Algorithm SHA256).Hash.ToLower()
+          "sha256 in the release: $want"
+          "sha256 of the download: $got"
+          if ($want -ne $got) { throw "sha256 mismatch: the asset does not match its own .sha256" }
+          "SHA256_OK $got"
+
+      - name: Unpack into a clean folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $env:RUNNER_TEMP 'app'
+          if (Test-Path $app) { Remove-Item -Recurse -Force $app }
+          Expand-Archive -Path (Join-Path $env:RUNNER_TEMP 'rel\Zaynox-windows-amd64-native.zip') -DestinationPath $app
+          $exe = Join-Path $app 'Zaynox\Zaynox.exe'
+          if (-not (Test-Path $exe)) { Get-ChildItem -Recurse $app | Select-Object -First 40 | ForEach-Object { $_.FullName }; throw "Zaynox.exe is not where the bundle says it is" }
+          "exe: $exe"
+          (Get-Item $exe).Length
+          "internal files: " + (Get-ChildItem -Recurse (Join-Path $app 'Zaynox\_internal') -File | Measure-Object).Count
+
+      - name: Start Zaynox.exe and wait for a real window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $env:RUNNER_TEMP 'app'
+          $exe = Join-Path $app 'Zaynox\Zaynox.exe'
+          $home2 = Join-Path $env:RUNNER_TEMP 'zxhome'
+          New-Item -ItemType Directory -Force -Path $home2 | Out-Null
+          $env:COMPANYAPP_HOME = $home2
+          $out = Join-Path $env:RUNNER_TEMP 'exe-stdout.log'
+          $err = Join-Path $env:RUNNER_TEMP 'exe-stderr.log'
+          $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          "started pid $($p.Id)"
+          $deadline = (Get-Date).AddSeconds(120)
+          $h = [IntPtr]::Zero
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 700
+            $p.Refresh()
+            if ($p.HasExited) { break }
+            if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $h = $p.MainWindowHandle; break }
+          }
+          if ($p.HasExited) {
+            "STDOUT:"; Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 80
+            "STDERR:"; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 80
+            throw "Zaynox.exe exited before showing a window (exit code $($p.ExitCode))"
+          }
+          if ($h -eq [IntPtr]::Zero) {
+            "STDOUT:"; Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 80
+            "STDERR:"; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 80
+            throw "Zaynox.exe is running but no window appeared within 120s"
+          }
+          "WINDOW_OK handle $h title '$($p.MainWindowTitle)'"
+          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'pid.txt') -Value $p.Id
+
+      - name: Screenshot the window on the real windows platform, then walk the main pages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class W {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            public struct RECT { public int Left, Top, Right, Bottom; }
+          }
+          "@
+          $shots = Join-Path $env:RUNNER_TEMP 'shots'
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          $p = Get-Process -Id ([int](Get-Content (Join-Path $env:RUNNER_TEMP 'pid.txt')))
+          $h = $p.MainWindowHandle
+          [void][W]::ShowWindow($h, 9)
+          [void][W]::SetForegroundWindow($h)
+          Start-Sleep -Seconds 2
+          $r = New-Object W+RECT
+          [void][W]::GetWindowRect($h, [ref]$r)
+          $w = [Math]::Max(200, $r.Right - $r.Left); $ht = [Math]::Max(200, $r.Bottom - $r.Top)
+          "window rect $($r.Left),$($r.Top) ${w}x${ht}"
+          function Shot([string]$name) {
+            $bmp = New-Object System.Drawing.Bitmap $w, $ht
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size $w, $ht))
+            $g.Dispose()
+            $path = Join-Path $shots "$name.png"
+            $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+            "shot $name -> $path ($((Get-Item $path).Length) bytes)"
+          }
+          Shot '00-start'
+          $root = [Windows.Automation.AutomationElement]::FromHandle($h)
+          $btnCond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+          $buttons = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $btnCond)
+          "automation buttons: $($buttons.Count)"
+          foreach ($b in $buttons) { "  button '$($b.Current.Name)'" }
+          $pages = @(
+            @{ name = '01-home';    match = 'الرئيسية' },
+            @{ name = '02-chat';    match = 'الشات' },
+            @{ name = '03-run';     match = 'التشغيل' },
+            @{ name = '04-models';  match = 'الموديلات' },
+            @{ name = '05-quality'; match = 'الجودة' }
+          )
+          $i = 0
+          foreach ($pg in $pages) {
+            $hit = $null
+            foreach ($b in $buttons) { if ($b.Current.Name -and $b.Current.Name.Contains($pg.match)) { $hit = $b; break } }
+            if (-not $hit) {
+              # fall back to the sidebar's fixed row order: 40px from the left, 44px per row below the header
+              $x = $r.Left + 90; $y = $r.Top + 150 + ($i * 44)
+              "no automation button for $($pg.match); clicking at $x,$y"
+              [void][W]::SetForegroundWindow($h)
+              Add-Type -AssemblyName System.Windows.Forms
+              [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $x, $y
+              Start-Sleep -Milliseconds 200
+              $sig = '[DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int e);'
+              $t = Add-Type -MemberDefinition $sig -Name Mouse -Namespace W -PassThru
+              $t::mouse_event(0x0002, 0, 0, 0, 0); $t::mouse_event(0x0004, 0, 0, 0, 0)
+            } else {
+              "invoking automation button '$($hit.Current.Name)' for $($pg.match)"
+              $pat = $hit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+              $pat.Invoke()
+            }
+            Start-Sleep -Seconds 2
+            Shot $pg.name
+            $i++
+          }
+          "SHOTS_DONE"
+
+      - name: Collect logs (stdout, stderr, app event log)
+        if: always()
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'exe-stdout.log'
+          $err = Join-Path $env:RUNNER_TEMP 'exe-stderr.log'
+          "=== stdout ==="; if (Test-Path $out) { Get-Content $out | Select-Object -Last 200 } else { "no stdout file" }
+          "=== stderr ==="; if (Test-Path $err) { Get-Content $err | Select-Object -Last 200 } else { "no stderr file" }
+          "=== application event log (last 20 errors/warnings) ==="
+          try { Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2, 3 } -MaxEvents 20 | ForEach-Object { "$($_.TimeCreated) $($_.LevelDisplayName) $($_.ProviderName): $($_.Message)" } } catch { "no events: $($_.Exception.Message)" }
+
+      - name: Stop the app
+        if: always()
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:RUNNER_TEMP 'pid.txt'
+          if (Test-Path $f) { $id = [int](Get-Content $f); try { Stop-Process -Id $id -Force -ErrorAction Stop; "stopped pid $id" } catch { "pid $id already gone" } }
+
+      - name: Upload the screenshots and the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exe-smoke-${{ github.event.inputs.release_tag || 'native-win-70' }}
+          path: |
+            ${{ runner.temp }}/shots/*.png
+            ${{ runner.temp }}/exe-stdout.log
+            ${{ runner.temp }}/exe-stderr.log
+          if-no-files-found: warn
