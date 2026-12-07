@@ -196,7 +196,7 @@ jobs:
                 $pat = $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
                 $pat.Invoke()
                 Start-Sleep -Milliseconds 1100
-                "nav '$name': invoked"
+                Write-Host ("nav '$name': invoked")
                 return $true
               } catch {
                 $rc = $b.Current.BoundingRectangle
@@ -205,11 +205,11 @@ jobs:
                   Start-Sleep -Milliseconds 250
                   [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
                   Start-Sleep -Milliseconds 1100
-                  "nav '$name': clicked at its rectangle"
+                  Write-Host ("nav '$name': clicked at its rectangle")
                   return $true
                 }
               }
-              "nav '$name': no invoke and no rectangle"
+              Write-Host ("nav '$name': no invoke and no rectangle")
               return $false
             }
             # the Qt window exposes almost nothing to UI Automation (one button), so the rows are
@@ -302,7 +302,7 @@ jobs:
                 if ($moved -and ($after -ne $before)) { "nav '$label': clicked at y=$($y + $d) (offset $d), row selected at $cy and the page changed"; return $true }
                 if ($moved) { "nav '$label': row selected at $cy but the page did not change" }
               }
-              "nav '$label': the row never got selected"
+              Write-Host ("nav '$label': the row never got selected")
               return $false
             }
             function ResizeW([int]$width, [int]$height) {
