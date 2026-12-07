@@ -530,47 +530,61 @@ jobs:
 
           $p2 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
           "restarted pid $($p2.Id) so retryStagedSwap hands over to the swap helper"
-          $swapped = WaitVersion $env:TESTVER 240
-          "=== $swapLog ==="
-          if (Test-Path $swapLog) { Get-Content $swapLog } else { "no swap log at $swapLog" }
-          if (-not $swapped) { throw "the swap never brought $env:TESTVER up (last /api/version: $(GetVersion))" }
-          Start-Sleep -Seconds 4
-          $p1.Refresh()
-          if (-not $p1.HasExited) { throw "the original process $($p1.Id) is still running after the swap" }
-          if (-not (Test-Path (Join-Path $installDir ("_internal\$sentinel")))) { throw "the staged sentinel never reached the install folder: the files were not copied" }
-          $newHash = (Get-FileHash $backend -Algorithm SHA256).Hash
-          if ($newHash -ne $testHash) { throw "the installed backend is still the old one: $newHash vs $testHash" }
-          if (-not (Select-String -Path $swapLog -Pattern 'swap done, the new build is in place' -SimpleMatch -Quiet)) { throw "the swap log has no done line" }
-          "SWAP OK: /api/version = $(GetVersion), pid $($p2.Id) is gone, backend $newHash (was $origHash)"
+          $case1 = ""
+          try {
+            $swapped = WaitVersion $env:TESTVER 240
+            "=== $swapLog ==="
+            if (Test-Path $swapLog) { Get-Content $swapLog } else { "no swap log at $swapLog" }
+            if (-not $swapped) { throw "the swap never brought $env:TESTVER up (last /api/version: $(GetVersion))" }
+            "=== state.json after the attempt ==="
+            if (Test-Path $stateFile) { Get-Content $stateFile } else { "no state file at $stateFile" }
+            "=== update.log ==="
+            $upd = Join-Path $env:COMPANYAPP_HOME 'data\logs\update.log'
+            if (Test-Path $upd) { Get-Content $upd } else { "no update log at $upd" }
+            "=== staging still there: $(Test-Path $staging), prev: $(Test-Path $prevDir) ==="
+            Start-Sleep -Seconds 4
+            $p1.Refresh()
+            if (-not $p1.HasExited) { throw "the original process $($p1.Id) is still running after the swap" }
+            if (-not (Test-Path (Join-Path $installDir ("_internal\$sentinel")))) { throw "the staged sentinel never reached the install folder: the files were not copied" }
+            $newHash = (Get-FileHash $backend -Algorithm SHA256).Hash
+            if ($newHash -ne $testHash) { throw "the installed backend is still the old one: $newHash vs $testHash" }
+            if (-not (Select-String -Path $swapLog -Pattern 'swap done, the new build is in place' -SimpleMatch -Quiet)) { throw "the swap log has no done line" }
+            "SWAP OK: /api/version = $(GetVersion), pid $($p2.Id) is gone, backend $newHash (was $origHash)"
 
-          StopAll
-          if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
-          New-Item -ItemType Directory -Force -Path $staging | Out-Null
-          Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
-          Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
-          Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '2') -NoNewline -Encoding ascii
-          $lockFile = Join-Path $installDir ("_internal\locked-by-the-test.txt")
-          Set-Content -Path $lockFile -Value 'locked' -Encoding ascii
-          $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-          "holding $lockFile open with FileShare.None"
-          $p3 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
-          "restarted pid $($p3.Id) with a locked file in the install folder"
-          $deadline = (Get-Date).AddSeconds(300)
-          $gaveUp = $false
-          while ((Get-Date) -lt $deadline) {
-            if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap gave up' -SimpleMatch -Quiet)) { $gaveUp = $true; break }
-            Start-Sleep -Seconds 3
+            StopAll
+            if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+            New-Item -ItemType Directory -Force -Path $staging | Out-Null
+            Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
+            Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
+            Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '2') -NoNewline -Encoding ascii
+            $lockFile = Join-Path $installDir ("_internal\locked-by-the-test.txt")
+            Set-Content -Path $lockFile -Value 'locked' -Encoding ascii
+            $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            "holding $lockFile open with FileShare.None"
+            $p3 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+            "restarted pid $($p3.Id) with a locked file in the install folder"
+            $deadline = (Get-Date).AddSeconds(300)
+            $gaveUp = $false
+            while ((Get-Date) -lt $deadline) {
+              if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap gave up' -SimpleMatch -Quiet)) { $gaveUp = $true; break }
+              Start-Sleep -Seconds 3
+            }
+            $fs.Dispose()
+            "=== $swapLog (after the locked attempt) ==="
+            if (Test-Path $swapLog) { Get-Content $swapLog }
+            if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
+            if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
+            $alive = GetVersion
+            if ($alive -ne $env:TESTVER) { throw "after the failed swap the running build answers $alive, expected the old one ($env:TESTVER)" }
+            "SWAP FAILURE OK: .prev exists, the old build answers $alive again, the log says why"
+            StopAll
+
+          } catch {
+            $case1 = $_.Exception.Message
+            "CASE1 FAILED: $case1"
+            try { $fs.Dispose() } catch { }
+            StopAll
           }
-          $fs.Dispose()
-          "=== $swapLog (after the locked attempt) ==="
-          if (Test-Path $swapLog) { Get-Content $swapLog }
-          if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
-          if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
-          $alive = GetVersion
-          if ($alive -ne $env:TESTVER) { throw "after the failed swap the running build answers $alive, expected the old one ($env:TESTVER)" }
-          "SWAP FAILURE OK: .prev exists, the old build answers $alive again, the log says why"
-          StopAll
-
           # CASE 2, the owner's real situation: a staged bundle next to a clean install with
           # no recorded handoff. Today the app never looks at it; this prints what actually
           # happens so the gap is measured, not assumed.
@@ -597,6 +611,7 @@ jobs:
           } else {
             "CASE2 RESULT: the app did NOT try the staged swap without a recorded handoff (product gap: a first failed swap never retries)"
           }
+          if ($case1) { throw "case 1 did not pass: $case1" }
           StopAll
 
       - name: Upload the swap log
@@ -606,4 +621,5 @@ jobs:
           name: exe-swap-${{ github.event.inputs.release_tag || 'native-win-78' }}
           path: |
             C:\zay test\Zaynox-swap.log
+            ${{ runner.temp }}\swaphome\data\logs\update.log
           if-no-files-found: warn
