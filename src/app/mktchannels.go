@@ -471,6 +471,58 @@ func mcYouTubeUpload(rq mcPublishReq, desc string) (string, string) {
 	return id, ""
 }
 
+// mcTest checks a channel's credentials against the provider without posting
+// anything: Telegram getMe, Facebook Page read. The secret is never echoed back.
+func mcTest(channel string, c mcCreds) (bool, string) {
+	if miss := mcMissing(c, channel); len(miss) > 0 {
+		return false, strings.Join(miss, " — ")
+	}
+	switch channel {
+	case "telegram":
+		req, err := http.NewRequest("GET", mcEndpoints.Telegram+"/bot"+c.BotToken+"/getMe", nil)
+		if err != nil {
+			return false, "تعذر تجهيز الطلب"
+		}
+		code, body, err := mcDo(req)
+		if err != nil {
+			return false, "تعذر الاتصال بتيليجرام: " + mcScrub(err.Error(), c)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(body, &m)
+		if code != 200 || m["ok"] != true {
+			return false, "تيليجرام رفض التوكن: " + mcScrub(mcAPIError(code, m), c)
+		}
+		name := ""
+		if res, ok := m["result"].(map[string]any); ok {
+			if u, ok := res["username"].(string); ok && u != "" {
+				name = " — @" + u
+			}
+		}
+		return true, "الاتصال ناجح" + name
+	case "facebook":
+		u := mcEndpoints.Graph + "/" + url.PathEscape(c.PageID) + "?fields=name&access_token=" + url.QueryEscape(c.AccessToken)
+		req, err := http.NewRequest("GET", u, nil)
+		if err != nil {
+			return false, "تعذر تجهيز الطلب"
+		}
+		code, body, err := mcDo(req)
+		if err != nil {
+			return false, "تعذر الاتصال بفيسبوك: " + mcScrub(err.Error(), c)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(body, &m)
+		if code != 200 {
+			return false, "فيسبوك رفض التوكن: " + mcScrub(mcAPIError(code, m), c)
+		}
+		name := ""
+		if n, ok := m["name"].(string); ok && n != "" {
+			name = " — «" + n + "»"
+		}
+		return true, "الاتصال ناجح" + name
+	}
+	return false, "القناة دي مش مدعومة في الفحص"
+}
+
 func mcJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -495,6 +547,81 @@ func mcRead(w http.ResponseWriter, r *http.Request, v any) bool {
 func (g *Gateway) registerMktChannels(mux *http.ServeMux) {
 	g.regAPI(mux, "/api/d/mktchannels", func(w http.ResponseWriter, r *http.Request) {
 		mcJSON(w, 200, map[string]any{"channels": mcSpecs})
+	})
+	g.regAPI(mux, "/api/d/mktchannels/test", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Channel string  `json:"channel"`
+			Creds   mcCreds `json:"credentials"`
+		}
+		if !mcRead(w, r, &in) {
+			return
+		}
+		// لو الخانات فاضية بنستخدم المحفوظ المشفّر، من غير ما نرجّعه للواجهة
+		if strings.TrimSpace(in.Creds.BotToken) == "" && strings.TrimSpace(in.Creds.AccessToken) == "" {
+			in.Creds = mcStoredCreds(in.Channel)
+		}
+		ok, msg := mcTest(in.Channel, in.Creds)
+		mcJSON(w, 200, map[string]any{"ok": ok, "message": msg})
+	})
+	g.regAPI(mux, "/api/d/mktchannels/state", func(w http.ResponseWriter, r *http.Request) {
+		st, err := mcLoadStored()
+		if err != nil {
+			mcJSON(w, 200, map[string]any{"saved": map[string]bool{}, "error": err.Error()})
+			return
+		}
+		saved := map[string]bool{}
+		for _, sp := range mcSpecs {
+			m := st[sp.ID]
+			okAll := len(m) > 0
+			for _, need := range sp.Needs {
+				if strings.TrimSpace(m[need]) == "" {
+					okAll = false
+				}
+			}
+			saved[sp.ID] = okAll
+		}
+		mcJSON(w, 200, map[string]any{"saved": saved})
+	})
+	g.regAPI(mux, "/api/d/mktchannels/save", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Channel string            `json:"channel"`
+			Creds   map[string]string `json:"credentials"`
+		}
+		if !mcRead(w, r, &in) {
+			return
+		}
+		sp, ok := mcSpecFor(in.Channel)
+		if !ok {
+			mcJSON(w, 400, map[string]string{"error": "قناة غير معروفة: " + in.Channel})
+			return
+		}
+		missing := []string{}
+		for _, need := range sp.Needs {
+			if strings.TrimSpace(in.Creds[need]) == "" {
+				missing = append(missing, "ناقص: "+need)
+			}
+		}
+		if len(missing) > 0 {
+			mcJSON(w, 400, map[string]string{"error": strings.Join(missing, " — ")})
+			return
+		}
+		st, err := mcLoadStored()
+		if err != nil {
+			st = mcStored{}
+		}
+		cur := st[in.Channel]
+		if cur == nil {
+			cur = map[string]string{}
+		}
+		for k, v := range in.Creds {
+			cur[k] = strings.TrimSpace(v)
+		}
+		st[in.Channel] = cur
+		if err := mcSaveStored(st); err != nil {
+			mcJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		mcJSON(w, 200, map[string]any{"ok": true, "saved": true})
 	})
 	g.regAPI(mux, "/api/d/mktchannels/generate", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Name, What, Link string }
@@ -531,6 +658,10 @@ func (g *Gateway) registerMktChannels(mux *http.ServeMux) {
 		if !in.Confirm {
 			mcJSON(w, 400, map[string]string{"error": "النشر محتاج تأكيد صريح منك (confirm: true)"})
 			return
+		}
+		// لو الواجهة مبعتتش مفاتيح، بنستخدم المحفوظ المشفّر على الجهاز
+		if strings.TrimSpace(in.Creds.BotToken) == "" && strings.TrimSpace(in.Creds.AccessToken) == "" {
+			in.Creds = mcStoredCreds(in.Channel)
 		}
 		res := mcPublish(in)
 		code := 200

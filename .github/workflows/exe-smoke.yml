@@ -17,6 +17,10 @@ on:
         description: release tag to test (the published asset)
         required: false
         default: native-win-74
+      run_id:
+        description: "test the artifact of this workflow run instead of a release (nothing published)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -27,6 +31,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
+      SMOKE_RUN_ID: ${{ github.event.inputs.run_id }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -36,10 +41,22 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'rel'
           New-Item -ItemType Directory -Force -Path $dir
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
-          $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
-          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -Uri $api
-          "release $($rel.tag_name) id $($rel.id), prerelease $($rel.prerelease)"
-          foreach ($a in $rel.assets) { Invoke-WebRequest -Headers $h -Uri $a.url -OutFile (Join-Path $dir $a.name) }
+          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          if ($env:SMOKE_RUN_ID) {
+            # nothing published: the artifact of a run carries the same zip the release would
+            "testing the artifact of run $($env:SMOKE_RUN_ID) (nothing published)"
+            $arts = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($env:SMOKE_RUN_ID)/artifacts"
+            $art = $arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' } | Select-Object -First 1
+            if (-not $art) { throw "run $($env:SMOKE_RUN_ID) has no Zaynox-windows-amd64-native artifact" }
+            $bundle = Join-Path $env:RUNNER_TEMP 'bundle.zip'
+            Invoke-WebRequest -Headers $h -Uri $art.archive_download_url -OutFile $bundle
+            Expand-Archive -Path $bundle -DestinationPath $dir -Force
+          } else {
+            $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+            $rel = Invoke-RestMethod -Headers $hdr -Uri $api
+            "release $($rel.tag_name) id $($rel.id), prerelease $($rel.prerelease)"
+            foreach ($a in $rel.assets) { Invoke-WebRequest -Headers $h -Uri $a.url -OutFile (Join-Path $dir $a.name) }
+          }
           Get-ChildItem $dir | ForEach-Object { "$($_.Name) $($_.Length) bytes" }
           $want = (Get-Content (Join-Path $dir 'Zaynox-windows-amd64-native.zip.sha256') -Raw).Trim()
           $got = (Get-FileHash (Join-Path $dir 'Zaynox-windows-amd64-native.zip') -Algorithm SHA256).Hash.ToLower()
@@ -217,15 +234,12 @@ jobs:
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
               ResizeW $sz.w $sz.h
               $tag = "w$($sz.w)"
-              NavLabel 'الشغل اليومي'
               NavLabel 'الشات'
               Shot "$tag-chat"
-              NavLabel 'الإدارة'
               NavLabel 'قنوات التسويق'
               Shot "$tag-marketing-channels"
               NavLabel 'الموديلات'
               Shot "$tag-models"
-              NavLabel 'الإدارة'
             }
             "SHOTS_DONE"
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {

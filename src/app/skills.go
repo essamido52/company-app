@@ -51,7 +51,7 @@ var skillModules = []skillModule{
 - للمهام الأمنية أو الشبكية، البرنامج فيه عدة مدمجة (toolkit.go) تتوسع بأدوات Go جديدة.`,
 	},
 	{
-		"low-level", "الـlow-level والـmachine languages",
+		"low-level", "البرمجة منخفضة المستوى ولغات الآلة",
 		[]string{"assembly", "اسمبلي", "asm", "ثنائي", "binary", "hex", "machine code", "cpu", "معالج", "register", "ذاكرة", "memory", "stack", "heap", "مؤشر", "pointer", "kernel", "نظام تشغيل"},
 		`أنت خبير أنظمة منخفضة المستوى. اشرح من مستوى الـCPU والذاكرة: registers وstack وheap وcalling conventions.
 - لما تشرح ثغرة ذاكرة، وضحها على مستوى الـlayout الفعلي (إيه اللي بيتكتب فوق إيه) بشكل تعليمي دفاعي.

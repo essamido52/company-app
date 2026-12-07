@@ -20,9 +20,9 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-from PySide6.QtCore import Qt, QTimer, QSize, QObject, Signal, QEvent
+from PySide6.QtCore import Qt, QTimer, QSize, QObject, Signal, QEvent, QPoint
 from PySide6.QtGui import (
-    QFont, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
+    QFont, QFontMetrics, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
     QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -224,7 +224,7 @@ def qss(p):
     #sendBtn {{
         background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 {p['accent']}, stop:1 {p['accentHi']});
         color: {p['onAccent']}; border: none; border-radius: 18px;
-        font-size: 17px; font-weight: 700; min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px;
+        font-size: 14px; font-weight: 700; padding: 0 18px; min-height: 36px; max-height: 36px;
     }}
     #sendBtn:hover {{ background: {p['accentHi']}; }}
 
@@ -851,19 +851,20 @@ class Pill(QLabel):
 # 28: 16 قسم في 5 مجموعات، كل مجموعة بتتفتح وتتقفل لوحدها (مفيش إقصاء).
 NAV_GROUPS = (
     ("الشغل اليومي", ("home", "chat", "status")),
-    ("المشروع", ("spec", "plan", "feat")),
-    ("الجودة", ("gates", "rules", "err")),
-    ("الإدارة", ("models", "mkt", "res", "ops")),
+    ("المشروع", ("spec", "plan", "feat", "docs")),
+    ("الجودة", ("gates", "rules", "err", "score")),
+    ("الإدارة", ("models", "mkt", "mktch", "res", "ops", "kit")),
     ("الحساب", ("friends", "owner", "sett")),
 )
 NAV_LABELS = (("home", "الرئيسية"), ("chat", "الشات"),
               ("spec", "المواصفات"), ("plan", "الخطة"),
               ("models", "الموديلات"), ("gates", "الفحوصات"),
-              ("rules", "القواعد"), ("mkt", "التسويق"),
+              ("rules", "القواعد"), ("mkt", "التسويق"), ("mktch", "قنوات التسويق"), ("kit", "العدة والقدرات"),
               ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
               ("ops", "التشغيل"), ("friends", "الأصدقاء"),
               ("owner", "المالك"), ("status", "الحالة"),
-              ("feat", "كل الميزات"), ("sett", "الإعدادات"))
+              ("feat", "كل الميزات"), ("docs", "التوثيق"),
+              ("score", "النتيجة"), ("sett", "الإعدادات"))
 
 
 class Sidebar(QWidget):
@@ -927,6 +928,15 @@ class Sidebar(QWidget):
                 self.nav[key] = b
                 items.append(b)
             self.groups[gtitle] = {"head": head, "items": items, "keys": tuple(gkeys)}
+        if os.environ.get("ZAYNOX_LAYOUT_DEBUG") == "1":
+            # dump للنص اللي بيترسم فعلًا، حرف حرف، عشان أي علامة زيادة تبان
+            lines = []
+            for gtitle, g in self.groups.items():
+                lines.append("HEAD %r  text=%r  len=%d" % (gtitle, g["head"].text(), len(g["head"].text())))
+                for b in g["items"]:
+                    t = b.text()
+                    lines.append("ITEM %r  len=%d  tail=%r" % (t, len(t), t[-1:] if t else ""))
+            print("[nav-dump]\n" + "\n".join(lines))
         navLay.addStretch(1)
         # 22: من غير الحد ده QScrollArea بتضغط الأزرار بدل ما تعمل scroll، فتلات أقسام
         # بتختفي تماماً عند 900×620. الحد بيخلي القايمة تتحرك بدل ما تتقطع.
@@ -934,7 +944,8 @@ class Sidebar(QWidget):
         self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # لو عنوان أطول من سقف العرض، القايمة بتتحرك أفقي بدل ما تقص العنوان
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         # 22/23: البار نفسه كان بيختفي لما الماوس يبعد، فالمستخدم مش شايف إن فيه
         # أقسام تحت. بقى ظاهر دايماً وبعرض يتشاف.
         # من غير الحد الصريح ده، QScrollArea بتفرض حد أدنى بارتفاع المحتوى كله
@@ -960,10 +971,46 @@ class Sidebar(QWidget):
         self.verLbl = QLabel("Zaynox")
         self.verLbl.setObjectName("sideCaption")
         self.verLbl.setMinimumHeight(18)
+        # كان ملزوق في الحد الشمال وبيتقص؛ بقى بيلف جوه عرض السايدبار مع حشو
+        self.verLbl.setWordWrap(True)
+        self.verLbl.setMinimumWidth(1)
+        self.verLbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        self.verLbl.setContentsMargins(10, 0, 10, 0)
         navLay.addWidget(self.verLbl)
         # 37: أول ما البرنامج يفتح لازم يبان اسم صفحة واحد على الأقل
         self.toggle_group(NAV_GROUPS[0][0], force=True)
         self.sync_nav()
+
+    def dump_nav_rows(self):
+        """يكتب layout-debug-nav.txt بصيغة سطر لكل صف: «الاسم y=<رقم> ok|CLIPPED».
+
+        ده مش تشخيص بس: سموك الناشر بيتنقل بالضغط على الـy اللي في الملف، فأي صف
+        ناقص أو من غير y بيوقف التنقل. عشان كده كل الصفوف بتتفتح قبل الكتابة.
+        """
+        if os.environ.get("ZAYNOX_LAYOUT_DEBUG") != "1":
+            return ""
+        win = self.window()
+        lines = []
+        for gtitle, g in self.groups.items():
+            for b in g["items"]:
+                try:
+                    pt = b.mapTo(win, QPoint(0, 0))
+                except Exception:
+                    continue
+                fm = b.fontMetrics()
+                need = fm.horizontalAdvance(b.text()) + 24
+                clipped = (b.width() < need) or (b.sizeHint().width() > b.width())
+                lines.append("%s y=%d %s" % (b.text(), pt.y(), "CLIPPED" if clipped else "ok"))
+        out = "\n".join(lines) + "\n"
+        try:
+            fn = os.path.join(os.environ.get("COMPANYAPP_HOME") or tempfile.gettempdir(), "layout-debug-nav.txt")
+            with open(fn, "w", encoding="utf-8") as fh:
+                fh.write(out)
+            print("[nav-rows] written", fn)
+            print(out)
+        except Exception as e:
+            print("[nav-rows] write failed", e)
+        return out
 
     def toggle_group(self, title, force=None):
         """28: بتفتح وتقفل مجموعتها بس. مفيش مجموعة بتقفل التانية."""
@@ -988,27 +1035,50 @@ class Sidebar(QWidget):
     def open_groups(self):
         return [t for t, g in self.groups.items() if g["head"].isChecked()]
 
-    def fit_width(self):
-        """عرض السايدبار من أطول عنوان زي ما هو مرسوم فعلاً، مش من نص مجرّد.
+    def _qss_font(self, px, weight):
+        """نفس الخط اللي الـQSS بيرسم بيه بالظبط، عشان القياس يبقى هو الرسم.
 
-        sizeHint بتاع الزرار بتشمل الحشو والمسافة البادئة للعناصر المتفرعة، فالحساب
-        منها بيغطي أي عمق وأي خط وأي DPI. والعناصر نفسها بتاخد حد أدنى بعرض نصها،
-        فالـlayout ما يقدرش يعصرها ويقص العنوان. السقف بيمنع السايدبار إنه ياكل الصفحة.
+        على ويندوز تطبيق الـstylesheet بييجي متأخر عن البناء، فأي قياس بـsizeHint
+        قبل كده بيطلع أصغر من النص الحقيقي والزرار بيتقص. القياس هنا من مقاس الـQSS
+        نفسه (14px للعناصر، 13px لعناوين المجموعات) فمش معتمد على ترتيب التطبيق.
+        """
+        f = QFont(self.font())
+        f.setFamily(FONT)
+        f.setPixelSize(int(px))
+        f.setWeight(weight)
+        return f
+
+    def fit_width(self):
+        """عرض السايدبار من أطول عنوان بالخط اللي بيرسم بيه فعلاً، مش بتقدير.
+
+        أكبر قيمة من تلاتة: قياس نص الخط الحقيقي + حشو الزرار، وsizeHint،
+        وminimumSizeHint. وكل زرار بياخد حد أدنى بعرض نصه، فمهما كان العمق أو
+        الخط أو الـDPI، مفيش ellipsis ومفيش قطع من أول الكلمة. لو عنوان أطول من
+        السقف، القايمة بتتحرك أفقي بدل ما تقص.
         """
         items = list(self.nav.values()) + [g["head"] for g in self.groups.values()]
         if not items:
             return
-        need = max([max(b.sizeHint().width(), b.minimumSizeHint().width()) for b in items] or [0])
-        # 44 = شريط التمرير (12) + هوامش السايدبار (24) + هامش أمان
-        want = max(252, min(need + 44, 380))
-        if want != self.width():
-            self.setFixedWidth(want)
+        heads = [g["head"] for g in self.groups.values()]
+        nav_fm = QFontMetrics(self._qss_font(14, QFont.DemiBold))
+        head_fm = QFontMetrics(self._qss_font(13, QFont.Bold))
+        need = 0
         for b in items:
-            # العنوان ما يتقصش أبداً: الزرار ما يصحّش يكون أضيق من نصه
-            if b.minimumWidth() < b.sizeHint().width():
-                b.setMinimumWidth(b.sizeHint().width())
+            fm = head_fm if b in heads else nav_fm
+            # 20 = حشو الزرار يمين وشمال (10+10) من الـQSS
+            # قياس الخط الفعلي بعد التطبيق كمان، لو ويندوز وقع على خط تاني أعرض
+            live = QFontMetrics(b.font()).horizontalAdvance(b.text()) + 20
+            want_w = max(fm.horizontalAdvance(b.text()) + 20, live,
+                         b.sizeHint().width(), b.minimumSizeHint().width())
+            need = max(need, want_w)
+            if b.minimumWidth() < want_w:
+                b.setMinimumWidth(want_w)
             if b.toolTip() != b.text():  # والاسم الكامل في tooltip كمان
                 b.setToolTip(b.text())
+        # 44 = شريط التمرير (12) + هوامش السايدبار (24) + هامش أمان
+        want = max(252, min(need + 44, 380))
+        if self.minimumWidth() != want or self.maximumWidth() != want:
+            self.setFixedWidth(want)
 
     def sync_nav(self):
         """الحد الأدنى لارتفاع القايمة من الطول الحقيقي للأزرار بعد الثيم.
@@ -1219,7 +1289,13 @@ class HomePage(QWidget):
 class ChatPage(QWidget):
     def __init__(self):
         super().__init__()
-        lay = QVBoxLayout(self)
+        # تصميم (ب): عمود الشات + لوحة سياق المشروع على الجنب (بتختفي تحت 1000 بكسل)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        mainCol = QWidget()
+        outer.addWidget(mainCol, 1)
+        lay = QVBoxLayout(mainCol)
         lay.setContentsMargins(30, 26, 30, 22)
         lay.setSpacing(12)
 
@@ -1227,10 +1303,10 @@ class ChatPage(QWidget):
         t = QLabel("الشات")
         t.setObjectName("pageTitle")
         head.addWidget(t)
-        s = QLabel("كلم الشركة مباشرة")
-        s.setObjectName("pageSub")
-        head.addWidget(s)
         head.addStretch(1)
+        sub = QLabel("كلم الشركة مباشرة")
+        sub.setObjectName("pageSub")
+        sub.setWordWrap(True)
         ctl = QHBoxLayout()
         ctl.setSpacing(8)
         ctl.addStretch(1)
@@ -1251,6 +1327,7 @@ class ChatPage(QWidget):
         self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         ctl.addWidget(self.projBox)
         lay.addLayout(head)
+        lay.addWidget(sub)   # العنوان الفرعي تحت العنوان، زي باقي الصفحات
         lay.addLayout(ctl)
 
         self.scroll = QScrollArea()
@@ -1289,8 +1366,10 @@ class ChatPage(QWidget):
         rateRow.addWidget(self.rateBox)
         rateRow.addWidget(self.rateNote, 1)
         rateRow.addWidget(self.rateBtn)
-        rateRow.addWidget(self.rateMsg)
         cvl.addLayout(rateRow)
+        # سطر الحالة تحت السطر ده، مش جواه: لما كان جواه كان بيزنق «قيّم آخر رد»
+        # لحد ما الكلمة تتقص عند حد الكارت.
+        cvl.addWidget(self.rateMsg)
         # 12: مكان واحد ثابت للأخطاء والحالة، تحت خانة الكتابة. الـplaceholder للـhint بس،
         # لأن أي نص فيه بيختفي أول ما المستخدم يكتب حرف.
         self.errLine = QLabel("")
@@ -1319,7 +1398,8 @@ class ChatPage(QWidget):
         send.clicked.connect(self._send)
         # 144: زرار المايك ظاهر دايماً، ولو الميزة مش مدعومة في النافذة الأصلية بيقولها
         # بصراحة بدل ما يختفي
-        self.micBtn = QPushButton("🎤 مايك")
+        # الرمز (emoji) مش موجود في خط ويندوز، فكان بيطلع مربع فاضي — كلمة لوحدها أوضح
+        self.micBtn = QPushButton("مايك")
         self.micBtn.setObjectName("ghostBtn")
         self.micBtn.setFixedWidth(78)
         self.micBtn.setToolTip("كلام بصوتك — لو الميزة مش مدعومة هنا هيقولك")
@@ -1334,6 +1414,9 @@ class ChatPage(QWidget):
         cvl.addLayout(cl)
         lay.addWidget(comp)
 
+        self._build_context()
+        outer.addWidget(self.ctx)
+
         self.on_send = None
         self.on_rate = None
         self.rateBtn.clicked.connect(lambda: self.on_rate and self.on_rate(int(self.rateBox.currentText()), self.rateNote.text().strip()))
@@ -1341,6 +1424,83 @@ class ChatPage(QWidget):
         self.on_export = None
         self._all_msgs = []
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def _build_context(self):
+        """لوحة سياق المشروع: المرحلة، آخر فحص، المهام المفتوحة، وملفات المشروع.
+
+        كل قيمة فيها جاية من نفس اللي الصفحات التانية بتقراه — مفيش رقم بيتحسب هنا.
+        """
+        self.ctx = QFrame()
+        self.ctx.setObjectName("card")
+        self.ctx.setFixedWidth(252)
+        v = QVBoxLayout(self.ctx)
+        v.setContentsMargins(16, 14, 16, 14)
+        v.setSpacing(8)
+        t = QLabel("سياق المشروع")
+        t.setObjectName("cardTitle")
+        v.addWidget(t)
+        self.ctxRows = QVBoxLayout()
+        self.ctxRows.setSpacing(6)
+        v.addLayout(self.ctxRows)
+        ft = QLabel("ملفات المشروع")
+        ft.setObjectName("cardTitle")
+        v.addWidget(ft)
+        self.ctxFiles = QLabel("—")
+        self.ctxFiles.setObjectName("projMeta")
+        self.ctxFiles.setWordWrap(True)
+        self.ctxFiles.setMinimumWidth(1)
+        self.ctxFiles.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        self.ctxFiles.setAlignment(Qt.AlignRight | Qt.AlignTop)
+        self.ctxFiles.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        v.addWidget(self.ctxFiles)
+        v.addStretch(1)
+        go = QPushButton("افتح الخطة")
+        go.setObjectName("ghostBtn")
+        go.clicked.connect(lambda: self.on_open_plan and self.on_open_plan())
+        v.addWidget(go)
+        self.on_open_plan = None
+        self._ctx_project = ""
+        self.ctx.setVisible(False)  # لحد ما العرض يتحدد في resizeEvent
+
+    def render_context(self, project, ledger, files, gates_ran, gates_total):
+        """تحديث اللوحة من بيانات موجودة أصلاً في صفحات الخطة والفحص والملفات."""
+        self._ctx_project = project or ""
+        while self.ctxRows.count():
+            it = self.ctxRows.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+        phase = "—"
+        open_tasks = 0
+        for it in (ledger or []):
+            st = str(it.get("status") or "")
+            if st in ("done", "completed", "مقبول"):
+                phase = str(it.get("phase") or phase)
+            elif st not in ("", "pending"):
+                open_tasks += 1
+        pairs = [("المرحلة", phase),
+                 ("آخر فحص", ("%d بوابة" % gates_total) if gates_ran else "لسه مفيش فحص"),
+                 ("المهام المفتوحة", str(open_tasks))]
+        for cap, val in pairs:
+            # سطر واحد على اليمين: الاسم والقيمة كانوا ملزوقين في الحد الشمال
+            line = QLabel("%s: %s" % (cap, val))
+            line.setObjectName("projName")
+            line.setWordWrap(True)
+            line.setMinimumWidth(1)
+            line.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+            line.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.ctxRows.addWidget(line)
+        names = [str(f.get("path") or f.get("name") or "") for f in (files or [])][:8]
+        self.ctxFiles.setText("\n".join([n for n in names if n]) or "—")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        # تحت 1000 بكسل (عرض النافذة، مش عرض الصفحة اللي السايدبار بياكل منه) اللوحة
+        # بتختفي والنافذة ترجع لتصميم (أ) زي ما هي
+        win = self.window()
+        w = win.width() if win is not None else self.width()
+        self.ctx.setVisible(w >= 1000)
 
     def _research(self):
         self.render(self._all_msgs, True)
@@ -1641,21 +1801,22 @@ class ChatPage(QWidget):
             bub.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
             bub.setObjectName("bubbleUser" if user else "bubbleBot")
             emoji_safe(bub)
+            # في RTL أول عنصر في الصف بيقع على اليمين: «أنت» يمين والشركة شمال
             row = QHBoxLayout()
             if user:
-                row.addStretch(1)
                 row.addWidget(meta)
+                row.addStretch(1)
             else:
-                row.addWidget(meta)
                 row.addStretch(1)
+                row.addWidget(meta)
             wrap.addLayout(row)
             row2 = QHBoxLayout()
             if user:
-                row2.addStretch(1)
                 row2.addWidget(bub)
+                row2.addStretch(1)
             else:
-                row2.addWidget(bub)
                 row2.addStretch(1)
+                row2.addWidget(bub)
             wrap.addLayout(row2)
             holder = QWidget()
             holder.setLayout(wrap)
@@ -1949,6 +2110,9 @@ class ModelsPage(QWidget):
         self.scroll.setWidgetResizable(True)
         # 39: مفيش سكرول أفقي في صفحة الموديلات؛ أي نص طويل يلتف جوه الكارت
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # الشريط الرأسي ظاهر دايماً: من غيره الصف اللي بيتقطع عند حد الكارت بيبان كأنه عيب
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        self.scroll.verticalScrollBar().setFixedWidth(12)
         body = QWidget()
         body.setObjectName("specInner")
         self.bodyLay = QVBoxLayout(body)
@@ -1967,25 +2131,41 @@ class ModelsPage(QWidget):
         al.setSpacing(8)
         at = QLabel("ضيف حساب جديد")
         at.setObjectName("section")
-        al.addWidget(at)
+        titleRow = QHBoxLayout()
+        titleRow.setSpacing(8)
+        titleRow.addWidget(at)
+        titleRow.addStretch(1)
+        self.addToggle = QPushButton("اقفل")
+        self.addToggle.setObjectName("ghostBtn")
+        self.addToggle.setToolTip("افتح/اقفل خانة إضافة الحساب — الفورم مش بيتمسح، بيتخبى بس")
+        self.addToggle.clicked.connect(self._toggle_add)
+        titleRow.addWidget(self.addToggle)
+        al.addLayout(titleRow)
+        # جسم الفورم في ودجت لوحده عشان يتخبى من غير ما يتمسح (مفتاح نص مكتوب ما يضيعش)
+        self.addBody = QWidget()
+        bl = QVBoxLayout(self.addBody)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(8)
+        al.addWidget(self.addBody)
+        self._add_touched = False
         self.stepsLbl = QLabel("")
         self.stepsLbl.setObjectName("projMeta")
         self.stepsLbl.setWordWrap(True)
         self.stepsLbl.setMinimumWidth(1)
         self.stepsLbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-        al.addWidget(self.stepsLbl)
+        bl.addWidget(self.stepsLbl)
         self.provBox = QComboBox()
-        al.addWidget(self.provBox)
+        bl.addWidget(self.provBox)
         self.labelIn = QLineEdit()
         self.labelIn.setPlaceholderText("اسم الحساب (اختياري)")
-        al.addWidget(self.labelIn)
+        bl.addWidget(self.labelIn)
         self.keyIn = QLineEdit()
         self.keyIn.setEchoMode(QLineEdit.Password)
         self.keyIn.setPlaceholderText("مفتاح الـ API — API key")
-        al.addWidget(self.keyIn)
+        bl.addWidget(self.keyIn)
         self.extraIn = QLineEdit()
         self.extraIn.hide()
-        al.addWidget(self.extraIn)
+        bl.addWidget(self.extraIn)
         abrow = QHBoxLayout()
         abrow.setSpacing(10)
         addBtn = QPushButton("ضيف الحساب +")
@@ -1997,11 +2177,11 @@ class ModelsPage(QWidget):
         testBtn.clicked.connect(self._test)
         abrow.addWidget(testBtn)
         abrow.addStretch(1)
-        al.addLayout(abrow)
+        bl.addLayout(abrow)
         self.addMsg = QLabel("")
         self.addMsg.setObjectName("projMeta")
         self.addMsg.setWordWrap(True)
-        al.addWidget(self.addMsg)
+        bl.addWidget(self.addMsg)
         lay.addWidget(addCard)
         # D18: القايمة بتعرض اسم المزود، والـid بيتخزن جوه العنصر نفسه
         self.provBox.currentIndexChanged.connect(lambda _i: self._prov_changed(self.provBox.currentData() or ""))
@@ -2033,6 +2213,36 @@ class ModelsPage(QWidget):
         self.suggest_data = []
         self.keyIn.textChanged.connect(self._guess_provider)
 
+    def _toggle_add(self):
+        self._add_touched = True
+        show = not self.addBody.isVisible()
+        self.addBody.setVisible(show)
+        self.addToggle.setText("اقفل" if show else "افتح")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        # على شاشة قصيرة الفورم بياكل الصفحة، فبيتقفل لوحده لحد ما المستخدم يفتحه بنفسه
+        if not getattr(self, "_add_touched", False):
+            show = self.height() >= 700
+            self.addBody.setVisible(show)
+            self.addToggle.setText("اقفل" if show else "افتح")
+
+    def _focus_add(self, pid=None):
+        if not self.addBody.isVisible():
+            self.addBody.setVisible(True)
+            self.addToggle.setText("اقفل")
+            self._add_touched = True
+        """«اربط حساب» بيفتح خانة الإضافة على المزود ده ويحط المؤشر في المفتاح."""
+        try:
+            if pid:
+                for i, pd in enumerate(getattr(self, "_prov_data", []) or []):
+                    if pd.get("id") == pid:
+                        self.provBox.setCurrentIndex(i)
+                        break
+            self.keyIn.setFocus()
+        except Exception:
+            pass
+
     def render(self, data, probe=None, suggest=None):
         if suggest is not None:
             self.suggest_data = suggest
@@ -2056,62 +2266,128 @@ class ModelsPage(QWidget):
         provs = data.get("providers", [])
         accs = data.get("accounts", [])
 
-        sec1 = QLabel("المزودين")
-        sec1.setObjectName("section")
-        self.bodyLay.addWidget(sec1)
+        # تصميم (ب): شريط ملخص + جدول واحد للمزودين، بدل كروت متفرقة
+        def _accs_of(pid):
+            return [a for a in accs if a.get("Provider", a.get("provider")) == pid]
+
+        def _live(a):
+            return a.get("Enabled", True) and not a.get("Invalid") and not a.get("CooldownUntil")
+
+        live = [p for p in provs if any(_live(a) for a in _accs_of(p.get("id", "")))]
+        need_key = [p for p in provs if not _accs_of(p.get("id", ""))]
+        stopped = [p for p in provs if p not in live and p not in need_key]
+
+        strip = QFrame()
+        strip.setObjectName("card")
+        sl = QHBoxLayout(strip)
+        sl.setContentsMargins(18, 12, 18, 12)
+        sl.setSpacing(26)
+        for num, cap in (("%d / %d" % (len(live), len(provs)), "مزودين متصلين"),
+                         (str(len(accs)), "حسابات محفوظة"),
+                         (str(len(need_key)), "محتاجين مفتاح")):
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            n = QLabel(num)
+            n.setObjectName("bigStat")
+            col.addWidget(n)
+            c = QLabel(cap)
+            c.setObjectName("projMeta")
+            col.addWidget(c)
+            sl.addLayout(col)
+        sl.addStretch(1)
+        chk = QPushButton("افحص المفاتيح")
+        chk.setObjectName("ghostBtn")
+        chk.setToolTip("بيجرب كل حساب ويوريك مين شغال ومين واقع")
+        chk.clicked.connect(lambda _=False: self._check_all and self._check_all())
+        sl.addWidget(chk)
+        self.bodyLay.addWidget(strip)
+
+        table = QFrame()
+        table.setObjectName("card")
+        tl = QVBoxLayout(table)
+        tl.setContentsMargins(18, 12, 18, 12)
+        tl.setSpacing(0)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        for txt, wd in (("المزود", 0), ("الحالة", 118), ("الحسابات", 78), ("موديلات", 78), ("", 132)):
+            h = QLabel(txt)
+            h.setObjectName("tableHead")
+            if wd:
+                h.setFixedWidth(wd)
+                head.addWidget(h)
+            else:
+                head.addWidget(h, 1)
+        tl.addLayout(head)
         if not provs:
             ep = QLabel("لسه مفيش مزودين متظبطين — البرنامج بيدور على OpenCode تلقائي أول ما يتثبت على جهازك، ولو عندك مفتاح API ضيفه تحت.")
             ep.setObjectName("emptyTitle")
             ep.setAlignment(Qt.AlignCenter)
             ep.setWordWrap(True)
-            self.bodyLay.addWidget(ep)
+            tl.addWidget(ep)
         for p in provs:
-            card = QFrame()
-            card.setObjectName("card")
-            cl = QHBoxLayout(card)
-            cl.setContentsMargins(18, 12, 18, 12)
-            pcol = QVBoxLayout()
-            pcol.setSpacing(2)
-            name = QLabel(provider_name(p.get("name") or p.get("id", "")))
+            pid = p.get("id", "")
+            mine = _accs_of(pid)
+            row = QFrame()
+            row.setStyleSheet("QFrame{border-bottom:1px solid %s;}" % zn_card_border())
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 8, 0, 8)
+            rl.setSpacing(8)
+            nm = QHBoxLayout()
+            nm.setSpacing(8)
+            nm.addWidget(provider_dot(pid, p.get("name") or pid))
+            name = QLabel(provider_name(p.get("name") or pid))
             name.setObjectName("projName")
             name.setWordWrap(True)
             name.setMinimumWidth(1)
             name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-            pcol.addWidget(name)
-            meta = QLabel(f"{p.get('model_count', p.get('ModelCount', 0))} موديل")
-            meta.setObjectName("projMeta")
-            pcol.addWidget(meta)
-            if p.get("usage_total", 0):
-                usg = QLabel(f"{p.get('usage_total')} طلب اتعمل من المزود ده")
-                usg.setObjectName("projMeta")
-                pcol.addWidget(usg)
-            tmap = {"allowed": "شروطهم بتسمح بالاستخدام الآلي", "limited": "شروطهم فيها قيود — راجع الرابط", "unknown": "شروطهم غير واضحة — راجع بنفسك"}
-            if p.get("terms"):
-                tt = QLabel(soft_urls("الشروط: " + tmap.get(p.get("terms"), p.get("terms")) + (" — " + str(p.get("terms_url", "")) if p.get("terms_url") else "") + (" (اتفحصت " + str(p.get("terms_date", "")) + ")" if p.get("terms_date") else "")))
-                tt.setObjectName("projMeta")
-                tt.setWordWrap(True)
-                # 39: اللينك الطويل كان بيفرض عرض أكبر من الكارت، فالكارت يتقص ويطلع سكرول أفقي
-                tt.setMinimumWidth(1)
-                tt.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-                pcol.addWidget(tt)
-            if p.get("bridge"):
-                br = QLabel(p["bridge"])
-                br.setObjectName("projMeta")
-                br.setWordWrap(True)
-                br.setMinimumWidth(1)
-                br.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-                pcol.addWidget(br)
-            cl.addLayout(pcol, 1)
-            has = any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs)
-            cl.addWidget(Pill("فيه حساب ✓" if has else "مفيش حساب", "ok" if has else "warn"))
-            if has:
-                pid = p.get("id", "")
+            nm.addWidget(name, 1)
+            rl.addLayout(nm, 1)
+            if p in live:
+                st = Pill("متصل", "ok")
+            elif mine:
+                st = Pill("متوقف", "err")
+            else:
+                st = Pill("محتاج مفتاح", "warn")
+            st.setFixedWidth(104)
+            rl.addWidget(st, 0, Qt.AlignRight)
+            cnt = QLabel(str(len(mine)))
+            cnt.setObjectName("projMeta")
+            cnt.setFixedWidth(78)
+            cnt.setAlignment(Qt.AlignCenter)
+            rl.addWidget(cnt)
+            mc = QLabel(str(p.get("model_count", p.get("ModelCount", 0))))
+            mc.setObjectName("projMeta")
+            mc.setFixedWidth(78)
+            mc.setAlignment(Qt.AlignCenter)
+            rl.addWidget(mc)
+            if mine:
                 rot = QPushButton("التبديل مقفول" if not p.get("rotate_accounts") else "بيبدّل بين الحسابات")
                 rot.setObjectName("ghostBtn")
                 rot.setToolTip("لما يبقى مفتوح، البرنامج بيوزّع الطلبات على حسابات المزود ده بدل ما يفضل على واحد")
                 rot.clicked.connect(lambda _=False, i=pid: self.on_rotate and self.on_rotate(i))
-                cl.addWidget(rot)
-            self.bodyLay.addWidget(card)
+                rl.addWidget(rot)
+            act = QWidget()
+            act.setFixedWidth(132)
+            al2 = QHBoxLayout(act)
+            al2.setContentsMargins(0, 0, 0, 0)
+            if not mine:
+                b = QPushButton("اربط حساب")
+                b.setObjectName("ghostBtn")
+                b.clicked.connect(lambda _=False, i=pid: self._focus_add(i))
+            elif p in live:
+                b = QPushButton("اختبر")
+                b.setObjectName("ghostBtn")
+                b.clicked.connect(lambda _=False: self._check_all and self._check_all())
+            else:
+                b = QPushButton("شغّله")
+                b.setObjectName("ghostBtn")
+                first = mine[0].get("ID", mine[0].get("id", ""))
+                b.clicked.connect(lambda _=False, i=first: self.on_toggle and self.on_toggle(i))
+            b.setMinimumWidth(112)
+            al2.addWidget(b)
+            rl.addWidget(act)
+            tl.addWidget(row)
+        self.bodyLay.addWidget(table)
 
         sec2 = QLabel("الحسابات")
         sec2.setObjectName("section")
@@ -2835,6 +3111,912 @@ class MarketingPage(QWidget):
             note2.setWordWrap(True)
             sl.addWidget(note2)
         self.listLay.insertWidget(1, sc)
+
+
+def zn_card_border():
+    try:
+        return THEMES["نهار Day"]["cardBorder"]
+    except Exception:
+        return "#E3E6EC"
+
+
+def zn_card_bg():
+    try:
+        return THEMES["نهار Day"]["card"]
+    except Exception:
+        return "#FFFFFF"
+
+
+def provider_dot(pid, name):
+    """دايرة بحرف المزود وبلونه المعروف، وإلا لون محايد — علامة بصرية بس، مفيش بيانات فيها."""
+    colors = {"openrouter": "#6D5BD0", "groq": "#F55036", "anthropic": "#C9822B",
+              "openai": "#1E9E6A", "deepseek": "#3D6FD8", "ollama": "#5C6470",
+              "9router": "#2F6FEB", "google": "#4285F4", "mistral": "#E8661B"}
+    color = colors.get(str(pid).lower(), "#7A8493")
+    letter = (str(name or pid).strip()[:1] or "?").upper()
+    l = QLabel(letter)
+    l.setAlignment(Qt.AlignCenter)
+    l.setFixedSize(26, 26)
+    l.setStyleSheet("background:%s;color:#fff;border-radius:13px;font-weight:700;font-size:12px;" % color)
+    return l
+
+
+def clean_user_text(t):
+    """أي نص بيروح للمستخدم من غير مسار endpoint ولا رقم HTTP.
+
+    القاعدة: المستخدم يشوف «نجح» أو «فشل» وسبب مفهوم، مش /api/... ولا 200/404.
+    """
+    t = str(t or "")
+    t = re.sub(r"HTTP\s*2\d\d", "بنجاح", t)
+    t = re.sub(r"HTTP\s*\d{3}", "بفشل", t)
+    t = re.sub(r"/api/[A-Za-z0-9_\-/{}?=.]*", "المسار", t)
+    t = re.sub(r"\s{2,}", " ", t)
+    return t.strip()
+
+
+class ChannelsPage(QWidget):
+    """قنوات التسويق: تيليجرام وفيسبوك.
+
+    المفاتيح بتتكتب هنا وبتتفحص بس؛ مفيش نشر من الشاشة دي ومفيش تخزين على القرص
+    في النسخة دي (الحفظ المشفّر لسه مش موصول).
+    """
+
+    CH = (("telegram", "تيليجرام",
+           "توكن البوت من BotFather جوه تيليجرام، ومعرّف المحادثة اللي هينشر فيها.",
+           (("توكن البوت", "bot_token", True, "123456789:AAH…"),
+            ("معرّف المحادثة chat_id", "chat_id", False, "-1001234567890"))),
+          ("facebook", "فيسبوك",
+           "صفحة فيسبوك + تطبيق ميتا. محتاج Page ID وتوكن وصول الصفحة.",
+           (("Page ID", "page_id", False, "1029384756…"),
+            ("Page access token", "access_token", True, "EAAG…"))))
+
+    def __init__(self):
+        super().__init__()
+        self.setLayoutDirection(Qt.RightToLeft)
+        self._state = {"telegram": None, "facebook": None}
+        self._confirm = {}
+        self._confirm_lbl = {}
+        self._inputs = {}
+        self._pills = {}
+        self._res = {}
+        self._last_check = ""
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        t = QLabel("قنوات التسويق")
+        t.setObjectName("pageTitle")
+        lay.addWidget(t)
+        sub = QLabel("اربط قناتك مرة واحدة، وبعدها الشركة تنشر لوحدها. المفاتيح بتتفحص هنا ومش بتظهر تاني.")
+        sub.setObjectName("pageSub")
+        sub.setWordWrap(True)
+        sub.setMinimumWidth(1)
+        sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        lay.addWidget(sub)
+
+        # شريط ملخص
+        strip = QFrame()
+        strip.setObjectName("card")
+        sl = QHBoxLayout(strip)
+        sl.setContentsMargins(18, 12, 18, 12)
+        sl.setSpacing(26)
+        self.sumConnected = QLabel("0 / 2")
+        self.sumConnected.setObjectName("bigStat")
+        self.sumReady = QLabel(str(len(self.CH)))
+        self.sumReady.setObjectName("bigStat")
+        self.sumLast = QLabel("—")
+        self.sumLast.setObjectName("bigStat")
+        for num, cap in ((self.sumConnected, "قنوات متصلة"),
+                         (self.sumReady, "قنوات جاهزة للربط"),
+                         (self.sumLast, "آخر فحص")):
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            c = QLabel(cap)
+            c.setObjectName("projMeta")
+            col.addWidget(num)
+            col.addWidget(c)
+            sl.addLayout(col)
+        sl.addStretch(1)
+        chk = QPushButton("افحص الكل")
+        chk.setObjectName("ghostBtn")
+        chk.clicked.connect(self._test_all)
+        sl.addWidget(chk)
+        lay.addWidget(strip)
+
+        # نص البوست اللي هينشر — النشر بياخد منه بالظبط، ومفيش نص مخفي
+        pc = QFrame()
+        pc.setObjectName("card")
+        pl = QVBoxLayout(pc)
+        pl.setContentsMargins(18, 12, 18, 12)
+        pl.setSpacing(6)
+        pt = QLabel("نص البوست")
+        pt.setObjectName("cardTitle")
+        pl.addWidget(pt)
+        self.postIn = QTextEdit()
+        self.postIn.setPlaceholderText("اكتب البوست اللي هينشر على القناة…")
+        self.postIn.setFixedHeight(78)
+        # النص من أول سطر فوق على اليمين، مش نازل في نص الخانة
+        self.postIn.setAlignment(Qt.AlignRight | Qt.AlignTop)
+        self.postIn.document().setDocumentMargin(6)
+        pl.addWidget(self.postIn)
+        lay.addWidget(pc)
+
+        # الكروت: حشو 16 من ناحية السكرول عشان ما يتغطاش حد الكارت
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        body = QWidget()
+        self.bodyLay = QVBoxLayout(body)
+        # في RTL شريط السكرول على الشمال، فالحشو من الشمال هو اللي بيمنع تغطيته لحد الكارت
+        self.bodyLay.setContentsMargins(16, 0, 0, 0)
+        self.bodyLay.setSpacing(12)
+        self.scroll.setWidget(body)
+        lay.addWidget(self.scroll, 1)
+
+        for cid, name, hint, fields in self.CH:
+            card = QFrame()
+            card.setObjectName("card")
+            card.setLayoutDirection(Qt.RightToLeft)
+            v = QVBoxLayout(card)
+            v.setContentsMargins(18, 14, 18, 14)
+            v.setSpacing(8)
+            h = QHBoxLayout()
+            h.setSpacing(8)
+            dot = QLabel("●")
+            dot.setStyleSheet("color:#8a8f98;font-size:15px;")
+            h.addWidget(dot)
+            nm = QLabel(name)
+            nm.setObjectName("cardTitle")
+            h.addWidget(nm)
+            h.addStretch(1)
+            pill = QLabel("مش متصل")
+            pill.setStyleSheet("background:#fdf1e0;color:#8a5300;border:1px solid #e8c894;"
+                               "border-radius:11px;padding:3px 12px;font-size:12.5px;font-weight:700;")
+            h.addWidget(pill)
+            v.addLayout(h)
+            hl = QLabel(hint)
+            hl.setObjectName("projMeta")
+            hl.setWordWrap(True)
+            hl.setMinimumWidth(1)
+            hl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+            hl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            v.addWidget(hl)
+            ins = {}
+            for lab, key, secret, ph in fields:
+                l = QLabel(lab)
+                l.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                v.addWidget(l)
+                e = QLineEdit()
+                e.setPlaceholderText(ph)
+                e.setAlignment(Qt.AlignRight)
+                if secret:
+                    e.setEchoMode(QLineEdit.Password)
+                v.addWidget(e)
+                ins[key] = e
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            b = QPushButton("جرّب")
+            b.setObjectName("primaryBtn")
+            b.clicked.connect(lambda _=False, c=cid: self._test(c))
+            row.addWidget(b)
+            sv = QPushButton("احفظ")
+            sv.setObjectName("ghostBtn")
+            sv.setToolTip("حفظ مشفّر على الجهاز (Windows DPAPI) — المفتاح مش بيظهر تاني بعد الحفظ")
+            sv.clicked.connect(lambda _=False, c=cid: self._save(c))
+            row.addWidget(sv)
+            pb = QPushButton("انشر")
+            pb.setObjectName("ghostBtn")
+            pb.clicked.connect(lambda _=False, c=cid: self._ask_publish(c))
+            row.addWidget(pb)
+            row.addStretch(1)
+            v.addLayout(row)
+            res = QLabel("لسه متجربتش — جرّب بعد ما تحط التوكن.")
+            res.setStyleSheet("color:#6b7280;")
+            res.setObjectName("projMeta")
+            res.setWordWrap(True)
+            res.setMinimumWidth(1)
+            res.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+            res.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            v.addWidget(res)
+            # لوحة التأكيد: بتظهر جوه الكارت، وفيها اسم القناة ونص البوست اللي هينشر
+            conf = QFrame()
+            conf.setObjectName("card")
+            cfl = QVBoxLayout(conf)
+            cfl.setContentsMargins(12, 10, 12, 10)
+            cfl.setSpacing(6)
+            clbl = QLabel("")
+            clbl.setWordWrap(True)
+            clbl.setMinimumWidth(1)
+            clbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+            cfl.addWidget(clbl)
+            cprev = QLabel("")
+            cprev.setObjectName("projMeta")
+            cprev.setWordWrap(True)
+            cprev.setMinimumWidth(1)
+            cprev.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+            cfl.addWidget(cprev)
+            crow = QHBoxLayout()
+            crow.setSpacing(8)
+            cok = QPushButton("أكّد النشر")
+            cok.setObjectName("primaryBtn")
+            cok.clicked.connect(lambda _=False, c=cid: self._do_publish(c))
+            cno = QPushButton("إلغاء")
+            cno.setObjectName("ghostBtn")
+            cno.clicked.connect(lambda _=False, c=cid: self._confirm[c].setVisible(False))
+            crow.addWidget(cok)
+            crow.addWidget(cno)
+            crow.addStretch(1)
+            cfl.addLayout(crow)
+            conf.setVisible(False)
+            v.addWidget(conf)
+            self._confirm[cid] = conf
+            self._confirm_lbl[cid] = (clbl, cprev)
+            self.bodyLay.addWidget(card)
+            self._inputs[cid] = ins
+            self._pills[cid] = (pill, dot)
+            self._res[cid] = res
+        # السطر ده جوه منطقة السكرول: برّاها كان بيقعد فوق الكروت ويتداخل معاهم على 900
+        note = QLabel("مفيش جوجل في أي مسار: القنوات المدعومة هنا تيليجرام وفيسبوك.")
+        note.setObjectName("projMeta")
+        note.setWordWrap(True)
+        note.setMinimumWidth(1)
+        note.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        note.setContentsMargins(0, 8, 0, 12)
+        self.bodyLay.addWidget(note)
+        self.bodyLay.addStretch(1)
+
+    # ---- الفحص ----
+    def _creds(self, cid):
+        return {k: e.text().strip() for k, e in self._inputs[cid].items()}
+
+    def _set_state(self, cid, ok, msg):
+        self._state[cid] = ok
+        pill, dot = self._pills[cid]
+        if ok:
+            pill.setText("متصل")
+            pill.setStyleSheet("background:#e6f4ea;color:#1b5e20;border:1px solid #9bd3a6;"
+                               "border-radius:11px;padding:3px 12px;font-size:12.5px;font-weight:700;")
+            dot.setStyleSheet("color:#2e7d32;font-size:15px;")
+        else:
+            pill.setText("مش متصل")
+            pill.setStyleSheet("background:#fdf1e0;color:#8a5300;border:1px solid #e8c894;"
+                               "border-radius:11px;padding:3px 12px;font-size:12.5px;font-weight:700;")
+            dot.setStyleSheet("color:#8a8f98;font-size:15px;")
+        r = self._res[cid]
+        r.setText(msg or "")
+        r.setStyleSheet("color:%s;" % ("#2e7d32" if ok else "#b3261e"))
+        n = sum(1 for v in self._state.values() if v)
+        self.sumConnected.setText("%d / %d" % (n, len(self.CH)))
+        self._last_check = time.strftime("%H:%M")
+        self.sumLast.setText(self._last_check)
+
+    def _test(self, cid):
+        creds = self._creds(cid)
+        missing = [k for k, v in creds.items() if not v]
+        if missing:
+            names = {"bot_token": "توكن البوت", "chat_id": "معرّف المحادثة",
+                     "page_id": "Page ID", "access_token": "توكن الصفحة"}
+            self._set_state(cid, False, "ناقص: " + "، ".join(names.get(k, k) for k in missing))
+            return
+        r = api("/api/d/mktchannels/test", {"channel": cid, "credentials": creds}, timeout=30)
+        if not isinstance(r, dict):
+            self._set_state(cid, False, clean_user_text("مش عارف أوصل للسيرفر — جرّب تاني."))
+            return
+        ok = bool(r.get("ok"))
+        msg = clean_user_text(str(r.get("message") or ("الاتصال ناجح" if ok else "الاتصال فشل")))
+        self._set_state(cid, ok, msg)
+
+    def _save(self, cid):
+        creds = self._creds(cid)
+        r = api("/api/d/mktchannels/save", {"channel": cid, "credentials": creds}, timeout=30)
+        if isinstance(r, dict) and r.get("ok"):
+            self._set_state(cid, bool(self._state.get(cid)),
+                            "اتحفظ مشفّر على الجهاز — جرّب عشان نتأكد إنه شغال.")
+            return
+        msg = ""
+        if isinstance(r, dict):
+            msg = str(r.get("error") or r.get("message") or "")
+        self._res[cid].setText(clean_user_text(msg or "الحفظ فشل — جرّب تاني."))
+        self._res[cid].setStyleSheet("color:#b3261e;")
+
+    def _ask_publish(self, cid):
+        """خطوة تأكيد صريحة: اسم القناة + نص البوست اللي هينشر. مفيش نشر من غيرها."""
+        text = self.postIn.toPlainText().strip()
+        lbl, prev = self._confirm_lbl[cid]
+        name = dict((c[0], c[1]) for c in self.CH)[cid]
+        if not text:
+            self._res[cid].setText("اكتب نص البوست الأول فوق.")
+            self._res[cid].setStyleSheet("color:#b3261e;")
+            return
+        lbl.setText("هتنشر على %s النص ده بالظبط:" % name)
+        prev.setText(text if len(text) <= 400 else text[:400] + "…")
+        conf = self._confirm[cid]
+        conf.setVisible(True)
+        # نزّلها في مجال الرؤية بعد ما التخطيط يخلص، عشان أزرار التأكيد ما تتقصش
+        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(conf, 0, 28))
+        QTimer.singleShot(120, lambda: self.scroll.ensureWidgetVisible(conf, 0, 28))
+
+    def _do_publish(self, cid):
+        text = self.postIn.toPlainText().strip()
+        self._confirm[cid].setVisible(False)
+        r = api("/api/d/mktchannels/publish", {"channel": cid, "post": {"text": text}, "confirm": True},
+                timeout=120)
+        if isinstance(r, dict) and r.get("ok"):
+            url = str(r.get("url") or "")
+            self._res[cid].setText(clean_user_text("اتنشر فعلًا" + ((" — " + url) if url else "")))
+            self._res[cid].setStyleSheet("color:#2e7d32;")
+            return
+        msg = ""
+        if isinstance(r, dict):
+            errs = r.get("errors") or []
+            msg = str(r.get("error") or (errs[0] if errs else ""))
+        self._res[cid].setText(clean_user_text(msg or "النشر فشل — جرّب تاني."))
+        self._res[cid].setStyleSheet("color:#b3261e;")
+
+    def refresh_state(self):
+        """الحالة المحفوظة من السيرفر: بتقول إيه اللي متخزن فعلًا، مش تخمين."""
+        r = api("/api/d/mktchannels/state")
+        if not isinstance(r, dict):
+            return
+        saved = r.get("saved") or {}
+        for cid, _n, _h, _f in self.CH:
+            if saved.get(cid) and self._state.get(cid) is None:
+                self._res[cid].setText("المفاتيح محفوظة مشفّرة على الجهاز — جرّب عشان نتأكد.")
+                self._res[cid].setStyleSheet("color:#6b7280;")
+
+    def _test_all(self):
+        for cid, _n, _h, _f in self.CH:
+            if all(e.text().strip() for e in self._inputs[cid].values()):
+                self._test(cid)
+
+
+class DocsPage(QWidget):
+    """التوثيق العربي — نفس اللي في الويب: كل ميزة باسمها وشرحها ومثالها."""
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+        head = QHBoxLayout()
+        t = QLabel("التوثيق العربي")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        self.sub = QLabel("كل ميزة باسمها وشرحها ومثال جاهز")
+        self.sub.setObjectName("pageSub")
+        self.sub.setWordWrap(True)
+        head.addWidget(self.sub)
+        head.addStretch(1)
+        lay.addLayout(head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.box = QWidget()
+        self.box.setObjectName("specInner")
+        self.v = QVBoxLayout(self.box)
+        self.v.setContentsMargins(0, 0, 0, 0)
+        self.v.setSpacing(10)
+        self.v.addStretch(1)
+        self.scroll.setWidget(self.box)
+        lay.addWidget(self.scroll, 1)
+        self._sig = None
+
+    def render(self, docs):
+        docs = docs or {}
+        groups = docs.get("groups") or []
+        sig = (docs.get("count", 0), tuple((g.get("name"), len(g.get("entries") or [])) for g in groups))
+        if sig == self._sig:
+            return
+        self._sig = sig
+        while self.v.count() > 1:
+            it = self.v.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+        self.sub.setText("%s ميزة موثقة، كل واحدة بالأمر والمثال" % docs.get("count", 0))
+        for g in groups:
+            c = QFrame()
+            c.setObjectName("card")
+            cl = QVBoxLayout(c)
+            cl.setContentsMargins(18, 14, 18, 14)
+            cl.setSpacing(8)
+            gt = QLabel(str(g.get("name") or ""))
+            gt.setObjectName("cardTitle")
+            cl.addWidget(gt)
+            for e in g.get("entries") or []:
+                nm = QLabel(str(e.get("name") or e.get("title") or ""))
+                nm.setObjectName("projName")
+                nm.setWordWrap(True)
+                cl.addWidget(nm)
+                cmd = QLabel(("%s %s" % (e.get("method") or "", e.get("endpoint") or "")).strip())
+                cmd.setObjectName("projMeta")
+                cmd.setLayoutDirection(Qt.LeftToRight)
+                cmd.setWordWrap(True)
+                cl.addWidget(cmd)
+                what = clean_user_text(e.get("what") or "")
+                if what:
+                    wl = QLabel(what)
+                    wl.setObjectName("projMeta")
+                    wl.setWordWrap(True)
+                    cl.addWidget(wl)
+                state = clean_user_text(e.get("state") or "")
+                if state:
+                    sl = QLabel(state)
+                    sl.setObjectName("projMeta")
+                    sl.setWordWrap(True)
+                    cl.addWidget(sl)
+                ex = str(e.get("example") or e.get("example_curl") or "")
+                if ex:
+                    code = QLabel(ex)
+                    code.setObjectName("projMeta")
+                    code.setWordWrap(True)
+                    code.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                    code.setLayoutDirection(Qt.LeftToRight)
+                    code.setStyleSheet("background:%s;border-radius:8px;padding:8px;" % zn_card_bg())
+                    cl.addWidget(code)
+                tip = clean_user_text(e.get("tip") or "")
+                if tip:
+                    tl = QLabel(tip)
+                    tl.setObjectName("projMeta")
+                    tl.setWordWrap(True)
+                    cl.addWidget(tl)
+            self.v.insertWidget(self.v.count() - 1, c)
+
+
+class ScorePage(QWidget):
+    """النتيجة — نفس أرقام صفحة الويب، من نفس الـscorecard."""
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+        head = QHBoxLayout()
+        t = QLabel("النتيجة")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        self.sub = QLabel("كل رقم هنا من فحص حقيقي اتشغّل على الكود، مش تقدير")
+        self.sub.setObjectName("pageSub")
+        self.sub.setWordWrap(True)
+        head.addWidget(self.sub)
+        head.addStretch(1)
+        lay.addLayout(head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.box = QWidget()
+        self.box.setObjectName("specInner")
+        self.v = QVBoxLayout(self.box)
+        self.v.setContentsMargins(0, 0, 0, 0)
+        self.v.setSpacing(10)
+        self.v.addStretch(1)
+        self.scroll.setWidget(self.box)
+        lay.addWidget(self.scroll, 1)
+        self._sig = None
+
+    def render(self, sc):
+        sc = sc or {}
+        counts = sc.get("counts") or {}
+        feats = sc.get("features") or sc.get("items") or []
+        done = "مكتوبة كود كامل ومتوصلة"
+        sig = (sc.get("gates"), sc.get("endpoints"), sc.get("total"), tuple(sorted(counts.items())), len(feats))
+        if sig == self._sig:
+            return
+        self._sig = sig
+        while self.v.count() > 1:
+            it = self.v.takeAt(0)
+            if it.widget():
+                it.widget().hide()
+                it.widget().deleteLater()
+
+        top = QFrame()
+        top.setObjectName("card")
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(18, 14, 18, 14)
+        tl.setSpacing(34)
+        for num, cap in ((sc.get("gates", 0), "فحص حقيقي"),
+                         (sc.get("endpoints", 0), "أمر مسجل"),
+                         ("%s / %s" % (counts.get(done, 0), sc.get("total", len(feats))), "ميزة كاملة")):
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            n = QLabel(str(num))
+            n.setObjectName("bigStat")
+            col.addWidget(n)
+            c = QLabel(cap)
+            c.setObjectName("projMeta")
+            col.addWidget(c)
+            tl.addLayout(col)
+        tl.addStretch(1)
+        self.v.insertWidget(self.v.count() - 1, top)
+
+        groups = {}
+        for f in feats:
+            groups.setdefault(str(f.get("group") or "عام"), []).append(f)
+        for gname, items in groups.items():
+            c = QFrame()
+            c.setObjectName("card")
+            cl = QVBoxLayout(c)
+            cl.setContentsMargins(18, 14, 18, 14)
+            cl.setSpacing(6)
+            gt = QLabel(gname)
+            gt.setObjectName("cardTitle")
+            cl.addWidget(gt)
+            for f in items:
+                state = str(f.get("state") or "")
+                short = {"مكتوبة كود كامل ومتوصلة": "كامل",
+                         "موجودة بس ناقصة": "جزئي",
+                         "غير متحقق": "مش متحقق",
+                         "مش متوصلة": "مش متوصلة"}.get(state, state or "—")
+                kind = "ok" if state == done else ("warn" if state == "غير متحقق" else "err")
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                nm = QLabel(str(f.get("title") or f.get("key") or ""))
+                nm.setObjectName("projName")
+                nm.setWordWrap(True)
+                row.addWidget(nm, 1)
+                pill = Pill(short, kind)
+                pill.setToolTip(state)
+                pill.setWordWrap(False)
+                pill.setMinimumWidth(pill.fontMetrics().horizontalAdvance(short) + 26)
+                row.addWidget(pill, 0, Qt.AlignLeft)
+                cl.addLayout(row)
+                reason = clean_user_text(f.get("reason") or "")
+                if reason:
+                    rl = QLabel(reason)
+                    rl.setObjectName("projMeta")
+                    rl.setWordWrap(True)
+                    cl.addWidget(rl)
+            self.v.insertWidget(self.v.count() - 1, c)
+
+
+class KitPage(QWidget):
+    """العدة والقدرات — نفس محتوى صفحة الويب، بس جوه النافذة.
+
+    أربع بلوكات: المهارات المدمجة، العدة المدمجة (تشغيل وشرح)، مكتبة المعرفة،
+    والمثبّتات. كل زرار «ثبّت» جنبه سطر شرحه، والنص جاي من كتالوج الـrunbook نفسه
+    (نفس المصدر اللي الويب بيقرأ منه) مش نسخة تانية مكتوبة هنا.
+    """
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+
+        head = QHBoxLayout()
+        t = QLabel("العدة والقدرات")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        s = QLabel("مهارات جوه البرنامج، وعدة بتشتغل على جهازك، ومكتبة معرفة، ومثبّتات — كلها من غير أي حساب")
+        s.setObjectName("pageSub")
+        s.setWordWrap(True)
+        head.addWidget(s)
+        head.addStretch(1)
+        lay.addLayout(head)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.box = QWidget()
+        self.box.setObjectName("specInner")
+        self.v = QVBoxLayout(self.box)
+        self.v.setContentsMargins(0, 0, 0, 0)
+        self.v.setSpacing(10)
+        # المحتوى بيعيد ترتيب نفسه بدل ما يعمل سكرول أفقي
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.box)
+        lay.addWidget(self.scroll, 1)
+
+        self.tools = []
+        self._hint = ""
+        self._installers = []
+        self._wide = None
+
+        # 1) المهارات
+        c1 = QFrame(); c1.setObjectName("card")
+        v1 = QVBoxLayout(c1); v1.setContentsMargins(18, 14, 18, 14); v1.setSpacing(6)
+        t1 = QLabel("قدرات البرنامج المدمجة"); t1.setObjectName("cardTitle"); v1.addWidget(t1)
+        self.skillsRow = QGridLayout(); self.skillsRow.setSpacing(6)
+        self.skillsWrap = QWidget(); self.skillsWrap.setLayout(self.skillsRow)
+        self.skillsWrap.setStyleSheet("background:transparent;")
+        v1.addWidget(self.skillsWrap)
+        self.skillsLine = QLabel("بيقرا…"); self.skillsLine.setObjectName("projMeta")
+        self.skillsLine.setWordWrap(True); v1.addWidget(self.skillsLine)
+        self.v.addWidget(c1)
+
+        # 2) العدة المدمجة
+        c2 = QFrame(); c2.setObjectName("card")
+        v2 = QVBoxLayout(c2); v2.setContentsMargins(18, 14, 18, 14); v2.setSpacing(8)
+        t2 = QLabel("العدة المدمجة — بتشتغل على جهازك من غير إنترنت"); t2.setObjectName("cardTitle")
+        v2.addWidget(t2)
+        self.toolBox = QComboBox()
+        self.toolBox.currentIndexChanged.connect(self._tool_changed)
+        v2.addWidget(self.toolBox)
+        self.inp = QTextEdit()
+        self.inp.setPlaceholderText("مدخل الأداة")
+        self.inp.setMinimumHeight(74)
+        self.inp.setMaximumHeight(110)
+        v2.addWidget(self.inp)
+        self.extraInp = QLineEdit()
+        self.extraInp.setPlaceholderText("مدخل إضافي")
+        self.extraInp.setVisible(False)
+        v2.addWidget(self.extraInp)
+        self.btns = QGridLayout(); self.btns.setSpacing(8)
+        self.runBtn = QPushButton("شغّل")
+        self.runBtn.clicked.connect(self.run_tool)
+        self.expBtn = QPushButton("اشرحلي الأداة")
+        self.expBtn.setObjectName("ghostBtn")
+        self.expBtn.clicked.connect(self.explain_tool)
+        for b in (self.runBtn, self.expBtn):
+            # الزرار ما يتزنقش: عرضه من نصه هو
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 40)
+        v2.addLayout(self.btns)
+        self._btns_wide = None
+        self.layout_tool_buttons()
+        self.out = QLabel("")
+        self.out.setObjectName("projMeta")
+        self.out.setWordWrap(True)
+        self.out.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        v2.addWidget(self.out)
+        v2.addWidget(QLabel("الأدوات الأمنية للدفاع والتعليم على جهازك وشبكتك بس."))
+        self.v.addWidget(c2)
+
+        # 3) مكتبة المعرفة
+        c3 = QFrame(); c3.setObjectName("card")
+        v3 = QVBoxLayout(c3); v3.setContentsMargins(18, 14, 18, 14); v3.setSpacing(8)
+        t3 = QLabel("قاعدة المعرفة الداخلية"); t3.setObjectName("cardTitle"); v3.addWidget(t3)
+        row3 = QHBoxLayout(); row3.setSpacing(8)
+        self.lq = QLineEdit()
+        self.lq.setPlaceholderText("ابحث: XSS، subnetting، T1059…")
+        self.lq.returnPressed.connect(self.lib_find)
+        self.libBtn = QPushButton("استعرض")
+        self.libBtn.clicked.connect(self.lib_find)
+        row3.addWidget(self.lq, 1); row3.addWidget(self.libBtn)
+        v3.addLayout(row3)
+        self.libOut = QLabel("CWE Top 25 وفهرس ATT&CK ومراجع شبكات وبرمجة وخصوصية. الشركة بتستخدمها لوحدها.")
+        self.libOut.setObjectName("projMeta"); self.libOut.setWordWrap(True)
+        v3.addWidget(self.libOut)
+        self.v.addWidget(c3)
+
+        # 4) المثبّتات
+        c4 = QFrame(); c4.setObjectName("card")
+        v4 = QVBoxLayout(c4); v4.setContentsMargins(18, 14, 18, 14); v4.setSpacing(6)
+        t4 = QLabel("مثبّتات الأدوات الخارجية"); t4.setObjectName("cardTitle"); v4.addWidget(t4)
+        self.instNote = QLabel("بيقرا…"); self.instNote.setObjectName("projMeta")
+        self.instNote.setWordWrap(True); v4.addWidget(self.instNote)
+        self.instBox = QVBoxLayout(); self.instBox.setSpacing(4)
+        v4.addLayout(self.instBox)
+        self.v.addWidget(c4)
+        self.v.addStretch(1)
+
+    # ---- helpers
+    @staticmethod
+    def _clear(lay):
+        while lay.count():
+            it = lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide(); w.deleteLater()
+            elif it.layout() is not None:
+                KitPage._clear(it.layout())
+
+    def layout_tool_buttons(self):
+        """زرارين جنب بعض لو فاضل مكان، وفوق بعض لو الشاشة ضيقة."""
+        wide = self.width() >= 620
+        if wide == self._btns_wide:
+            return
+        self._btns_wide = wide
+        for b in (self.runBtn, self.expBtn):
+            self.btns.removeWidget(b)
+        if wide:
+            self.btns.addWidget(self.runBtn, 0, 0, 1, 1, Qt.AlignLeft)
+            self.btns.addWidget(self.expBtn, 0, 1, 1, 1, Qt.AlignLeft)
+            self.btns.setColumnStretch(2, 1)
+        else:
+            self.btns.addWidget(self.runBtn, 0, 0, 1, 1, Qt.AlignLeft)
+            self.btns.addWidget(self.expBtn, 1, 0, 1, 1, Qt.AlignLeft)
+            self.btns.setColumnStretch(1, 1)
+
+    def _tool_changed(self):
+        i = self.toolBox.currentIndex()
+        if i < 0 or i >= len(self.tools):
+            return
+        t = self.tools[i] or {}
+        self.inp.setPlaceholderText(str(t.get("Placeholder") or "مدخل الأداة"))
+        label = str(t.get("ExtraLabel") or "")
+        self.extraInp.setPlaceholderText(label or "مدخل إضافي")
+        self.extraInp.setVisible(bool(label))
+
+    def run_tool(self):
+        i = self.toolBox.currentIndex()
+        if i < 0 or i >= len(self.tools):
+            return
+        t = self.tools[i] or {}
+        self.out.setText("بيشتغل…")
+        QApplication.processEvents()
+        r = api("/api/tools/run", {"tool": t.get("ID"), "input": self.inp.toPlainText(),
+                                   "extra": self.extraInp.text() if self.extraInp.isVisible() else ""},
+                timeout=180) or {}
+        err = r.get("error")
+        if err:
+            self.out.setText(str(err if isinstance(err, str) else err.get("message") or err))
+        else:
+            self.out.setText(str(r.get("output") or "(مفيش نتيجة)"))
+
+    def explain_tool(self):
+        i = self.toolBox.currentIndex()
+        if i < 0 or i >= len(self.tools):
+            return
+        t = self.tools[i] or {}
+        r = api("/api/tools/explain?tool=" + urllib.parse.quote(str(t.get("ID") or "")), timeout=120) or {}
+        err = r.get("error")
+        self.out.setText(str(err.get("message") if isinstance(err, dict) else err) if err
+                         else str(r.get("explanation") or "(مفيش شرح)"))
+
+    def lib_find(self):
+        q = self.lq.text().strip()
+        r = api("/api/library/search?q=" + urllib.parse.quote(q), timeout=60) or {}
+        res = r.get("results") or []
+        if not res:
+            self.libOut.setText("مفيش نتايج. المكتبة فيها %s حزمة و%s مدخلة." % (r.get("packs", 0), r.get("entries", 0)))
+            return
+        lines = []
+        for e in res[:20]:
+            lines.append("%s — %s [%s]" % (e.get("key", ""), e.get("title", ""), e.get("domain", "")))
+            lines.append(str(e.get("body", ""))[:300])
+        self.libOut.setText(chr(10).join(lines))
+
+    def install(self, tid, lbl):
+        lbl.setText("بيثبّت…")
+        QApplication.processEvents()
+        r = api("/api/installers/run?id=" + urllib.parse.quote(str(tid)), {}, timeout=600) or {}
+        err = r.get("error")
+        if err:
+            lbl.setText(str(err.get("message") if isinstance(err, dict) else err)[:300])
+        else:
+            lbl.setText(str(r.get("message") or "اتثبتت"))
+        self.render_installers((api("/api/installers") or {}).get("installers") or [])
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        try:
+            self.layout_tool_buttons()
+        except Exception:
+            pass
+        wide = self.width() >= 700
+        if self._wide is not None and wide != self._wide and self._installers:
+            self.render_installers(self._installers)
+        self._wide = wide
+
+    def render_installers(self, installers):
+        self._installers = list(installers or [])
+        self._wide = self.width() >= 700
+        self._clear(self.instBox)
+        if not installers:
+            self.instNote.setText("الكتالوج مش راجع من السيرفر دلوقتي.")
+            return
+        ready = sum(1 for i in installers if i.get("available") and not i.get("installed"))
+        self.instNote.setText("%d أداة في الكتالوج · %d متاحة للتثبيت دلوقتي" % (len(installers), ready))
+        wide = self.width() >= 700
+        for it in installers:
+            row = QFrame()
+            row.setStyleSheet("QFrame{border-bottom:1px solid %s;}" % zn_card_border())
+            name = str(it.get("name") or "")
+            meta_bits = [str(it.get("category") or ""), str(it.get("license") or "")]
+            if it.get("needs_admin"):
+                meta_bits.append("محتاج صلاحية أدمن")
+            meta = " · ".join([b for b in meta_bits if b])
+            note = str(it.get("note") or "")
+            # الزرار وسطر شرحه
+            act = QWidget()
+            al = QVBoxLayout(act)
+            al.setContentsMargins(0, 0, 0, 0)
+            al.setSpacing(2)
+            if it.get("installed"):
+                al.addWidget(Pill("متثبتة", "ok"), 0, Qt.AlignLeft)
+            elif it.get("available"):
+                b = QPushButton("ثبّت")
+                b.setObjectName("ghostBtn")
+                b.setCursor(Qt.PointingHandCursor)
+                b.setMinimumWidth(112)
+                b.setToolTip(self._hint)
+                lbl = QLabel("")
+                lbl.setObjectName("projMeta")
+                lbl.setWordWrap(True)
+                b.clicked.connect(lambda _=False, t=it.get("id"), l=lbl: self.install(t, l))
+                al.addWidget(b, 0, Qt.AlignLeft)
+                if self._hint:
+                    hint = QLabel(self._hint)
+                    hint.setObjectName("projMeta")
+                    hint.setWordWrap(True)
+                    al.addWidget(hint)
+                al.addWidget(lbl)
+            else:
+                why = QLabel(str(it.get("why") or "مش متاحة"))
+                why.setObjectName("projMeta")
+                why.setWordWrap(True)
+                al.addWidget(why, 0, Qt.AlignLeft)
+
+            if wide:
+                rl = QHBoxLayout(row)
+                rl.setContentsMargins(0, 8, 0, 8)
+                rl.setSpacing(10)
+                nm = QLabel(name)
+                nm.setObjectName("projName")
+                nm.setMinimumWidth(140)
+                rl.addWidget(nm)
+                mid = QVBoxLayout()
+                mid.setSpacing(2)
+                ml = QLabel(meta)
+                ml.setObjectName("projMeta")
+                mid.addWidget(ml)
+                if note:
+                    nl = QLabel(note)
+                    nl.setObjectName("projMeta")
+                    nl.setWordWrap(True)
+                    mid.addWidget(nl)
+                rl.addLayout(mid, 1)
+                act.setFixedWidth(210)
+                rl.addWidget(act)
+            else:
+                # على الضيق: اسم الأداة، الوصف، الزرار، والشرح تحته — مش 5 أعمدة معصورة
+                rl = QVBoxLayout(row)
+                rl.setContentsMargins(0, 8, 0, 8)
+                rl.setSpacing(4)
+                nm = QLabel(name)
+                nm.setObjectName("projName")
+                nm.setWordWrap(True)
+                rl.addWidget(nm)
+                ml = QLabel(meta)
+                ml.setObjectName("projMeta")
+                ml.setWordWrap(True)
+                rl.addWidget(ml)
+                if note:
+                    nl = QLabel(note)
+                    nl.setObjectName("projMeta")
+                    nl.setWordWrap(True)
+                    rl.addWidget(nl)
+                rl.addWidget(act)
+            self.instBox.addWidget(row)
+
+    def render(self, skills, tools, installers, runbook):
+        skills = skills or {}
+        self._clear(self.skillsRow)
+        sk_list = skills.get("skills") or []
+        cols = 3 if self.width() >= 700 else 2
+        for i, sk in enumerate(sk_list[:24]):
+            title = str(sk.get("Title") or sk.get("title") or sk.get("ID") or "").strip()
+            if not title:
+                continue
+            chip = Pill(title, "ok")
+            # كل شريحة بعرض نصها على سطر واحد: مفيش شريحة بعرض صفر ولا لف حرف حرف
+            chip.setWordWrap(False)
+            chip.setMinimumWidth(chip.fontMetrics().horizontalAdvance(title) + 28)
+            self.skillsRow.addWidget(chip, i // cols, i % cols)
+        if not sk_list:
+            empty = QLabel("مفيش مهارات مسجلة في النسخة دي.")
+            empty.setObjectName("projMeta")
+            self.skillsRow.addWidget(empty, 0, 0)
+        self.skillsRow.setColumnStretch(cols, 1)
+        self.skillsLine.setText("%s مهارات · %s أداة مدمجة · %s حزم معرفة (%s مدخل) جوه البرنامج"
+                                % (len(sk_list), skills.get("tools", 0), skills.get("packs", 0),
+                                   skills.get("entries", 0)))
+
+        tools = tools or []
+        cur = self.toolBox.currentIndex() if self.toolBox.count() else -1
+        names = [str(t.get("Name") or "") + (" (online)" if t.get("Online") else "") for t in tools]
+        if names != [self.toolBox.itemText(i) for i in range(self.toolBox.count())]:
+            self.toolBox.blockSignals(True)
+            self.toolBox.clear()
+            self.toolBox.addItems(names or ["(مفيش أدوات)"])
+            if 0 <= cur < self.toolBox.count():
+                self.toolBox.setCurrentIndex(cur)
+            self.toolBox.blockSignals(False)
+            self._tool_changed()
+        self.tools = tools
+
+        el = ((runbook or {}).get("elements") or {}).get("kit") or {}
+        self._hint = str(el.get("label:ثبّت") or el.get("*") or "")
+        self.render_installers(installers or [])
 
 
 class ErrorsPage(QWidget):
@@ -4578,7 +5760,11 @@ class MainWindow(QMainWindow):
         self.gates = GatesPage()
         self.rules = RulesPage()
         self.mkt = MarketingPage()
+        self.mktch = ChannelsPage()
         self.err = ErrorsPage()
+        self.kit = KitPage()
+        self.docs = DocsPage()
+        self.score = ScorePage()
         self.res = ResultsPage()
         self.sett = SettingsPage()
         self.status = StatusPage()
@@ -4587,10 +5773,11 @@ class MainWindow(QMainWindow):
         self.pages = {"home": self.home, "chat": self.chat, "spec": self.spec,
                       "plan": self.plan, "models": self.models,
                       "gates": self.gates, "rules": self.rules,
-                      "mkt": self.mkt, "err": self.err, "res": self.res,
+                      "mkt": self.mkt, "mktch": self.mktch, "kit": self.kit, "err": self.err, "res": self.res,
                       "ops": self.ops, "friends": self.friends,
                       "owner": self.owner, "status": self.status,
-                      "sett": self.sett, "feat": self.feat}
+                      "sett": self.sett, "feat": self.feat,
+                      "docs": self.docs, "score": self.score}
         for key, pg in self.pages.items():
             if not pg.objectName():
                 pg.setObjectName(key + "Page")
@@ -4925,6 +6112,98 @@ class MainWindow(QMainWindow):
                 lay.insertWidget(0, lab)
             pg._actionStatus = lab
         return lab
+
+    def layout_debug(self):
+        """تقرير قياسات السايدبار على الجهاز الحقيقي.
+
+        بيتطبع ويتكتب في layout-debug.txt لما ZAYNOX_LAYOUT_DEBUG=1. الغرض إننا
+        نعرف على ويندوز مين اللي بيقص بالظبط: الزرار ولا الحاوية ولا الخط ولا الـDPI،
+        بدل ما نعيد نفس الحساب على جهاز تاني بخط تاني.
+        """
+        out = ["== ZAYNOX LAYOUT DEBUG =="]
+        try:
+            scr = self.screen() or QApplication.primaryScreen()
+            dpr = self.devicePixelRatioF()
+            out.append("window=%dx%d dpr=%.2f" % (self.width(), self.height(), dpr))
+            out.append("screen=%s logical_dpi=%.1fx%.1f avail=%dx%d"
+                       % (scr.name(), scr.logicalDotsPerInchX(), scr.logicalDotsPerInchY(),
+                          scr.availableGeometry().width(), scr.availableGeometry().height()))
+        except Exception as e:
+            out.append("screen_error=%s" % e)
+        sb = self.sidebar
+        try:
+            f = sb.nav["home"].font()
+            out.append("nav_font family=%s px=%d pt=%.1f weight=%d"
+                       % (f.family(), f.pixelSize(), f.pointSizeF(), f.weight()))
+            hf = sb.groups["الإدارة"]["head"].font()
+            out.append("head_font family=%s px=%d pt=%.1f weight=%d"
+                       % (hf.family(), hf.pixelSize(), hf.pointSizeF(), hf.weight()))
+        except Exception as e:
+            out.append("font_error=%s" % e)
+        out.append("sidebar width=%d min=%d max=%d" % (sb.width(), sb.minimumWidth(), sb.maximumWidth()))
+        try:
+            out.append("nav_viewport=%d hscroll=%s"
+                       % (sb.scroll.viewport().width(), sb.scroll.horizontalScrollBar().isVisible()))
+        except Exception:
+            pass
+        rows = [(b.text(), b, "item") for b in sb.nav.values()]
+        rows += [(g["head"].text(), g["head"], "head") for g in sb.groups.values()]
+        for text, b, kind in rows:
+            fm = b.fontMetrics()
+            adv = fm.horizontalAdvance(text)
+            out.append("nav kind=%s text=%r w=%d h=%d min=%d hint=%d adv=%d px=%d %s"
+                       % (kind, text, b.width(), b.height(), b.minimumWidth(),
+                          b.sizeHint().width(), adv, b.font().pixelSize(),
+                          "CLIPPED" if b.width() < adv + 20 else "ok"))
+        out.append("== END ==")
+        txt = "\n".join(out)
+        print(txt, flush=True)
+        try:
+            base = os.environ.get("COMPANYAPP_HOME") or tempfile.gettempdir()
+            with open(os.path.join(base, "layout-debug.txt"), "w", encoding="utf-8") as fh:
+                fh.write(txt + "\n")
+        except Exception:
+            pass
+        return txt
+
+    def _refit_nav(self):
+        try:
+            self.sidebar.sync_nav()
+        except Exception:
+            pass
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        # العرض ما يتقاسش صح غير بعد ما النافذة تظهر والخط يتطبق. على ويندوز
+        # التطبيق بيتأخر لوقت الظهور، فأي حساب قبل كده كان بيطلع صغير ويقص العنوان.
+        QTimer.singleShot(0, self._refit_nav)
+        QTimer.singleShot(250, self._refit_nav)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._refit_nav()
+
+        if os.environ.get("ZAYNOX_LAYOUT_DEBUG") == "1":
+            QTimer.singleShot(1200, self.layout_debug)
+            QTimer.singleShot(3500, self.layout_debug)
+            # ملف الصفوف بصيغة السكربت (اسم الصف + y + ok/CLIPPED) — سموك الناشر بيتنقل بيه.
+            # بيتكتب كمان فورًا بعد التخطيط، عشان الملف يبقى موجود حتى لو المؤقت اتأخر.
+            QTimer.singleShot(1400, self._dump_nav_rows)
+            try:
+                QApplication.processEvents()
+                self._dump_nav_rows()
+            except Exception as e:
+                print("[nav-rows] early dump failed", e)
+
+    def _dump_nav_rows(self):
+        """كل الصفوف بتتفتح قبل الـdump عشان كل زرار يبقى ليه y حقيقي يتضغط عليه."""
+        try:
+            for gtitle, _keys in NAV_GROUPS:
+                self.sidebar.toggle_group(gtitle, force=True)
+            QApplication.processEvents()
+        except Exception as e:
+            print("[nav-rows] expand failed", e)
+        self.sidebar.dump_nav_rows()
 
     def apply_theme(self, name):
         self.sidebar.themeBox.blockSignals(True)
@@ -5732,6 +7011,12 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, e):
         self._last_winevent = time.monotonic()
         super().resizeEvent(e)
+        # 90: ده الـresizeEvent الحقيقي (فيه واحد قديم فوق مبقى ميت)، فالخطافات بتتسجل هنا
+        if os.environ.get("ZAYNOX_LAYOUT_DEBUG") == "1" and not getattr(self, "_dbg_scheduled", False):
+            self._dbg_scheduled = True
+            QTimer.singleShot(1200, self.layout_debug)
+            QTimer.singleShot(3500, self.layout_debug)
+            QTimer.singleShot(1400, self._dump_nav_rows)
 
     def fill_proj(self, box, names):
         """49: خانة المشروع مايفضلش مستطيل فاضي. لو مفيش مشاريع بتقول السبب والعمل."""
@@ -5852,6 +7137,8 @@ class MainWindow(QMainWindow):
         ledger = api("/api/ledger?project=" + self.current_project) if self.current_project else []
         est = api("/api/plan/estimate?project=" + self.current_project) if self.current_project else {}
         self.plan.render(ledger or [], est or {})
+        self.chat.render_context(self.current_project, ledger or [], data.get("run_files") or [],
+                                 self.gates_result is not None, len(self.gates_result or []))
         st_models = api("/api/status") or {}
         st_models["_usage_today"] = data.get("usage_today") or {}
         st_models["_cooldowns"] = data.get("cooldowns") or {}
@@ -5878,6 +7165,10 @@ class MainWindow(QMainWindow):
             mkt_stats, mkt_seo, errs = None, None, None
         self.mkt.render(mkt_stats, mkt_seo)
         self.err.render(errs, api("/api/lessons") or [])
+        self.kit.render(api("/api/skills") or {}, (api("/api/tools/list") or {}).get("tools") or [],
+                        (api("/api/installers") or {}).get("installers") or [], api("/api/runbook") or {})
+        self.docs.render(api("/api/docs/ar") or {})
+        self.score.render(api("/api/scorecard") or {})
         self.res.render(api("/api/store/stats") or {}, api("/api/store/list") or [])
         self.sett.render(api("/api/update/check") or {}, api("/api/linux/status") or {}, api("/api/settings") or {})
         sc = data.get("selfcheck") or {}

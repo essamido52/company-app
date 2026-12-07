@@ -46,7 +46,8 @@ app.processEvents()
 navs = [b for b in sb.findChildren(QPushButton) if b.objectName() == "navBtn"]
 heads = [b for b in sb.findChildren(QPushButton) if b.objectName() == "navGroup"]
 check(len(heads) == 5, "لازم 5 مجموعات، لقيت %d" % len(heads))
-check(len(navs) == 16, "لازم 16 قسم، لقيت %d" % len(navs))
+want_n = len(zn.NAV_LABELS)  # العدد من الكود نفسه، مش رقم مكتوب هنا
+check(len(navs) == want_n, "لازم %d قسم، لقيت %d" % (want_n, len(navs)))
 check(all(h.isVisible() for h in heads), "عناوين المجموعات لازم تبان وهي مقفولة")
 
 titles = [h.text()[2:] for h in heads]
@@ -93,4 +94,4 @@ if fails:
     for f in fails:
         print("  -", f)
     sys.exit(1)
-print("ok: 5 مجموعات، 16 قسم، فتح مستقل، كله جوه 900×620، مفيش تراكب")
+print("ok: %d مجموعات، %d قسم، فتح مستقل، كله جوه 900×620، مفيش تراكب" % (len(zn.NAV_GROUPS), len(zn.NAV_LABELS)))

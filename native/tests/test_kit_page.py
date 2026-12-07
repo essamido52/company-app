@@ -1,0 +1,110 @@
+"""صفحة «العدة والقدرات» موجودة في النافذة، وكل زرار «ثبّت» جنبه سطر شرحه.
+
+كان العيب: الويب عنده صفحة kit (فيها أزرار «ثبّت») والنافذة مكنتش فيها الصفحة
+خالص، فالمستخدم مش شايفها ولا شايف الأزرار. الاختبار بيمسك:
+1) «العدة والقدرات» في القايمة وجوه مجموعة «الإدارة».
+2) زرارها بيفتح الصفحة من القايمة نفسها.
+3) كل أداة متاحة ليها زرار «ثبّت» وتحته سطر شرح مش فاضي، ونصه هو نص الكتالوج.
+4) الأداة المتثبتة بتظهر «متثبتة» مش زرار تثبيت.
+"""
+import importlib.util
+import os
+import sys
+import time
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "..", "zaynox_native.py")
+
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+
+app = QApplication.instance() or QApplication(sys.argv[:1])
+spec = importlib.util.spec_from_file_location("zaynox_native", SRC)
+zn = importlib.util.module_from_spec(spec)
+sys.modules["zaynox_native"] = zn
+spec.loader.exec_module(zn)
+
+fails = []
+
+
+def pump(n=6):
+    for _ in range(n):
+        app.processEvents()
+        time.sleep(0.02)
+
+
+HINT = "بيثبّت الأداة دي على الجهاز · دوس مرة واحدة"
+RUNBOOK = {"elements": {"kit": {"label:ثبّت": HINT, "*": "سطر عام"}}}
+INSTALLERS = [
+    {"id": "python", "name": "Python 3", "category": "language", "license": "PSF",
+     "note": "تحليل وأتمتة", "installed": True, "available": True},
+    {"id": "nmap", "name": "Nmap", "category": "security", "license": "GPL",
+     "note": "مسح شبكة", "installed": False, "available": True},
+    {"id": "x", "name": "أداة مش متاحة", "category": "security", "license": "-",
+     "note": "", "installed": False, "available": False, "why": "مش متاحة على النظام ده"},
+]
+SKILLS = {"skills": [{"ID": "soc", "Title": "تحليل SOC"}], "packs": 5, "entries": 84}
+TOOLS = {"tools": [{"ID": "subnet", "Name": "حاسبة الشبكات", "Online": False,
+                    "Placeholder": "192.168.1.0/24", "ExtraLabel": ""}]}
+
+# 1) القايمة
+labels = dict(zn.NAV_LABELS)
+if labels.get("kit") != "العدة والقدرات":
+    fails.append("«العدة والقدرات» مش في أسماء القايمة: %r" % (labels.get("kit"),))
+admin = dict(zn.NAV_GROUPS).get("الإدارة") or ()
+if "kit" not in admin:
+    fails.append("زرار الصفحة مش جوه مجموعة «الإدارة»: %r" % (admin,))
+
+# 2) الصفحة نفسها
+page = zn.KitPage()
+page.resize(900, 620)
+page.show()
+pump()
+page.render(SKILLS, TOOLS["tools"], INSTALLERS, RUNBOOK)
+pump()
+
+rows = []
+for i in range(page.instBox.count()):
+    w = page.instBox.itemAt(i).widget()
+    if w is not None:
+        rows.append(w)
+if len(rows) != len(INSTALLERS):
+    fails.append("عدد صفوف المثبّتات %d مش %d" % (len(rows), len(INSTALLERS)))
+
+install_btns = 0
+for w in rows:
+    btns = [b for b in w.findChildren(QPushButton) if b.text().strip() == "ثبّت"]
+    labels_txt = [l.text() for l in w.findChildren(QLabel)]
+    name = labels_txt[0] if labels_txt else "?"
+    if btns:
+        install_btns += 1
+        if HINT not in labels_txt:
+            fails.append("زرار «ثبّت» بتاع «%s» من غير سطر شرح" % name)
+    elif "متثبتة" not in labels_txt and "مش متاحة" not in " ".join(labels_txt):
+        fails.append("صف «%s» مش فيه زرار ولا حالة واضحة: %r" % (name, labels_txt))
+if install_btns != 1:
+    fails.append("عدد أزرار «ثبّت» %d، والمتوقع 1 (المتاح غير المتثبت)" % install_btns)
+
+# 3) الفتح من القايمة
+zn.PORT = 9  # بورت مقفول: أي نداء بيفشل بسرعة ومش محتاجين سيرفر للاختبار
+try:
+    win = zn.MainWindow()
+    win.resize(900, 620)
+    win.show()
+    pump()
+    if "kit" not in win.pages:
+        fails.append("الصفحة مش مسجلة في صفحات النافذة")
+    win.sidebar.nav["kit"].click()
+    pump()
+    if win.stack.currentWidget() is not win.kit:
+        fails.append("الدوسة على «العدة والقدرات» مفتحتش الصفحة")
+    win.close()
+except Exception as e:
+    fails.append("بناء النافذة فشل: %s" % e)
+
+if fails:
+    print("فشل:")
+    for f in fails:
+        print(" -", f)
+    sys.exit(1)
+print("ناجح: «العدة والقدرات» في القايمة، بتفتح من الزرار، وكل «ثبّت» جنبه سطر شرحه")
