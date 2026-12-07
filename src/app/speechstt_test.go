@@ -144,23 +144,24 @@ func TestTheNativeBuildShipsQtMultimediaInsideTheBundleAndTheZip(t *testing.T) {
 			t.Fatalf("بناء الباندل لازم يتأكد إن QtMultimedia جوه الباندل وجوه الـzip، ناقص %q", want)
 		}
 	}
+	// QtMultimedia comes with PySide6-Addons, not always with Essentials: the build script
+	// installs it by name instead of assuming, and says so when it cannot be installed.
+	if !strings.Contains(ps, "PySide6-Addons") || !strings.Contains(ps, "import PySide6.QtMultimedia") {
+		t.Fatalf("السكربت لازم يتأكد من PySide6.QtMultimedia ويسمّي PySide6-Addons لو ناقص")
+	}
 	by, err := os.ReadFile(yml)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(by), "the bundle has no QtMultimedia") || !strings.Contains(string(by), "the zip has no QtMultimedia") {
-		t.Fatalf("الـworkflow لازم يتأكد من الاتنين قبل ما يرفع الأرتيفاكت")
+	workflow := string(by)
+	// المصدر واحد: الـworkflow بينادي السكربت، والفحوص نفسها عايشة جوه السكربت. تست مربوط
+	// بمكان الشيك (نص في ملف معيّن) بيكسر البوابة لما الشيك يتحرك، زي ما حصل في z90.
+	if !strings.Contains(workflow, "src/scripts/build-native-windows.ps1") {
+		t.Fatalf("الـworkflow لازم ينادي src/scripts/build-native-windows.ps1، مش وصفة تانية")
 	}
-	// QtMultimedia comes with PySide6-Addons, not always with Essentials: both build paths
-	// must install it by name instead of assuming, and say so when it cannot be installed.
-	for _, f := range []string{ps1, yml} {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		src := string(b)
-		if !strings.Contains(src, "PySide6-Addons") || !strings.Contains(src, "import PySide6.QtMultimedia") {
-			t.Fatalf("%s لازم يتأكد من PySide6.QtMultimedia ويسمّي PySide6-Addons لو ناقص", filepath.Base(f))
+	for _, dup := range []string{"cmake", "git clone", "Compress-Archive", "pyinstaller --"} {
+		if strings.Contains(workflow, dup) {
+			t.Fatalf("الـworkflow فيه خطوة بناء مكرّرة (%q) بدل ما ينادي السكربت", dup)
 		}
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", "src", ".github")); err == nil {
