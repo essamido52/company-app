@@ -466,9 +466,9 @@ jobs:
           $exe = Join-Path $installDir 'Zaynox.exe'
           $backendRel = '_internal\zaynox-backend.exe'
           $backend = Join-Path $installDir $backendRel
-          $stateFile = Join-Path $env:COMPANYAPP_HOME 'data\state.json'
           $env:COMPANYAPP_HOME = Join-Path $env:RUNNER_TEMP 'swaphome'
           New-Item -ItemType Directory -Force -Path $env:COMPANYAPP_HOME | Out-Null
+          $stateFile = Join-Path $env:COMPANYAPP_HOME 'data\state.json'
           $env:COMPANYAPP_PORT = '8899'
 
           function GetVersion {
