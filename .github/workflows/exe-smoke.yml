@@ -536,6 +536,19 @@ jobs:
 
           $p2 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
           "restarted pid $($p2.Id) so retryStagedSwap hands over to the swap helper"
+
+          # is the helper still alive after the parent went away, and did the app drop a
+          # lock that keeps the next start from racing the helper?
+          $t0 = Get-Date
+          foreach ($at in 10, 30, 60) {
+            $wait = $at - [int]((Get-Date) - $t0).TotalSeconds
+            if ($wait -gt 0) { Start-Sleep -Seconds $wait }
+            $helpers = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -like '*swap*' })
+            $locks = @(Get-ChildItem -Path $install, $installDir -Filter '*lock*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            "=== after ${at}s: swap helpers running = $($helpers.Count), lock files = $($locks -join ', '), /api/version = $(GetVersion) ==="
+            foreach ($h in $helpers) { "    helper pid $($h.ProcessId): $($h.CommandLine)" }
+          }
+
           $case1 = ""
           try {
             $swapped = WaitVersion $env:TESTVER 430
