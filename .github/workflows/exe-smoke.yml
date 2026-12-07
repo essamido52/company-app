@@ -228,12 +228,45 @@ jobs:
               }
               return $null
             }
+            # the dump's y is relative to the nav list, not to the window, so a click needs
+            # calibration: try the plausible offsets and keep the one that actually changes the
+            # page area (the left 55% of the window, so a collapsing header cannot fake it).
+            function RegionHash([int]$x0, [int]$y0, [int]$ww, [int]$hh) {
+              $bmp = New-Object System.Drawing.Bitmap $ww, $hh
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($x0, $y0, 0, 0, (New-Object System.Drawing.Size $ww, $hh))
+              $g.Dispose()
+              $tmp = Join-Path $env:RUNNER_TEMP ("h-" + [guid]::NewGuid().ToString('N') + ".png")
+              $bmp.Save($tmp, [System.Drawing.Imaging.ImageFormat]::Png)
+              $bmp.Dispose()
+              $hsh = (Get-FileHash $tmp -Algorithm SHA256).Hash
+              Remove-Item $tmp -Force
+              return $hsh
+            }
+            function ContentHash {
+              $rr = New-Object W+RECT
+              [void][W]::GetWindowRect($h, [ref]$rr)
+              $cw = [int](($rr.Right - $rr.Left) * 0.55)
+              $ch = [int]($rr.Bottom - $rr.Top)
+              if ($cw -lt 50) { $cw = 50 }; if ($ch -lt 50) { $ch = 50 }
+              return (RegionHash $rr.Left $rr.Top $cw $ch)
+            }
             function NavLabel([string]$label) {
               $y = RowY $label
               if ($null -eq $y) { "nav '$label': no row in the dump"; return $false }
-              Nav $y
-              "nav '$label': clicked at y=$y"
-              return $true
+              $before = ContentHash
+              foreach ($d in @(12, 24, 36, 0, 48, 60, -12, -24)) {
+                $rr = New-Object W+RECT
+                [void][W]::GetWindowRect($h, [ref]$rr)
+                [void][W]::SetForegroundWindow($h)
+                [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($rr.Right - 75), ($rr.Top + $y + $d)
+                Start-Sleep -Milliseconds 250
+                [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
+                Start-Sleep -Milliseconds 1100
+                if ((ContentHash) -ne $before) { "nav '$label': clicked at y=$($y + $d) (offset $d)"; return $true }
+              }
+              "nav '$label': the page never changed for any offset"
+              return $false
             }
             function ResizeW([int]$width, [int]$height) {
               [void][W]::ShowWindow($h, 9)
@@ -244,17 +277,31 @@ jobs:
               "window asked for ${width}x${height}, got $($rr.Right - $rr.Left)x$($rr.Bottom - $rr.Top)"
             }
             # the two widths a real user has, and the pages this build changed
+            $navFail = @()
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
               ResizeW $sz.w $sz.h
               $tag = "w$($sz.w)"
-              NavLabel 'الشات'
+              if (-not (NavLabel 'الشات')) { $navFail += "$tag chat" }
               Shot "$tag-chat"
-              NavLabel 'قنوات التسويق'
+              if (-not (NavLabel 'قنوات التسويق')) { $navFail += "$tag marketing-channels" }
               Shot "$tag-marketing-channels"
-              NavLabel 'الموديلات'
+              if (-not (NavLabel 'الموديلات')) { $navFail += "$tag models" }
               Shot "$tag-models"
             }
             "SHOTS_DONE"
+            foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
+              foreach ($dir in @($home2, $env:RUNNER_TEMP, $env:LOCALAPPDATA, (Split-Path $exe), (Join-Path $home2 'logs'), (Join-Path $home2 'debug'))) {
+                $f = Join-Path $dir $n
+                if (Test-Path $f) { Copy-Item $f (Join-Path $shots $n) -Force; "layout debug: $f"; break }
+              }
+            }
+            $missing = @()
+            foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
+              $f = Join-Path $shots $n
+              if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND"; $missing += $n }
+            }
+            if ($missing.Count -gt 0) { throw "the window wrote no $($missing -join ' and '): it is not drawing its real UI with ZAYNOX_LAYOUT_DEBUG=1" }
+            if ($navFail.Count -gt 0) { throw "these pages never opened: $($navFail -join ', ')" }
             # a crash dialog resized to each width gives three identical pictures: real pages differ
             foreach ($sz in @('w1044','w900')) {
               $hashes = @()
@@ -268,18 +315,6 @@ jobs:
               if (($hashes | Select-Object -Unique).Count -ne 3) { throw "the three $sz screenshots are the same image: the window is not drawing the pages" }
             }
             "SHOTS_DISTINCT_OK"
-            foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
-              foreach ($dir in @($home2, $env:RUNNER_TEMP, $env:LOCALAPPDATA, (Split-Path $exe), (Join-Path $home2 'logs'), (Join-Path $home2 'debug'))) {
-                $f = Join-Path $dir $n
-                if (Test-Path $f) { Copy-Item $f (Join-Path $shots $n) -Force; "layout debug: $f"; break }
-              }
-            }
-            $missing = @()
-            foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
-              $f = Join-Path $shots $n
-              if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND"; $missing += $n }
-            }
-            if ($missing.Count -gt 0) { throw "the window wrote no $($missing -join ' and '): it is not drawing its real UI with ZAYNOX_LAYOUT_DEBUG=1" }
             # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
             try {
               $base = $null
