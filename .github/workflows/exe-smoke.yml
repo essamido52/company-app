@@ -327,3 +327,5 @@ jobs:
             ${{ runner.temp }}/exe-stdout.log
             ${{ runner.temp }}/exe-stderr.log
           if-no-files-found: warn
+
+# probe: a push that only touches this file must create a run
