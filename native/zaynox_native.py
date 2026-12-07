@@ -342,7 +342,7 @@ ACTION_NAMES = {
 
 def api_action(path):
     p = (path or "").split("?")[0]
-    return ACTION_NAMES.get(p, "الطلب " + p if p else "الطلب")
+    return ACTION_NAMES.get(p, "الطلب")
 
 
 def server_error_text(raw):
@@ -379,16 +379,18 @@ def next_step_for(status):
     }.get(status, "لو المشكلة فضلت، افتح صفحة الأخطاء والدروس وابعت آخر سطر منها.")
 
 
-def api_fail_text(path=None, status=None, server_text=None):
+def api_fail_text(path=None, status=None, server_text=None, next_step=None):
     """رسالة واحدة كاملة: إيه اللي فشل، السبب من السيرفر، والخطوة الجاية."""
     path = LAST_ERROR["path"] if path is None else path
     status = LAST_ERROR["status"] if status is None else status
     server_text = LAST_ERROR["text"] if server_text is None else server_text
     if status:
-        reason = "السبب من السيرفر (%d): %s" % (status, server_text or "من غير نص")
+        # 4: مسار الـendpoint ورقم الـHTTP مش للمستخدم؛ السبب والخطوة بس
+        reason = "السبب من السيرفر: %s" % (server_text or "من غير نص")
     else:
         reason = "السبب: البرنامج مش بيرد على البورت %s (%s)" % (PORT, server_text or "مفيش اتصال")
-    return "فشل: %s — %s — الخطوة الجاية: %s" % (api_action(path), reason, next_step_for(status))
+    step = next_step or next_step_for(status)
+    return "فشل: %s — %s — الخطوة الجاية: %s" % (api_action(path), reason, step)
 
 
 def fail_text(r, path=None, action="الحفظ"):
@@ -428,8 +430,26 @@ def _report_api_error(path):
         pass
 
 
+# 64: الإيموجي محتاج خط فيه رموزه. من غير سلسلة بديلة، الرمز بيطلع مربع فاضي
+# على أي جهاز مش فيه خط إيموجي (زي جهاز الاختبار ده).
+EMOJI_FAMILIES = ["Segoe UI", "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", "Tahoma", "DejaVu Sans"]
+
+
+def emoji_safe(widget):
+    try:
+        f = widget.font()
+        f.setFamilies(EMOJI_FAMILIES)
+        widget.setFont(f)
+    except Exception:
+        pass
+    return widget
+
+
 def api(path, payload=None, timeout=5, port=None):
     global LAST_ERROR
+    # خطأ أي نداء بيخص النداء نفسه: بنصفّره قبل كل محاولة عشان خطأ ميزة قديمة
+    # مايظهرش في ميزة تانية.
+    LAST_ERROR = {"status": 0, "text": "", "path": path, "body": "", "network": False}
     url = ("http://127.0.0.1:" + str(port or PORT)) + path
     try:
         if payload is None:
@@ -962,7 +982,7 @@ class HomePage(QWidget):
 
         t = QLabel("أهلاً بيك")
         t.setObjectName("pageTitle")
-        s = QLabel("دي لوحة المتابعة بتاعتك — overview of your company")
+        s = QLabel("دي لوحة المتابعة بتاعتك")
         s.setObjectName("pageSub")
         lay.addWidget(t)
         lay.addWidget(s)
@@ -1118,6 +1138,9 @@ class ChatPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         ctl.addWidget(self.projBox)
         lay.addLayout(head)
         lay.addLayout(ctl)
@@ -1176,10 +1199,11 @@ class ChatPage(QWidget):
         self.input.returnPressed.connect(self._send)
         # 20: الزرار كان سهم لوحده من غير كلمة ولا tooltip. الكلمة والتلميح بيقولوا وظيفته
         # والاختصار، والاسم المقروء بيساعد قارئ الشاشة.
-        send = QPushButton("←")
+        send = QPushButton("ابعت")
         send.setObjectName("sendBtn")
         send.setToolTip("ابعت الرسالة (Enter)")
         send.setAccessibleName("ابعت الرسالة")
+        send.setMinimumWidth(send.fontMetrics().horizontalAdvance("ابعت") + 34)
         send.clicked.connect(self._send)
         # 144: زرار المايك ظاهر دايماً، ولو الميزة مش مدعومة في النافذة الأصلية بيقولها
         # بصراحة بدل ما يختفي
@@ -1318,6 +1342,7 @@ class ChatPage(QWidget):
         if not text:
             return
         self.errLine.setText(("⚠ " if kind == "error" else "✓ ") + text)
+        emoji_safe(self.errLine)
         self.errLine.setProperty("kind", kind)
         self.errLine.style().unpolish(self.errLine)
         self.errLine.style().polish(self.errLine)
@@ -1405,6 +1430,7 @@ class ChatPage(QWidget):
             bub.setMaximumWidth(560)
             bub.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
             bub.setObjectName("bubbleUser" if user else "bubbleBot")
+            emoji_safe(bub)
             row = QHBoxLayout()
             if user:
                 row.addStretch(1)
@@ -1446,6 +1472,9 @@ class SpecsPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -1572,6 +1601,9 @@ class PlanPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2210,6 +2242,9 @@ class GatesPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2311,6 +2346,9 @@ class RulesPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2413,6 +2451,9 @@ class MarketingPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2578,6 +2619,9 @@ class ErrorsPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -3118,6 +3162,9 @@ class OpsPage(QWidget):
         self.projBox = QComboBox()
         self.projBox.setMinimumWidth(150)
         self.projBox.setMaximumWidth(190)
+        # 67: قبل ما القايمة تتملى (وقبل ما السيرفر يرد) الخانة كانت مستطيل فاضي
+        self.projBox.setPlaceholderText("اختار مشروع")
+        self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -4217,8 +4264,14 @@ class MainWindow(QMainWindow):
                       "ops": self.ops, "friends": self.friends,
                       "owner": self.owner, "status": self.status,
                       "sett": self.sett, "feat": self.feat}
-        for pg in self.pages.values():
+        for key, pg in self.pages.items():
+            if not pg.objectName():
+                pg.setObjectName(key + "Page")
             self.stack.addWidget(pg)
+        # 66: النافذة كانت بتفتح على أول صفحة اتحطت في الـstack (من غير اسم)
+        # بدل الرئيسية.
+        self.current_key = "home"
+        self.stack.setCurrentWidget(self.home)
         # أي نداء للسيرفر بيفشل بيوصل هنا: رسالة السيرفر زي ما هي مش «جرّب تاني».
         # بنمررها بإشارة لأن api() بتتنادى من خيوط تانية، وQt بتمنع لمس
         # الودجتس من غير خيط الواجهة (كانت بتطبع «different thread» وتقفل).
@@ -4385,10 +4438,8 @@ class MainWindow(QMainWindow):
     def on_api_error(self, text):
         """فشل نداء: السبب الحقيقي يظهر في سطر الأخطاء تحت الشات وفي صفحة الحالة."""
         self.last_api_error = text
-        try:
-            self.chat.show_error(text)
-        except Exception:
-            pass
+        # 65: الشات بيعرض خطأ النداء اللي المستخدم عمله هو بس. فشل تحديث خلفي
+        # لصفحة تانية مايقعدش في صندوق أخطاء الشات.
         pg = self.pages.get(getattr(self, "current_key", ""))
         lbl = getattr(pg, "msg", None) if pg is not None else None
         if lbl is not None and hasattr(lbl, "setText"):
@@ -4439,12 +4490,47 @@ class MainWindow(QMainWindow):
         return " | ".join(l.text() for l in pg.findChildren(QLabel)
                           if l.text().strip() and l is not skip)
 
+    def _status_near(self, btn, pg):
+        """سطر الحالة جنب الزرار اللي اتداس عليه، من غير ما يغيّر تصميم الصفحة.
+
+        السطر عنصر عايم جوه الصفحة نفسه (مش جوه أي layout)، فمابيزوّدش ارتفاع
+        الصفوف ولا بيزحزح أي زرار.
+        """
+        lab = getattr(pg, "_zxFloat", None)
+        if lab is None:
+            lab = QLabel(pg)
+            lab.setObjectName("projMeta")
+            lab.setWordWrap(False)
+            lab.hide()
+            pg._zxFloat = lab
+        return lab
+
+    def _place_status(self, lab, btn, pg):
+        try:
+            lab.adjustSize()
+            pt = btn.mapTo(pg, btn.rect().bottomLeft())
+            x = max(4, min(pt.x(), pg.width() - lab.width() - 4))
+            y = min(pt.y() + 3, max(0, pg.height() - lab.height() - 4))
+            lab.move(x, y)
+            lab.show()
+            lab.raise_()
+        except Exception:
+            pass
+
     def _watch_button(self, btn):
         pg = self.stack.currentWidget()
         if pg is None:
             return
         name = (btn.text() or "").strip() or btn.objectName() or "زرار"
-        before = self._page_text(pg, skip=self.action_status(pg))
+        lab = self._status_near(btn, pg)
+        btn._zxStatus = lab
+        pg._zxStatusCur = lab
+        self._place_status(lab, btn, pg)
+        before = self._page_text(pg, skip=lab)
+        # الرد الفوري: السطر بيظهر في نفس لحظة الدوس، مش عند الـ5 ثواني.
+        # بعد كده لو مفيش أي تغيير في الصفحة، الرسالة بتتدرّج عند 5 و15.
+        lab.setText("جاري التنفيذ…")
+        self._place_status(lab, btn, pg)
         QTimer.singleShot(5000, lambda: self._slow_button(pg, name, before, 5))
         QTimer.singleShot(15000, lambda: self._slow_button(pg, name, before, 15))
 
@@ -4452,15 +4538,14 @@ class MainWindow(QMainWindow):
         try:
             if self.stack.currentWidget() is not pg:
                 return
-            if self._page_text(pg, skip=self.action_status(pg)) != before:
+            lab = getattr(pg, "_zxStatusCur", None) or self.action_status(pg)
+            if self._page_text(pg, skip=lab) != before:
                 return
             if secs <= 5:
-                msg = ("«%s» — جاري التنفيذ… مستني رد من السيرفر (المهلة 120 ثانية). "
-                       "مفيش حاجة اتلغت." % name)
+                msg = "لسه مستني رد…"
             else:
-                msg = ("«%s» — مفيش رد ظاهر بعد 15 ثانية. لو فضل كده، افتح صفحة الأخطاء والدروس "
-                       "وابعت آخر سطر منها؛ الشغل اللي في السيرفر مكمّل." % name)
-            self.action_status(pg).setText(msg)
+                msg = "لسه بينفذ…"
+            lab.setText(msg)
         except Exception:
             pass
 
@@ -4496,23 +4581,28 @@ class MainWindow(QMainWindow):
 
     def create_project(self):
         """مشروع جديد بالاسم اللي صاحبه يكتبه، مش اسم ثابت جوه الكود."""
-        name, ok = QInputDialog.getText(self, "مشروع جديد", "اسم المشروع (حروف إنجليزي أو أرقام أو - و_):")
-        if not ok:
-            return
-        name = (name or "").strip()
-        if not name:
-            QMessageBox.information(self, "مشروع جديد", "اكتب اسم للمشروع الأول.")
-            return
-        if not re.match(r"^[A-Za-z0-9_-]{2,40}$", name):
-            QMessageBox.information(self, "مشروع جديد", "الاسم لازم حروف إنجليزي أو أرقام أو - و_ بس، من 2 لـ40 حرف، من غير مسافات.")
-            return
-        existing = set()
-        for pr in (api("/api/projects") or []):
-            if isinstance(pr, dict) and pr.get("name"):
-                existing.add(pr["name"])
-        if name in existing:
-            QMessageBox.information(self, "مشروع جديد", "فيه مشروع بالاسم ده بالفعل. اختار اسم تاني.")
-            return
+        # أي رفض بيقول سببه في نفس الديالوج (كان بيرجع صامت لو الاسم عربي أو فيه مسافة)
+        prompt = "اسم المشروع (حروف إنجليزي أو أرقام أو - و_):"
+        while True:
+            name, ok = QInputDialog.getText(self, "مشروع جديد", prompt)
+            if not ok:
+                return
+            name = (name or "").strip()
+            if not name:
+                prompt = "اكتب اسم للمشروع الأول.\nاسم المشروع (حروف إنجليزي أو أرقام أو - و_):"
+                continue
+            if not re.match(r"^[A-Za-z0-9_-]{2,40}$", name):
+                prompt = ("الاسم «" + name[:20] + "» مرفوض: لازم حروف إنجليزي أو أرقام أو - و_ بس، "
+                          "من 2 لـ40 حرف، من غير مسافات ولا رموز.\nاسم المشروع:")
+                continue
+            existing = set()
+            for pr in (api("/api/projects") or []):
+                if isinstance(pr, dict) and pr.get("name"):
+                    existing.add(pr["name"])
+            if name in existing:
+                prompt = "فيه مشروع بالاسم ده بالفعل. اختار اسم تاني.\nاسم المشروع:"
+                continue
+            break
         r = api("/api/projects/create", {"Name": name})
         if not r or r.get("error"):
             why = str((r or {}).get("error") or "").strip() or api_fail_text("/api/projects/create")
@@ -4971,16 +5061,23 @@ class MainWindow(QMainWindow):
 
         def work():
             r = api("/api/chat/send", {"Project": proj, "Text": text}, timeout=300)
-            self.sendDone.emit(r)
+            # نسخة من خطأ النداء ده نفسه، مش حالة عامة ممكن يتغيّرها خيط تاني
+            self.sendDone.emit((r, dict(LAST_ERROR)))
 
         threading.Thread(target=work, name="zx-chat-send", daemon=True).start()
 
-    def _on_send_done(self, r):
+    def _on_send_done(self, payload):
         """بيتنفذ على خيط الواجهة بعد ما الرد يوصل."""
+        r, err = payload if isinstance(payload, tuple) else (payload, None)
         self._sending = False
         self.chat.clear_pending()
         if r is None:
-            self.chat.show_error(api_fail_text("/api/chat/send"))
+            if err:
+                self.chat.show_error(api_fail_text("/api/chat/send", status=err.get("status"),
+                                                   server_text=err.get("text"),
+                                                   next_step="ابعت الرسالة تاني."))
+            else:
+                self.chat.show_error(api_fail_text("/api/chat/send"))
         elif r.get("error"):
             # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
             self.chat.clear_error()
@@ -5169,6 +5266,10 @@ class MainWindow(QMainWindow):
         else:
             box.addItem("اختار مشروع")
             box.setToolTip("مفيش مشاريع لسه — اعمل مشروع من «الرئيسية»، وبعدها القايمة دي هتتفتح")
+        # 67: setCurrentText بنص مش موجود بيحط الفهرس على -1، فالمستطيل يفضل فاضي
+        # على ويندوز. بنضمن إن فيه عنصر ظاهر دايماً.
+        if box.currentIndex() < 0 and box.count():
+            box.setCurrentIndex(0)
         box.blockSignals(False)
 
     def refresh(self, sync=False):
@@ -5207,7 +5308,9 @@ class MainWindow(QMainWindow):
         data["store_stats"] = api("/api/store/stats") or {}
         data["store_list"] = api("/api/store/list") or []
         data["upd"] = api("/api/update/check") or {}
-        data["selfcheck"] = api("/api/selfcheck") or {}
+        # 65: فحص الحالة الكامل (selfcheck) مش من مسار تحديث الشات: كان بيفشل 404
+        # ويفضل معلّق في سطر أخطاء الشات. بيتنفذ من صفحة الحالة لما تتفتح بس.
+        data["selfcheck"] = {}
         data["linux"] = api("/api/linux/status") or {}
         data["owner"] = api("/api/owner/status") or {}
         data["friends"] = api("/api/friends/list") or {}
