@@ -38,16 +38,21 @@ func TestSpeechSupportTellsTheTruthAboutEverySurface(t *testing.T) {
 	// النافذة الأصلية بقت بتسجل صوت (بند 144)، فالصدق مش "لأ" دايماً: الرد لازم يطابق
 	// المحرك اللي على الجهاز. على جهاز فيه محرك كلام native=true والملاحظة تقول إنه شغال
 	// هنا، وعلى جهاز مفيهوش false والملاحظة تقول السبب. الاتنين مرفوضين لو ادّعوا غير الحقيقة.
-	want := speechArabicReady() // "بتسمعني" معناها محرك عربي، مش أي محرك
+	// الجهاز ده في التست مفيهوش مفتاح Groq ولا موديل أوفلاين، فالمايك شغال بس لو
+	// فيه محرك عربي على ويندوز. الملاحظة بتوصف المسار الفعلي، مش المسار القديم.
+	want := speechArabicReady()
 	if out.Native != want {
 		t.Fatalf("الرد قال native=%v والمحرك على الجهاز ده %v: %s", out.Native, want, w.Body.String())
 	}
 	if out.Native {
-		if !strings.Contains(out.Note, "شغال هنا") {
-			t.Errorf("المحرك موجود، فالملاحظة لازم تقول إن الكلام شغال هنا: %s", out.Note)
+		if !strings.Contains(out.Note, "محرك ويندوز العربي") {
+			t.Errorf("المحرك موجود، فالملاحظة لازم تذكر المسار اللي بيشتغل: %s", out.Note)
 		}
-	} else if !strings.Contains(out.Note, "النافذة الأصلية") {
-		t.Errorf("المحرك مش موجود، فالملاحظة لازم تقول السبب: %s", out.Note)
+	} else if !strings.Contains(out.Note, "مفتاح Groq") {
+		t.Errorf("مفيش مسار جاهز، فالملاحظة لازم تقول السطر الواضح: %s", out.Note)
+	}
+	if strings.Contains(out.Note, "مش بتسجل") || strings.Contains(out.Note, "Chrome") {
+		t.Errorf("مفيش جملة عن إن النافذة مش بتسجل ولا إحالة لواجهة الويب: %s", out.Note)
 	}
 }
 

@@ -127,8 +127,32 @@ func (g *Gateway) registerTTS(mux *http.ServeMux) {
 	// cannot yet, so a mic button is drawn everywhere and says which is which
 	g.regAPI(mux, "/api/speech/support", g.handleSpeechSupport)
 	g.regAPI(mux, "/api/speech/transcribe", g.handleSpeechTranscribe)
+	// حالة الموديل الأوفلاين وتنزيله: الواجهة بتسأل وتشوف التقدّم، والتنزيل نفسه
+	// في الخلفية فما بيمنعش أي حاجة تانية.
+	g.regAPI(mux, "/api/speech/model", g.handleSpeechModel)
 }
 
 func (g *Gateway) handleSpeechSupport(w http.ResponseWriter, r *http.Request) {
-	jsonOut(w, speechSupportJSON())
+	// المسار الأوفلاين جزء من نفس الإجابة: الواجهة تعرف تقول الحقيقة قبل ما حد
+	// يدوس المايك، مش بعد ما يفشل. والملاحظة بتتبني من السلسلة الفعلية.
+	off := g.whisperModelStatus()
+	out := speechSupportJSON(g.groqSpeechKey() != "", off)
+	out["offline"] = off
+	out["offlineReady"] = off["ready"]
+	hasKey := g.groqSpeechKey() != ""
+	out["groqKey"] = hasKey
+	// المايك شغال لو فيه مفتاح Groq أو الموديل الأوفلاين جاهز؛ غير كده الواجهة
+	// بتقول السطر الواضح بدل ما تسجّل وتسيب النتيجة فاضية.
+	if hasKey {
+		out["native"] = true
+		out["engine"] = "groq"
+	}
+	if off["ready"] == true {
+		out["native"] = true
+		out["engine"] = "whisper"
+	}
+	// micReady هي اللي بتقرر: مفتاح Groq أو موديل أوفلاين جاهز. محرك ويندوز لوحده
+	// مش كفاية للعربي، فماينفعش يخلي المايك يبان شغال.
+	out["micReady"] = hasKey || off["ready"] == true
+	jsonOut(w, out)
 }

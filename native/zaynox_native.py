@@ -39,6 +39,11 @@ except Exception:  # باندل قديم أو ناقص: نقول الحقيقة 
     HAVE_AUDIO = False
 
 
+# السطر الواحد اللي المايك بيقوله لما مفيش مفتاح ولا موديل أوفلاين: مش رسالة خطأ
+# تقنية، ولا تسجيل بيرجع فاضي من غير سبب.
+SPEECH_NO_KEY_HINT = "الصوت محتاج مفتاح Groq أو موديل أوفلاين — الاتنين من صفحة الموديلات."
+
+
 def _wav_bytes(pcm, rate, channels):
     """يلف PCM خام في هيدر WAV عشان الـengine يقدر يقراه."""
     import struct
@@ -915,6 +920,7 @@ class Sidebar(QWidget):
                 b.setObjectName("navBtn")
                 b.setCheckable(True)
                 b.setMinimumHeight(26)
+                b.setToolTip(labels[key])  # الاسم كامل حتى لو العرض اتضيّق
                 b.clicked.connect(lambda _=False, k=key: on_nav(k))
                 b.setVisible(False)  # 28: كل المجموعات مقفولة افتراضيًا
                 navLay.addWidget(b)
@@ -982,6 +988,28 @@ class Sidebar(QWidget):
     def open_groups(self):
         return [t for t, g in self.groups.items() if g["head"].isChecked()]
 
+    def fit_width(self):
+        """عرض السايدبار من أطول عنوان بالخط الفعلي، مش رقم ثابت.
+
+        على ويندوز بخط عربي أعرض من الافتراضي، العرض الثابت 252 كان بيقص
+        «الأخطاء والدروس» و«كل الميزات». الحساب من fontMetrics بيخلي أي خط وأي
+        DPI يبان كامل، والسقف بيمنع السايدبار إنه ياكل الصفحة.
+        """
+        try:
+            fm = self.nav["home"].fontMetrics()
+        except Exception:
+            return
+        texts = [b.text() for b in self.nav.values()]
+        texts += [g["head"].text() for g in self.groups.values()]
+        need = max([fm.horizontalAdvance(t) for t in texts] or [0])
+        # 76 = حشو الزرار (20) + شريط التمرير (12) + هوامش السايدبار (24) + هامش أمان
+        want = max(252, min(need + 76, 340))
+        if want != self.width():
+            self.setFixedWidth(want)
+        for b in self.nav.values():  # الاسم الكامل في tooltip دايماً، حتى لو اتقص
+            if b.toolTip() != b.text():
+                b.setToolTip(b.text())
+
     def sync_nav(self):
         """الحد الأدنى لارتفاع القايمة من الطول الحقيقي للأزرار بعد الثيم.
 
@@ -991,6 +1019,7 @@ class Sidebar(QWidget):
         """
         if not self.nav:
             return
+        self.fit_width()
         navw = self.nav["home"].parentWidget()
         lay = navw.layout()
         if lay is None:
@@ -1251,6 +1280,10 @@ class ChatPage(QWidget):
         self.rateBtn.setObjectName("ghostBtn")
         self.rateMsg = QLabel("")
         self.rateMsg.setObjectName("projMeta")
+        # سطر الحالة كان بيتقطع في نص الكلمة (عرضه 206 والنص محتاج 969)، فالنص
+        # بيتلف بدل ما يتقص، والارتفاع بيتظبط لوحده.
+        self.rateMsg.setWordWrap(True)
+        self.rateMsg.setMinimumHeight(18)
         rateRow.addWidget(rlbl)
         rateRow.addWidget(self.rateBox)
         rateRow.addWidget(self.rateNote, 1)
@@ -1314,6 +1347,50 @@ class ChatPage(QWidget):
     def _mic_hint(self, msg):
         self.rateMsg.setText(msg)
 
+    def _mic_clear(self):
+        """شغال؟ مفيش سطر أصلاً: الصمت أحسن من جملة قديمة."""
+        self.rateMsg.setText("")
+
+    def _ensure_offline_model(self, sup):
+        """ينزّل الموديل الأوفلاين لوحده أول مرة، من غير ما يوقف الواجهة."""
+        off = ((sup or {}).get("offline") or {})
+        if off.get("model"):
+            return
+        if not off.get("binary"):
+            return  # المحرك مش جوه النسخة، فالتنزيل لوحده مش هيفيد
+        if not off.get("downloading"):
+            try:
+                api("/api/speech/model", {}, timeout=10)
+            except Exception:
+                return
+        self._watch_model()
+
+    def _watch_model(self):
+        t = getattr(self, "_modelTimer", None)
+        if t is None:
+            t = QTimer(self)
+            t.timeout.connect(self._poll_model)
+            self._modelTimer = t
+        if not t.isActive():
+            t.start(1500)
+
+    def _poll_model(self):
+        try:
+            st = api("/api/speech/model", timeout=5) or {}
+        except Exception:
+            return
+        if st.get("ready"):
+            self._modelTimer.stop()
+            self._mic_clear()  # بقى شغال: مفيش سطر
+        elif st.get("downloading"):
+            pct = st.get("percent")
+            self._mic_hint(("الموديل بينزل… %d%%" % int(pct)) if isinstance(pct, (int, float)) else "الموديل بينزل…")
+        elif st.get("error"):
+            self._modelTimer.stop()
+            self._mic_hint(str(st.get("error")))
+        else:
+            self._modelTimer.stop()
+
     def mic_press(self):
         """144: الكلام بصوتك جوه النافذة الأصلية.
 
@@ -1324,6 +1401,12 @@ class ChatPage(QWidget):
         if not HAVE_AUDIO:
             r = api("/api/speech/support") or {}
             self._mic_hint((r.get("note") or "محرك الصوت مش موجود في النسخة دي").strip())
+            return
+        # من غير مفتاح ومن غير موديل أوفلاين: سطر واحد واضح، والتنزيل يبدأ لوحده.
+        sup = api("/api/speech/support") or {}
+        if not sup.get("micReady"):
+            self._mic_hint(SPEECH_NO_KEY_HINT)
+            self._ensure_offline_model(sup)
             return
         if self._audio_src is not None:
             self._rec_stop()
@@ -4452,6 +4535,19 @@ class MainWindow(QMainWindow):
         self.setLayoutDirection(Qt.RightToLeft)
         self.resize(1100, 760)
         self.setMinimumSize(860, 560)  # Windows Snap needs a resizable frame with a sane floor
+        # شاشة 1044×788 مع شريط المهام أصغر من 760 + شريط العنوان، فآخر الصفحة كان
+        # بيقع تحت شريط المهام: صف «ابعت» وزرار «ولّد الخطة» بيتقطعوا. المقاس بقى
+        # من المساحة المتاحة فعلاً، والحد الأدنى بيتقلّص معاها.
+        try:
+            scr = self.screen() or QApplication.primaryScreen()
+            av = scr.availableGeometry() if scr is not None else None
+        except Exception:
+            av = None
+        if av is not None and av.width() > 320 and av.height() > 320:
+            self.resize(min(1100, av.width()), min(760, av.height()))
+            self.setMinimumSize(min(860, av.width()), min(560, av.height()))
+            self.move(av.x() + max(0, (av.width() - self.width()) // 2),
+                      av.y() + max(0, (av.height() - self.height()) // 2))
 
         central = QWidget()
         self.setCentralWidget(central)

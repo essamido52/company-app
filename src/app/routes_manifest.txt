@@ -339,6 +339,7 @@
 /api/specialize/stats
 /api/speech/support
 /api/speech/transcribe
+/api/speech/model
 /api/status
 /api/store/export
 /api/store/list

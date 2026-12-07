@@ -62,7 +62,7 @@ func speechRecognizers() speechProbe {
 	defer cancel()
 	out, err := psRun(ctx, "Add-Type -AssemblyName System.Speech; [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() | ForEach-Object { $_.Culture.Name }")
 	if err != nil && out == "" {
-		speechCache = &speechProbe{Reason: "محرك الكلام بتاع ويندوز مش راضي يرد. جرّب من واجهة الويب في Chrome."}
+		speechCache = &speechProbe{Reason: "محرك الكلام بتاع ويندوز مش راضي يرد."}
 		return *speechCache
 	}
 	var cultures []string
@@ -72,7 +72,7 @@ func speechRecognizers() speechProbe {
 		}
 	}
 	if len(cultures) == 0 {
-		speechCache = &speechProbe{Reason: "ويندوز مفيهوش أي محرك كلام متسطّب. زوّد لغة الكلام من إعدادات ويندوز (Time & language > Language & region > Speech)، أو استخدم واجهة الويب في Chrome."}
+		speechCache = &speechProbe{Reason: "ويندوز مفيهوش أي محرك كلام متسطّب. زوّد لغة الكلام من إعدادات ويندوز (Time & language > Language & region > Speech)."}
 		return *speechCache
 	}
 	speechCache = &speechProbe{Available: true, Cultures: cultures}
@@ -168,7 +168,7 @@ func transcribeWAV(ctx context.Context, wav []byte) (string, error) {
 		if ee := (&exec.ExitError{}); errors.As(err, &ee) && ee.ExitCode() == 3 {
 			return "", errors.New("ماسمعتش كلام واضح في التسجيل")
 		}
-		return "", errors.New("محرك الكلام مقدرش يقرا التسجيل. جرّب تاني، أو من واجهة الويب في Chrome.")
+		return "", errors.New("محرك الكلام مقدرش يقرا التسجيل. جرّب تاني.")
 	}
 	return out, nil
 }
@@ -193,8 +193,20 @@ func (g *Gateway) handleSpeechTranscribe(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, "المطلوب ملف WAV")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	// العربي أولاً: مفتاح Groq لو موجود، ومحرك ويندوز بعده زي الأول.
+	if key := g.groqSpeechKey(); key != "" {
+		if text, gerr := transcribeGroq(ctx, key, body); gerr == nil && strings.TrimSpace(text) != "" {
+			jsonOut(w, map[string]any{"ok": true, "available": true, "text": strings.TrimSpace(text), "engine": "groq"})
+			return
+		}
+	}
+	// من غير مفتاح أو من غير شبكة: whisper.cpp على الجهاز لو الموديل متحمّل.
+	if text, ok := g.transcribeOffline(ctx, body); ok {
+		jsonOut(w, map[string]any{"ok": true, "available": true, "text": text, "engine": "whisper"})
+		return
+	}
 	text, err := transcribeWAV(ctx, body)
 	if err != nil {
 		jsonOut(w, map[string]any{"ok": true, "available": false, "text": "", "reason": err.Error()})
@@ -203,25 +215,49 @@ func (g *Gateway) handleSpeechTranscribe(w http.ResponseWriter, r *http.Request)
 	jsonOut(w, map[string]any{"ok": true, "available": true, "text": text})
 }
 
+// speechNeedLine هو نفس السطر اللي الواجهة الأصلية بتقوله: مش رسالة خطأ تقنية.
+const speechNeedLine = "الصوت محتاج مفتاح Groq أو موديل أوفلاين — الاتنين من صفحة الموديلات."
+
+// speechNote بتوصف المسار اللي بيتكلم فعلاً، مش المسار اللي كان زمان.
+//
+// السلسلة بقت: مفتاح Groq → موديل أوفلاين على الجهاز → محرك ويندوز كآخر حل.
+// التسجيل في النافذة الأصلية شغال دايماً، فمفيش جملة هنا بتقول إنها مش بتسجل.
+func speechNote(hasKey bool, off map[string]any, pr speechProbe) string {
+	ready := off != nil && off["ready"] == true
+	downloading := off != nil && off["downloading"] == true
+	switch {
+	case hasKey && ready:
+		return "التفريغ على Groq (whisper-large-v3) بالعربي، والموديل الأوفلاين جاهز كبديل لو النت قطع."
+	case hasKey:
+		return "التفريغ على Groq (whisper-large-v3) بالعربي."
+	case ready:
+		return "التفريغ على جهازك بموديل whisper large-v3-turbo: من غير مفتاح ومن غير إنترنت."
+	case downloading:
+		return speechNeedLine
+	case pr.Available && hasArabicRecognizer(pr.Cultures):
+		// آخر حل: محرك ويندوز العربي، وبيتقال كسبب بس، مش كأن المايك واقف.
+		return speechNeedLine + " لحد ما واحد منهم يجهّز، التفريغ بيتم بمحرك ويندوز العربي (" + pickSpeechCulture(pr.Cultures) + ")."
+	case pr.Available:
+		return speechNeedLine + " " + arabicMissingMessage(pr.Cultures)
+	default:
+		return speechNeedLine
+	}
+}
+
 // speechSupportJSON is the one honest answer about listening, for every surface.
-func speechSupportJSON() map[string]any {
+func speechSupportJSON(hasKey bool, off map[string]any) map[string]any {
 	pr := speechRecognizers()
 	arabic := pr.Available && hasArabicRecognizer(pr.Cultures)
+	ready := off != nil && off["ready"] == true
 	out := map[string]any{
 		"ok":      true,
 		"web":     true,
-		"native":  arabic, // "بتسمعني" معناها: فيه محرك عربي، مش أي محرك
+		"native":  arabic || hasKey || ready, // المايك بيسجل، والسؤال بس على التفريغ
 		"english": hasEnglishRecognizer(pr.Cultures),
-		"note":    "الكلام بصوتك شغال في واجهة الويب (Chrome) بالتعرف بتاع المتصفح.",
+		"note":    speechNote(hasKey, off, pr),
 	}
 	if arabic {
-		out["engine"] = "windows"
 		out["cultures"] = pr.Cultures
-		out["note"] = "الكلام بصوتك شغال هنا كمان: اضغط المايك واتكلم، والتعرف بيحصل على جهازك بمحرك ويندوز (" + pickSpeechCulture(pr.Cultures) + ") من غير إنترنت."
-	} else if pr.Available {
-		out["note"] = "النافذة الأصلية بتسجل من المايك، بس " + arabicMissingMessage(pr.Cultures)
-	} else {
-		out["note"] = "الكلام بصوتك شغال في واجهة الويب (Chrome). النافذة الأصلية مش بتسجل صوت على الجهاز ده: " + pr.Reason
 	}
 	return out
 }

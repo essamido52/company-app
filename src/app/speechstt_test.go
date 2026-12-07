@@ -67,13 +67,16 @@ func TestSpeechSupportSaysItWorksOnlyWhenTheEngineIsReallyThere(t *testing.T) {
 	speechMu.Unlock()
 	defer func() { speechMu.Lock(); speechCache = kept; speechMu.Unlock() }()
 
-	out := speechSupportJSON()
+	out := speechSupportJSON(false, nil)
 	if out["native"] != true {
 		t.Fatalf("المحرك موجود، لازم يقول إن النافذة بتسمع: %v", out)
 	}
 	note, _ := out["note"].(string)
-	if !strings.Contains(note, "شغال هنا كمان") {
-		t.Fatalf("الملاحظة لازم تقول إنه شغال هنا: %s", note)
+	if !strings.Contains(note, "محرك ويندوز العربي") {
+		t.Fatalf("الملاحظة لازم تذكر محرك ويندوز كآخر حل: %s", note)
+	}
+	if strings.Contains(note, "Chrome") || strings.Contains(note, "مش بتسجل") {
+		t.Fatalf("مفيش جملة تقول إن النافذة مش بتسجل، ومفيش إحالة لواجهة الويب: %s", note)
 	}
 	if !strings.Contains(note, "ar-EG") {
 		t.Fatalf("لازم يقول إنه اختار محرك عربي لما يكون متسطّب: %s", note)
@@ -198,7 +201,7 @@ func TestArabicIsRefusedRatherThanGuessedByAnEnglishRecognizer(t *testing.T) {
 			t.Fatalf("لازم تقول إن المايك شغال للإنجليزي: %s", msg)
 		}
 	}
-	out := speechSupportJSON()
+	out := speechSupportJSON(false, nil)
 	if out["native"] != false || out["english"] != true {
 		t.Fatalf("الرد لازم يقول عربي لأ وإنجليزي أيوه: %v", out)
 	}
@@ -217,7 +220,7 @@ func TestArabicRecognizerMakesTheNativeMicHonest(t *testing.T) {
 	if !speechArabicReady() {
 		t.Fatal("فيه ar-EG، لازم يقول جاهز")
 	}
-	if out := speechSupportJSON(); out["native"] != true {
+	if out := speechSupportJSON(false, nil); out["native"] != true {
 		t.Fatalf("لازم يقول إن النافذة بتسمع العربي: %v", out)
 	}
 }
