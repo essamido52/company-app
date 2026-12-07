@@ -102,12 +102,13 @@ func TestTheNativeShellRecordsAndPostsToTheEngine(t *testing.T) {
 // اللي بتتبني فعلاً هي اللي في الشجرة (scripts والـworkflow)، مش نسخ جانبية على الجنب:
 // مرة اتحرر ملف بناء مش موجود في التار، والنتيجة كانت باندل من غير QtMultimedia.
 func TestTheNativeBuildShipsQtMultimediaInsideTheBundleAndTheZip(t *testing.T) {
-	scripts := filepath.Join("..", "..", "src", "scripts")
-	ps1 := filepath.Join(scripts, "build-native-windows.ps1")
+	root := filepath.Join("..", "..")
+	ps1 := filepath.Join(root, "src", "scripts", "build-native-windows.ps1")
 	// GitHub runs the workflow at the REPO ROOT, not src/.github: that path never existed
 	// in the repo, so a copy there was a ghost that could be edited with no effect.
-	yml := filepath.Join("..", "..", ".github", "workflows", "build-native-windows.yml")
-	for _, f := range []string{ps1, yml, filepath.Join(scripts, "build-native.bat"), filepath.Join(scripts, "build-native.sh")} {
+	yml := filepath.Join(root, ".github", "workflows", "build-native-windows.yml")
+	// the wrappers live at the repo root, and the workflow is the root one GitHub reads
+	for _, f := range []string{ps1, yml, filepath.Join(root, "build-native.bat"), filepath.Join(root, "build-native.sh")} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("ملف البناء لازم يبقى في الشجرة اللي بتتبعت: %v", err)
@@ -159,7 +160,7 @@ func TestTheNativeBuildShipsQtMultimediaInsideTheBundleAndTheZip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join("..", "..", "src", ".github")); err == nil {
 		t.Fatalf("src/.github مش موجود في الريبو، والنسخة اللي فيه بتتعدّل ومبتأثرش على أي حاجة")
 	}
-	for _, w := range []string{filepath.Join(scripts, "build-native.bat"), filepath.Join(scripts, "build-native.sh")} {
+	for _, w := range []string{filepath.Join(root, "build-native.bat"), filepath.Join(root, "build-native.sh")} {
 		wb, err := os.ReadFile(w)
 		if err != nil {
 			t.Fatal(err)

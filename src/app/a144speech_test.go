@@ -35,11 +35,19 @@ func TestSpeechSupportTellsTheTruthAboutEverySurface(t *testing.T) {
 	if !out.OK || !out.Web {
 		t.Fatalf("الواجهة بتسمع، لازم تقول كده: %s", w.Body.String())
 	}
-	if out.Native {
-		t.Fatalf("النافذة الأصلية مش بتسجل صوت؛ ما تدّعيش إنها بتسجل")
+	// النافذة الأصلية بقت بتسجل صوت (بند 144)، فالصدق مش "لأ" دايماً: الرد لازم يطابق
+	// المحرك اللي على الجهاز. على جهاز فيه محرك كلام native=true والملاحظة تقول إنه شغال
+	// هنا، وعلى جهاز مفيهوش false والملاحظة تقول السبب. الاتنين مرفوضين لو ادّعوا غير الحقيقة.
+	want := speechRecognizers().Available
+	if out.Native != want {
+		t.Fatalf("الرد قال native=%v والمحرك على الجهاز ده %v: %s", out.Native, want, w.Body.String())
 	}
-	if !strings.Contains(out.Note, "النافذة الأصلية") {
-		t.Errorf("الملاحظة لازم تقول إن النافذة الأصلية مش مدعومة: %s", out.Note)
+	if out.Native {
+		if !strings.Contains(out.Note, "شغال هنا") {
+			t.Errorf("المحرك موجود، فالملاحظة لازم تقول إن الكلام شغال هنا: %s", out.Note)
+		}
+	} else if !strings.Contains(out.Note, "النافذة الأصلية") {
+		t.Errorf("المحرك مش موجود، فالملاحظة لازم تقول السبب: %s", out.Note)
 	}
 }
 

@@ -1,28 +1,11 @@
-#!/bin/sh
-# usage: ./build-native.sh
-#   -> dist/Zaynox-linux-amd64-native.tar.xz  (PySide6 GUI + bundled Go backend)
-# Windows: run build-native.bat on a Windows machine (PyInstaller cannot cross-build).
-set -e
-cd "$(dirname "$0")"
-go build -C src -trimpath -ldflags "-s -w -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1" -o /tmp/n4build/zaynox-backend ./cmd/zaynox
-mkdir -p /tmp/n4build
-GOOS=linux GOARCH=amd64 go build -C src -trimpath -ldflags "-s -w -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1" -o /tmp/n4build/zaynox-backend ./cmd/zaynox
-cp native/zaynox_native.py /tmp/n4build/
-cd /tmp/n4build
-pyinstaller --noconfirm --clean --windowed --name Zaynox \
-  --add-binary "zaynox-backend:." \
-  --add-data "$OLDPWD/native/icons:icons" \
-  --icon "$OLDPWD/installer-assets/zaynox.ico" \
-  --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets \
-  --exclude-module PySide6.QtWebEngine --exclude-module PySide6.QtPdf \
-  --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick \
-  --exclude-module PySide6.Qt3DCore \
-  zaynox_native.py
-cd dist/Zaynox/_internal
-rm -f PySide6/Qt/lib/libQt6Quick* PySide6/Qt/lib/libQt6Qml* PySide6/Qt/lib/libQt6Pdf* PySide6/Qt/lib/libQt6WebEngine* PySide6/Qt/lib/libQt6VirtualKeyboard* 2>/dev/null || true
-rm -f libQt6Quick* libQt6Qml* libQt6Pdf* libQt6WebEngine* libQt6VirtualKeyboard* 2>/dev/null || true
-rm -rf PySide6/Qt/translations PySide6/Qt/qml 2>/dev/null || true
-cd /tmp/n4build/dist
-mkdir -p "$OLDPWD/dist"
-tar -cJf "$OLDPWD/dist/Zaynox-linux-amd64-native.tar.xz" Zaynox
-ls -la "$OLDPWD/dist/Zaynox-linux-amd64-native.tar.xz"
+#!/usr/bin/env bash
+# The native bundle is Windows-only (PySide6 shell + Windows speech engine), so this is a
+# thin wrapper, not a second recipe: it runs src/scripts/build-native-windows.ps1 through
+# pwsh and refuses honestly when there is no PowerShell to run it with.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+if ! command -v pwsh >/dev/null 2>&1; then
+  echo "native bundle: needs Windows + PowerShell (pwsh). Build it on Windows with src/scripts/build-native-windows.ps1" >&2
+  exit 1
+fi
+exec pwsh -NoProfile -File "$here/src/scripts/build-native-windows.ps1" "$@"
