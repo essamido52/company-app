@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '47897215508'
+      SMOKE_RUN_ID: '47893024828'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -321,11 +321,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-smoke-${{ github.event.inputs.release_tag || 'native-win-77' }}
+          name: exe-smoke-${{ env.SMOKE_RUN_ID != '' && env.SMOKE_RUN_ID != '0' && format('run-{0}', env.SMOKE_RUN_ID) || (github.event.inputs.release_tag || 'native-win-74') }}
           path: |
             ${{ runner.temp }}/shots/*
             ${{ runner.temp }}/exe-stdout.log
             ${{ runner.temp }}/exe-stderr.log
           if-no-files-found: warn
-
-# probe: a push that only touches this file must create a run
