@@ -120,10 +120,18 @@ func (g *Gateway) opsSnapshot() []opStatus {
 	g.mu.Unlock()
 	lastApplySuffix := ""
 	if la != "" {
-		if strings.HasPrefix(la, "اتثبت "+Version+" ") {
+		// A failure is only the current state if nothing landed after it. An install that
+		// came later makes it history, and showing it as "آخر تثبيت فشل" is a lie the owner
+		// read as "the program never updates".
+		stale := strings.HasPrefix(la, "فشل التثبيت") && !g.appliedAt.IsZero() && g.appliedAt.After(laAt)
+		if stale {
+			lastApplySuffix = " | وآخر محاولة فاشلة كانت " + laAt.Format("15:04") + "، وبعدها اتثبت " + g.appliedVersion + " الساعة " + g.appliedAt.Format("15:04")
+		} else if strings.HasPrefix(la, "اتثبت "+Version+" ") {
 			la = "شغال " + Version + "، اتحدّث الساعة " + laAt.Format("15:04")
+			lastApplySuffix = " | آخر تثبيت " + laAt.Format("15:04") + ": " + la
+		} else {
+			lastApplySuffix = " | آخر تثبيت " + laAt.Format("15:04") + ": " + la
 		}
-		lastApplySuffix = " | آخر تثبيت " + laAt.Format("15:04") + ": " + la
 	}
 	op = opStatus{ID: "update", Title: "التحديث التلقائي"}
 	switch {

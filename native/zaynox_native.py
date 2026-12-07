@@ -10,6 +10,7 @@ Run:  python3 zaynox_native.py [--port 8787] [--backend /path/to/zaynox]
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -25,7 +26,7 @@ from PySide6.QtGui import (
     QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
 )
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout,
     QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox,
 )
@@ -882,6 +883,7 @@ class ChatPage(QWidget):
         self._audio_src = None
         self._audio_io = None
         self._audio_buf = bytearray()
+        self._pending = None
         cl.addWidget(send)
         cvl.addLayout(cl)
         lay.addWidget(comp)
@@ -999,6 +1001,27 @@ class ChatPage(QWidget):
         self.input.setText((cur + " " + text).strip() if cur else text)
         self.input.setFocus()
         self._mic_hint("اتكتب في الخانة. راجعه قبل ما تبعته.")
+
+    def show_pending(self, text):
+        """رسالتك تظهر فوراً، وتحتها سطر «بيفكر…» بدل شاشة ساكتة."""
+        self.input.clear()
+        if self._pending is not None:
+            return
+        lbl = QLabel("⏳ بيفكر… النافذة شغالة، تقدر تتنقل عادي")
+        lbl.setObjectName("bubbleMeta")
+        lbl.setWordWrap(True)
+        self.msgLay.addWidget(lbl)
+        self._pending = lbl
+
+    def clear_pending(self):
+        lbl = self._pending
+        self._pending = None
+        if lbl is not None:
+            try:
+                self.msgLay.removeWidget(lbl)
+                lbl.deleteLater()
+            except Exception:
+                pass
 
     def _send(self):
         text = self.input.text().strip()
@@ -1242,7 +1265,27 @@ class PlanPage(QWidget):
         self.scroll.setWidget(self.listBox)
         lay.addWidget(self.scroll, 1)
 
+        # الطريق المسدود: الصفحة كانت بتقول «وافق على المواصفات ودوس توليد الخطة» ومفيش
+        # زرار واحد يعمل أي واحدة منهم. الزرارين دول بيعملوا الاتنين بنفسهم.
+        actRow = QHBoxLayout()
+        actRow.setSpacing(8)
+        self.genBtn = QPushButton("ولّد الخطة")
+        self.genBtn.clicked.connect(lambda: self.on_gen and self.on_gen())
+        self.specBtn = QPushButton("روح للمواصفات")
+        self.specBtn.setObjectName("ghostBtn")
+        self.specBtn.clicked.connect(lambda: self.on_spec and self.on_spec())
+        actRow.addWidget(self.genBtn)
+        actRow.addWidget(self.specBtn)
+        actRow.addStretch(1)
+        lay.addLayout(actRow)
+        self.msg = QLabel("")
+        self.msg.setObjectName("projMeta")
+        self.msg.setWordWrap(True)
+        lay.addWidget(self.msg)
+
         self.on_project = None
+        self.on_gen = None
+        self.on_spec = None
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
     def render(self, items, estimate=None):
@@ -1266,7 +1309,7 @@ class PlanPage(QWidget):
         self.estLbl.setText(est_note)
         self.estLbl.setVisible(bool(est_note))
         if not items:
-            a = QLabel("لسه مفيش خطة — وافق على الـ SPEC وبعدين دوس «توليد الخطة»")
+            a = QLabel("لسه مفيش خطة. لو المواصفات جاهزة دوس «ولّد الخطة» فوق، ولو مش جاهزة دوس «روح للمواصفات».")
             a.setObjectName("emptyTitle")
             a.setAlignment(Qt.AlignCenter)
             self.listLay.insertWidget(0, a)
@@ -3555,6 +3598,12 @@ class StatusPage(QWidget):
 
 
 class MainWindow(QMainWindow):
+    # الرد بيوصل من خيط تاني، والإشارة دي بترجّعه لخيط الواجهة عشان الرسم يبقى آمن.
+    # قبل كده send_msg كان بينادي /api/chat/send على خيط الواجهة نفسه، فالنافذة كلها كانت
+    # بتتجمد طول ما الموديل شغال (لحد 300 ثانية) وأي كليك ما بيعملش حاجة.
+    sendDone = Signal(object)
+    planDone = Signal(object)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("زاينوكس — Zaynox")
@@ -3598,6 +3647,11 @@ class MainWindow(QMainWindow):
                       "sett": self.sett}
         for pg in self.pages.values():
             self.stack.addWidget(pg)
+        self.sendDone.connect(self._on_send_done)  # the reply comes back on the UI thread
+        self.planDone.connect(self._on_plan_done)
+        self._sending = False
+        self.plan.on_gen = self.gen_plan
+        self.plan.on_spec = lambda: self.goto("spec")
         self.plan.on_project = self.pick_project
         self.models.on_add = self.account_add
         self.models.on_test = self.account_test
@@ -3754,8 +3808,31 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def create_project(self):
-        name = "مشروع-جديد"
-        v = api("/api/projects/create", {"Name": "demoapp"})
+        """مشروع جديد بالاسم اللي صاحبه يكتبه، مش اسم ثابت جوه الكود."""
+        name, ok = QInputDialog.getText(self, "مشروع جديد", "اسم المشروع (حروف إنجليزي أو أرقام أو - و_):")
+        if not ok:
+            return
+        name = (name or "").strip()
+        if not name:
+            QMessageBox.information(self, "مشروع جديد", "اكتب اسم للمشروع الأول.")
+            return
+        if not re.match(r"^[A-Za-z0-9_-]{2,40}$", name):
+            QMessageBox.information(self, "مشروع جديد", "الاسم لازم حروف إنجليزي أو أرقام أو - و_ بس، من 2 لـ40 حرف، من غير مسافات.")
+            return
+        existing = set()
+        for pr in (api("/api/projects") or []):
+            if isinstance(pr, dict) and pr.get("name"):
+                existing.add(pr["name"])
+        if name in existing:
+            QMessageBox.information(self, "مشروع جديد", "فيه مشروع بالاسم ده بالفعل. اختار اسم تاني.")
+            return
+        r = api("/api/projects/create", {"Name": name})
+        if not r or r.get("error"):
+            why = str((r or {}).get("error") or "").strip() or "مفيش رد من البرنامج"
+            QMessageBox.warning(self, "مشروع جديد", "فشل إنشاء المشروع: " + why)
+            return
+        self.current_project = name
+        self.goto("chat")
         self.refresh()
 
     def pick_project(self, name):
@@ -4147,22 +4224,73 @@ class MainWindow(QMainWindow):
         text = self.rules.coreText.toPlainText() if scope == "core" else self.rules.projText.toPlainText()
         r = api("/api/rules/set", {"Scope": scope, "Project": self.current_project or "", "Text": text}, timeout=15)
         ok = bool(r and not r.get("error"))
-        self.rules.msg.setText("اتحفظت ✓" if ok else "فشل الحفظ: " + str((r or {}).get("error", "")))
+        if ok:
+            self.rules.msg.setText("اتحفظت ✓")
+        else:
+            why = str((r or {}).get("error") or "").strip()
+            if not why:
+                why = "مفيش رد من البرنامج — جرّب تاني" if r is None else "البرنامج رفض الحفظ من غير سبب واضح"
+            self.rules.msg.setText("فشل الحفظ: " + why)
+        self.refresh()
+
+    def gen_plan(self):
+        """توليد الخطة من صفحة الخطة نفسها، في خيط، والحالة بتظهر على طول."""
+        if not self.current_project:
+            self.plan.msg.setText("اختار مشروع الأول من القايمة فوق.")
+            return
+        self.plan.msg.setText("بيولّد الخطة… النافذة شغالة، تقدر تتنقل.")
+        proj = self.current_project
+
+        def work():
+            r = api("/api/plan/generate", {"Project": proj}, timeout=300)
+            self.planDone.emit(r)
+
+        threading.Thread(target=work, name="zx-plan-gen", daemon=True).start()
+
+    def _on_plan_done(self, r):
+        if r is None:
+            self.plan.msg.setText("مفيش رد من البرنامج — جرّب تاني")
+        elif r.get("error"):
+            self.plan.msg.setText("فشل توليد الخطة: " + str(r.get("error"))[:160])
+        else:
+            n = r.get("items") or r.get("count") or 0
+            self.plan.msg.setText("الخطة اتولدت" + (" (" + str(n) + " نقطة)" if n else "") + " ✓")
+        self._last_refresh_sig = None
         self.refresh()
 
     def send_msg(self, text):
+        """الشات من غير ما تجمّد النافذة: الطلب في خيط، والحالة بتظهر على طول."""
         if not text.strip():
             self.chat.input.setPlaceholderText("اكتب رسالة الأول…")
             return
-        self.chat.input.setPlaceholderText("اكتب رسالتك هنا… type your message")
+        if self._sending:  # رسالة واحدة في المرة: الضغط التاني مش بيبعت رسالة تانية
+            self.chat.input.setPlaceholderText("مستني الرد اللي قبله…")
+            return
         if not self.current_project:
-            v = api("/api/projects/create", {"Name": "demoapp"})
-            self.current_project = "demoapp"
-        r = api("/api/chat/send", {"Project": self.current_project, "Text": text}, timeout=300)
+            # مفيش مشروع: ما نعملش واحد باسم من عندنا، نطلب الاسم
+            self.chat.input.setPlaceholderText("اعمل مشروع الأول من الرئيسية: + مشروع جديد")
+            return
+        proj = self.current_project
+        self._sending = True
+        self.chat.input.setPlaceholderText("بيفكر… اكتب اللي بعده وهو شغال")
+        self.chat.show_pending(text)
+
+        def work():
+            r = api("/api/chat/send", {"Project": proj, "Text": text}, timeout=300)
+            self.sendDone.emit(r)
+
+        threading.Thread(target=work, name="zx-chat-send", daemon=True).start()
+
+    def _on_send_done(self, r):
+        """بيتنفذ على خيط الواجهة بعد ما الرد يوصل."""
+        self._sending = False
+        self.chat.clear_pending()
         if r is None:
             self.chat.input.setPlaceholderText("مفيش رد من الموديل — جرب تاني")
         elif r.get("error"):
-            self.chat.input.setPlaceholderText("فشل الإرسال: " + str(r["error"])[:120])
+            self.chat.input.setPlaceholderText("فشل الإرسال: " + str(r.get("error"))[:120])
+        else:
+            self.chat.input.setPlaceholderText("اكتب رسالتك هنا… type your message")
         self._last_refresh_sig = None
         self.refresh()
 

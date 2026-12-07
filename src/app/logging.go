@@ -30,6 +30,39 @@ func (g *Gateway) logRequest(req string, at []attemptLog, d time.Duration, resul
 	f.Write(append(b, '\n'))
 }
 
+// chatTiming is one line per chat message: how much of the wait was ours and how much was
+// the model. The owner asked for real numbers, not guesses, so the split is written down.
+type chatTiming struct {
+	Time    string `json:"time"`
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Project string `json:"project"`
+	Model   string `json:"model"`
+	Msgs    int    `json:"msgs"`
+	Chars   int    `json:"chars"`
+	PreMs   int64  `json:"pre_ms"`
+	ModelMs int64  `json:"model_ms"`
+	TotalMs int64  `json:"total_ms"`
+	Result  string `json:"result"`
+	Note    string `json:"note,omitempty"`
+}
+
+// logChat appends the timing of one chat message to the same daily file as the calls.
+func (g *Gateway) logChat(e chatTiming) {
+	e.Time = g.now().Format(time.RFC3339)
+	e.Kind = "chat"
+	b, _ := json.Marshal(e)
+	g.logMu.Lock()
+	defer g.logMu.Unlock()
+	os.MkdirAll(g.P.Logs(), 0o755)
+	f, err := os.OpenFile(filepath.Join(g.P.Logs(), "gateway-"+g.now().Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.Write(append(b, '\n'))
+}
+
 // pruneLogs keeps the app's storage small: request logs older than 7 days are deleted,
 // and an oversized restart.log keeps only its tail. Project files are never touched here.
 func (g *Gateway) pruneLogs() {

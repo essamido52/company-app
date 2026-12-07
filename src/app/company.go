@@ -133,6 +133,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		if !readJSONBody(w, r, &in) || !g.okProject(w, in.Project) {
 			return
 		}
+		startAt := time.Now()
 		in.Text = strings.TrimSpace(in.Text)
 		if in.Text == "" && len(in.Atts) == 0 {
 			writeErr(w, 400, "اكتب حاجة أو ارفع ملف")
@@ -182,16 +183,31 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		if les := g.lessonsBeforeStep(); les != "" { // 5: الدروس المفتوحة بتتقرا قبل كل خطوة
 			msgs = append(msgs, Msg{"system", les})
 		}
+		// numbers in the log: how long our side took before the model, and how long the model
+		// took. Without the split, "the program is slow" is a guess.
+		preMs := time.Since(startAt).Milliseconds()
+		chars := 0
+		for _, m := range msgs {
+			chars += len(m.Content)
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()
+		modelStart := time.Now()
 		txt, model, err := e().llm(ctx, "auto", in.Project, msgs)
+		modelMs := time.Since(modelStart).Milliseconds()
+		timing := chatTiming{Path: "/api/chat/send", Project: in.Project, Model: model, Msgs: len(msgs),
+			Chars: chars, PreMs: preMs, ModelMs: modelMs, TotalMs: time.Since(startAt).Milliseconds(), Result: "ok"}
 		if err != nil {
+			timing.Result = "error"
+			timing.Note = err.Error()
+			g.logChat(timing)
 			// the failure must be visible in the chat itself, not vanish:
 			// a silent send reads exactly like "the program doesn't work"
 			g.addChat(in.Project, "company", "⚠ "+err.Error())
 			writeErr(w, 503, err.Error())
 			return
 		}
+		g.logChat(timing)
 		g.addChat(in.Project, "company", txt)
 		// 46: the company speaks up while it answers, and every hint it says has a trace
 		hints := chatHints(filepath.Join(g.P.Root, "projects", in.Project), in.Text, txt)

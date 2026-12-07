@@ -1253,6 +1253,9 @@ func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 	// the helper swaps the files and restarts, so this process never sees the result:
 	// record the handoff and let the build that comes back confirm it
 	g.appliedVersion, g.appliedAt = info.Latest, time.Now()
+	// and say it in the same words the panel shows, so the old failure line stops being
+	// the last thing recorded: the install that landed is the state, the failure is history
+	g.lastApply, g.lastApplyAt = "اتثبت "+info.Latest+" الساعة "+time.Now().Format("15:04"), time.Now()
 	g.mu.Unlock()
 	g.saveState()
 	exitFn(0)
