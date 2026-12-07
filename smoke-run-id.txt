@@ -1,2 +1,2 @@
-# run id to smoke (read by .github/workflows/exe-smoke.yml env)
+# run id to smoke
 47897215508
