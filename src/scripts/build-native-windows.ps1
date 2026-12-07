@@ -102,6 +102,39 @@ $mmMB = [math]::Round((($mm | Measure-Object Length -Sum).Sum / 1MB), 2)
 $bundleMB = [math]::Round(((Get-ChildItem -Path $bundle -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 2)
 Write-Host ("QtMultimedia in the bundle: " + ($mm | Measure-Object).Count + " files, " + ($mmPlugins | Measure-Object).Count + " plugins, " + $mmMB + " MB of " + $bundleMB + " MB")
 
+# 3d. the offline speech engine (whisper.cpp). It ships inside the bundle, so nothing is
+# downloaded onto the owner's machine at run time: only the model file is, once.
+# The tag and the commit are pinned here, and a different commit fails the build instead
+# of silently shipping another version.
+$whisperTag = "v1.9.6"
+$whisperCommit = "96ec4d9823e9d0211944172da35f9f29134af990"
+$whisperDir = Join-Path $internal "whisper"
+New-Item -ItemType Directory -Force -Path $whisperDir | Out-Null
+$whisperExe = Join-Path $whisperDir "whisper-cli.exe"
+if (-not (Test-Path $whisperExe)) {
+    $wc = Join-Path $work "whispercpp"
+    if (-not (Test-Path (Join-Path $wc ".git"))) {
+        if (Test-Path $wc) { Remove-Item -Recurse -Force $wc }
+        git clone --depth 1 --branch $whisperTag https://github.com/ggml-org/whisper.cpp $wc
+        if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: could not clone $whisperTag" }
+    }
+    $head = (git -C $wc rev-parse HEAD).Trim()
+    if ($head -ne $whisperCommit) { throw "whisper.cpp: commit mismatch ($head, expected $whisperCommit)" }
+    Write-Host "whisper.cpp: $whisperTag ($head)"
+    cmake -S $wc -B (Join-Path $wc "build") -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=ON
+    if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: cmake configure failed" }
+    cmake --build (Join-Path $wc "build") --config Release --target whisper-cli
+    if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: building whisper-cli failed" }
+    $built = Get-ChildItem -Path (Join-Path $wc "build") -Recurse -Filter "whisper-cli.exe" | Select-Object -First 1
+    if (-not $built) { throw "whisper.cpp: no whisper-cli.exe after the build" }
+    Copy-Item $built.FullName $whisperExe -Force
+    Get-ChildItem -Path $built.Directory -Filter "*.dll" -ErrorAction SilentlyContinue |
+        Copy-Item -Destination $whisperDir -Force
+}
+if (-not (Test-Path $whisperExe)) { throw "the bundle has no _internal\whisper\whisper-cli.exe: offline speech would not work" }
+$whisperMB = [math]::Round(((Get-Item $whisperExe).Length / 1MB), 2)
+Write-Host ("whisper in the bundle: " + $whisperExe + " (" + $whisperMB + " MB)")
+
 # 4. the release zip, in the shape every installed build can extract
 $zip = Join-Path $Dist "Zaynox-windows-amd64-native.zip"
 $sum = "$zip.sha256"
@@ -120,6 +153,9 @@ try {
     $inZip = @($z.Entries | Where-Object { $_.FullName -like "*Multimedia*" })
     if ($inZip.Count -eq 0) { throw "the zip has no QtMultimedia: the installed build would have no microphone" }
     Write-Host ("QtMultimedia in the zip: " + $inZip.Count + " entries")
+    $wz = @($z.Entries | Where-Object { $_.FullName -like "*_internal/whisper/whisper-cli.exe" })
+    if ($wz.Count -eq 0) { throw "the zip has no whisper-cli.exe: the installed build could not transcribe offline" }
+    Write-Host ("whisper in the zip: " + $wz.Count + " entry")
 } finally { $z.Dispose() }
 
 Write-Host "native build done"

@@ -2,6 +2,11 @@ name: Build Windows native app (manual build only, never a release)
 # This workflow only builds the bundle by hand. Publishing happens in ci.yml, in
 # the release job that needs the gate and the matrix: there is one path to a
 # release and it goes through the gate.
+#
+# The build itself lives in src/scripts/build-native-windows.ps1, the same script
+# ci.yml calls, so the bundle that ships and the bundle built by hand are one code
+# path. Nothing is repeated here: whisper.cpp (the offline speech engine) is built
+# and checked inside that script too.
 on:
   workflow_dispatch:
     inputs:
@@ -26,98 +31,9 @@ jobs:
       - name: Install PyInstaller and PySide6
         run: pip install pyinstaller PySide6-Essentials==6.12.1
 
-      - name: Ensure QtMultimedia (the microphone) is installed
+      - name: Build the native bundle (same script ci.yml uses)
         shell: pwsh
-        run: |
-          python -c "import PySide6.QtMultimedia"
-          if ($LASTEXITCODE -eq 0) { Write-Host "QtMultimedia already installed"; exit 0 }
-          $ver = (python -c "import PySide6; print(PySide6.__version__)").Trim()
-          Write-Host "PySide6.QtMultimedia is missing: installing PySide6-Addons==$ver"
-          python -m pip install --disable-pip-version-check --no-input "PySide6-Addons==$ver"
-          if ($LASTEXITCODE -ne 0) { throw "PySide6-Addons could not be installed: PySide6.QtMultimedia is missing, so the native window would have no microphone" }
-          python -c "import PySide6.QtMultimedia"
-          if ($LASTEXITCODE -ne 0) { throw "PySide6.QtMultimedia is still missing after PySide6-Addons: the native window would have no microphone" }
-
-      - name: Build Go backend (windows gui)
-        run: go build -C src -trimpath -ldflags "-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=${{ inputs.version }}" -o build\zaynox-backend.exe .\cmd\zaynox
-
-      - name: Build native bundle with PyInstaller
-        run: |
-          mkdir build
-          copy native\zaynox_native.py build\
-          cd build
-          pyinstaller --noconfirm --clean --windowed --name Zaynox ^
-            --add-binary "zaynox-backend.exe;." ^
-            --add-data "..\native\icons;icons" ^
-            --add-data "..\native\fonts;fonts" ^
-            --icon "..\installer-assets\zaynox.ico" ^
-            --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtWebEngineWidgets ^
-            --exclude-module PySide6.QtWebEngine --exclude-module PySide6.QtPdf ^
-            --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick ^
-            --exclude-module PySide6.Qt3DCore ^
-            zaynox_native.py
-          cd dist\Zaynox\_internal
-          del /q PySide6\Qt\lib\libQt6Quick* PySide6\Qt\lib\libQt6Qml* PySide6\Qt\lib\libQt6Pdf* PySide6\Qt\lib\libQt6WebEngine* PySide6\Qt\lib\libQt6VirtualKeyboard* 2>nul
-          del /q libQt6Quick* libQt6Qml* libQt6Pdf* libQt6WebEngine* libQt6VirtualKeyboard* 2>nul
-          rmdir /s /q PySide6\Qt\translations PySide6\Qt\qml 2>nul
-          cd ..\..
-
-      - name: Build whisper.cpp (the offline speech engine) at a pinned tag
-        shell: pwsh
-        run: |
-          # الصوت الأوفلاين: whisper-cli.exe بيتشحن جوه الباندل، مش بيتنزّل على جهاز
-          # المستخدم. الإصدار والـcommit مثبّتين: أي تغيير فيهم مقصود ومكتوب هنا.
-          $TAG = "v1.9.6"
-          $COMMIT = "96ec4d9823e9d0211944172da35f9f29134af990"
-          git clone --depth 1 --branch $TAG https://github.com/ggml-org/whisper.cpp whispercpp
-          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: النسخة $TAG مش اتجابت" }
-          $sha = (git -C whispercpp rev-parse HEAD).Trim()
-          if ($sha -ne $COMMIT) { throw "whisper.cpp: الـcommit مش مطابق ($sha بدل $COMMIT)" }
-          cmake -S whispercpp -B whispercpp/build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=ON
-          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: cmake configure فشل" }
-          cmake --build whispercpp/build --config Release --target whisper-cli
-          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: بناء whisper-cli فشل" }
-          $exe = Get-ChildItem -Path whispercpp/build -Recurse -Filter whisper-cli.exe | Select-Object -First 1
-          if (-not $exe) { throw "whisper.cpp: مفيش whisper-cli.exe بعد البناء" }
-          New-Item -ItemType Directory -Force -Path build/dist/Zaynox/_internal/whisper | Out-Null
-          Copy-Item $exe.FullName build/dist/Zaynox/_internal/whisper/
-          Get-ChildItem -Path $exe.Directory -Filter *.dll | Copy-Item -Destination build/dist/Zaynox/_internal/whisper/
-          Write-Host "whisper: $($exe.FullName) -> _internal/whisper"
-
-      - name: Package the zip (after the speech engine is inside the bundle)
-        run: powershell Compress-Archive -Path build/dist/Zaynox -DestinationPath build/dist/Zaynox-windows-amd64-native.zip
-
-      - name: Assert the offline speech engine is inside the bundle and the zip
-        shell: pwsh
-        run: |
-          $whisper = "build/dist/Zaynox/_internal/whisper/whisper-cli.exe"
-          if (-not (Test-Path $whisper)) { throw "الباندل مفيهوش whisper-cli.exe: الصوت الأوفلاين مش هيشتغل" }
-          $dlls = @(Get-ChildItem -Path "build/dist/Zaynox/_internal/whisper" -Filter *.dll -ErrorAction SilentlyContinue)
-          Write-Host "whisper in bundle: exe + $($dlls.Count) dll"
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path build/dist/Zaynox-windows-amd64-native.zip))
-          try {
-            $n = @($z.Entries | Where-Object { $_.FullName -like "*_internal/whisper/whisper-cli.exe" }).Count
-            if ($n -eq 0) { throw "الزيب مفيهوش whisper-cli.exe: النسخة المنزّلة مش هتسمع أوفلاين" }
-            Write-Host "whisper in zip: $n entry"
-          } finally { $z.Dispose() }
-
-      - name: Assert QtMultimedia is inside the bundle and the zip
-        shell: pwsh
-        run: |
-          $mm = Get-ChildItem -Path build/dist/Zaynox/_internal -Recurse -Filter *Multimedia* -ErrorAction SilentlyContinue
-          if (-not $mm) { throw "the bundle has no QtMultimedia: the native window would have no microphone" }
-          $plug = Get-ChildItem -Path build/dist/Zaynox/_internal -Recurse -Filter *mediaplugin.dll -ErrorAction SilentlyContinue
-          if (-not $plug) { throw "the bundle has no multimedia plugin: recording would fail at runtime" }
-          $mb = [math]::Round((($mm | Measure-Object Length -Sum).Sum / 1MB), 2)
-          Write-Host "QtMultimedia in the bundle: $($mm.Count) files, $mb MB"
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path build/dist/Zaynox-windows-amd64-native.zip))
-          try {
-            $n = @($z.Entries | Where-Object { $_.FullName -like "*Multimedia*" }).Count
-            if ($n -eq 0) { throw "the zip has no QtMultimedia: the installed build would have no microphone" }
-            Write-Host "QtMultimedia in the zip: $n entries"
-          } finally { $z.Dispose() }
+        run: pwsh -File src/scripts/build-native-windows.ps1 -Version "${{ inputs.version }}"
 
       - uses: actions/upload-artifact@v4
         with:
