@@ -264,14 +264,17 @@ jobs:
               $g.Dispose()
               $x = [int]($ww - 130)
               $top = -1; $bot = -1
+              # skip the title bar and the app header: the list starts well below them
+              $start = [int][Math]::Min(60, [Math]::Max(0, $hh / 6))
               $limit = [int]($hh * 0.8)
-              for ($y = 0; $y -lt $limit; $y++) {
+              for ($y = $start; $y -lt $limit; $y++) {
                 $c = $bmp.GetPixel($x, $y)
                 if (($c.B -gt ($c.R + 8)) -and ($c.B -gt 170) -and ($c.R -lt 245)) { if ($top -lt 0) { $top = $y }; $bot = $y }
                 elseif ($top -ge 0) { break }
               }
               $bmp.Dispose()
-              if ($top -lt 0) { return $null }
+              # a row is 24px tall: anything thinner is a border, not the selected row
+              if ($top -lt 0 -or (($bot - $top) -lt 14)) { return $null }
               return [int](($top + $bot) / 2)
             }
             function NavLabel([string]$label) {
@@ -309,7 +312,11 @@ jobs:
             $navOffset = $null
             $anchor = HighlightCenterY
             $firstY = RowY 'الرئيسية'
-            if (($null -ne $anchor) -and ($null -ne $firstY)) { $navOffset = $anchor - $firstY; "nav anchor: selected row at $anchor, dump y $firstY, offset $navOffset" } else { "nav anchor: not measured (highlight $anchor, dump y $firstY)" }
+            if (($null -ne $anchor) -and ($null -ne $firstY)) {
+              $cand = $anchor - $firstY
+              if ($cand -ge -20 -and $cand -le 80) { $navOffset = $cand; "nav anchor: selected row at $anchor, dump y $firstY, offset $navOffset" }
+              else { "nav anchor: implausible offset $cand (highlight $anchor, dump y $firstY), using the sweep" }
+            } else { "nav anchor: not measured (highlight $anchor, dump y $firstY), using the sweep" }
             $navFail = @()
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
               ResizeW $sz.w $sz.h
