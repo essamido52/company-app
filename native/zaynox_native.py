@@ -28,7 +28,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout,
-    QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox,
+    QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox, QDialogButtonBox,
 )
 
 try:  # 144: QtMultimedia هو اللي بيخلي النافذة الأصلية تسمع. لازم يبقى في الباندل.
@@ -928,12 +928,20 @@ class Sidebar(QWidget):
         g = self.groups.get(title)
         if not g:
             return
-        want = (not g["head"].isChecked()) if force is None else bool(force)
+        # الزرار checkable: الضغط بيقلب isChecked قبل ما الإشارة توصل، فالحالة
+        # اللي في الإشارة هي الجديدة. قبل كده كنا بنقلبها تاني فالمجموعة تفضل مقفولة.
+        want = g["head"].isChecked() if force is None else bool(force)
         g["head"].setChecked(want)
         g["head"].setText(("\u25be " if want else "\u25b8 ") + title)
         for b in g["items"]:
             b.setVisible(want)
         self.sync_nav()
+
+    def open_admin_if_empty(self, empty):
+        """حساب فاضي: «الإدارة» تتفتح لوحدها عشان «الموديلات» تبان من أول لحظة."""
+        g = self.groups.get("الإدارة")
+        if empty and g is not None and not g["head"].isChecked():
+            self.toggle_group("الإدارة", force=True)
 
     def open_groups(self):
         return [t for t, g in self.groups.items() if g["head"].isChecked()]
@@ -4336,6 +4344,61 @@ class FeaturePage(QWidget):
         self.status.setText(title + " — تم الرد: " + txt[:200] + ("…" if len(txt) > 200 else ""))
 
 
+class ArabicDialogs(QObject):
+    """أزرار الديالوج الافتراضية عربي: Qt بيرسم OK/Cancel بالإنجليزي مهما كانت الواجهة.
+
+    بدل ما نلف على كل QMessageBox وQInputDialog في الكود، بنمسك الحدث وقت ظهور أي
+    ديالوج أو صندوق أزرار ونغيّر نص الأزرار القياسية بس. أي ديالوج جديد يتضاف بعد
+    كده بياخد نفس المعاملة من غير سطر زيادة.
+    """
+
+    NAMES = {
+        "Ok": "موافق", "Cancel": "إلغاء", "Yes": "أيوه", "No": "لأ",
+        "Save": "حفظ", "SaveAll": "حفظ الكل", "Close": "إغلاق", "Apply": "تطبيق",
+        "Reset": "إرجاع", "RestoreDefaults": "الافتراضي", "Discard": "تجاهل",
+        "Help": "مساعدة", "Open": "فتح", "Retry": "جرّب تاني", "Ignore": "تجاهل",
+        "Abort": "إلغاء الأمر", "YesToAll": "أيوه للكل", "NoToAll": "لأ للكل",
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        S = QDialogButtonBox.StandardButton
+        self.map = {}
+        for name, ar in self.NAMES.items():
+            v = getattr(S, name, None)
+            if v is not None:
+                self.map[getattr(v, "value", v)] = ar
+
+    def localize(self, obj):
+        """بيغيّر نص الأزرار القياسية بس، ويسيب أي زرار المتغير نصّه زي ما هو."""
+        try:
+            if isinstance(obj, QMessageBox):
+                for b in obj.buttons():
+                    sb = obj.standardButton(b)
+                    t = self.map.get(getattr(sb, "value", sb))
+                    if t:
+                        b.setText(t)
+            elif isinstance(obj, QDialogButtonBox):
+                for b in obj.buttons():
+                    sb = obj.standardButton(b)
+                    t = self.map.get(getattr(sb, "value", sb))
+                    if t:
+                        b.setText(t)
+        except Exception:
+            pass  # ديالوج مقفول أو اتشال: مفيش حاجة نعملها
+
+    def eventFilter(self, obj, ev):
+        try:
+            if ev.type() in (QEvent.Show, QEvent.Polish):
+                self.localize(obj)
+                if isinstance(obj, (QMessageBox, QDialogButtonBox)):
+                    # الأزرار ممكن تتضاف بعد الظهور بلحظة: نعيد بعد دورة الأحداث
+                    QTimer.singleShot(0, lambda o=obj: self.localize(o))
+        except Exception:
+            pass
+        return False
+
+
 class MainWindow(QMainWindow):
     # الرد بيوصل من خيط تاني، والإشارة دي بترجّعه لخيط الواجهة عشان الرسم يبقى آمن.
     # قبل كده send_msg كان بينادي /api/chat/send على خيط الواجهة نفسه، فالنافذة كلها كانت
@@ -4410,6 +4473,11 @@ class MainWindow(QMainWindow):
         self.apiError.connect(self.on_api_error)
         self.chatDelta.connect(self._on_chat_delta)
         API_ERROR_HANDLER = self.apiError.emit
+        # أزرار الديالوج الافتراضية عربي (OK/Cancel) في كل ديالوج، من مكان واحد
+        self._arDialogs = ArabicDialogs(self)
+        app0 = QApplication.instance()
+        if app0 is not None:
+            app0.installEventFilter(self._arDialogs)
         # 25: عنوان الصفحة الفرعي كان بيتزغط جنب مربع المشروع لحد ما يتقطع
         # (بقى عرضه 25 بكسل في صفحة الشات). بنشيله من صف العنوان وبنحطه تحته
         # على سطر لوحده بعرض الصفحة، من مكان واحد لكل الصفحات.
@@ -5622,6 +5690,14 @@ class MainWindow(QMainWindow):
         self.backend_state = "online" if online else "offline"
         self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
         self.home.render(projects, online, version)
+        # 37: مستخدم جديد على حساب فاضي لازم يشوف «الموديلات» من غير ما يعرف إن
+        # السايدبار بيتفتح. بنعملها مرة واحدة في أول تحديث، وبعدها القرار للمستخدم.
+        if not getattr(self, "_adminOpenedOnce", False):
+            self._adminOpenedOnce = True
+            try:
+                self.sidebar.open_admin_if_empty(not projects)
+            except Exception:
+                pass
         names = [p.get("name", "") for p in projects]
         cur = self.chat.projBox.currentText()
         self.fill_proj(self.chat.projBox, names)
