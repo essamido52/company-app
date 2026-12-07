@@ -786,14 +786,49 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !limitOnly {
+		// 34: الرسالة بتقول أنهي مزود، وبوضوح: مش موصول / رد مش JSON / مفتاح مرفوض.
+		// ومفيش «9 محاولة»: الجمع بيتكتب صح.
+		netFails, bodyFails := 0, 0
+		var provs []string
+		seen := map[string]bool{}
+		for _, t := range tried {
+			switch t.Reason {
+			case "network":
+				netFails++
+			case "bad_body":
+				bodyFails++
+			}
+			if t.Provider != "" && !seen[t.Provider] {
+				seen[t.Provider] = true
+				provs = append(provs, t.Provider)
+			}
+		}
 		msg := "كل المحاولات فشلت لأسباب مش حد استخدام."
+		if len(provs) > 0 {
+			msg += " المزودين اللي اتجربوا: " + strings.Join(provs, "، ") + "."
+		}
+		if netFails > 0 {
+			msg += " " + arPlural(netFails, "محاولة", "محاولتين", "محاولات") + " اتصالها بالمزود فشل (المزود مش موصول)."
+		}
 		if authFails > 0 {
-			msg += " المفتاح مرفوض (" + strconv.Itoa(authFails) + " محاولة 401/403)."
+			msg += " المفتاح مرفوض في " + arPlural(authFails, "محاولة", "محاولتين", "محاولات") + " (401/403)."
 		}
-		if otherFails > 0 {
-			msg += " وفي " + strconv.Itoa(otherFails) + " محاولة المزود رجّع خطأ أو رد مش JSON."
+		if bodyFails > 0 {
+			msg += " في " + arPlural(bodyFails, "محاولة", "محاولتين", "محاولات") + " المزود رد برد مش JSON."
 		}
-		msg += " الشغل واقف، وبص على الحسابات أو المزود."
+		if otherFails > bodyFails {
+			msg += " وفي " + arPlural(otherFails-bodyFails, "محاولة", "محاولتين", "محاولات") + " المزود رجّع خطأ."
+		}
+		switch {
+		case netFails > 0 && authFails == 0:
+			msg += " الخطوة الجاية: المزود مش موصول — افتح صفحة الموديلات وشوف حالته، أو بدّل لمزود تاني."
+		case authFails > 0:
+			msg += " الخطوة الجاية: افتح صفحة الموديلات وجرّب المفتاح، أو بدّل الحساب."
+		case bodyFails > 0:
+			msg += " الخطوة الجاية: المزود بيرد بصيغة غلط — جرّب موديل تاني من صفحة الموديلات."
+		default:
+			msg += " الخطوة الجاية: بص على الحسابات أو المزود في صفحة الموديلات."
+		}
 		w.Header().Set("Retry-After", "30")
 		writeJSONType(w, 503, "all_attempts_failed", msg, tried)
 		return
@@ -1017,4 +1052,16 @@ func (g *Gateway) injectRules(req map[string]any, project string) {
 		}
 	}
 	injectSystem(req, sys)
+}
+
+// arPlural writes the Arabic plural correctly instead of "9 محاولة".
+func arPlural(n int, one, two, many string) string {
+	switch {
+	case n == 1:
+		return one + " واحدة"
+	case n == 2:
+		return two
+	default:
+		return strconv.Itoa(n) + " " + many
+	}
 }

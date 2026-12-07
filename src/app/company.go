@@ -284,7 +284,8 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		dir := filepath.Join(g.P.Root, "projects", in.Project)
 		spec, err := os.ReadFile(filepath.Join(dir, "SPEC.md"))
 		if err != nil || !specApproved(dir, spec) {
-			writeErr(w, 400, "لازم المواصفات تتوافق عليها الأول")
+			// 35: الخطوة الجاية كانت «راجع المدخلات» وهي مش السبب. السبب: مفيش موافقة.
+			writeErr(w, 400, "لازم المواصفات تتوافق عليها الأول — الخطوة الجاية: افتح صفحة المواصفات ودوس «موافقة على المواصفات ✓»، وبعدها ولّد الخطة")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
@@ -296,12 +297,13 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		}
 		txt, items, tries, why, err := g.generatePlan(ctx, e(), in.Project, string(spec), cap)
 		if err != nil {
-			writeErr(w, 503, err.Error())
+			// 35: رسالة واحدة للسبب، والسبب نفسه بيقول مزوده وخطوته الجاية.
+			writeErr(w, 503, "توليد الخطة فشل. "+err.Error())
 			return
 		}
 		if why != "" { // not a plan, or too long: nothing is imported, the reply is kept for the owner to read
 			planWriteRejected(g, dir, txt)
-			writeErr(w, 422, "الخطة اترفضت بعد "+strconv.Itoa(tries)+" محاولة: "+why+". محفوظة في PLAN.rejected.md ومفيش حاجة اتضافت للخطة الحالية")
+			writeErr(w, 422, "الخطة اترفضت بعد "+arPlural(tries, "محاولة", "محاولتين", "محاولات")+": "+why+". محفوظة في PLAN.rejected.md ومفيش حاجة اتضافت للخطة الحالية. الخطوة الجاية: افتح PLAN.rejected.md وراجع السبب، أو ولّد الخطة تاني")
 			return
 		}
 		os.WriteFile(filepath.Join(dir, "PLAN.md"), []byte(txt), 0o644)

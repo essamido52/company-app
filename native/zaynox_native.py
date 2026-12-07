@@ -406,6 +406,9 @@ def fail_text(r, path=None, action="الحفظ"):
         why = str(err).strip()
     if not why:
         why = (LAST_ERROR.get("text") or "").strip() or "السيرفر مردّش بسبب واضح"
+    # 35: لو السيرفر قال الخطوة الجاية بنفسه، مانكررهاش بخطوة عامة.
+    if "الخطوة الجاية" in why:
+        return "%s فشل: %s" % (action, why[:400])
     return "%s فشل: %s — الخطوة الجاية: %s" % (action, why[:200], next_step_for(LAST_ERROR.get("status")))
 
 
@@ -724,6 +727,21 @@ def lat_digits(t):
     return t.translate(AR_DIGITS) if isinstance(t, str) else t
 
 
+def soft_urls(t):
+    """39: اللينك الطويل كلمة واحدة مابتتقسمش، فبيفرض عرض أكبر من الكارت ويقصّه.
+
+    بنحط فاصل صفري بعد / و? و& عشان يلتف في أي مكان من غير ما يتغير شكله.
+    """
+    if not isinstance(t, str):
+        return t
+    out = []
+    for ch in t:
+        out.append(ch)
+        if ch in "/?&=":
+            out.append("\u200b")
+    return "".join(out)
+
+
 def lat_deep(o):
     """نفس القاعدة على أي رد من السيرفر: قواميس وقوايم ونصوص."""
     if isinstance(o, str):
@@ -739,6 +757,10 @@ class Pill(QLabel):
     def __init__(self, text, kind="ok"):
         super().__init__(text)
         self.setObjectName("pill" + {"ok": "Ok", "warn": "Warn", "err": "Err"}[kind])
+        # 39: شارة بنص طويل كانت بتفرض عرض أكبر من الكارت فيطلع سكرول أفقي.
+        # الكلمة الطويلة بس هي الحد الأدنى، والباقي بيلتف.
+        self.setWordWrap(True)
+        self.setMinimumWidth(1)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
 
@@ -918,10 +940,17 @@ class Sidebar(QWidget):
     def set_active(self, key):
         for k, b in self.nav.items():
             b.setChecked(k == key)
-        # 37: مجموعة الصفحة اللي المستخدم فيها بتتفتح لوحدها. مفيش مجموعة بتقفل غيرها.
+        # 37 + D28: التنقل بيفتح مجموعة الصفحة اللي المستخدم فيها ويقفل الباقي،
+        # عشان العمود يفضل قصير وكل حاجة توصّل في 900×620. الفتح والقفل اليدوي
+        # لكل مجموعة لسه مستقل.
+        target = None
         for title, g in self.groups.items():
-            if key in g["keys"] and not g["head"].isChecked():
-                self.toggle_group(title, force=True)
+            if key in g["keys"]:
+                target = title
+                break
+        if target:
+            for title in self.groups:
+                self.toggle_group(title, force=(title == target))
 
 
 class HomePage(QWidget):
@@ -1672,6 +1701,8 @@ class ModelsPage(QWidget):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        # 39: مفيش سكرول أفقي في صفحة الموديلات؛ أي نص طويل يلتف جوه الكارت
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         body = QWidget()
         body.setObjectName("specInner")
         self.bodyLay = QVBoxLayout(body)
@@ -1694,6 +1725,8 @@ class ModelsPage(QWidget):
         self.stepsLbl = QLabel("")
         self.stepsLbl.setObjectName("projMeta")
         self.stepsLbl.setWordWrap(True)
+        self.stepsLbl.setMinimumWidth(1)
+        self.stepsLbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         al.addWidget(self.stepsLbl)
         self.provBox = QComboBox()
         al.addWidget(self.provBox)
@@ -1792,6 +1825,9 @@ class ModelsPage(QWidget):
             pcol.setSpacing(2)
             name = QLabel(p.get("name") or p.get("id", ""))
             name.setObjectName("projName")
+            name.setWordWrap(True)
+            name.setMinimumWidth(1)
+            name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
             pcol.addWidget(name)
             meta = QLabel(f"{p.get('model_count', p.get('ModelCount', 0))} موديل · {p.get('strong_count', p.get('StrongCount', 0))} قوي")
             meta.setObjectName("projMeta")
@@ -1802,14 +1838,19 @@ class ModelsPage(QWidget):
                 pcol.addWidget(usg)
             tmap = {"allowed": "شروطهم بتسمح بالاستخدام الآلي", "limited": "شروطهم فيها قيود — راجع الرابط", "unknown": "شروطهم غير واضحة — راجع بنفسك"}
             if p.get("terms"):
-                tt = QLabel("الشروط: " + tmap.get(p.get("terms"), p.get("terms")) + (" — " + str(p.get("terms_url", "")) if p.get("terms_url") else "") + (" (اتفحصت " + str(p.get("terms_date", "")) + ")" if p.get("terms_date") else ""))
+                tt = QLabel(soft_urls("الشروط: " + tmap.get(p.get("terms"), p.get("terms")) + (" — " + str(p.get("terms_url", "")) if p.get("terms_url") else "") + (" (اتفحصت " + str(p.get("terms_date", "")) + ")" if p.get("terms_date") else "")))
                 tt.setObjectName("projMeta")
                 tt.setWordWrap(True)
+                # 39: اللينك الطويل كان بيفرض عرض أكبر من الكارت، فالكارت يتقص ويطلع سكرول أفقي
+                tt.setMinimumWidth(1)
+                tt.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
                 pcol.addWidget(tt)
             if p.get("bridge"):
                 br = QLabel(p["bridge"])
                 br.setObjectName("projMeta")
                 br.setWordWrap(True)
+                br.setMinimumWidth(1)
+                br.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
                 pcol.addWidget(br)
             cl.addLayout(pcol, 1)
             cl.addWidget(Pill("فيه حساب ✓" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "مفيش حساب", "ok" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "warn"))
@@ -2132,7 +2173,7 @@ class ModelsPage(QWidget):
         txt = steps
         if signup:
             txt += ("\n" if txt else "") + "التسجيل: " + signup
-        self.stepsLbl.setText(txt)
+        self.stepsLbl.setText(soft_urls(txt))
 
     def _extra(self):
         prov = next((p for p in self._prov_data if p.get("id") == self.provBox.currentText()), {})
@@ -3364,8 +3405,10 @@ class OpsPage(QWidget):
         self.ghRepo = QLineEdit()
         self.ghRepo.setPlaceholderText("owner/repo")
         self.ghImportBtn = QPushButton("استورد من GitHub")
+        self.ghImportBtn.setMinimumWidth(self.ghImportBtn.fontMetrics().horizontalAdvance("استورد من GitHub") + 30)
         self.ghImportBtn.setObjectName("ghostBtn")
         self.ghExportBtn = QPushButton("صدّر لـ GitHub")
+        self.ghExportBtn.setMinimumWidth(self.ghExportBtn.fontMetrics().horizontalAdvance("صدّر لـ GitHub") + 30)
         self.ghExportBtn.setObjectName("ghostBtn")
         self.ghLbl = QLabel("")
         self.ghLbl.setObjectName("projMeta")
@@ -3394,7 +3437,8 @@ class OpsPage(QWidget):
         prioLbl.setObjectName("projMeta")
         self.prioBox = QComboBox()
         self.prioBox.addItems(["1 (الأعلى)", "2", "3 (الأقل)"])
-        self.prioBox.setFixedWidth(110)
+        # العرض من أطول نص، مش رقم ثابت: «1 (الأعلى)» كانت بتتقص لـ«1 (الأع…»
+        self.prioBox.setMinimumWidth(self.prioBox.fontMetrics().horizontalAdvance("1 (الأعلى)") + 46)
         self.prioBtn = QPushButton("حدد الأولوية")
         self.prioBtn.setObjectName("ghostBtn")
         self.prioLbl = QLabel("")
