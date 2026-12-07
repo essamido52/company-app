@@ -376,6 +376,18 @@ func (g *Gateway) retryStagedSwap() (bool, string) {
 	if strings.EqualFold(filepath.Base(dir), "_internal") {
 		dir = filepath.Dir(dir)
 	}
+	// a helper already at work owns this swap: a restart that starts a second attempt
+	// while the first is copying files burns the attempts and can corrupt the install
+	if swapHelperRunning(dir, g.now()) {
+		g.updateLog("retry skipped: a swap helper is still at work (" + swapLockPath(dir) + ")")
+		return false, ""
+	}
+	// and two attempts never sit closer than 30 seconds: the window comes back within a
+	// couple of seconds of closing, which used to use up all three in six
+	if !g.lastApplyAt.IsZero() && g.now().Sub(g.lastApplyAt) < 30*time.Second {
+		g.updateLog("retry skipped: the last attempt was " + g.now().Sub(g.lastApplyAt).Round(time.Second).String() + " ago")
+		return false, ""
+	}
 	staging := dir + ".new"
 	// the bundle itself is the evidence: a label that is missing is not a reason to ignore
 	// a complete bundle, and a bundle that is not on disk at all is named with its path so
@@ -414,6 +426,17 @@ func (g *Gateway) retryStagedSwap() (bool, string) {
 		return false, ""
 	}
 	return true, staged
+}
+
+// swapHelperRunning reports whether a helper is at work right now. The lock file is
+// refreshed at every long step, so a lock older than five minutes means the helper died
+// and the next start is free to try again.
+func swapHelperRunning(installDir string, now time.Time) bool {
+	fi, err := os.Stat(swapLockPath(installDir))
+	if err != nil {
+		return false
+	}
+	return now.Sub(fi.ModTime()) < 5*time.Minute
 }
 
 // dropStaged removes a staged bundle that cannot be swapped in, so every later start

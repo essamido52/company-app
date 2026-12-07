@@ -1467,6 +1467,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	// the helper goes inside the install folder, where the swap test looks for it
 	bat := filepath.Join(installDir, "Zaynox-swap.bat")
 	swapLog := swapLogPath(installDir)
+	lock := swapLockPath(installDir)
 	pid, ppid := fmt.Sprint(os.Getpid()), fmt.Sprint(os.Getppid())
 	logq := "\"" + swapLog + "\""
 	releaseURL := ""
@@ -1486,6 +1487,9 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"cd /d \"%TEMP%\"",
 		// this line is the proof the helper ran at all
 		"echo %DATE% %TIME% swap helper started >> " + logq,
+		// the lock is how the app knows a helper is already at work: without it the app
+		// restarts, sees the same bundle, and burns every attempt in a few seconds
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		// the window is what the owner sees, and it is the process whose files have to be
 		// released: waiting only for the engine left the helper spinning while the window
 		// stayed open. The window pid is used only when it really is Zaynox.exe, so a
@@ -1513,13 +1517,17 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% stopping anything still running from the install folder >> " + logq,
 		"taskkill /PID " + pid + " /F >> " + logq + " 2>&1",
 		"if \"%WINPID%\"==\"0\" goto nokillwin",
-		"taskkill /PID %WINPID% /T /F >> " + logq + " 2>&1",
+		// no /T: a tree kill here reaches the helper itself, which is how it died after
+		// its first line on the Windows test
+		"taskkill /PID %WINPID% /F >> " + logq + " 2>&1",
 		":nokillwin",
 		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('` + installDir + `\') } | Stop-Process -Force" >> ` + logq + ` 2>&1`,
 		"ping -n 2 127.0.0.1 >nul",
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"echo %DATE% %TIME% backing up the current bundle to .prev >> " + logq,
 		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\" >> " + logq + " 2>&1",
 		"robocopy \"" + installDir + "\" \"" + prev + "\" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >> " + logq + " 2>&1",
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"echo %DATE% %TIME% copying the new files over the old ones >> " + logq,
 		"set TRIES=0",
 		":copynew",
@@ -1554,6 +1562,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"if errorlevel 1 goto rollback",
 		// the outcome line, written before the delete so the app can read it
 		"echo %DATE% %TIME% " + swapDoneMarker + " >> " + logq,
+		"del \"" + lock + "\" >> " + logq + " 2>&1",
 		"del \"%~f0\" & exit /b 0",
 		":again",
 		"set /a TRIES+=1",
@@ -1575,6 +1584,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		":giveup",
 		// one line for the owner: no steps to follow, no log to read
 		"echo %DATE% %TIME% " + swapNeedsManualMarker + " " + manual + " >> " + logq,
+		"del \"" + lock + "\" >> " + logq + " 2>&1",
 		"del \"%~f0\" & exit /b 0",
 	}
 	content := []byte(strings.Join(lines, "\r\n"))
@@ -1964,6 +1974,10 @@ const swapNeedsManualMarker = "NEEDS-MANUAL:"
 // folder, so it survives the swap and the restart.
 func swapLogPath(installDir string) string { return installDir + "-swap.log" }
 
+// swapLockPath is the file a running helper keeps next to the install. Its presence is
+// what stops a restarting app from starting a second attempt while the first is at work.
+func swapLockPath(installDir string) string { return installDir + "-swap.lock" }
+
 // nativeInstallDir is the folder the native bundle lives in: <install>/_internal holds
 // the backend, and everything above it is what an update replaces.
 func nativeInstallDir(exe string) string {
@@ -1972,6 +1986,35 @@ func nativeInstallDir(exe string) string {
 		dir = filepath.Dir(dir)
 	}
 	return dir
+}
+
+// arabicSwapStep turns one helper step into the Arabic sentence the panel shows. The
+// helper's log stays English on purpose: it is a step list, not a user message.
+func arabicSwapStep(line string) string {
+	l := strings.ToLower(line)
+	for _, m := range []struct{ needle, arabic string }{
+		{"swap helper started", "المساعد بدأ بس مكملش"},
+		{"waiting for the window", "كان مستني البرنامج يقفل"},
+		{"the app exited", "البرنامج قفل، والمساعد كمّل"},
+		{"stopping anything still running", "بيوقف أي حاجة لسه شغالة من مجلد التثبيت"},
+		{"the port is free", "البورت بقى حر"},
+		{"still running after", "حاجة من مجلد التثبيت فضلت شغالة، فكمّل برضه"},
+		{"backing up", "بيعمل نسخة احتياطية"},
+		{"copying the new files", "بينسخ الملفات الجديدة"},
+		{"copying the exe last", "بينسخ ملف التشغيل آخر خطوة"},
+		{"copy attempt", "محاولة نسخ فشلت"},
+		{"starting the new build", "بيشغّل النسخة الجديدة"},
+		{"checking the new build", "بيتأكد إن النسخة الجديدة شغالة"},
+		{"putting the backup back", "بيرجّع النسخة الاحتياطية"},
+		{"rolled back", "رجّع النسخة القديمة"},
+		{"swap failed", "التبديل فشل"},
+		{"swap gave up", "التبديل وقف"},
+	} {
+		if strings.Contains(l, m.needle) {
+			return m.arabic
+		}
+	}
+	return "المساعد بدأ بس مكملش"
 }
 
 // surfaceSwapFailure reports a swap that failed on a previous run. This is the case the
@@ -2016,12 +2059,16 @@ func (g *Gateway) surfaceSwapFailure() {
 		}
 		return
 	}
+	// the log is English (it is the helper's own step list); the panel is Arabic. A raw
+	// step line reached the owner once as "Mon 12/07/2026 22:45:30.22 swap helper started"
+	// so every step is translated here, and an unknown one still says something true.
 	// the helper's last line can already be the one sentence the owner needs, with the
 	// release link: show it as it is instead of wrapping it in a second message
 	if i := strings.Index(last, swapNeedsManualMarker); i >= 0 {
 		g.setUpdateState(strings.TrimSpace(strings.TrimPrefix(last[i:], swapNeedsManualMarker)))
 	} else {
-		g.setUpdateState("التحديث اللي فات مكملش: " + last + " — النسخة الحالية شغالة، والبرنامج هيعيد المحاولة لوحده")
+		g.updateLog("swap helper did not finish; last step: " + last)
+		g.setUpdateState("التحديث اللي فات مكملش: " + arabicSwapStep(last) + " — النسخة الحالية شغالة، والبرنامج هيعيد المحاولة لوحده")
 	}
 	// keep the evidence as .1, but stop reporting the same old failure on every start
 	if err := os.Rename(p, p+".1"); err != nil {

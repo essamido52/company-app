@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // staging extracts the bundle zip, strips the top folder, and writes a swap script
@@ -241,11 +242,11 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 	}
 	s := string(b)
 	for _, want := range []string{
-		"/T /F", // the whole tree under the shell, not just its pid
+		"taskkill /PID ", // targeted, never /T: a tree kill reaches the helper itself // the whole tree under the shell, not just its pid
 		"StartsWith('" + filepath.Join(dir, "Zaynox") + `\')`, // every process running from this install
 		`cd /d "%TEMP%"`,                          // never run from inside the folder being replaced
 		"swap helper started",                     // the very first line proves the helper ran at all
-		"waiting for the window to exit", // the window, not just the engine: the files are its     // it waits for the process, it does not race it
+		"waiting for the window to exit",          // the window, not just the engine: the files are its     // it waits for the process, it does not race it
 		"backing up the current bundle to .prev",  // the old bundle is copied, not moved
 		"copying the new files over the old ones", // file by file, so a locked folder cannot stop it
 		"copying the exe last",
@@ -301,8 +302,18 @@ func TestSurfaceSwapFailureReportsIt(t *testing.T) {
 	g.mu.Lock()
 	got := g.updState
 	g.mu.Unlock()
-	if !strings.Contains(got, "مكملش") || !strings.Contains(got, "swap failed after 20 tries") {
+	// the panel is Arabic: the helper's English step must not reach it, but it must
+	// still be in update.log as the last step the helper reached
+	if !strings.Contains(got, "مكملش") || !strings.Contains(got, "التبديل فشل") {
 		t.Fatalf("the failed swap was not reported: %q", got)
+	}
+	for _, r := range got {
+		if unicode.Is(unicode.Latin, r) {
+			t.Fatalf("the panel message still has Latin letters: %q", got)
+		}
+	}
+	if lg, _ := os.ReadFile(filepath.Join(g.P.Logs(), "update.log")); !strings.Contains(string(lg), "swap failed after 20 tries") {
+		t.Fatalf("the last step the helper reached must be in the log: %s", lg)
 	}
 	if _, err := os.Stat(logp + ".1"); err != nil {
 		t.Fatal("the evidence must be kept as .1:", err)

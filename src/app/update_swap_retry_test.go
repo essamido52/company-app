@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A staged bundle that never got swapped in must not be lost: the next start tries again
@@ -210,6 +211,10 @@ func TestStagedSwapRetriedWithoutHandoffFlag(t *testing.T) {
 	}
 
 	// (ب) a broken bundle (no exe inside) is ignored and removed, no helper is started
+	// (past the spacing gate, so the bundle itself is what is being judged)
+	g.mu.Lock()
+	g.lastApplyAt = time.Now().Add(-2 * time.Minute)
+	g.mu.Unlock()
 	os.RemoveAll(staging)
 	os.MkdirAll(filepath.Join(staging, "_internal"), 0o755)
 	os.WriteFile(filepath.Join(staging, stagedVersionFile), []byte("native-win-80"), 0o644)
@@ -230,6 +235,7 @@ func TestStagedSwapRetriedWithoutHandoffFlag(t *testing.T) {
 	g.mu.Lock()
 	g.swapTries = 3
 	g.appliedVersion = ""
+	g.lastApplyAt = time.Now().Add(-2 * time.Minute)
 	g.mu.Unlock()
 	before = len(spawned)
 	g.reconcileInstall()

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
@@ -31,11 +32,20 @@ func swapSpawn(script string) error {
 			CreationFlags: flags,
 		}
 		c.Dir = filepath.Dir(script)
-		if err := c.Start(); err == nil {
-			return nil
-		} else {
-			last = err
+		// the helper writes its own log; its console output goes to a file as well, never
+		// to a pipe: a pipe dies with this process and takes the helper's stderr with it
+		out, oerr := os.OpenFile(script+".out.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if oerr == nil {
+			c.Stdout, c.Stderr = out, out
 		}
+		err := c.Start()
+		if out != nil {
+			out.Close() // the child holds its own handle now
+		}
+		if err == nil {
+			return nil
+		}
+		last = err
 	}
 	return last
 }
