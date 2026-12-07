@@ -1,11 +1,13 @@
-"""صفحة «العدة والقدرات» موجودة في النافذة، وكل زرار «ثبّت» جنبه سطر شرحه.
+"""صفحة «العدة والقدرات» موجودة في النافذة، وشرحها مرة واحدة فوق القسم.
 
 كان العيب: الويب عنده صفحة kit (فيها أزرار «ثبّت») والنافذة مكنتش فيها الصفحة
 خالص، فالمستخدم مش شايفها ولا شايف الأزرار. الاختبار بيمسك:
 1) «العدة والقدرات» في القايمة وجوه مجموعة «الإدارة».
 2) زرارها بيفتح الصفحة من القايمة نفسها.
-3) كل أداة متاحة ليها زرار «ثبّت» وتحته سطر شرح مش فاضي، ونصه هو نص الكتالوج.
-4) الأداة المتثبتة بتظهر «متثبتة» مش زرار تثبيت.
+3) سطر الشرح ظاهر مرة واحدة فوق قسم المثبّتات، ومش مكرر جوه كل صف.
+4) كل صف فيه الاسم والرخصة والزرار/الحالة بس، وشرح الأداء الخاصة بكل أداة
+   (note) في التولتيب بتاع الصف والزرار، مش سطر ظاهر متكرر.
+5) الأداة المتثبتة بتظهر «متثبتة» مش زرار تثبيت.
 """
 import importlib.util
 import os
@@ -79,12 +81,31 @@ for w in rows:
     name = labels_txt[0] if labels_txt else "?"
     if btns:
         install_btns += 1
-        if HINT not in labels_txt:
-            fails.append("زرار «ثبّت» بتاع «%s» من غير سطر شرح" % name)
+        # الشرح العام بقى مرة واحدة للقسم كله، ومش متكرر تحت كل صف
+        if HINT in labels_txt:
+            fails.append("سطر الشرح متكرر جوه صف «%s» — المفروض مرة واحدة للقسم" % name)
+        # وشرح الأداة نفسها (note) في التولتيب بتاع الزرار والصف
+        row = [it for it in INSTALLERS if it["name"] == name]
+        note = (row[0].get("note") or "") if row else ""
+        tip = btns[0].toolTip()
+        if not tip.strip():
+            fails.append("زرار «ثبّت» بتاع «%s» من غير تولتيب" % name)
+        if note and note not in tip:
+            fails.append("تولتيب زرار «%s» مش فيه شرح الأداة %r: %r" % (name, note, tip))
+        if note and note in labels_txt:
+            fails.append("شرح الأداة ظاهر كسطر جوه صف «%s» — المفروض في التولتيب بس" % name)
+        nm_tips = [l.toolTip() for l in w.findChildren(QLabel)]
+        if note and not any(note in t for t in nm_tips):
+            fails.append("اسم «%s» مش عليه تولتيب فيه شرح الأداة: %r" % (name, nm_tips))
     elif "متثبتة" not in labels_txt and "مش متاحة" not in " ".join(labels_txt):
         fails.append("صف «%s» مش فيه زرار ولا حالة واضحة: %r" % (name, labels_txt))
 if install_btns != 1:
     fails.append("عدد أزرار «ثبّت» %d، والمتوقع 1 (المتاح غير المتثبت)" % install_btns)
+# والشرح ظاهر مرة واحدة فوق القسم
+if HINT not in page.instHint.text():
+    fails.append("شرح القسم مش ظاهر مرة واحدة: %r" % page.instHint.text())
+if not page.instHint.isVisible():
+    fails.append("سطر شرح القسم مش ظاهر")
 
 # 3) الفتح من القايمة
 zn.PORT = 9  # بورت مقفول: أي نداء بيفشل بسرعة ومش محتاجين سيرفر للاختبار
@@ -108,4 +129,4 @@ if fails:
     for f in fails:
         print(" -", f)
     sys.exit(1)
-print("ناجح: «العدة والقدرات» في القايمة، بتفتح من الزرار، وكل «ثبّت» جنبه سطر شرحه")
+print("ناجح: «العدة والقدرات» بتفتح من الزرار، الشرح مرة واحدة فوق القسم، وشرح كل أداة في التولتيب")

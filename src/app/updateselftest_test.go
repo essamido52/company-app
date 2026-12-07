@@ -163,8 +163,8 @@ func TestUpdateSelfTestDownloadsVerifiesAndStages(t *testing.T) {
 	if b, _ := os.ReadFile(exePath); string(b) != "OLD-BACKEND" {
 		t.Fatalf("the running build was modified: %q", b)
 	}
-	// and a swap helper was written next to the install, not run
-	if _, err := os.Stat(install + "-swap.bat"); err != nil {
+	// and a swap helper was written inside the install folder, not run
+	if _, err := os.Stat(filepath.Join(install, "Zaynox-swap.bat")); err != nil {
 		t.Fatalf("swap helper missing: %v", err)
 	}
 }

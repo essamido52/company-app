@@ -43,7 +43,9 @@ app.processEvents()
 sb.sync_nav()
 app.processEvents()
 
-navs = [b for b in sb.findChildren(QPushButton) if b.objectName() == "navBtn"]
+# كل صف قسم بقى له id لاتيني ثابت (nav-...) بدل اسم واحد مشترك: الأتمتة وقارئ
+# الشاشة بيلاقوا الصف بيه، والفحص هنا بيمسكهم كلهم بنفس البادئة
+navs = [b for b in sb.findChildren(QPushButton) if (b.objectName() or "").startswith("nav-")]
 heads = [b for b in sb.findChildren(QPushButton) if b.objectName() == "navGroup"]
 check(len(heads) == 5, "لازم 5 مجموعات، لقيت %d" % len(heads))
 want_n = len(zn.NAV_LABELS)  # العدد من الكود نفسه، مش رقم مكتوب هنا

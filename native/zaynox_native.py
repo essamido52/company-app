@@ -166,13 +166,15 @@ def qss(p):
     #sidebar {{ background: {p['sidebar']}; border-left: 1px solid {p['sidebarBorder']}; }}
     #appName {{ font-size: 21px; font-weight: 700; color: {p['text']}; padding: 4px 0px 8px; }}
     #appSub {{ font-size: 15.5px; font-weight: 600; letter-spacing: 1.5px; color: {p['muted']}; padding-bottom: 4px; }}
-    #navBtn {{
+    /* صفوف القايمة بتتميز بالخاصية navRole، مش بالـobjectName: الـobjectName بقى
+       nav-<slug> للقراءة الآلية، والـQSS مش بيتعلق بيه فكان بيرجع الإطار الافتراضي */
+    QPushButton[navRole="page-tab"] {{
         text-align: right; padding: 9px 10px 13px; border: none; border-radius: 10px;
         min-height: 22px;
         color: {p['muted']}; font-size: 14px; font-weight: 600; background: transparent;
     }}
-    #navBtn:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
-    #navBtn:checked {{ background: {p['accentSoft']}; color: {p['accent']}; }}
+    QPushButton[navRole="page-tab"]:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
+    QPushButton[navRole="page-tab"]:checked {{ background: {p['accentSoft']}; color: {p['accent']}; }}
     #navGroup {{
         text-align: right; padding: 5px 10px 7px; border: none; border-radius: 8px;
         color: {p['muted']}; font-size: 12.5px; font-weight: 700; background: transparent;
@@ -933,6 +935,16 @@ NAV_LABELS = (("home", "الرئيسية"), ("chat", "الشات"),
               ("score", "النتيجة"), ("sett", "الإعدادات"))
 
 
+# اسم لاتيني ثابت لكل قسم في القايمة: الأتمتة (وقارئ الشاشة) بيلاقوا العنصر بالـid
+# من غير ما يعتمدوا على النص العربي اللي ممكن يتغير أو يتقص.
+NAV_SLUGS = {"home": "home", "chat": "chat", "status": "status", "spec": "spec",
+             "plan": "plan", "feat": "features-guide", "docs": "docs", "gates": "gates",
+             "rules": "rules", "err": "lessons", "score": "score", "models": "models",
+             "mkt": "marketing", "mktch": "marketing-channels", "res": "results",
+             "ops": "run", "kit": "kit", "friends": "friends", "owner": "owner",
+             "sett": "settings"}
+
+
 class Sidebar(QWidget):
     def __init__(self, on_nav, on_theme):
         super().__init__()
@@ -979,15 +991,24 @@ class Sidebar(QWidget):
             head.setCheckable(True)
             head.setMinimumHeight(26)
             head.setCursor(Qt.PointingHandCursor)
+            # الأتمتة بتشوف زرار واحد بس في القايمة، فكل صف لازم يبقى له اسم مقروء
+            # وid لاتيني ثابت: بالشكل ده الأداة تدوس عليه وقارئ الشاشة يقول اسمه
+            head.setAccessibleName(gtitle)
+            head.setAccessibleDescription("مجموعة أقسام — بتفتح وتقفل")
+            head.setProperty("navRole", "group")
             head.clicked.connect(lambda _=False, t=gtitle: self.toggle_group(t))
             navLay.addWidget(head)
             items = []
             for key in gkeys:
                 b = QPushButton(labels[key])
-                b.setObjectName("navBtn")
+                b.setObjectName("nav-" + NAV_SLUGS.get(key, key))
                 b.setCheckable(True)
                 b.setMinimumHeight(26)
                 b.setToolTip(labels[key])  # الاسم كامل حتى لو العرض اتضيّق
+                b.setAccessibleName(labels[key])
+                b.setAccessibleDescription("قسم " + labels[key] + " في مجموعة " + gtitle)
+                b.setProperty("navRole", "page-tab")
+                b.setProperty("navKey", key)
                 b.clicked.connect(lambda _=False, k=key: on_nav(k))
                 b.setVisible(False)  # 28: كل المجموعات مقفولة افتراضيًا
                 navLay.addWidget(b)
@@ -1184,7 +1205,7 @@ class Sidebar(QWidget):
                 row -= 2
                 if row <= 28:
                     spacing = 0
-            navw.setStyleSheet("#navBtn { padding: 4px 10px 6px; font-size: 13px; }" if row < 34 else "")
+            navw.setStyleSheet('QPushButton[navRole="page-tab"] { padding: 4px 10px 6px; font-size: 13px; }' if row < 34 else "")
         # العرض بعد ما الخط يتحدد، لأن الخط بيغيّر عرض النص
         self.fit_width()
         lay.setSpacing(spacing)
@@ -3860,6 +3881,10 @@ class KitPage(QWidget):
         t4 = QLabel("مثبّتات الأدوات الخارجية"); t4.setObjectName("cardTitle"); v4.addWidget(t4)
         self.instNote = QLabel("بيقرا…"); self.instNote.setObjectName("projMeta")
         self.instNote.setWordWrap(True); v4.addWidget(self.instNote)
+        # شرح القسم: سطر واحد للقسم كله، مش سطر تحت كل أداة
+        self.instHint = QLabel(""); self.instHint.setObjectName("projMeta")
+        self.instHint.setWordWrap(True); self.instHint.setMinimumWidth(1)
+        self.instHint.hide(); v4.addWidget(self.instHint)
         self.instBox = QVBoxLayout(); self.instBox.setSpacing(4)
         v4.addLayout(self.instBox)
         self.v.addWidget(c4)
@@ -4023,16 +4048,30 @@ class KitPage(QWidget):
             return
         ready = sum(1 for i in installers if i.get("available") and not i.get("installed"))
         self.instNote.setText("%d أداة في الكتالوج · %d متاحة للتثبيت دلوقتي" % (len(installers), ready))
+        # شرح القسم مرة واحدة: قبل كده كان سطر واحد مكرر تحت كل صف من الثمانية
+        if self._hint:
+            self.instHint.setText(self._hint)
+            self.instHint.show()
+        else:
+            self.instHint.hide()
         wide = self.width() >= 700
         for it in installers:
             row = QFrame()
             row.setStyleSheet("QFrame{border-bottom:1px solid %s;}" % zn_card_border())
             name = str(it.get("name") or "")
-            meta_bits = [str(it.get("category") or ""), str(it.get("license") or "")]
-            if it.get("needs_admin"):
-                meta_bits.append("محتاج صلاحية أدمن")
-            meta = " · ".join([b for b in meta_bits if b])
+            # الصف: الاسم والرخصة والزرار والحالة بس. الشرح الخاص بكل أداة
+            # (والتصنيف وصلاحية الأدمن) اتنقلوا للتولتيب، بدل تكرار سطر تحت كل صف
+            meta = str(it.get("license") or "")
             note = str(it.get("note") or "")
+            tip_bits = [name]
+            if note:
+                tip_bits.append(note)
+            cat = str(it.get("category") or "")
+            if cat:
+                tip_bits.append(cat)
+            if it.get("needs_admin"):
+                tip_bits.append("محتاج صلاحية أدمن")
+            row_tip = " — ".join(tip_bits)
             # الزرار وسطر شرحه
             lbl = None  # سطر الحالة (بيتولد بس للأدوات المتاحة للتثبيت)
             act = QWidget()
@@ -4058,7 +4097,7 @@ class KitPage(QWidget):
                 b.setObjectName("ghostBtn")
                 b.setCursor(Qt.PointingHandCursor)
                 b.setMinimumWidth(112)
-                b.setToolTip((self._hint or "ثبّت الأداة دي على الجهاز") + " — " + name)
+                b.setToolTip(row_tip)
                 b.setEnabled(not busy)
                 lbl = QLabel(str(getattr(self, "_inst_status", {}).get(tid, "") or ""))
                 lbl.setObjectName("projMeta")
@@ -4067,13 +4106,6 @@ class KitPage(QWidget):
                 lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
                 b.clicked.connect(lambda _=False, t=tid, l=lbl, bb=b, nm=name: self.install(t, l, bb, nm))
                 al.addWidget(b, 0, Qt.AlignLeft)
-                if self._hint:
-                    hint = QLabel(self._hint)
-                    hint.setObjectName("projMeta")
-                    hint.setWordWrap(True)
-                    hint.setMinimumWidth(1)
-                    hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-                    al.addWidget(hint)
             else:
                 why = QLabel(str(it.get("why") or "مش متاحة"))
                 why.setObjectName("projMeta")
@@ -4087,17 +4119,14 @@ class KitPage(QWidget):
                 nm = QLabel(name)
                 nm.setObjectName("projName")
                 nm.setMinimumWidth(140)
+                nm.setToolTip(row_tip)
                 rl.addWidget(nm)
                 mid = QVBoxLayout()
                 mid.setSpacing(2)
                 ml = QLabel(meta)
                 ml.setObjectName("projMeta")
+                ml.setToolTip(row_tip)
                 mid.addWidget(ml)
-                if note:
-                    nl = QLabel(note)
-                    nl.setObjectName("projMeta")
-                    nl.setWordWrap(True)
-                    mid.addWidget(nl)
                 if lbl is not None:
                     mid.addWidget(lbl)
                 rl.addLayout(mid, 1)
@@ -4111,16 +4140,13 @@ class KitPage(QWidget):
                 nm = QLabel(name)
                 nm.setObjectName("projName")
                 nm.setWordWrap(True)
+                nm.setToolTip(row_tip)
                 rl.addWidget(nm)
                 ml = QLabel(meta)
                 ml.setObjectName("projMeta")
                 ml.setWordWrap(True)
+                ml.setToolTip(row_tip)
                 rl.addWidget(ml)
-                if note:
-                    nl = QLabel(note)
-                    nl.setObjectName("projMeta")
-                    nl.setWordWrap(True)
-                    rl.addWidget(nl)
                 rl.addWidget(act)
                 if lbl is not None:
                     rl.addWidget(lbl)
@@ -4294,11 +4320,12 @@ def fmt_bytes(n):
         n = float(n or 0)
     except Exception:
         n = 0
+    # الوحدة عربي: «B 95» كانت بتطلع مقلوبة في RTL لأن الوحدة لاتينية لوحدها في سطر عربي
     if n >= 1048576:
-        return ("%.1f" % (n / 1048576)).rstrip("0").rstrip(".") + " MB"
+        return ("%.1f" % (n / 1048576)).rstrip("0").rstrip(".") + " ميجابايت"
     if n >= 1024:
-        return str(int(n / 1024)) + " KB"
-    return str(int(n)) + " B"
+        return str(int(n / 1024)) + " كيلوبايت"
+    return str(int(n)) + " بايت"
 
 
 class ResultsPage(QWidget):
@@ -4393,7 +4420,18 @@ class ResultsPage(QWidget):
         stats["_over_limit"] = total_b > warn_mb * 1024 * 1024
         stats["_total_b"] = total_b
         stats = stats or {}
-        self.stFiles.setText("ملفات: " + str(stats.get("files", 0)) + " (مضغوط " + str(stats.get("packed_files", 0)) + ")")
+        # العدّاد بيتحسب من اللي بيتعرض فعلًا: قبل كده كان بيقول «ملفات: 1» وتحتيه
+        # «لسه مفيش ملفات» لأن الملف الوحيد كان لوج داخلي اتشال من القايمة
+        _all = list(files or [])
+        _shown = [f for f in _all if "data/logs" not in str(f.get("path", "")).replace("\\", "/")]
+        _hidden = len(_all) - len(_shown)
+        _packed = int(stats.get("packed_files", 0) or 0)
+        _files_txt = "ملفات: " + str(len(_shown))
+        if _packed:
+            _files_txt += " (منها مضغوط " + str(_packed) + ")"
+        if _hidden:
+            _files_txt += " — فيه " + str(_hidden) + " لوج داخلي مش بيتعرض"
+        self.stFiles.setText(_files_txt)
         self.stSize.setText("الحجم دلوقتي: " + fmt_bytes((stats.get("plain_bytes") or 0) + (stats.get("packed_bytes") or 0)))
         self.stSaved.setText("اتوفر بالضغط: " + fmt_bytes(max(0, stats.get("saved_bytes") or 0)))
         self.stNote.setText(str(stats.get("note", "")))
@@ -4730,6 +4768,13 @@ class OpsPage(QWidget):
 
     def __init__(self):
         super().__init__()
+        self._skMsg = ""   # آخر رسالة استيراد/تفعيل مهارات، بتترجع مع كل إعادة رسم
+        # المعالجات بتتحدد مرة واحدة من MainWindow؛ التصفير في render كان بيمسحها
+        self.on_ab = None
+        self.on_prio = None
+        self.on_skimport = None
+        self.on_sktoggle = None
+        self.on_gwkey = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(30, 26, 30, 22)
         lay.setSpacing(12)
@@ -5098,11 +5143,23 @@ class OpsPage(QWidget):
         skRow.addWidget(self.skCollBox)
         skRow.addWidget(self.skOnBtn)
         skRow.addWidget(self.skOffBtn)
+        # نتيجة الاستيراد جانب الزرار نفسه: تحت في سطر منفصل كانت بره الشاشة،
+        # فالضغط كان بيبان كأنه ماعملش حاجة
+        self.skMsg = QLabel("")
+        self.skMsg.setObjectName("projMeta")
+        self.skMsg.setWordWrap(True)
+        self.skMsg.setMinimumWidth(1)
+        skRow.addWidget(self.skMsg, 1)
         tl.addLayout(skRow)
         self.skLbl = QLabel("")
         self.skLbl.setObjectName("projMeta")
         self.skLbl.setWordWrap(True)
         tl.addWidget(self.skLbl)
+        # الصفحة بتتبني من جديد مع كل render، فالرسالة بتتحفظ في _skMsg وبتترجع هنا:
+        # من غير كده أي إعادة رسم بتمسح نتيجة الاستيراد ويبان الزرار كأنه ماعملش حاجة
+        _sk_keep = getattr(self, "_skMsg", "")
+        if _sk_keep:
+            self.skMsg.setText(_sk_keep)
         gwRow = QHBoxLayout()
         gwRow.setSpacing(8)
         self.gwKeyIn = QLineEdit()
@@ -5128,11 +5185,8 @@ class OpsPage(QWidget):
         self.ghSaveBtn.clicked.connect(lambda: self.on_ghsave and self.on_ghsave(self.ghTokenIn.text().strip()))
         self.ghImportBtn.clicked.connect(lambda: self.on_ghimport and self.on_ghimport(self.ghRepo.text().strip()))
         self.ghExportBtn.clicked.connect(lambda: self.on_ghexport and self.on_ghexport(self.ghRepo.text().strip()))
-        self.on_ab = None
-        self.on_prio = None
-        self.on_skimport = None
-        self.on_sktoggle = None
-        self.on_gwkey = None
+        # ممنوع تصفير المعالجات هنا: الصفحة بتتبني من جديد مع كل render، وده كان
+        # بيمسح اللي MainWindow وصّله، فالزرار (استورد مهارات وغيره) بيبقى ميت
         self.gwSaveBtn.clicked.connect(lambda: self.on_gwkey and self.on_gwkey(self.gwKeyIn.text().strip()))
         self.skImportBtn.clicked.connect(lambda: self.on_skimport and self.on_skimport(self.skRepo.text().strip()))
         self.skOnBtn.clicked.connect(lambda: self.on_sktoggle and self.on_sktoggle(self.skCollBox.currentText(), True))
@@ -5935,6 +5989,24 @@ class MainWindow(QMainWindow):
             if not pg.objectName():
                 pg.setObjectName(key + "Page")
             self.stack.addWidget(pg)
+            # D22: عنوان الصفحة الفرعي كان بيتقص في «الفحوصات» و«النتائج والنسخ» على
+            # بعض المقاسات. سطر مرن بيلتف أحسن من نص بيتقطع.
+            try:
+                for _l in pg.findChildren(QLabel):
+                    if _l.objectName() == "pageSub" and not _l.wordWrap():
+                        _l.setWordWrap(True)
+                        _l.setMinimumWidth(1)
+                # كل زرار في الصفحة له اسم مقروء: قارئ الشاشة والأتمتة يشوفوه،
+                # واللي مش عنده اسم صريح بياخد نصه الظاهر
+                for _b in pg.findChildren(QAbstractButton):
+                    if not _b.accessibleName().strip():
+                        _t = " ".join(_b.text().replace("\u25b8", "").replace("\u25be", "").split())
+                        if _t:
+                            _b.setAccessibleName(_t)
+                        elif _b.toolTip():
+                            _b.setAccessibleName(_b.toolTip())
+            except Exception:
+                pass
         # 66: النافذة كانت بتفتح على أول صفحة اتحطت في الـstack (من غير اسم)
         # بدل الرئيسية.
         self.current_key = "home"
@@ -6642,13 +6714,22 @@ class MainWindow(QMainWindow):
         else:
             self.ops.ghLbl.setText("التصدير فشل: " + str((r or {}).get("error", ""))[:120])
 
+    def _sk_say(self, msg):
+        """رسالة الاستيراد في المكان اللي المستخدم (والفحص) بيشوفه: جانب الزرار.
+
+        مكان واحد بس: قبل كده كانت بتتكتب في سطرين، فالرسالة كانت بتظهر مرتين
+        على الشاشة تحت بعض."""
+        wdg = getattr(self.ops, "skMsg", None)
+        if wdg is not None:
+            wdg.setText(msg)
+            wdg.show()
+        self.ops._skMsg = msg
+
     def skills_import(self, repo):
         if not repo:
-            self.ops.skLbl.setText("اكتب owner/name")
-            self.ops._skMsg = "اكتب owner/name"
+            self._sk_say("مفيش استيراد: خانة المستودع فاضية — اكتب owner/name الأول")
             return
-        self.ops.skLbl.setText("بستورد… ممكن ياخد شوية")
-        self.ops._skMsg = "بستورد… ممكن ياخد شوية"
+        self._sk_say("بستورد… ممكن ياخد شوية")
         r = api("/api/skills/import", {"repo": repo}, timeout=240)
         if r and r.get("ok"):
             msg = "%d مهارة جديدة من %s، الرخصة: %s، متوقفة لحد ما تفعّلها" % (
@@ -6657,18 +6738,24 @@ class MainWindow(QMainWindow):
             msg = "الاستيراد فشل: " + str((r or {}).get("error", ""))[:120]
         self.refresh_skills()
         # النص بيتكتب بعد إعادة الرسم، وإلا الصفحة الجديدة بتمسحه فيبان الزرار كأنه ماعملش حاجة
-        self.ops._skMsg = msg
-        self.ops.skLbl.setText(msg)
+        self._sk_say(msg)
 
     def skills_toggle(self, coll, enabled):
         if not coll:
-            self.ops.skLbl.setText("اختار مجموعة الأول")
+            # الرسالة بتقول الفعل نفسه: «فعّل» و«وقّف» كانوا بيكتبوا نفس الجملة،
+            # فالدوسة التانية كانت بتبان كأنها ماعملتش حاجة
+            self._sk_say("اختار مجموعة الأول قبل ما تفعّلها" if enabled
+                         else "اختار مجموعة الأول قبل ما توقفها")
             return
         r = api("/api/skills/toggle", {"collection": coll, "enabled": enabled}, timeout=20)
+        # الرسالة بتقول الفعل: «فعّل» و«وقّف» على نفس المجموعة كانوا بيكتبوا نفس
+        # السطر، فالدوسة التانية كانت بتبان كأنها ماعملتش حاجة
+        verb = "اتفعّلت" if enabled else "اتوقفت"
         if r and r.get("ok"):
-            self.ops.skLbl.setText("اتغيرت %s مهارة في %s" % (r.get("changed"), coll))
+            self.ops.skLbl.setText("%s %s مهارة في %s" % (verb, r.get("changed"), coll))
         else:
-            self.ops.skLbl.setText("التغيير فشل: " + str((r or {}).get("error", ""))[:80])
+            self.ops.skLbl.setText(("التفعيل فشل: " if enabled else "الإيقاف فشل: ")
+                                   + str((r or {}).get("error", ""))[:80])
         self.refresh_skills()
 
     def save_gateway_key(self, key):

@@ -92,7 +92,8 @@ func TestStagedSwapRetriesWithLabelVersions(t *testing.T) {
 	exePathFn = func() (string, error) { return exe, nil }
 	defer func() { exePathFn = oldExe }()
 	staging := install + ".new"
-	os.MkdirAll(staging, 0o755)
+	os.MkdirAll(filepath.Join(staging, "_internal"), 0o755)
+	os.WriteFile(filepath.Join(staging, "_internal", "zaynox-backend.exe"), []byte("new"), 0o755)
 	os.WriteFile(filepath.Join(staging, stagedVersionFile), []byte("native-win-74"), 0o644)
 	spawned := 0
 	oldSpawn := spawnDetachedFn
@@ -136,5 +137,87 @@ func TestStaleStagingIsNotRetried(t *testing.T) {
 	g.reconcileInstall()
 	if spawned != 0 {
 		t.Fatalf("an equal version must not be swapped again, spawns=%d", spawned)
+	}
+}
+
+// The swap must be retried on a start that has no hand-off recorded: a fresh install,
+// cleared state, or a swap that failed before the flag was written. Before, an empty
+// appliedVersion returned immediately and the finished bundle was never tried again.
+func TestStagedSwapRetriedWithoutHandoffFlag(t *testing.T) {
+	oldV := Version
+	Version = "native-win-65"
+	defer func() { Version = oldV }()
+
+	g, err := newTestGateway(t, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	install := filepath.Join(root, "Zaynox")
+	os.MkdirAll(filepath.Join(install, "_internal"), 0o755)
+	exe := filepath.Join(install, "_internal", "zaynox-backend.exe")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	oldExe := exePathFn
+	exePathFn = func() (string, error) { return exe, nil }
+	defer func() { exePathFn = oldExe }()
+	var spawned []string
+	oldSpawn := spawnDetachedFn
+	spawnDetachedFn = func(script string) error { spawned = append(spawned, script); return nil }
+	defer func() { spawnDetachedFn = oldSpawn }()
+
+	// (أ) staged bundle with a different label and no hand-off flag at all
+	staging := install + ".new"
+	os.MkdirAll(filepath.Join(staging, "_internal"), 0o755)
+	os.WriteFile(filepath.Join(staging, "_internal", "zaynox-backend.exe"), []byte("new"), 0o755)
+	os.WriteFile(filepath.Join(staging, stagedVersionFile), []byte("native-win-74"), 0o644)
+	g.appliedVersion = ""
+	g.reconcileInstall()
+	if len(spawned) != 1 {
+		t.Fatalf("a staged bundle must be tried even without the hand-off flag, spawns=%d", len(spawned))
+	}
+	g.mu.Lock()
+	tries, line := g.swapTries, g.lastApply
+	g.mu.Unlock()
+	if tries != 1 || !strings.Contains(line, "بيحاول") {
+		t.Fatalf("the attempt must be recorded: tries=%d line=%q", tries, line)
+	}
+
+	// (ب) a broken bundle (no exe inside) is ignored and removed, no helper is started
+	os.RemoveAll(staging)
+	os.MkdirAll(filepath.Join(staging, "_internal"), 0o755)
+	os.WriteFile(filepath.Join(staging, stagedVersionFile), []byte("native-win-80"), 0o644)
+	before := len(spawned)
+	g.appliedVersion = ""
+	g.reconcileInstall()
+	if len(spawned) != before {
+		t.Fatalf("a bundle without the exe must not start a helper, spawns=%d", len(spawned))
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("a broken staged bundle must be removed, stat err=%v", err)
+	}
+
+	// (ج) after three attempts it stops, says so, and does not try again in this session
+	os.MkdirAll(filepath.Join(staging, "_internal"), 0o755)
+	os.WriteFile(filepath.Join(staging, "_internal", "zaynox-backend.exe"), []byte("new"), 0o755)
+	os.WriteFile(filepath.Join(staging, stagedVersionFile), []byte("native-win-80"), 0o644)
+	g.mu.Lock()
+	g.swapTries = 3
+	g.appliedVersion = ""
+	g.mu.Unlock()
+	before = len(spawned)
+	g.reconcileInstall()
+	if len(spawned) != before {
+		t.Fatalf("no attempt is allowed past the cap, spawns=%d", len(spawned))
+	}
+	g.appliedVersion = "native-win-80"
+	g.reconcileInstall()
+	if len(spawned) != before {
+		t.Fatalf("still no attempt past the cap, spawns=%d", len(spawned))
+	}
+	g.mu.Lock()
+	line = g.lastApply
+	g.mu.Unlock()
+	if !strings.Contains(line, "فشل التبديل") {
+		t.Fatalf("after the cap the panel must say the swap failed plainly: %q", line)
 	}
 }

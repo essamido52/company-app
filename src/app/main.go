@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -191,19 +192,61 @@ func (g *Gateway) Close() error {
 	return first
 }
 
+// saveState writes the state file without dropping what another writer put there.
+//
+// It used to overwrite the file with this process's own view. A hand-off written into
+// state.json by anything else while the app was running (the swap test does exactly
+// that) was wiped by the next save, so the next start had nothing to act on: no attempt,
+// no swap helper, no log line, and the evidence gone. Now the write is a read-modify-
+// write: keys this process does not set are kept, and the hand-off keys stay on disk
+// until this process has actually consumed them.
 func (g *Gateway) saveState() {
 	g.mu.Lock()
 	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, AppliedVersion: g.appliedVersion, AppliedAt: g.appliedAt, SwapTries: g.swapTries, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}
-	err := writeJSON(g.P.State(), p)
+	consumed := g.handoffConsumed
+	path := g.P.State()
 	g.mu.Unlock()
-	_ = err
+	err := writeJSON(path, mergeStateFile(path, p, consumed))
+	if err != nil {
+		g.updateLog("state write failed: " + path + ": " + err.Error())
+	}
+}
+
+// mergeStateFile keeps every key the new value does not set, so a field written by
+// another process (or by a later version) survives this save. Hand-off keys are dropped
+// only after this process has consumed them.
+func mergeStateFile(path string, p persisted, handoffConsumed bool) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	if b, err := json.Marshal(p); err == nil {
+		_ = json.Unmarshal(b, &out)
+	}
+	var old map[string]json.RawMessage
+	if readJSON(path, &old) == nil {
+		for k, v := range old {
+			if _, ok := out[k]; !ok {
+				out[k] = v
+			}
+		}
+	}
+	if handoffConsumed {
+		delete(out, "applied_version")
+		delete(out, "applied_at")
+	}
+	return out
 }
 
 func (g *Gateway) loadState() {
 	var p persisted
-	if readJSON(g.P.State(), &p) != nil {
+	if err := readJSON(g.P.State(), &p); err != nil {
+		// naming the path is the difference between "nothing to do" and "read the wrong
+		// file": a hand-off in another folder looks exactly like no hand-off at all
+		g.updateLog("state read failed: " + g.P.State() + ": " + err.Error())
+		// no hand-off to read, but a staged bundle may still be sitting on disk: the
+		// retry must not depend on this file existing at all
+		g.reconcileInstall()
 		return
 	}
+	g.updateLog("state read: " + g.P.State() + " (applied=" + p.AppliedVersion + " swap_tries=" + fmt.Sprint(p.SwapTries) + ")")
 	now := g.now()
 	if p.PaidBlocked != nil {
 		g.paidBlocked = p.PaidBlocked
@@ -237,11 +280,22 @@ func (g *Gateway) loadState() {
 // actually running. Without it the panel kept showing the failure from before the swap
 // long after the install had worked, which is the same lie in the other direction.
 func (g *Gateway) reconcileInstall() {
-	if g.appliedVersion == "" {
-		return
-	}
 	was, at := g.appliedVersion, g.appliedAt
 	g.appliedVersion, g.appliedAt = "", time.Time{}
+	if was != "" {
+		g.handoffConsumed = true
+	}
+	// A staged bundle on disk is worth a try even when this start has no hand-off
+	// recorded. Before, an empty appliedVersion returned here, so a machine that lost
+	// the flag (or whose swap failed before the flag was written) tried the swap exactly
+	// once and then never again, with the finished bundle sitting right there.
+	if was == "" {
+		if g.retryStagedSwap() {
+			g.retryLine()
+			return
+		}
+		return
+	}
 	if was == Version {
 		g.swapTries = 0
 		if at.IsZero() {
@@ -252,10 +306,7 @@ func (g *Gateway) reconcileInstall() {
 	} else if g.retryStagedSwap() {
 		// the staged bundle is still on disk and this build is older: run the helper
 		// again instead of leaving the update lost until the owner does something
-		g.swapTries++
-		g.lastApply = "التحديث لسه متجهّز — بيحاول يبدّل تاني لوحده (محاولة " + fmt.Sprint(g.swapTries) + " من 3)"
-		g.lastApplyAt = g.now()
-		g.updateLog("retrying the staged swap (attempt " + fmt.Sprint(g.swapTries) + ")")
+		g.retryLine()
 	} else {
 		// The swap was handed off but this process came up on the OLD build. Saying
 		// nothing here left the panel showing "اتثبت <new>" from before the exit,
@@ -270,15 +321,26 @@ func (g *Gateway) reconcileInstall() {
 	g.saveState()
 }
 
+// retryLine records one more attempt on the panel and in the log.
+func (g *Gateway) retryLine() {
+	g.swapTries++
+	g.lastApply = "التحديث لسه متجهّز — بيحاول يبدّل تاني لوحده (محاولة " + fmt.Sprint(g.swapTries) + " من 3)"
+	g.lastApplyAt = g.now()
+	g.updateLog("retrying the staged swap (attempt " + fmt.Sprint(g.swapTries) + ")")
+	g.saveState()
+}
+
 // retryStagedSwap puts the staged bundle in place again when this build is still older
 // than what was staged. A swap that failed once used to lose the update until the owner
 // did something by hand; now every start tries again, up to three times, and then says so.
 func (g *Gateway) retryStagedSwap() bool {
 	if g.swapTries >= 3 {
+		g.updateLog("retry skipped: the three attempts are used up")
 		return false
 	}
 	exe, err := exePathFn()
 	if err != nil || exe == "" {
+		g.updateLog("retry skipped: the running exe path is unknown")
 		return false
 	}
 	dir := filepath.Dir(exe)
@@ -288,15 +350,31 @@ func (g *Gateway) retryStagedSwap() bool {
 	staging := dir + ".new"
 	latest, err := os.ReadFile(filepath.Join(staging, stagedVersionFile))
 	if err != nil {
+		// naming the path is the whole point: a bundle in another folder, or one without
+		// its version label, looks exactly like "nothing staged" from the outside
+		g.updateLog("retry skipped: no staged bundle at " + filepath.Join(staging, stagedVersionFile) + ": " + err.Error())
 		return false
 	}
 	// any staged bundle that is not this build is worth another try: version labels are
 	// not always semver (native-win-74, 0.12.74), so an equality check is the honest one
 	// and the three-attempt cap is what stops a loop
 	staged := strings.TrimSpace(string(latest))
-	if staged == "" || staged == Version {
+	if staged == "" {
+		// an unreadable label cannot be trusted: drop the bundle and keep running
+		g.dropStaged(staging, "لابل النسخة مش مقروء")
 		return false
 	}
+	if staged == Version {
+		g.updateLog("retry skipped: the staged bundle is this running build (" + staged + ")")
+		return false
+	}
+	// a staged bundle without the running exe can never be swapped in: drop it
+	// instead of starting a helper that is bound to fail
+	if !stagedHasFile(staging, filepath.Base(exe)) {
+		g.dropStaged(staging, "ناقص "+filepath.Base(exe))
+		return false
+	}
+	g.updateLog("retrying the staged swap: bundle " + staged + " at " + staging)
 	script, err := writeSwapScript(dir, staging, exe)
 	if err != nil {
 		g.updateLog("retry: could not write the swap helper: " + err.Error())
@@ -307,6 +385,33 @@ func (g *Gateway) retryStagedSwap() bool {
 		return false
 	}
 	return true
+}
+
+// dropStaged removes a staged bundle that cannot be swapped in, so every later start
+// stops looking at it. The program keeps running: this never closes anything.
+func (g *Gateway) dropStaged(staging, why string) {
+	if err := os.RemoveAll(staging); err != nil {
+		g.updateLog("staged bundle ignored (" + why + "): " + err.Error())
+		return
+	}
+	g.updateLog("staged bundle removed (" + why + "): " + staging)
+}
+
+// stagedHasFile reports whether name sits anywhere inside the staged bundle, so a bundle
+// that is missing the running exe is recognised before a helper is started for it.
+func stagedHasFile(dir, name string) bool {
+	found := false
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if strings.EqualFold(d.Name(), name) {
+			found = true
+			return io.EOF
+		}
+		return nil
+	})
+	return found
 }
 
 // swapLogHint names the swap helper's log for the running install, so a failed

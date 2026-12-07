@@ -22,7 +22,11 @@ page = zn.OpsPage()
 page.resize(1044, 740)
 page.show()
 
-for st in ("failed", "error", "idle", "done", "running", "something_new_from_server"):
+KNOWN = ("running", "working", "done", "idle", "pending", "waiting", "queued",
+         "blocked", "paused", "stopped", "failed", "error", "paused_for_budget")
+UNKNOWN = ("something_new_from_server", "", "FAILED", "failed ", "غير معروف")
+
+for st in KNOWN + UNKNOWN:
     page.render({}, "now", {"state": {"status": st}}, [], [], {})
     app.processEvents()
     pill = page.statePill
@@ -32,8 +36,10 @@ for st in ("failed", "error", "idle", "done", "running", "something_new_from_ser
     txt = pill.text()
     if LATIN.search(txt):
         fails.append("الحالة %s بتظهر إنجليزي: %r" % (st, txt))
-    if st == "something_new_from_server" and "غير معروفة" not in txt:
-        fails.append("الحالة المجهولة لازم تقول «حالة غير معروفة»: %r" % txt)
+    if st in UNKNOWN and "غير معروفة" not in txt:
+        fails.append("الحالة المجهولة %r لازم تقول «حالة غير معروفة»: %r" % (st, txt))
+    if st in KNOWN and "غير معروفة" in txt:
+        fails.append("الحالة المعروفة %r ليها مقابل عربي ومكانش لازم تقع على الاحتياطي" % (st,))
     if st == "failed" and "فشل" not in txt:
         fails.append("failed لازم تبقى «فشل»: %r" % txt)
 

@@ -1320,7 +1320,7 @@ func swapCmdLine(script string) string {
 var exitFn = os.Exit
 
 // stageNativeUpdate extracts the bundle zip into <install>.new and writes the swap
-// script <install>-swap.bat next to it. Returns the script path.
+// script <install>/Zaynox-swap.bat inside it. Returns the script path.
 func stageNativeUpdate(zb []byte, exePath, latest string) (string, error) {
 	return stageNativeZip(bytes.NewReader(zb), int64(len(zb)), exePath, latest)
 }
@@ -1464,7 +1464,8 @@ func stageNativeZip(r io.ReaderAt, size int64, exePath, latest string) (string, 
 func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	prev := installDir + ".prev"
 	shell := filepath.Join(installDir, "Zaynox.exe")
-	bat := installDir + "-swap.bat"
+	// the helper goes inside the install folder, where the swap test looks for it
+	bat := filepath.Join(installDir, "Zaynox-swap.bat")
 	swapLog := swapLogPath(installDir)
 	pid, ppid := fmt.Sprint(os.Getpid()), fmt.Sprint(os.Getppid())
 	logq := "\"" + swapLog + "\""
