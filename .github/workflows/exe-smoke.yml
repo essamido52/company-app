@@ -418,8 +418,8 @@ jobs:
       SMOKE_RUN_ID: '47923313907'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-78'
-      TESTVER: 'native-win-78-test'
+      ORIGVER: 'native-win-79'
+      TESTVER: 'native-win-79-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -628,7 +628,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-swap-${{ github.event.inputs.release_tag || 'native-win-78' }}
+          name: exe-swap-${{ github.event.inputs.release_tag || 'native-win-79' }}
           path: |
             C:\zay test\Zaynox-swap.log
             C:\zay test\Zaynox-update.log
