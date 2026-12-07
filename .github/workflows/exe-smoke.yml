@@ -157,10 +157,6 @@ jobs:
               "shot $name -> $path ($((Get-Item $path).Length) bytes) at ${ww}x${hh}"
             }
             Shot '00-start'
-            $navOffset = $null
-            $anchor = HighlightCenterY
-            $firstY = RowY 'الرئيسية'
-            if (($null -ne $anchor) -and ($null -ne $firstY)) { $navOffset = $anchor - $firstY; "nav anchor: selected row at $anchor, dump y $firstY, offset $navOffset" } else { "nav anchor: not measured (highlight $anchor, dump y $firstY)" }
 
             $root = $null; $buttons = @()
             try {
@@ -310,6 +306,10 @@ jobs:
               "window asked for ${width}x${height}, got $($rr.Right - $rr.Left)x$($rr.Bottom - $rr.Top)"
             }
             # the two widths a real user has, and the pages this build changed
+            $navOffset = $null
+            $anchor = HighlightCenterY
+            $firstY = RowY 'الرئيسية'
+            if (($null -ne $anchor) -and ($null -ne $firstY)) { $navOffset = $anchor - $firstY; "nav anchor: selected row at $anchor, dump y $firstY, offset $navOffset" } else { "nav anchor: not measured (highlight $anchor, dump y $firstY)" }
             $navFail = @()
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
               ResizeW $sz.w $sz.h
