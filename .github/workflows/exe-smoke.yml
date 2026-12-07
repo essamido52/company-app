@@ -181,6 +181,29 @@ jobs:
               "nav '$name': no invoke and no rectangle"
               return $false
             }
+            # the Qt window exposes almost nothing to UI Automation (one button), so the rows are
+            # clicked by the geometry the window itself writes into layout-debug-nav.txt.
+            $navDump = Join-Path $home2 'layout-debug-nav.txt'
+            function RowY([string]$label) {
+              foreach ($f in @($navDump, (Join-Path $env:RUNNER_TEMP 'layout-debug-nav.txt'))) {
+                if (-not (Test-Path $f)) { continue }
+                foreach ($line in (Get-Content $f -Encoding UTF8)) {
+                  if ($line -notlike "*$label*") { continue }
+                  $my = [regex]::Match($line, '(?:^|[^a-zA-Z])y\s*[=:]\s*(-?\d+)')
+                  if ($my.Success) { return [int]$my.Groups[1].Value }
+                  $nums = [regex]::Matches($line, '-?\d+') | ForEach-Object { [int]$_.Value }
+                  if ($nums.Count -ge 2) { return $nums[$nums.Count - 1] }
+                }
+              }
+              return $null
+            }
+            function NavLabel([string]$label) {
+              $y = RowY $label
+              if ($null -eq $y) { "nav '$label': no row in the dump"; return $false }
+              Nav $y
+              "nav '$label': clicked at y=$y"
+              return $true
+            }
             function ResizeW([int]$width, [int]$height) {
               [void][W]::ShowWindow($h, 9)
               [void][W]::SetWindowPos($h, [IntPtr]::Zero, $r.Left, $r.Top, $width, $height, 0x0004)
@@ -194,15 +217,15 @@ jobs:
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
               ResizeW $sz.w $sz.h
               $tag = "w$($sz.w)"
-              [void](ClickName 'الشغل اليومي')
-              [void](ClickName 'الشات')
+              NavLabel 'الشغل اليومي' | Out-Null
+              NavLabel 'الشات' | Out-Null
               Shot "$tag-chat"
-              [void](ClickName 'الإدارة')
-              [void](ClickName 'قنوات التسويق')
+              NavLabel 'الإدارة' | Out-Null
+              NavLabel 'قنوات التسويق' | Out-Null
               Shot "$tag-marketing-channels"
-              [void](ClickName 'الموديلات')
+              NavLabel 'الموديلات' | Out-Null
               Shot "$tag-models"
-              [void](ClickName 'الإدارة')
+              NavLabel 'الإدارة' | Out-Null
             }
             "SHOTS_DONE"
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
