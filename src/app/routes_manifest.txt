@@ -73,6 +73,9 @@
 /api/d/mktchannels/check
 /api/d/mktchannels/generate
 /api/d/mktchannels/publish
+/api/d/mktchannels/save
+/api/d/mktchannels/state
+/api/d/mktchannels/test
 /api/d/msgtime
 /api/d/msgtime/set
 /api/d/personas
@@ -337,9 +340,9 @@
 /api/specialize/recommend
 /api/specialize/record
 /api/specialize/stats
+/api/speech/model
 /api/speech/support
 /api/speech/transcribe
-/api/speech/model
 /api/status
 /api/store/export
 /api/store/list

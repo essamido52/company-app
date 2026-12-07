@@ -69,8 +69,13 @@ func TestTheNativeMicButtonIsAlwaysThereAndSaysWhenItCannotListen(t *testing.T) 
 	if !strings.Contains(chat, "self.micBtn.clicked.connect(self.mic_press)") {
 		t.Fatalf("زرار المايك مش متوصّل بحاجة")
 	}
-	if !strings.Contains(chat, `QPushButton("🎤 مايك")`) {
-		t.Fatalf("الزرار لازم يبقى مكتوب عليه «مايك» بالحروف، مش رمز بس (الرمز بيتطلع مربع على أنظمة مفيهاش خط الإيموجي)")
+	// الرمز «🎤» اتشال بقصد: مش موجود في خط ويندوز، فكان بيطلع مربع فاضي جنب الكلمة.
+	// القرار نهائي — الكلمة لوحدها هي اللي تتوقعها هنا، ومترجّعش الرمز تاني.
+	if !strings.Contains(chat, `QPushButton("مايك")`) {
+		t.Fatalf("الزرار لازم يبقى مكتوب عليه «مايك» بالحروف، من غير أي رمز إيموجي (الرمز بيطلع مربع على ويندوز)")
+	}
+	if strings.Contains(chat, `QPushButton("🎤 مايك")`) {
+		t.Fatalf("الرمز «🎤» اترجّع للزرار — مش موجود في خط ويندوز وبيطلع مربع فاضي")
 	}
 	if strings.Contains(chat, "micBtn.setVisible(False)") || strings.Contains(chat, "micBtn.hide()") {
 		t.Fatalf("الزرار ما يختفيش: لازم يظهر دايماً ويقول إن الميزة مش مدعومة")
