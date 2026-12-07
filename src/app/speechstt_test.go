@@ -97,3 +97,75 @@ func TestTheNativeShellRecordsAndPostsToTheEngine(t *testing.T) {
 		}
 	}
 }
+
+// المايك بيتبني في باندل ويندوز، ومحرك الصوت لازم يبقى جوه الباندل وجوه الـzip. الملفات
+// اللي بتتبني فعلاً هي اللي في الشجرة (scripts والـworkflow)، مش نسخ جانبية على الجنب:
+// مرة اتحرر ملف بناء مش موجود في التار، والنتيجة كانت باندل من غير QtMultimedia.
+func TestTheNativeBuildShipsQtMultimediaInsideTheBundleAndTheZip(t *testing.T) {
+	scripts := filepath.Join("..", "..", "src", "scripts")
+	ps1 := filepath.Join(scripts, "build-native-windows.ps1")
+	// GitHub runs the workflow at the REPO ROOT, not src/.github: that path never existed
+	// in the repo, so a copy there was a ghost that could be edited with no effect.
+	yml := filepath.Join("..", "..", ".github", "workflows", "build-native-windows.yml")
+	for _, f := range []string{ps1, yml, filepath.Join(scripts, "build-native.bat"), filepath.Join(scripts, "build-native.sh")} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("ملف البناء لازم يبقى في الشجرة اللي بتتبعت: %v", err)
+		}
+		src := string(b)
+		for _, ln := range strings.Split(src, "\n") {
+			if strings.Contains(ln, "QtMultimedia") && strings.Contains(ln, "exclude") {
+				t.Fatalf("%s لسه بيستبعد QtMultimedia من الباندل: %s", filepath.Base(f), strings.TrimSpace(ln))
+			}
+			if strings.Contains(ln, "QtMultimedia") && (strings.Contains(ln, "del /q") || strings.Contains(ln, "libQt6")) {
+				t.Fatalf("%s بيمسح ملفات QtMultimedia بعد البناء: %s", filepath.Base(f), strings.TrimSpace(ln))
+			}
+		}
+	}
+
+	b, err := os.ReadFile(ps1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps := string(b)
+	for _, want := range []string{
+		"the bundle has no QtMultimedia",
+		"the zip has no QtMultimedia",
+		"*mediaplugin.dll",
+	} {
+		if !strings.Contains(ps, want) {
+			t.Fatalf("بناء الباندل لازم يتأكد إن QtMultimedia جوه الباندل وجوه الـzip، ناقص %q", want)
+		}
+	}
+	by, err := os.ReadFile(yml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(by), "the bundle has no QtMultimedia") || !strings.Contains(string(by), "the zip has no QtMultimedia") {
+		t.Fatalf("الـworkflow لازم يتأكد من الاتنين قبل ما يرفع الأرتيفاكت")
+	}
+	// QtMultimedia comes with PySide6-Addons, not always with Essentials: both build paths
+	// must install it by name instead of assuming, and say so when it cannot be installed.
+	for _, f := range []string{ps1, yml} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		if !strings.Contains(src, "PySide6-Addons") || !strings.Contains(src, "import PySide6.QtMultimedia") {
+			t.Fatalf("%s لازم يتأكد من PySide6.QtMultimedia ويسمّي PySide6-Addons لو ناقص", filepath.Base(f))
+		}
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", "src", ".github")); err == nil {
+		t.Fatalf("src/.github مش موجود في الريبو، والنسخة اللي فيه بتتعدّل ومبتأثرش على أي حاجة")
+	}
+	for _, w := range []string{filepath.Join(scripts, "build-native.bat"), filepath.Join(scripts, "build-native.sh")} {
+		wb, err := os.ReadFile(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(wb), "build-native-windows.ps1") {
+			t.Fatalf("%s لازم ينادي نفس الوصفة، مش وصفة تانية", filepath.Base(w))
+		}
+	}
+}
