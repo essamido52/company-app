@@ -161,6 +161,12 @@ def qss(p):
     }}
     #navBtn:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
     #navBtn:checked {{ background: {p['accentSoft']}; color: {p['accent']}; }}
+    #navGroup {{
+        text-align: right; padding: 5px 10px 7px; border: none; border-radius: 8px;
+        color: {p['muted']}; font-size: 12.5px; font-weight: 700; background: transparent;
+    }}
+    #navGroup:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
+    #navGroup:checked {{ color: {p['accent']}; }}
     #sideCaption {{ color: {p['muted']}; font-size: 12.5px; padding: 4px 6px; }}
 
     #pageTitle {{ font-size: 22px; font-weight: 700; color: {p['text']}; }}
@@ -697,6 +703,24 @@ class Pill(QLabel):
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
 
+# 28: 16 قسم في 5 مجموعات، كل مجموعة بتتفتح وتتقفل لوحدها (مفيش إقصاء).
+NAV_GROUPS = (
+    ("الشغل اليومي", ("home", "chat", "status")),
+    ("المشروع", ("spec", "plan", "feat")),
+    ("الجودة", ("gates", "rules", "err")),
+    ("الإدارة", ("models", "mkt", "res", "ops")),
+    ("الحساب", ("friends", "owner", "sett")),
+)
+NAV_LABELS = (("home", "الرئيسية"), ("chat", "الشات"),
+              ("spec", "المواصفات"), ("plan", "الخطة"),
+              ("models", "الموديلات"), ("gates", "الفحوصات"),
+              ("rules", "القواعد"), ("mkt", "التسويق"),
+              ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
+              ("ops", "التشغيل"), ("friends", "الأصدقاء"),
+              ("owner", "المالك"), ("status", "الحالة"),
+              ("feat", "كل الميزات"), ("sett", "الإعدادات"))
+
+
 class Sidebar(QWidget):
     def __init__(self, on_nav, on_theme):
         super().__init__()
@@ -735,26 +759,32 @@ class Sidebar(QWidget):
         navLay.setContentsMargins(0, 0, 0, 0)
         navLay.setSpacing(2)
         self.nav = {}
-        for key, label in (("home", "الرئيسية"), ("chat", "الشات"),
-                           ("spec", "المواصفات"), ("plan", "الخطة"),
-                           ("models", "الموديلات"), ("gates", "الفحوصات"),
-                           ("rules", "القواعد"), ("mkt", "التسويق"),
-                           ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
-                           ("ops", "التشغيل"), ("friends", "الأصدقاء"),
-                           ("owner", "المالك"), ("status", "الحالة"),
-                           ("feat", "كل الميزات"),
-                           ("sett", "الإعدادات")):
-            b = QPushButton(label)
-            b.setObjectName("navBtn")
-            b.setCheckable(True)
-            b.setMinimumHeight(34)  # 22: ممنوع يتعصر لصفر لما النافذة تبقى قصيرة
-            b.clicked.connect(lambda _=False, k=key: on_nav(k))
-            navLay.addWidget(b)
-            self.nav[key] = b
+        self.groups = {}
+        labels = dict(NAV_LABELS)
+        for gtitle, gkeys in NAV_GROUPS:
+            head = QPushButton("\u25b8 " + gtitle)
+            head.setObjectName("navGroup")
+            head.setCheckable(True)
+            head.setMinimumHeight(26)
+            head.setCursor(Qt.PointingHandCursor)
+            head.clicked.connect(lambda _=False, t=gtitle: self.toggle_group(t))
+            navLay.addWidget(head)
+            items = []
+            for key in gkeys:
+                b = QPushButton(labels[key])
+                b.setObjectName("navBtn")
+                b.setCheckable(True)
+                b.setMinimumHeight(26)
+                b.clicked.connect(lambda _=False, k=key: on_nav(k))
+                b.setVisible(False)  # 28: كل المجموعات مقفولة افتراضيًا
+                navLay.addWidget(b)
+                self.nav[key] = b
+                items.append(b)
+            self.groups[gtitle] = {"head": head, "items": items, "keys": tuple(gkeys)}
         navLay.addStretch(1)
         # 22: من غير الحد ده QScrollArea بتضغط الأزرار بدل ما تعمل scroll، فتلات أقسام
         # بتختفي تماماً عند 900×620. الحد بيخلي القايمة تتحرك بدل ما تتقطع.
-        navw.setMinimumHeight(navLay.sizeHint().height())
+        # 28: الارتفاع بيتحسب في sync_nav من الـviewport بعد ما الثيم يتطبق
         self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -787,11 +817,27 @@ class Sidebar(QWidget):
         navLay.addWidget(self.verLbl)
         self.sync_nav()
 
+    def toggle_group(self, title, force=None):
+        """28: بتفتح وتقفل مجموعتها بس. مفيش مجموعة بتقفل التانية."""
+        g = self.groups.get(title)
+        if not g:
+            return
+        want = (not g["head"].isChecked()) if force is None else bool(force)
+        g["head"].setChecked(want)
+        g["head"].setText(("\u25be " if want else "\u25b8 ") + title)
+        for b in g["items"]:
+            b.setVisible(want)
+        self.sync_nav()
+
+    def open_groups(self):
+        return [t for t, g in self.groups.items() if g["head"].isChecked()]
+
     def sync_nav(self):
         """الحد الأدنى لارتفاع القايمة من الطول الحقيقي للأزرار بعد الثيم.
 
         من غيرها الأزرار بتتعصر فوق بعض (كانت 216×8 تراكب لكل زرار) لأن
         sizeHint وقت البناء أصغر من الطول بعد ما الـQSS يتطبق.
+        28: وطول الصف بيتحسب من ارتفاع العرض الفعلي، مش رقم ثابت.
         """
         if not self.nav:
             return
@@ -799,8 +845,33 @@ class Sidebar(QWidget):
         lay = navw.layout()
         if lay is None:
             return
+        try:
+            avail = self.scroll.viewport().height()
+        except Exception:
+            avail = 0
+        footer = 0
+        for wdg in (self.themeCap, self.themeBox, self.verLbl):
+            footer += max(wdg.height(), wdg.minimumHeight())
+        n_head = len(self.groups)
+        n_open = sum(len(g["items"]) for g in self.groups.values() if g["head"].isChecked())
+        head_h = 26
+        row = 34
+        spacing = 2
+        if avail > 0:
+            room = avail - footer - 16
+            # 28: صغّر الصف (وبعده المسافات) لحد ما المفتوح كله يبان، بحد أدنى 24
+            while row > 24 and n_head * head_h + n_open * row + spacing * (n_head + n_open - 1) > room:
+                row -= 2
+                if row <= 28:
+                    spacing = 0
+            navw.setStyleSheet("#navBtn { padding: 4px 10px 6px; font-size: 13px; }" if row < 34 else "")
+        lay.setSpacing(spacing)
+        for g in self.groups.values():
+            g["head"].setFixedHeight(head_h)
+            for b in g["items"]:
+                b.setFixedHeight(row)
         lay.activate()
-        need = lay.sizeHint().height()  # الأزرار + الفوتر (الثيم) اللي بقى جوه نفس العمود
+        need = lay.sizeHint().height()
         navw.setMinimumHeight(need)
 
     def set_active(self, key):
@@ -3841,7 +3912,8 @@ def auto_tooltips(root):
 FEATURE_CARDS = (
 
         # (المعرّف، العنوان، المسار، طريقة النداء، حقل الإدخال، تلميح الحقل)
-        ("M01", "كل الميزات", "/api/features", "GET", "", ""),
+        # DUP/feat: العنوان الداخلي مايكررش عنوان الصفحة «كل الميزات»
+        ("M01", "الأدوات السريعة", "/api/features", "GET", "", ""),
         ("M02", "صندوق الأفكار", "/api/ideas", "POST", "idea", "اكتب الفكرة"),
         ("M03", "ترجمة أي رد", "/api/translate", "POST", "text", "النص اللي عايز تترجمه"),
         ("M04", "كشف الهلوسة في الردود", "/api/check/halluc", "POST", "text", "الرد اللي عايز تفحصه"),
@@ -3866,6 +3938,9 @@ class FeaturePage(QWidget):
     """كل ميزة في النافذة الأصلية: مدخلاتها وزرها ونتيجتها من السيرفر."""
 
     CARDS = FEATURE_CARDS
+    # النداء بيتم على خيط عامل والنتيجة بترجع بالإشارة دي، فمهما السيرفر اتأخر
+    # النافذة مش بتتجمد (قبل كده النداء كان على خيط الواجهة بمهلة 120 ثانية).
+    cardDone = Signal(str, object)
 
     def __init__(self):
         super().__init__()
@@ -3883,6 +3958,14 @@ class FeaturePage(QWidget):
         # وسبب السيرفر والخطوة الجاية، ومفيش كارت بيدّعي النجاح من غير رد حقيقي.
         lay.addWidget(t)
         lay.addWidget(s)
+        # حالة الميزة الأخيرة في سطر ثابت فوق القايمة: الكارت ممكن يكون بره الشاشة
+        # بعد ما المستخدم يدوس، فلازم يلاقي ردّ ظاهر في نفس اللحظة.
+        self.status = QLabel("")
+        self.status.setObjectName("projMeta")
+        self.status.setWordWrap(True)
+        self.status.setMinimumWidth(1)
+        self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        lay.addWidget(self.status)
 
         box = QScrollArea()
         box.setWidgetResizable(True)
@@ -3892,6 +3975,7 @@ class FeaturePage(QWidget):
         self.col.setContentsMargins(0, 0, 0, 0)
         self.col.setSpacing(10)
         self.out = {}
+        self.cardDone.connect(self._on_card_done)
         for cid, title, path, verb, field, hint in self.CARDS:
             self.col.addWidget(self._card(cid, title, path, verb, field, hint))
         self.col.addStretch(1)
@@ -3929,32 +4013,65 @@ class FeaturePage(QWidget):
         cl.addWidget(out)
         self.out[cid] = out
 
-        def run(_=False, path=path, verb=verb, field=field, out=out, title=title, box=box):
+        def run(_=False, cid=cid, path=path, verb=verb, field=field, out=out, title=title, box=box, hint=hint):
             raw = (box.text() or "").strip()
-            payload = None
-            if verb != "GET":
-                payload = {}
-                if field == "old,new":
-                    parts = [x.strip() for x in raw.split(",")]
-                    payload = {"old": parts[0] if parts else "", "new": parts[1] if len(parts) > 1 else ""}
-                elif field:
-                    payload[field] = raw
-                elif raw:
-                    payload["text"] = raw
+            # 19: مفيش طلب بيتشحن ناقص. الكارت بيقول الناقص قبل ما يبعت أي حاجة.
+            if field == "old,new":
+                parts = [x.strip() for x in raw.split(",")]
+                if len(parts) < 2 or not parts[0] or not parts[1]:
+                    msg = "محتاج اسمين: الاسم القديم والجديد بينهم فاصلة. مثال: demo,demo2. مفيش طلب اتبعت."
+                    out.setText(msg)
+                    self.status.setText(title + " — " + msg)
+                    return
+                if parts[0] == parts[1]:
+                    msg = "الاسم القديم والجديد زي بعض (" + parts[0] + "). غيّر واحد منهم. مفيش طلب اتبعت."
+                    out.setText(msg)
+                    self.status.setText(title + " — " + msg)
+                    return
+                payload = {"old": parts[0], "new": parts[1]}
+            elif field:
+                if not raw:
+                    msg = "محتاج " + (hint or field) + " الأول. مفيش طلب اتبعت."
+                    out.setText(msg)
+                    self.status.setText(title + " — " + msg)
+                    return
+                payload = {field: raw} if verb != "GET" else None
+            else:
+                payload = {} if verb != "GET" else None
             url = path + ("?project=" + urllib.parse.quote(raw) if verb == "GET" and field and raw else "")
-            out.setText("بينادي " + path + "…")
-            r = api(url, payload, timeout=120)
-            if r is None:
-                out.setText(api_fail_text(url))
-                return
-            if isinstance(r, dict) and r.get("error"):
-                out.setText("فشل: " + title + " — السبب من السيرفر: " + str(r.get("error"))[:200])
-                return
-            txt = json.dumps(r, ensure_ascii=False)
-            out.setText(txt[:600] + ("…" if len(txt) > 600 else ""))
+            out.setText("جاري التنفيذ… " + path + " (مهلة 120 ثانية)")
+            self.status.setText(title + " — جاري التنفيذ… " + path + " (مهلة 120 ثانية)")
+            threading.Thread(target=self._call, args=(cid, url, payload),
+                             name="zx-feature-" + cid, daemon=True).start()
 
         btn.clicked.connect(run)
         return card
+
+
+    def _call(self, cid, url, payload):
+        """بيتنفذ على خيط عامل، ومبيرجّعش أي widget."""
+        self.cardDone.emit(cid, api(url, payload, timeout=120))
+
+    def _on_card_done(self, cid, r):
+        out = self.out.get(cid)
+        if out is None:
+            return
+        titles = dict((c[0], (c[1], c[2])) for c in self.CARDS)
+        title, path = titles.get(cid, (cid, ""))
+        if r is None:
+            msg = api_fail_text(path)
+            out.setText(msg)
+            self.status.setText(title + " — " + msg)
+            return
+        if isinstance(r, dict) and r.get("error"):
+            msg = ("فشل: %s — السبب من السيرفر: %s — الخطوة الجاية: %s"
+                   % (title, str(r.get("error"))[:200], next_step_for(LAST_ERROR.get("status"))))
+            out.setText(msg)
+            self.status.setText(msg)
+            return
+        txt = json.dumps(r, ensure_ascii=False)
+        out.setText(txt[:600] + ("…" if len(txt) > 600 else ""))
+        self.status.setText(title + " — تم الرد: " + txt[:200] + ("…" if len(txt) > 200 else ""))
 
 
 class MainWindow(QMainWindow):

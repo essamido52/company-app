@@ -121,15 +121,15 @@ func TestErrorsHaveOneFixedPlaceAndNeverAPlaceholder(t *testing.T) {
 // بيخلي QScrollArea تعمل scroll بدل ما تضغطهم لصفر.
 func TestTheSidebarScrollsInsteadOfHidingSections(t *testing.T) {
 	src := nativeSrc(t)
-	start := strings.Index(src, "class Sidebar(QWidget):")
+	start := strings.Index(src, "NAV_GROUPS = (")
 	end := strings.Index(src, "class HomePage(QWidget):")
 	if start < 0 || end < start {
 		t.Fatal("مش لاقي Sidebar")
 	}
 	body := src[start:end]
 	for _, want := range []string{
-		"b.setMinimumHeight(34)",
-		"navw.setMinimumHeight(navLay.sizeHint().height())",
+		"b.setMinimumHeight(26)",
+		"navw.setMinimumHeight(need)",
 		"self.themeBox.setMinimumHeight(30)",
 		"QScrollArea()",
 	} {
@@ -163,7 +163,7 @@ func TestPageSubtitlesAreMovedOutOfTheHeaderRow(t *testing.T) {
 		}
 	}
 	// كل صفحة بتعمل عنوان فرعي واحد: لو العدد اتغيّر لازم المراجعة تشوفه.
-	if n := strings.Count(src, `setObjectName("pageSub")`); n != 14 {
+	if n := strings.Count(src, `setObjectName("pageSub")`); n != 15 {
 		t.Fatalf("عدد العناوين الفرعية اتغيّر: %d", n)
 	}
 }
