@@ -64,7 +64,7 @@ func (g *Gateway) handlePins(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !scValidProject(in.Project) {
-			writeErr(w, 400, "اسم المشروع غير سليم")
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		if in.Delete != "" {
@@ -93,7 +93,7 @@ func (g *Gateway) handlePins(w http.ResponseWriter, r *http.Request) {
 	}
 	if proj != "" {
 		if !scValidProject(proj) {
-			writeErr(w, 400, "اسم المشروع غير سليم")
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		list := all[proj]

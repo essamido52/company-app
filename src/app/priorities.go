@@ -86,7 +86,7 @@ func (g *Gateway) prioProjectDirs() []string {
 	}
 	var out []string
 	for _, d := range ents {
-		if !d.IsDir() || !projectNameRe.MatchString(d.Name()) {
+		if !d.IsDir() || !validProjectName(d.Name()) {
 			continue
 		}
 		if strings.HasPrefix(d.Name(), "selftest-") {
@@ -238,8 +238,8 @@ func (g *Gateway) handlePrioritySet(w http.ResponseWriter, r *http.Request) {
 	if !readJSONBody(w, r, &in) {
 		return
 	}
-	if !projectNameRe.MatchString(in.Project) {
-		writeErr(w, 400, "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+	if !validProjectName(in.Project) {
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	if in.Priority < prioTop || in.Priority > prioLow {
@@ -276,8 +276,8 @@ func (g *Gateway) handlePriorityClear(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]any{"ok": "اتمسحت", "count": 0})
 		return
 	}
-	if !projectNameRe.MatchString(in.Project) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+	if !validProjectName(in.Project) {
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	if err := g.prioClear(in.Project); err != nil {

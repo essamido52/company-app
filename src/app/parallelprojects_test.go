@@ -278,7 +278,7 @@ func TestParallelStopClearsWork(t *testing.T) {
 		s5waitStatus(t, e, p, "stopped", "idle")
 	}
 	// bad name refused
-	if code, _ := xpost(t, srv, "/api/parallel/stop", `{"project":"bad name"}`); code != 400 {
+	if code, _ := xpost(t, srv, "/api/parallel/stop", `{"project":"bad/name"}`); code != 400 {
 		t.Fatalf("bad project name accepted: %d", code)
 	}
 }

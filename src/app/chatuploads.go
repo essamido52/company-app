@@ -112,7 +112,7 @@ func (g *Gateway) handleUploads(w http.ResponseWriter, r *http.Request) {
 		proj := r.URL.Query().Get("project")
 		q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		if proj != "" && !scValidProject(proj) {
-			writeErr(w, 400, "اسم المشروع غير سليم")
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		var out []scUploadRecord
@@ -147,7 +147,7 @@ func (g *Gateway) handleUploads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !scValidProject(in.Project) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	name := scSafeUploadName(in.Name)

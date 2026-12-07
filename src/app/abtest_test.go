@@ -151,7 +151,7 @@ func TestABRunValidation(t *testing.T) {
 	if code, _ := xpost(t, srv, "/api/ab/run", `{"prompt":"   ","model_a":"alpha","model_b":"beta"}`); code != 400 {
 		t.Fatalf("empty prompt accepted: %d", code)
 	}
-	if code, _ := xpost(t, srv, "/api/ab/run", `{"prompt":"x","project":"bad name","model_a":"alpha","model_b":"beta"}`); code != 400 {
+	if code, _ := xpost(t, srv, "/api/ab/run", `{"prompt":"x","project":"bad/name","model_a":"alpha","model_b":"beta"}`); code != 400 {
 		t.Fatalf("bad project name accepted: %d", code)
 	}
 	// GET on a POST endpoint

@@ -21,8 +21,8 @@ func (g *Gateway) registerLastProject(mux *http.ServeMux) {
 			if !readJSONBody(w, r, &in) {
 				return
 			}
-			if !projectNameRe.MatchString(in.Project) {
-				writeErr(w, 400, "اسم المشروع غير سليم")
+			if !validProjectName(in.Project) {
+				writeErr(w, 400, projectNameHint)
 				return
 			}
 			if st, err := os.Stat(g.projectPath(in.Project)); err != nil || !st.IsDir() {

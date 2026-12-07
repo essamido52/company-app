@@ -31,7 +31,7 @@ func (g *Gateway) whatsMissing() []missingItem {
 	ents, _ := os.ReadDir(filepath.Join(g.P.Root, "projects"))
 	var projects []string
 	for _, d := range ents {
-		if d.IsDir() && projectNameRe.MatchString(d.Name()) && !strings.HasPrefix(d.Name(), "selftest-") {
+		if d.IsDir() && validProjectName(d.Name()) && !strings.HasPrefix(d.Name(), "selftest-") {
 			projects = append(projects, d.Name())
 		}
 	}

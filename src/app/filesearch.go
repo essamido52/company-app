@@ -35,7 +35,7 @@ func (g *Gateway) searchAllFiles(q string, limit int) []fileSearchHit {
 		return out
 	}
 	for _, d := range ents {
-		if !d.IsDir() || !projectNameRe.MatchString(d.Name()) || strings.HasPrefix(d.Name(), "selftest-") {
+		if !d.IsDir() || !validProjectName(d.Name()) || strings.HasPrefix(d.Name(), "selftest-") {
 			continue
 		}
 		base := filepath.Join(root, d.Name())

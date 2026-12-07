@@ -35,7 +35,8 @@ func TestNewProjectAsksForANameAndRefusesADuplicate(t *testing.T) {
 			t.Fatalf("إنشاء المشروع لازم يسأل عن الاسم ويرفض المكرر، ناقص %q", want)
 		}
 	}
-	if !strings.Contains(body, "re.match") {
+	// الفحص بقى في مكان واحد: العربي مسموح، والرفض للي بيكسر اسم فولدر
+	if !strings.Contains(body, "project_name_error") {
 		t.Fatal("مفيش فحص لشكل الاسم")
 	}
 }

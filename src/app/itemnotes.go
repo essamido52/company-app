@@ -27,7 +27,7 @@ func (g *Gateway) registerItemNotes(mux *http.ServeMux) {
 			sdHint(w, "اختار مشروع الأول (project=)", nil)
 			return
 		}
-		if !projectNameRe.MatchString(p) {
+		if !validProjectName(p) {
 			writeErr(w, 400, "اسم المشروع مش سليم")
 			return
 		}
@@ -47,7 +47,7 @@ func (g *Gateway) registerItemNotes(mux *http.ServeMux) {
 			Item    int
 			Note    string
 		}
-		if sdDecode(r, &in) != nil || !projectNameRe.MatchString(in.Project) || in.Item < 1 {
+		if sdDecode(r, &in) != nil || !validProjectName(in.Project) || in.Item < 1 {
 			writeErr(w, 400, "محتاج project ورقم نقطة")
 			return
 		}

@@ -260,7 +260,7 @@ func (g *Gateway) handleRulesImport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for proj, text := range in.Projects {
-		if !projectNameRe.MatchString(proj) {
+		if !validProjectName(proj) {
 			continue
 		}
 		os.MkdirAll(filepath.Join(g.P.Root, "projects", proj), 0o755)

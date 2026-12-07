@@ -96,7 +96,7 @@ func etValidate(t etTrigger) string {
 	case strings.TrimSpace(t.Match) == "":
 		return "محتاج match (glob للملفات أو اسم الـ webhook/الفحص)"
 	case !scValidProject(t.Project):
-		return "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)"
+		return projectNameHint
 	}
 	if t.Kind == "file_change" || t.Kind == "git_push" {
 		if _, err := path.Match(t.Match, "x"); err != nil {

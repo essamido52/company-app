@@ -49,7 +49,7 @@ func (g *Gateway) handleNotes(w http.ResponseWriter, r *http.Request) {
 		}
 		project = in.Project
 		if !scValidProject(project) {
-			writeErr(w, 400, "اسم المشروع غير سليم")
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		path := scNotesPath(g, project)
@@ -79,7 +79,7 @@ func (g *Gateway) handleNotes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !scValidProject(project) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	b, err := os.ReadFile(scNotesPath(g, project))

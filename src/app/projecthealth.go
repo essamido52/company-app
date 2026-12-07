@@ -89,7 +89,7 @@ func (g *Gateway) registerProjectHealth(mux *http.ServeMux) {
 		ents, _ := os.ReadDir(filepath.Join(g.P.Root, "projects"))
 		out := []projectHealth{}
 		for _, d := range ents {
-			if d.IsDir() && projectNameRe.MatchString(d.Name()) && !strings.HasPrefix(d.Name(), "selftest-") {
+			if d.IsDir() && validProjectName(d.Name()) && !strings.HasPrefix(d.Name(), "selftest-") {
 				out = append(out, g.projectHealth(d.Name()))
 			}
 		}

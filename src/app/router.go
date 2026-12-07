@@ -548,7 +548,7 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 	// Stream E3 wiring: one local trace per request, spans for each step. Nothing leaves the machine.
 	var tr *Trace
 	traceModel := ""
-	if proj := r.Header.Get("X-Project"); proj != "" && projectNameRe.MatchString(proj) {
+	if proj := r.Header.Get("X-Project"); proj != "" && validProjectName(proj) {
 		tr = g.StartTrace(proj)
 	}
 	traceBegin := time.Now()
@@ -578,8 +578,8 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 	// project, and a name with no rule of its own falls under the default rule.
 	projName := quotaDefaultProject
 	if proj := r.Header.Get("X-Project"); proj != "" {
-		if !projectNameRe.MatchString(proj) {
-			writeErr(w, 400, "اسم المشروع غير سليم")
+		if !validProjectName(proj) {
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		projName = proj
@@ -1023,7 +1023,41 @@ func compileCached(s string) *regexp.Regexp {
 	return r
 }
 
-var projectNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+// اسم المشروع بيبقى اسم فولدر على قرص المستخدم، فالقاعدة هنا هي قاعدة اسم فولدر
+// على ويندوز: عربي وإنجليزي وأرقام و- و_ والمسافة والنقطة في النص، وممنوع اللي
+// بيكسر المسار والأسماء المحجوزة والنقطة أو المسافة في الآخر.
+var projectNameRe = regexp.MustCompile(`^[\p{L}\p{N}_.\- ]{1,64}$`)
+
+// projectNameHint: الرسالة اللي بتوصل للمستخدم لما الاسم يترفض. بتقول المسموح
+// والممنوع بالظبط، لأن الرسالة القديمة كانت بتقول «إنجليزي بس» بعد ما العربي بقى مسموح.
+const projectNameHint = `اسم المشروع: حروف عربي أو إنجليزي أو أرقام أو - أو _ أو مسافة. ممنوع / \ : * ? " < > | أو الأسماء المحجوزة زي CON.`
+
+// أسماء محجوزة على ويندوز: فولدر بالاسم ده مستحيل يتعمل.
+var reservedProjectNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true,
+	"COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true,
+	"LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
+// validProjectName: المكان الوحيد اللي بيقرر إذا كان الاسم يصلح يبقى فولدر.
+func validProjectName(s string) bool {
+	if !projectNameRe.MatchString(s) {
+		return false
+	}
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	if strings.HasSuffix(s, ".") || strings.HasSuffix(s, " ") {
+		return false
+	}
+	base := s
+	if i := strings.Index(base, "."); i > 0 {
+		base = base[:i]
+	}
+	return !reservedProjectNames[strings.ToUpper(strings.TrimSpace(base))]
+}
 
 // injectRules adds core + project rules and the lessons relevant to the last user message.
 func (g *Gateway) injectRules(req map[string]any, project string) {

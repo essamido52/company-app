@@ -346,7 +346,7 @@ func (g *Gateway) handleDiffUndo(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) handleDiffList(w http.ResponseWriter, r *http.Request) {
 	proj := r.URL.Query().Get("project")
 	if proj != "" && !scValidProject(proj) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	recs := scDiffHistory(proj)

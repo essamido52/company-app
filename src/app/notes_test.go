@@ -42,7 +42,7 @@ func TestStreamCNotesMissingProject(t *testing.T) {
 	if out["hint"] == nil {
 		t.Fatalf("missing notes should give a neutral hint: %v", out)
 	}
-	code, _ = scPost(t, g, "/api/notes", map[string]any{"project": "a b", "text": "x"})
+	code, _ = scPost(t, g, "/api/notes", map[string]any{"project": "a/b", "text": "x"})
 	if code != 400 {
 		t.Fatalf("bad project name should be refused, code = %d", code)
 	}

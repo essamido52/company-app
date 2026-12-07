@@ -46,7 +46,7 @@ func (g *Gateway) registerArtifacts(mux *http.ServeMux) {
 			sdHint(w, "اختار مشروع الأول (project=)", nil)
 			return
 		}
-		if !projectNameRe.MatchString(name) {
+		if !validProjectName(name) {
 			writeErr(w, 400, "اسم المشروع مش سليم")
 			return
 		}

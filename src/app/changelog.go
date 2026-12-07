@@ -128,7 +128,7 @@ func scChangelogMarkdown(entries []scRunEntry) string {
 func (g *Gateway) handleChangelog(w http.ResponseWriter, r *http.Request) {
 	proj := r.URL.Query().Get("project")
 	if proj != "" && !scValidProject(proj) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	entries := scChangelog(g.P.Logs(), proj, 50)

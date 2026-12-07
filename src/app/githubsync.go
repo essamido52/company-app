@@ -404,8 +404,8 @@ func (g *Gateway) registerStream3GitHub(mux *http.ServeMux) {
 		if in.Project == "" {
 			in.Project = strings.NewReplacer(".", "-").Replace(strings.SplitN(in.Repo, "/", 2)[1])
 		}
-		if !projectNameRe.MatchString(in.Project) {
-			writeErr(w, 400, "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+		if !validProjectName(in.Project) {
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		res, e := g.ghImport(in.Repo, in.Ref, in.Project, in.Overwrite)
@@ -431,8 +431,8 @@ func (g *Gateway) registerStream3GitHub(mux *http.ServeMux) {
 			writeErr(w, 400, "اسم الـ repo لازم يكون owner/name")
 			return
 		}
-		if !projectNameRe.MatchString(in.Project) {
-			writeErr(w, 400, "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+		if !validProjectName(in.Project) {
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		res, e := g.ghExport(in.Repo, in.Branch, in.Message, in.Project, in.AllowPublic)

@@ -52,7 +52,7 @@ func (g *Gateway) quotaS() *quotaStore {
 			var list []*quotaRule
 			if json.Unmarshal(b, &list) == nil {
 				for _, r := range list {
-					if r != nil && projectNameRe.MatchString(r.Project) {
+					if r != nil && validProjectName(r.Project) {
 						s.rules[r.Project] = r
 					}
 				}

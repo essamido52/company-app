@@ -462,12 +462,48 @@ def provider_name(pid):
     return PROVIDER_AR.get(p.lower(), p[:1].upper() + p[1:])
 
 
+def safe_url(u):
+    """العربي في اسم المشروع بيدخل جوه الاستعلام، ولازم يتحوّل لـ%hex قبل الطلب.
+
+    من غير كده urllib بيرمي UnicodeEncodeError وكل نداء على مشروع باسم عربي يفشل.
+    """
+    try:
+        return urllib.parse.quote(u, safe=":/?&=#%[]@!$'()*+,;~")
+    except Exception:
+        return u
+
+
+def project_name_error(name):
+    """سبب رفض اسم المشروع بالعربي، أو نص فاضي لو الاسم ينفع.
+
+    المسموح: عربي وإنجليزي وأرقام و- و_ والمسافة والنقطة في النص.
+    المرفوض: اللي بيكسر اسم فولدر، والأسماء المحجوزة على ويندوز، والنقطة أو
+    المسافة في الآخر، والاسم الفاضي.
+    """
+    name = (name or "").strip()
+    if not name:
+        return "اكتب اسم للمشروع الأول."
+    if len(name) > 64:
+        return "الاسم طويل: 64 حرف كتير على ويندوز. قصّره شوية."
+    bad = sorted(set(c for c in name if c in '/\\:*?"<>|' or ord(c) < 32))
+    if bad:
+        return ("الاسم «" + name[:24] + "» فيه حروف ممنوعة (" + " ".join(bad) + "): "
+                "دي بتكسر اسم الفولدر على ويندوز. شيلها وجرب تاني.")
+    if name.endswith(".") or name.endswith(" "):
+        return "الاسم مينفعش يخلص بنقطة أو مسافة. شيلها وجرب تاني."
+    reserved = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+    base = name.split(".")[0].strip().upper()
+    if base in reserved:
+        return ("«" + name[:24] + "» اسم محجوز على ويندوز ومينفعش يبقى فولدر. اختار اسم تاني.")
+    return ""
+
+
 def api(path, payload=None, timeout=5, port=None):
     global LAST_ERROR
     # خطأ أي نداء بيخص النداء نفسه: بنصفّره قبل كل محاولة عشان خطأ ميزة قديمة
     # مايظهرش في ميزة تانية.
     LAST_ERROR = {"status": 0, "text": "", "path": path, "body": "", "network": False}
-    url = ("http://127.0.0.1:" + str(port or PORT)) + path
+    url = safe_url(("http://127.0.0.1:" + str(port or PORT)) + path)
     try:
         if payload is None:
             with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -498,7 +534,7 @@ def api(path, payload=None, timeout=5, port=None):
 
 def api_text(path, timeout=10):
     try:
-        with urllib.request.urlopen(BASE + path, timeout=timeout) as r:
+        with urllib.request.urlopen(safe_url(BASE + path), timeout=timeout) as r:
             return r.read().decode("utf-8"), None
     except urllib.error.HTTPError as e:
         try:
@@ -842,7 +878,7 @@ class Sidebar(QWidget):
         head.addWidget(logo)
         col = QVBoxLayout()
         col.setSpacing(0)
-        name = QLabel("زاينوكس")
+        name = QLabel("زينوكس")
         name.setObjectName("appName")
         name.setMinimumHeight(48)  # the layout may squeeze headers on short windows: Arabic ascenders must never crop
         sub = QLabel("Zaynox")
@@ -4411,7 +4447,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("زاينوكس — Zaynox")
+        self.setWindowTitle("زينوكس — Zaynox")
         self.setWindowIcon(QIcon(logo_pixmap(64, THEMES["نهار Day"])))
         self.setLayoutDirection(Qt.RightToLeft)
         self.resize(1100, 760)
@@ -4812,18 +4848,16 @@ class MainWindow(QMainWindow):
     def create_project(self):
         """مشروع جديد بالاسم اللي صاحبه يكتبه، مش اسم ثابت جوه الكود."""
         # أي رفض بيقول سببه في نفس الديالوج (كان بيرجع صامت لو الاسم عربي أو فيه مسافة)
-        prompt = "اسم المشروع (حروف إنجليزي أو أرقام أو - و_):"
+        prompt = "اسم المشروع (عربي أو إنجليزي):"
         while True:
             name, ok = QInputDialog.getText(self, "مشروع جديد", prompt)
             if not ok:
                 return
             name = (name or "").strip()
-            if not name:
-                prompt = "اكتب اسم للمشروع الأول.\nاسم المشروع (حروف إنجليزي أو أرقام أو - و_):"
-                continue
-            if not re.match(r"^[A-Za-z0-9_-]{2,40}$", name):
-                prompt = ("الاسم «" + name[:20] + "» مرفوض: لازم حروف إنجليزي أو أرقام أو - و_ بس، "
-                          "من 2 لـ40 حرف، من غير مسافات ولا رموز.\nاسم المشروع:")
+            # العربي مسموح زي الإنجليزي بالظبط: الرفض بس للي بيكسر اسم الفولدر
+            why = project_name_error(name)
+            if why:
+                prompt = why + "\nاسم المشروع:"
                 continue
             existing = set()
             for pr in (api("/api/projects") or []):
@@ -5026,7 +5060,7 @@ class MainWindow(QMainWindow):
             self.ops.ghLbl.setText("اختار مشروع الأول")
             return
         try:
-            with urllib.request.urlopen(BASE + "/api/project/export-package?project=" + p, timeout=120) as r:
+            with urllib.request.urlopen(safe_url(BASE + "/api/project/export-package?project=" + p), timeout=120) as r:
                 data = r.read()
         except Exception as e:
             self.ops.ghLbl.setText("التصدير فشل: " + str(e)[:80])
@@ -5073,7 +5107,7 @@ class MainWindow(QMainWindow):
         if not self.current_project:
             self.ops.ghLbl.setText("اختار مشروع الأول")
             return
-        r = api("/api/github/export", {"repo": repo, "project": self.current_project, "message": "تحديث من زاينوكس", "allow_public": False}, timeout=180)
+        r = api("/api/github/export", {"repo": repo, "project": self.current_project, "message": "تحديث من زينوكس", "allow_public": False}, timeout=180)
         if r and (r.get("ok") or r.get("commit")):
             self.ops.ghLbl.setText("اتصدّر ✓ " + str(r.get("commit") or "")[:40])
         else:

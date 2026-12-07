@@ -98,7 +98,7 @@ func TestPrioritySetValidation(t *testing.T) {
 		`{"project":"alpha","priority":0}`,
 		`{"project":"alpha","priority":4}`,
 		`{"project":"nope","priority":1}`,
-		`{"project":"bad name","priority":1}`,
+		`{"project":"bad/name","priority":1}`,
 	} {
 		if code, out := xpost(t, srv, "/api/priority/set", bad); code != 400 {
 			t.Fatalf("%s accepted: %d %v", bad, code, out)
@@ -155,7 +155,7 @@ func TestPriorityClearOneAndAll(t *testing.T) {
 	if list["set"].(float64) != 0 {
 		t.Fatalf("list still reports set priorities: %v", list["set"])
 	}
-	if code, _ := xpost(t, srv, "/api/priority/clear", `{"project":"bad name"}`); code != 400 {
+	if code, _ := xpost(t, srv, "/api/priority/clear", `{"project":"bad/name"}`); code != 400 {
 		t.Fatalf("bad project name accepted: %d", code)
 	}
 }

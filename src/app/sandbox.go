@@ -42,8 +42,8 @@ var langRe = regexp.MustCompile(`^(go|python|node)$`)
 // handleGates runs the real gates on a project folder and returns the results.
 func (g *Gateway) handleGates(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("project")
-	if !projectNameRe.MatchString(p) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+	if !validProjectName(p) {
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	rs, err := RunGates(filepath.Join(g.P.Root, "projects", p))
@@ -56,7 +56,7 @@ func (g *Gateway) handleGates(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) handleLedger(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("project")
-	if !projectNameRe.MatchString(p) || g.Mem == nil {
+	if !validProjectName(p) || g.Mem == nil {
 		writeErr(w, 400, "مشروع غير سليم أو الذاكرة مش شغالة")
 		return
 	}

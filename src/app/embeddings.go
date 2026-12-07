@@ -51,7 +51,7 @@ func (g *Gateway) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	}
 	// embeddings are a proxied request like any other: the owner's budget applies
 	projName := quotaDefaultProject
-	if proj := r.Header.Get("X-Project"); proj != "" && projectNameRe.MatchString(proj) {
+	if proj := r.Header.Get("X-Project"); proj != "" && validProjectName(proj) {
 		projName = proj
 	}
 	if blocked, qs := g.quotaBlock(projName); blocked {

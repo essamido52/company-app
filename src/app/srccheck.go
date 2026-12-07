@@ -96,7 +96,7 @@ func (g *Gateway) handleSourcesCheck(w http.ResponseWriter, r *http.Request) {
 		out = append(out, g.checkOneSource(ctx, u))
 	}
 	dir := ""
-	if in.Project != "" && projectNameRe.MatchString(in.Project) {
+	if in.Project != "" && validProjectName(in.Project) {
 		if d := g.projectDir(in.Project); d != "" {
 			if _, err := os.Stat(d); err == nil {
 				dir = d

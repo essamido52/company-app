@@ -28,12 +28,12 @@ func scDataFile(g *Gateway, name string) string { return filepath.Join(g.P.Data(
 // scProjectRoot is the folder that holds every project.
 func scProjectRoot(g *Gateway) string { return filepath.Join(g.P.Root, "projects") }
 
-func scValidProject(p string) bool { return projectNameRe.MatchString(p) }
+func scValidProject(p string) bool { return validProjectName(p) }
 
 // scProjectDir returns the project folder after checking the name.
 func scProjectDir(g *Gateway, p string) (string, error) {
 	if !scValidProject(p) {
-		return "", errors.New("اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+		return "", errors.New(projectNameHint)
 	}
 	return filepath.Join(g.P.Root, "projects", p), nil
 }

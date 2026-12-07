@@ -45,7 +45,7 @@ func TestStreamCChangelogEmpty(t *testing.T) {
 	if out["hint"] == nil {
 		t.Fatalf("empty changelog should carry a hint: %v", out)
 	}
-	code, _ = scGet(t, g, "/api/changelog?project=bad%20name")
+	code, _ = scGet(t, g, "/api/changelog?project=bad%2Fname")
 	if code != 400 {
 		t.Fatalf("bad project should be refused, code = %d", code)
 	}

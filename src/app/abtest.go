@@ -195,8 +195,8 @@ func (g *Gateway) handleABRun(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "اكتب الطلب اللي عايز تقارن عليه")
 		return
 	}
-	if in.Project != "" && !projectNameRe.MatchString(in.Project) {
-		writeErr(w, 400, "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+	if in.Project != "" && !validProjectName(in.Project) {
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	if strings.TrimSpace(in.ModelA) == "" {
@@ -221,8 +221,8 @@ func (g *Gateway) handleABRun(w http.ResponseWriter, r *http.Request) {
 // GET /api/ab/list?project=&limit=
 func (g *Gateway) handleABList(w http.ResponseWriter, r *http.Request) {
 	project := r.URL.Query().Get("project")
-	if project != "" && !projectNameRe.MatchString(project) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+	if project != "" && !validProjectName(project) {
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	limit := 20

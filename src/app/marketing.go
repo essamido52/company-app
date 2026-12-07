@@ -250,7 +250,7 @@ func (g *Gateway) registerMarketing(mux *http.ServeMux) {
 		if !readJSONBody(w, r, &in) {
 			return
 		}
-		if !projectNameRe.MatchString(in.Project) || g.Mem == nil {
+		if !validProjectName(in.Project) || g.Mem == nil {
 			writeErr(w, 400, "مشروع غير سليم")
 			return
 		}

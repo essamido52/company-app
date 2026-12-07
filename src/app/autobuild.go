@@ -153,8 +153,8 @@ func (g *Gateway) handleAutoBuild(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, map[string]any{"ok": true, "enabled": *in.Enabled})
 			return
 		}
-		if !projectNameRe.MatchString(in.Project) {
-			writeErr(w, 400, "اسم المشروع غير سليم")
+		if !validProjectName(in.Project) {
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		jsonOut(w, map[string]any{"ok": true, "build": g.autoBuildNow(in.Project)})

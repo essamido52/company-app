@@ -228,7 +228,7 @@ func (g *Gateway) fProject(w http.ResponseWriter, r *http.Request) (string, stri
 	if p == "" && r.Method == "POST" {
 		p = r.FormValue("project")
 	}
-	if !projectNameRe.MatchString(p) {
+	if !validProjectName(p) {
 		jsonOut(w, map[string]any{"ok": false, "hint": "اكتب اسم المشروع (حروف إنجليزي وأرقام وشرطة بس) عشان نبدأ."})
 		return "", "", false
 	}

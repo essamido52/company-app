@@ -28,8 +28,8 @@ const planSystem = `حوّل المواصفات دي لخطة تنفيذ مفص�
 ابدأ بهيكل المشروع، وبعدين كل ميزة بالترتيب مع اختباراتها. ممنوع نقطة عامة زي "اعمل الباقي". كل سطر نقطة بيبدأ برقم.`
 
 func (g *Gateway) okProject(w http.ResponseWriter, p string) bool {
-	if !projectNameRe.MatchString(p) || g.Mem == nil {
-		writeErr(w, 400, "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+	if !validProjectName(p) || g.Mem == nil {
+		writeErr(w, 400, projectNameHint)
 		return false
 	}
 	return true
@@ -84,7 +84,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		}
 		out := []pr{}
 		for _, d := range ents {
-			if !d.IsDir() || !projectNameRe.MatchString(d.Name()) {
+			if !d.IsDir() || !validProjectName(d.Name()) {
 				continue
 			}
 			if strings.HasPrefix(d.Name(), "selftest-") {
@@ -543,7 +543,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 // so Mo can click an element and describe the change.
 func (g *Gateway) handlePreview(w http.ResponseWriter, r *http.Request) {
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/preview/"), "/", 2)
-	if len(parts) == 0 || !projectNameRe.MatchString(parts[0]) {
+	if len(parts) == 0 || !validProjectName(parts[0]) {
 		http.NotFound(w, r)
 		return
 	}

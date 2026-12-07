@@ -278,7 +278,7 @@ func (g *Gateway) handleParallelStart(w http.ResponseWriter, r *http.Request) {
 	}
 	s := g.parallelSched()
 	for _, p := range in.Projects {
-		if !projectNameRe.MatchString(p) {
+		if !validProjectName(p) {
 			writeErr(w, 400, "اسم مشروع غير سليم: "+trunc(p, 40))
 			return
 		}
@@ -348,8 +348,8 @@ func (g *Gateway) handleParallelStop(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, g.parallelStatus(s, "stop-all"))
 		return
 	}
-	if !projectNameRe.MatchString(in.Project) {
-		writeErr(w, 400, "اسم المشروع غير سليم")
+	if !validProjectName(in.Project) {
+		writeErr(w, 400, projectNameHint)
 		return
 	}
 	e.Stop(in.Project)

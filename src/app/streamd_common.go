@@ -37,7 +37,7 @@ func sdHint(w http.ResponseWriter, hint string, extra map[string]any) {
 }
 
 func (g *Gateway) sdProjectDir(w http.ResponseWriter, name string) (string, bool) {
-	if !projectNameRe.MatchString(name) {
+	if !validProjectName(name) {
 		writeErr(w, 400, "اسم المشروع مش سليم")
 		return "", false
 	}

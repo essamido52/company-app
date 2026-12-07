@@ -272,8 +272,8 @@ func (g *Gateway) registerStream3(mux *http.ServeMux) {
 			return
 		}
 		p := r.URL.Query().Get("project")
-		if !projectNameRe.MatchString(p) {
-			writeErr(w, 400, "اسم المشروع غير سليم (حروف إنجليزي وأرقام وشرطة بس)")
+		if !validProjectName(p) {
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		var buf bytes.Buffer
@@ -293,8 +293,8 @@ func (g *Gateway) registerStream3(mux *http.ServeMux) {
 	})
 	g.regAPI(mux, "/api/project/export-manifest", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("project")
-		if !projectNameRe.MatchString(p) {
-			writeErr(w, 400, "اسم المشروع غير سليم")
+		if !validProjectName(p) {
+			writeErr(w, 400, projectNameHint)
 			return
 		}
 		if _, err := os.Stat(g.projectPath(p)); err != nil {
