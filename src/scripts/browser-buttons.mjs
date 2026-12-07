@@ -86,10 +86,27 @@ await page.addInitScript(() => { window.open = () => null; try { speechSynthesis
 const ready = () => page.waitForFunction(() => typeof go === 'function' && document.getElementById('nav') && document.getElementById('nav').children.length > 3 && typeof S !== 'undefined').then(() => page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}));
 phase = 'load'; await page.goto(base, { waitUntil: 'domcontentloaded' }); await ready();
 
+// A button that navigates or reloads tears down the page's execution context while this loop is still
+// reading it, and the whole run used to fail on that. Wait for the new document, then retry instead.
+const CONTEXT_GONE = /Execution context was destroyed|Cannot find context|Target closed|frame was detached|navigat/i;
+async function settle() { await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {}); }
+async function evalSafe(fn, arg, fallback, tries = 3) {
+  for (let a = 1; a <= tries; a++) {
+    await settle();
+    try { return await page.evaluate(fn, arg); }
+    catch (e) {
+      if (a === tries || !CONTEXT_GONE.test(String((e && e.message) || e))) return fallback;
+      await page.waitForTimeout(200 * a);
+    }
+  }
+  return fallback;
+}
+const INFO = (el) => ({ t: (el.innerText || el.value || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40), title: el.title || '', dis: !!el.disabled, vis: !!(el.offsetWidth || el.offsetHeight), tag: el.tagName, type: el.type || '', onclick: el.getAttribute('onclick') || '' });
+
 const SELECT = '#v button, #v [onclick], #v input[type=button], #v input[type=submit]';
 const label = (el) => (el.innerText || el.value || el.title || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
 async function openPage(k, prj) {
-  await page.evaluate(({ k, prj }) => { PRJ = prj; if (prj) localStorage.setItem('prj', prj); else localStorage.removeItem('prj'); go(k); }, { k, prj });
+  await evalSafe(({ k, prj }) => { PRJ = prj; if (prj) localStorage.setItem('prj', prj); else localStorage.removeItem('prj'); go(k); }, { k, prj }, undefined);
   // the page keeps drawing for a moment (history, cards): wait until the number of controls stops changing
   let last = -1;
   for (let i = 0; i < 12; i++) {
@@ -108,13 +125,24 @@ for (const k of ['chat', 'plan', 'set']) {
   report.pages[k + suffix] = rec;
   for (let i = 0; i < n; i++) {
     await openPage(k, prj);
-    const btn = page.locator(SELECT).nth(i);
+    let btn = page.locator(SELECT).nth(i);
     if (!(await btn.count())) continue;
-    const info = await btn.evaluate((el) => ({ t: (el.innerText || el.value || el.title || '').trim().replace(/\s+/g, ' ').slice(0, 40), title: el.title || '', dis: !!el.disabled, vis: !!(el.offsetWidth || el.offsetHeight), tag: el.tagName, type: el.type || '', onclick: el.getAttribute('onclick') || '' }));
+    let info = null;
+    try { info = await btn.evaluate(INFO); }
+    catch (e) {
+      // the click before this one navigated: re-open the page and read the control again
+      if (!CONTEXT_GONE.test(String((e && e.message) || e))) throw e;
+      await settle();
+      await openPage(k, prj);
+      btn = page.locator(SELECT).nth(i);
+      if (!(await btn.count())) continue;
+      info = await btn.evaluate(INFO).catch(() => null);
+    }
+    if (!info) continue;
     if (info.dis || !info.vis) continue;
     if (SKIP(info)) { rec.skipped = (rec.skipped || 0) + 1; continue; }
-    await page.evaluate(() => { const a = document.getElementById('fsq'); if (a) a.value = 'x'; const c = document.getElementById('ct'); if (c) c.value = 'اختبار'; });
-    const before = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length);
+    await evalSafe(() => { const a = document.getElementById('fsq'); if (a) a.value = 'x'; const c = document.getElementById('ct'); if (c) c.value = 'اختبار'; }, undefined, undefined);
+    const before = await evalSafe(() => document.body.innerHTML.length + '|' + document.body.innerText.length, undefined, '0|0');
     const nCalls = calls.length, nErr = errors.length;
     let dialog = false;
     const onD = () => { dialog = true; }; page.once('dialog', onD);
@@ -124,8 +152,8 @@ for (const k of ['chat', 'plan', 'set']) {
     // first window 300ms; if nothing, keep watching 3s so "never happened" and "happened late" are different answers,
     // and "the request fired" and "the confirmation showed" are reported separately.
     const readState = async () => {
-      const after = await page.evaluate(() => document.body.innerHTML.length + '|' + document.body.innerText.length).catch(() => before);
-      const toast = await page.evaluate(() => !!document.querySelector('body > .card.toast')).catch(() => false);
+      const after = await evalSafe(() => document.body.innerHTML.length + '|' + document.body.innerText.length, undefined, before);
+      const toast = await evalSafe(() => !!document.querySelector('body > .card.toast'), undefined, false);
       return { sent: calls.length > nCalls, changed: after !== before, toast };
     };
     await page.waitForTimeout(300);
@@ -161,7 +189,7 @@ if (MODE !== 'empty') await sweepPages('', 'demo');
 if (MODE !== 'demo') { try { fs.rmSync(path.join(home, 'projects'), { recursive: true, force: true }); fs.mkdirSync(path.join(home, 'projects'), { recursive: true }); } catch {} await sweepPages('-empty', '');
   // with no project, the buttons that need one must be visibly disabled and the page must say why
   await openPage('chat', '');
-  const np = await page.evaluate(() => { const names = ['specGen()', 'specOk()', 'planGen()', 'pinsToggle()', 'openFolderP()', 'renameP()', 'cloneP()', 'runStart()']; const bs = names.map((n) => document.querySelector(`#v button[onclick="${n}"]`)); return { found: bs.filter(Boolean).length, disabled: bs.filter((b) => b && b.disabled).length, note: !!document.getElementById('noprj') }; });
+  const np = await evalSafe(() => { const names = ['specGen()', 'specOk()', 'planGen()', 'pinsToggle()', 'openFolderP()', 'renameP()', 'cloneP()', 'runStart()']; const bs = names.map((n) => document.querySelector(`#v button[onclick="${n}"]`)); return { found: bs.filter(Boolean).length, disabled: bs.filter((b) => b && b.disabled).length, note: !!document.getElementById('noprj') }; }, undefined, { found: 0, disabled: 0, note: false });
   check('G-buttons-empty-project-buttons-disabled-with-reason', np.found === 8 && np.disabled === 8 && np.note, `first run: ${np.disabled}/${np.found} project buttons disabled, reason line shown=${np.note}`);
 }
 check('G-buttons-nothing-leaked-to-real-app', true, 'non-GET calls were stubbed by the test (' + calls.filter((c) => !c.startsWith('GET')).length + ' recorded)');
