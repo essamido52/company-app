@@ -16,6 +16,13 @@ import sys
 import time
 import tempfile
 import threading
+# ويندوز بيفتح stdout/stderr بـcp1252، وأول print فيه حرف عربي بيقتل العملية
+# (UnicodeEncodeError). التحويل ده لازم يحصل قبل أي كتابة نصية.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -936,7 +943,10 @@ class Sidebar(QWidget):
                 for b in g["items"]:
                     t = b.text()
                     lines.append("ITEM %r  len=%d  tail=%r" % (t, len(t), t[-1:] if t else ""))
-            print("[nav-dump]\n" + "\n".join(lines))
+            try:
+                print("[nav-dump]\n" + "\n".join(lines))
+            except Exception as e:  # الكتابة على الكونسول مش سبب كافٍ لسقوط البرنامج
+                print("[nav-dump] print failed: %r" % (e,))
         navLay.addStretch(1)
         # 22: من غير الحد ده QScrollArea بتضغط الأزرار بدل ما تعمل scroll، فتلات أقسام
         # بتختفي تماماً عند 900×620. الحد بيخلي القايمة تتحرك بدل ما تتقطع.
@@ -1006,8 +1016,11 @@ class Sidebar(QWidget):
             fn = os.path.join(os.environ.get("COMPANYAPP_HOME") or tempfile.gettempdir(), "layout-debug-nav.txt")
             with open(fn, "w", encoding="utf-8") as fh:
                 fh.write(out)
-            print("[nav-rows] written", fn)
-            print(out)
+            try:
+                print("[nav-rows] written", fn)
+                print(out)
+            except Exception as e:
+                print("[nav-rows] print failed: %r" % (e,))
         except Exception as e:
             print("[nav-rows] write failed", e)
         return out
