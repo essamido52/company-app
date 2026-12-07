@@ -157,6 +157,10 @@ jobs:
               "shot $name -> $path ($((Get-Item $path).Length) bytes) at ${ww}x${hh}"
             }
             Shot '00-start'
+            $navOffset = $null
+            $anchor = HighlightCenterY
+            $firstY = RowY 'الرئيسية'
+            if (($null -ne $anchor) -and ($null -ne $firstY)) { $navOffset = $anchor - $firstY; "nav anchor: selected row at $anchor, dump y $firstY, offset $navOffset" } else { "nav anchor: not measured (highlight $anchor, dump y $firstY)" }
 
             $root = $null; $buttons = @()
             try {
@@ -251,11 +255,37 @@ jobs:
               if ($cw -lt 50) { $cw = 50 }; if ($ch -lt 50) { $ch = 50 }
               return (RegionHash $rr.Left $rr.Top $cw $ch)
             }
+            # the selected row is painted in the accent colour, so its band tells us where the
+            # list really sits on screen: anchor the dump's y to it instead of guessing.
+            function HighlightCenterY {
+              $rr = New-Object W+RECT
+              [void][W]::GetWindowRect($h, [ref]$rr)
+              $ww = [int]($rr.Right - $rr.Left); $hh = [int]($rr.Bottom - $rr.Top)
+              if ($ww -lt 100 -or $hh -lt 100) { return $null }
+              $bmp = New-Object System.Drawing.Bitmap $ww, $hh
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($rr.Left, $rr.Top, 0, 0, (New-Object System.Drawing.Size $ww, $hh))
+              $g.Dispose()
+              $x = [int]($ww - 130)
+              $top = -1; $bot = -1
+              $limit = [int]($hh * 0.8)
+              for ($y = 0; $y -lt $limit; $y++) {
+                $c = $bmp.GetPixel($x, $y)
+                if (($c.B -gt ($c.R + 8)) -and ($c.B -gt 170) -and ($c.R -lt 245)) { if ($top -lt 0) { $top = $y }; $bot = $y }
+                elseif ($top -ge 0) { break }
+              }
+              $bmp.Dispose()
+              if ($top -lt 0) { return $null }
+              return [int](($top + $bot) / 2)
+            }
             function NavLabel([string]$label) {
               $y = RowY $label
               if ($null -eq $y) { "nav '$label': no row in the dump"; return $false }
               $before = ContentHash
-              foreach ($d in @(12, 24, 36, 0, 48, 60, -12, -24)) {
+              $cands = @()
+              if ($null -ne $navOffset) { $cands += $navOffset }
+              $cands += @(12, 24, 36, 0, 48, 60, 41, 29, -12)
+              foreach ($d in $cands) {
                 $rr = New-Object W+RECT
                 [void][W]::GetWindowRect($h, [ref]$rr)
                 [void][W]::SetForegroundWindow($h)
@@ -263,9 +293,12 @@ jobs:
                 Start-Sleep -Milliseconds 250
                 [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
                 Start-Sleep -Milliseconds 1100
-                if ((ContentHash) -ne $before) { "nav '$label': clicked at y=$($y + $d) (offset $d)"; return $true }
+                $cy = HighlightCenterY
+                $moved = ($null -ne $cy) -and ([Math]::Abs($cy - ($y + $d)) -le 6)
+                if ($moved -and ((ContentHash) -ne $before)) { "nav '$label': clicked at y=$($y + $d) (offset $d), highlight moved to $cy"; return $true }
+                if ($moved) { "nav '$label': highlight moved to $cy but the page did not change" }
               }
-              "nav '$label': the page never changed for any offset"
+              "nav '$label': the row never got selected"
               return $false
             }
             function ResizeW([int]$width, [int]$height) {
