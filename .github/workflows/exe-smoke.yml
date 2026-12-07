@@ -230,7 +230,6 @@ jobs:
               [void][W]::GetWindowRect($h, [ref]$rr)
               "window asked for ${width}x${height}, got $($rr.Right - $rr.Left)x$($rr.Bottom - $rr.Top)"
             }
-            Shot '00-start'
             # the two widths a real user has, and the pages this build changed
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
               ResizeW $sz.w $sz.h
@@ -255,7 +254,12 @@ jobs:
             }
             # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
             try {
-              $base = 'http://127.0.0.1:8897'
+              $base = $null
+              foreach ($pt in 8787..8800) {
+                try { if ((Invoke-RestMethod -Uri "http://127.0.0.1:$pt/api/version" -TimeoutSec 2)) { $base = "http://127.0.0.1:$pt"; break } } catch { }
+              }
+              if (-not $base) { throw "the engine did not answer on 8787..8800" }
+              "engine base: $base"
               $body = @{ channel = 'telegram'; credentials = @{ bot_token = '123456:FAKE-TOKEN-FOR-THE-SMOKE'; chat_id = '@smoke' } } | ConvertTo-Json -Depth 4
               $r = Invoke-RestMethod -Method Post -Uri "$base/api/d/mktchannels/save" -ContentType 'application/json' -Body $body -TimeoutSec 30
               "dpapi save: " + ($r | ConvertTo-Json -Compress -Depth 4)
