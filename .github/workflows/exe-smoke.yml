@@ -130,6 +130,11 @@ jobs:
             if ($p.HasExited) { throw "Zaynox.exe exited before showing a window (exit code $($p.ExitCode))" }
             if ($h -eq [IntPtr]::Zero) { throw "Zaynox.exe is running but no window appeared within 150s" }
             "WINDOW_OK handle $h title '$($p.MainWindowTitle)'"
+            # a PyInstaller traceback box is a window too: it must fail the smoke, not pass it
+            $title = [string]$p.MainWindowTitle
+            foreach ($c in @('Unhandled exception in script','Fatal error','has stopped working','Traceback (most recent call last)')) {
+              if ($title -like "*$c*") { throw "the window is a crash dialog, not the app: title '$title'" }
+            }
 
             [void][W]::ShowWindow($h, 9)
             [void][W]::SetForegroundWindow($h)
@@ -250,16 +255,31 @@ jobs:
               Shot "$tag-models"
             }
             "SHOTS_DONE"
+            # a crash dialog resized to each width gives three identical pictures: real pages differ
+            foreach ($sz in @('w1044','w900')) {
+              $hashes = @()
+              foreach ($pg in @('chat','marketing-channels','models')) {
+                $f = Join-Path $shots "$sz-$pg.png"
+                if (-not (Test-Path $f)) { throw "missing screenshot $sz-$pg.png" }
+                $len = (Get-Item $f).Length
+                if ($len -lt 5000) { throw "screenshot $sz-$pg.png is only $len bytes" }
+                $hashes += (Get-FileHash $f -Algorithm SHA256).Hash
+              }
+              if (($hashes | Select-Object -Unique).Count -ne 3) { throw "the three $sz screenshots are the same image: the window is not drawing the pages" }
+            }
+            "SHOTS_DISTINCT_OK"
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
               foreach ($dir in @($home2, $env:RUNNER_TEMP, $env:LOCALAPPDATA, (Split-Path $exe), (Join-Path $home2 'logs'), (Join-Path $home2 'debug'))) {
                 $f = Join-Path $dir $n
                 if (Test-Path $f) { Copy-Item $f (Join-Path $shots $n) -Force; "layout debug: $f"; break }
               }
             }
+            $missing = @()
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
               $f = Join-Path $shots $n
-              if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND" }
+              if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND"; $missing += $n }
             }
+            if ($missing.Count -gt 0) { throw "the window wrote no $($missing -join ' and '): it is not drawing its real UI with ZAYNOX_LAYOUT_DEBUG=1" }
             # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
             try {
               $base = $null
@@ -271,16 +291,18 @@ jobs:
               $body = @{ channel = 'telegram'; credentials = @{ bot_token = '123456:FAKE-TOKEN-FOR-THE-SMOKE'; chat_id = '@smoke' } } | ConvertTo-Json -Depth 4
               $r = Invoke-RestMethod -Method Post -Uri "$base/api/d/mktchannels/save" -ContentType 'application/json' -Body $body -TimeoutSec 30
               "dpapi save: " + ($r | ConvertTo-Json -Compress -Depth 4)
-            } catch { "dpapi save failed: $($_.Exception.Message)" }
+            } catch { throw "dpapi save failed: $($_.Exception.Message)" }
             $enc = Join-Path $home2 'mkt_channels.enc'
             if (Test-Path $enc) {
               $bytes = [System.IO.File]::ReadAllBytes($enc)
               $txt = [System.Text.Encoding]::UTF8.GetString($bytes)
               "mkt_channels.enc: $($bytes.Length) bytes, first bytes $([BitConverter]::ToString($bytes[0..7]))"
-              "mkt_channels.enc holds the token in plain text: $($txt -like '*FAKE-TOKEN-FOR-THE-SMOKE*')"
+              $plain = $txt -like '*FAKE-TOKEN-FOR-THE-SMOKE*'
+              "mkt_channels.enc holds the token in plain text: $plain"
+              if ($plain) { throw "mkt_channels.enc holds the token in plain text: the store is not encrypted" }
             } else {
-              "mkt_channels.enc: NOT FOUND under $home2"
               Get-ChildItem -Recurse $home2 -File -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object { "  home file: $($_.FullName)" }
+              throw "mkt_channels.enc: NOT FOUND under $home2 — the encrypted save did not write"
             }
             $navf = Join-Path $shots 'layout-debug-nav.txt'
             if ((Test-Path $navf) -and (Select-String -Path $navf -Pattern 'CLIPPED' -SimpleMatch -Quiet)) {
@@ -299,7 +321,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-smoke-${{ github.event.inputs.release_tag || 'native-win-74' }}
+          name: exe-smoke-${{ env.SMOKE_RUN_ID != '' && env.SMOKE_RUN_ID != '0' && format('run-{0}', env.SMOKE_RUN_ID) || (github.event.inputs.release_tag || 'native-win-74') }}
           path: |
             ${{ runner.temp }}/shots/*
             ${{ runner.temp }}/exe-stdout.log
