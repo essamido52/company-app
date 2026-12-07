@@ -204,8 +204,9 @@ func TestStageRealWin17Zip(t *testing.T) {
 		}
 		return nil
 	})
-	if n != want {
-		t.Fatalf("expected %d staged files from the artifact, got %d", want, n)
+	// the staged bundle also carries the version marker the retry path reads on start
+	if n != want+1 {
+		t.Fatalf("expected %d staged files from the artifact plus the version marker, got %d", want, n)
 	}
 }
 
@@ -227,6 +228,9 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 	os.MkdirAll(binDir, 0o755)
 	exe := filepath.Join(binDir, "zaynox-backend.exe")
 	os.WriteFile(exe, []byte("old"), 0o755)
+	oldRepo := DefaultRepo
+	DefaultRepo = "essamido52/company-app"
+	defer func() { DefaultRepo = oldRepo }()
 	script, err := stageNativeUpdate(buf.Bytes(), exe, "native-win-9")
 	if err != nil {
 		t.Fatal(err)
@@ -239,21 +243,31 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 	for _, want := range []string{
 		"/T /F", // the whole tree under the shell, not just its pid
 		"StartsWith('" + filepath.Join(dir, "Zaynox") + `\')`, // every process running from this install
-		"swap helper started",         // the very first line proves the helper ran at all
-		"moving the install to .prev", // and every step is named in the log
+		`cd /d "%TEMP%"`,                          // never run from inside the folder being replaced
+		"swap helper started",                     // the very first line proves the helper ran at all
+		"waiting for the running app to exit",     // it waits for the process, it does not race it
+		"backing up the current bundle to .prev",  // the old bundle is copied, not moved
+		"copying the new files over the old ones", // file by file, so a locked folder cannot stop it
+		"copying the exe last",
 		"starting the new build",
-		swapDoneMarker,           // the outcome is written before the helper deletes itself
-		`del "%~f0" & exit /b 0`, // self-delete and exit on one line: exit 1 was being read as a failure
-		"GEQ 20",                 // a scanner may hold a DLL for longer than 20 seconds
-		"swap attempt",           // each failed attempt leaves a line
-		"Zaynox-swap.log",        // and the final failure is named next to the install
+		"checking the new build is still running after 20 seconds",
+		"putting the backup back", // a build that dies takes the old one back automatically
+		swapDoneMarker,            // the outcome is written before the helper deletes itself
+		`del "%~f0" & exit /b 0`,  // self-delete and exit on one line: exit 1 was being read as a failure
+		"copy attempt",            // each failed attempt leaves a line
+		"Zaynox-swap.log",         // and the final failure is named next to the install
+		swapNeedsManualMarker,     // one line for the owner, with the release link
+		"/releases/latest",
 	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("swap script missing %q:\n%s", want, s)
 		}
 	}
-	// the success line must be written before the helper deletes itself, or the app has
-	// nothing to read after the swap and a finished install looks like a silent one
+	// the old design moved the whole install folder while it was in use, which fails on a
+	// real machine whenever anything still holds a file inside it
+	if strings.Contains(s, `move "`+filepath.Join(dir, "Zaynox")+`"`) {
+		t.Fatalf("the helper must not move the install folder:\n%s", s)
+	}
 	if strings.Index(s, swapDoneMarker) > strings.Index(s, `del "%~f0"`) {
 		t.Fatalf("the success line comes after the self-delete:\n%s", s)
 	}

@@ -73,7 +73,8 @@ if len(rows) != len(INSTALLERS):
 
 install_btns = 0
 for w in rows:
-    btns = [b for b in w.findChildren(QPushButton) if b.text().strip() == "ثبّت"]
+    # الزرار بقى فيه اسم الأداة: «ثبّت <اسم>» — مفيش اتنين بنفس النص
+    btns = [b for b in w.findChildren(QPushButton) if b.text().strip().startswith("ثبّت")]
     labels_txt = [l.text() for l in w.findChildren(QLabel)]
     name = labels_txt[0] if labels_txt else "?"
     if btns:

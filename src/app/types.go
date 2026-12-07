@@ -157,6 +157,7 @@ type Gateway struct {
 	lastApply      string // what the last auto-install attempt did (ok or the failure reason)
 	lastApplyAt    time.Time
 	appliedVersion string
+	swapTries      int // how many times a staged bundle has been retried on start
 	appliedAt      time.Time
 	checkMu        sync.Mutex // guards checkFlight
 	checkFlight    *updateCheckFlight

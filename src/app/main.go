@@ -139,6 +139,7 @@ type persisted struct {
 	LastApplyAt    time.Time            `json:"last_apply_at,omitempty"`
 	AppliedVersion string               `json:"applied_version,omitempty"`
 	AppliedAt      time.Time            `json:"applied_at,omitempty"`
+	SwapTries      int                  `json:"swap_tries,omitempty"`
 	Usage          map[string]int       `json:"usage,omitempty"`
 	PaidBlocked    map[string]bool      `json:"paid_blocked,omitempty"`
 	Dropped        map[string]bool      `json:"dropped,omitempty"`
@@ -192,7 +193,7 @@ func (g *Gateway) Close() error {
 
 func (g *Gateway) saveState() {
 	g.mu.Lock()
-	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, AppliedVersion: g.appliedVersion, AppliedAt: g.appliedAt, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}
+	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, AppliedVersion: g.appliedVersion, AppliedAt: g.appliedAt, SwapTries: g.swapTries, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}
 	err := writeJSON(g.P.State(), p)
 	g.mu.Unlock()
 	_ = err
@@ -228,6 +229,7 @@ func (g *Gateway) loadState() {
 	g.lastUsed, g.lastUsedProv = p.LastUsed, p.LastUsedProv
 	g.lastApply, g.lastApplyAt = p.LastApply, p.LastApplyAt
 	g.appliedVersion, g.appliedAt = p.AppliedVersion, p.AppliedAt
+	g.swapTries = p.SwapTries
 	g.reconcileInstall()
 }
 
@@ -241,15 +243,84 @@ func (g *Gateway) reconcileInstall() {
 	was, at := g.appliedVersion, g.appliedAt
 	g.appliedVersion, g.appliedAt = "", time.Time{}
 	if was == Version {
+		g.swapTries = 0
 		if at.IsZero() {
 			at = g.now()
 		}
 		g.lastApply, g.lastApplyAt = "اتثبت "+Version+" الساعة "+at.Format("15:04"), at
 		g.updateLog("install confirmed: running " + Version + " (handed off at " + at.Format("15:04") + ")")
+	} else if g.retryStagedSwap() {
+		// the staged bundle is still on disk and this build is older: run the helper
+		// again instead of leaving the update lost until the owner does something
+		g.swapTries++
+		g.lastApply = "التحديث لسه متجهّز — بيحاول يبدّل تاني لوحده (محاولة " + fmt.Sprint(g.swapTries) + " من 3)"
+		g.lastApplyAt = g.now()
+		g.updateLog("retrying the staged swap (attempt " + fmt.Sprint(g.swapTries) + ")")
 	} else {
+		// The swap was handed off but this process came up on the OLD build. Saying
+		// nothing here left the panel showing "اتثبت <new>" from before the exit,
+		// which is a lie: the running exe is still the old one. Say it plainly and
+		// point at the swap log, so "why is it still 65" has an answer on screen.
 		g.updateLog("install did not take: handed off " + was + ", running " + Version)
+		g.lastApply = "فشل التبديل: لسه شغال على " + Version + " — النسخة " + was +
+			" اتنزّلت واتجهزت بس ماوصلتش مكانها. السبب في " + g.swapLogHint() +
+			"، والنسخة الحالية شغالة زي ما هي."
+		g.lastApplyAt = g.now()
 	}
 	g.saveState()
+}
+
+// retryStagedSwap puts the staged bundle in place again when this build is still older
+// than what was staged. A swap that failed once used to lose the update until the owner
+// did something by hand; now every start tries again, up to three times, and then says so.
+func (g *Gateway) retryStagedSwap() bool {
+	if g.swapTries >= 3 {
+		return false
+	}
+	exe, err := exePathFn()
+	if err != nil || exe == "" {
+		return false
+	}
+	dir := filepath.Dir(exe)
+	if strings.EqualFold(filepath.Base(dir), "_internal") {
+		dir = filepath.Dir(dir)
+	}
+	staging := dir + ".new"
+	latest, err := os.ReadFile(filepath.Join(staging, stagedVersionFile))
+	if err != nil {
+		return false
+	}
+	// any staged bundle that is not this build is worth another try: version labels are
+	// not always semver (native-win-74, 0.12.74), so an equality check is the honest one
+	// and the three-attempt cap is what stops a loop
+	staged := strings.TrimSpace(string(latest))
+	if staged == "" || staged == Version {
+		return false
+	}
+	script, err := writeSwapScript(dir, staging, exe)
+	if err != nil {
+		g.updateLog("retry: could not write the swap helper: " + err.Error())
+		return false
+	}
+	if err := spawnDetachedFn(script); err != nil {
+		g.updateLog("retry: could not start the swap helper: " + err.Error())
+		return false
+	}
+	return true
+}
+
+// swapLogHint names the swap helper's log for the running install, so a failed
+// hand-off points at the file that says why instead of a vague message.
+func (g *Gateway) swapLogHint() string {
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return "مجلد اللوجات (swap.log)"
+	}
+	dir := filepath.Dir(exe)
+	if strings.EqualFold(filepath.Base(dir), "_internal") {
+		dir = filepath.Dir(dir)
+	}
+	return swapLogPath(dir)
 }
 
 func isLocalHost(h string) bool {

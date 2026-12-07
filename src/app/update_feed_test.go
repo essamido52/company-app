@@ -92,8 +92,11 @@ func TestFeedModeChecksWithoutTheAPI(t *testing.T) {
 		t.Fatal("nothing newer than the running build is on the feed")
 	}
 	d := g.nextCheckDelay(info)
-	if d < 5*time.Minute || d > 5*time.Minute+updateFeedJitter {
-		t.Fatalf("the feed path must run at 5 minutes plus jitter, got %v", d)
+	// الفاصل بقى اللي المستخدم اختاره (الافتراضي ٦٠)، فالاختبار يقيسه من الإعداد
+	// نفسه مش من رقم مدفون: أي تغيير في الافتراضي مش المفروض يكسر الفحص
+	every := g.loadUpdateCfg().everyMinutes()
+	if d < time.Duration(every)*time.Minute || d > time.Duration(every)*time.Minute+updateFeedJitter {
+		t.Fatalf("the feed path must run at %d minutes plus jitter, got %v", every, d)
 	}
 }
 

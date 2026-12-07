@@ -69,7 +69,7 @@ func TestAutoUpdateLabelStatesTheRealInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(html)
-	for _, want := range []string{`id="ualbl"`, `id="uev"`, `id="updmode"`, `value="5"`, `value="15"`, `value="30"`, "updCadence(i)", "i.check_every", "i.check_mode", "/api/update/interval"} {
+	for _, want := range []string{`id="ualbl"`, `id="uev"`, `id="updmode"`, `value="5"`, `value="15"`, `value="30"`, `value="60"`, "updCadence(i)", "i.check_every", "i.check_mode", "/api/update/interval"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("the settings page is missing %s", want)
 		}

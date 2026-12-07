@@ -305,6 +305,41 @@ def _log_path():
 LOGPATH = _log_path()
 DEFAULT_REPO = "essamido52/company-app"  # fallback when the engine has no saved source yet
 
+EVERY_CHOICES = (5, 15, 30, 60)
+DEFAULT_EVERY = 5
+
+
+_PATH_RE = re.compile(r"((?:[A-Za-z]:\\|/)[^\s\"'<>|]*)")
+
+
+def _install_done_line(name, message):
+    """سطر نتيجة التثبيت: «اتثبت <الاسم> — <المسار>» لو الخرج فيه مسار حقيقي،
+    وإلا «اتثبت <الاسم>» بس. مفيش «في» زيادة، ومفيش مسار من سطر تاني."""
+    text = str(message or "")
+    path = ""
+    for line in reversed([l.strip() for l in text.splitlines() if l.strip()]):
+        m = _PATH_RE.search(line)
+        if m:
+            path = m.group(1).replace("\\\\", "\\")
+            while "//" in path:
+                path = path.replace("//", "/")
+            while path and path[-1] in ("/", "\\", ".", "،", ","):
+                path = path[:-1]
+            break
+    base = "اتثبت %s" % name
+    return base + ((" — " + path[:200]) if path else "")
+
+
+def _every_minutes(raw):
+    """The cadence to show and to save. A zero (unset, cleared, or an old state file) is
+    not an interval: it used to reach the label as "بيفحص كل 0 دقايق". Anything that is
+    not one of the offered values is the default, and the default is never 0."""
+    try:
+        n = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_EVERY
+    return n if n in EVERY_CHOICES else DEFAULT_EVERY
+
 
 def win_toast(title, msg):
     # Windows toast via PowerShell; best effort, silent on any failure (non-Windows or missing APIs)
@@ -751,6 +786,29 @@ class MiniWindow(QWidget):
             self.ask.setFocus()
 
 
+class UiCall(QObject):
+    """بينفّذ دالة على خيط الواجهة من خيط عامل.
+
+    QTimer.singleShot من خيط مالوش event loop مابيشتغلش، فالتحديث كان بيضيع
+    والتثبيت يبان كأنه ماعملش حاجة.
+    """
+
+    fire = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.fire.connect(self._run, Qt.QueuedConnection)
+
+    def _run(self, fn):
+        try:
+            fn()
+        except Exception as e:
+            print("[uicall] failed: %r" % (e,))
+
+    def call(self, fn):
+        self.fire.emit(fn)
+
+
 class BackendStarter(QObject):
     done = Signal(object)
 
@@ -855,7 +913,8 @@ class Pill(QLabel):
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
 
-# 28: 16 قسم في 5 مجموعات، كل مجموعة بتتفتح وتتقفل لوحدها (مفيش إقصاء).
+# 28: القايمة في 5 مجموعات، كل مجموعة بتتفتح وتتقفل لوحدها (مفيش إقصاء).
+# العدد الحقيقي 20 قسم — «16» كان رقم قديم قبل ما نضيف التوثيق/النتيجة/كل الميزات/قنوات التسويق/العدة.
 NAV_GROUPS = (
     ("الشغل اليومي", ("home", "chat", "status")),
     ("المشروع", ("spec", "plan", "feat", "docs")),
@@ -870,7 +929,7 @@ NAV_LABELS = (("home", "الرئيسية"), ("chat", "الشات"),
               ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
               ("ops", "التشغيل"), ("friends", "الأصدقاء"),
               ("owner", "المالك"), ("status", "الحالة"),
-              ("feat", "كل الميزات"), ("docs", "التوثيق"),
+              ("feat", "دليل الميزات"), ("docs", "التوثيق"),
               ("score", "النتيجة"), ("sett", "الإعدادات"))
 
 
@@ -3541,17 +3600,21 @@ class DocsPage(QWidget):
                 nm = QLabel(str(e.get("name") or e.get("title") or ""))
                 nm.setObjectName("projName")
                 nm.setWordWrap(True)
+                nm.setToolTip("الميزة: " + str(e.get("name") or e.get("title") or "") + " — " + str(g.get("name") or ""))
                 cl.addWidget(nm)
-                cmd = QLabel(("%s %s" % (e.get("method") or "", e.get("endpoint") or "")).strip())
+                ep_txt = ("%s %s" % (e.get("method") or "", e.get("endpoint") or "")).strip()
+                cmd = QLabel(ep_txt)
                 cmd.setObjectName("projMeta")
                 cmd.setLayoutDirection(Qt.LeftToRight)
                 cmd.setWordWrap(True)
+                cmd.setToolTip("الأمر: " + ep_txt)
                 cl.addWidget(cmd)
                 what = clean_user_text(e.get("what") or "")
                 if what:
                     wl = QLabel(what)
                     wl.setObjectName("projMeta")
                     wl.setWordWrap(True)
+                    wl.setToolTip(what[:400])
                     cl.addWidget(wl)
                 state = clean_user_text(e.get("state") or "")
                 if state:
@@ -3567,6 +3630,7 @@ class DocsPage(QWidget):
                     code.setTextInteractionFlags(Qt.TextSelectableByMouse)
                     code.setLayoutDirection(Qt.LeftToRight)
                     code.setStyleSheet("background:%s;border-radius:8px;padding:8px;" % zn_card_bg())
+                    code.setToolTip("مثال جاهز للنسخ — اضغط وحدد النص")
                     cl.addWidget(code)
                 tip = clean_user_text(e.get("tip") or "")
                 if tip:
@@ -3878,16 +3942,66 @@ class KitPage(QWidget):
             lines.append(str(e.get("body", ""))[:300])
         self.libOut.setText(chr(10).join(lines))
 
-    def install(self, tid, lbl):
-        lbl.setText("بيثبّت…")
+    def _uicall_init(self):
+        if not hasattr(self, "_uicall"):
+            self._uicall = UiCall()
+
+    def install(self, tid, lbl, btn=None, name=""):
+        """التثبيت بيشتغل في خيط، والواجهة بتقول الحالة فورًا وبعدين النتيجة.
+
+        الحالة بتتخزن في _inst_status عشان تفضل ظاهرة بعد أي إعادة رسم للقايمة.
+        """
+        self._uicall_init()
+        tid = str(tid or "")
+        if not hasattr(self, "_inst_status"):
+            self._inst_status = {}
+        if not hasattr(self, "_inst_busy"):
+            self._inst_busy = set()
+        if tid in self._inst_busy:
+            return
+        self._inst_busy.add(tid)
+        msg = "جاري تثبيت %s…" % (name or tid)
+        self._inst_status[tid] = msg
+        lbl.setText(msg)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText(("جاري… " + name) if name else "جاري…")
         QApplication.processEvents()
-        r = api("/api/installers/run?id=" + urllib.parse.quote(str(tid)), {}, timeout=600) or {}
-        err = r.get("error")
-        if err:
-            lbl.setText(str(err.get("message") if isinstance(err, dict) else err)[:300])
+
+        def work():
+            r = api("/api/installers/run?id=" + urllib.parse.quote(tid), {}, timeout=600) or {}
+            err = r.get("error")
+            if err:
+                out = str(err.get("message") if isinstance(err, dict) else err)[:300]
+                done = "فشل تثبيت %s: %s" % (name or tid, out)
+            else:
+                # المسار بيتاخد من السطر اللي فيه مسار حقيقي، مش آخر سطر وخلاص:
+                # آخر سطر ممكن يكون «تم» أو سطر أداة تانية، وده اللي طلّع مسار غلط.
+                done = _install_done_line(name or tid, r.get("message"))
+            try:
+                fresh = (api("/api/installers") or {}).get("installers") or []
+            except Exception:
+                fresh = []
+
+            # كل لمس للواجهة بيحصل على خيط الواجهة جوه _install_done،
+            # مش هنا: أي setText من خيط عامل بيوقّع النافذة على ويندوز
+            self._uicall.call(lambda: self._install_done(tid, name, done, fresh, lbl, btn))
+
+        threading.Thread(target=work, name="zx-install", daemon=True).start()
+
+    def _install_done(self, tid, name, done, fresh, lbl, btn):
+        """نتيجة التثبيت بترجع على خيط الواجهة: الحالة، والسطر جانب الزرار، وزرار شغال تاني."""
+        self._inst_busy.discard(tid)
+        self._inst_status[tid] = done
+        if fresh:
+            self._installers = fresh
+            self.render_installers(fresh)
         else:
-            lbl.setText(str(r.get("message") or "اتثبتت"))
-        self.render_installers((api("/api/installers") or {}).get("installers") or [])
+            if lbl is not None:
+                lbl.setText(done)
+            if btn is not None:
+                btn.setEnabled(True)
+                btn.setText(("ثبّت " + name) if name else "ثبّت")
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -3920,29 +4034,46 @@ class KitPage(QWidget):
             meta = " · ".join([b for b in meta_bits if b])
             note = str(it.get("note") or "")
             # الزرار وسطر شرحه
+            lbl = None  # سطر الحالة (بيتولد بس للأدوات المتاحة للتثبيت)
             act = QWidget()
             al = QVBoxLayout(act)
             al.setContentsMargins(0, 0, 0, 0)
             al.setSpacing(2)
             if it.get("installed"):
                 al.addWidget(Pill("متثبتة", "ok"), 0, Qt.AlignLeft)
+                # آخر نتيجة تثبيت بتفضل ظاهرة جنب الشارة، مش تختفي مع إعادة الرسم
+                done_txt = str(getattr(self, "_inst_status", {}).get(str(it.get("id") or ""), "") or "")
+                if done_txt:
+                    dl = QLabel(done_txt)
+                    dl.setObjectName("projMeta")
+                    dl.setWordWrap(True)
+                    dl.setMinimumWidth(1)
+                    dl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+                    al.addWidget(dl)
             elif it.get("available"):
-                b = QPushButton("ثبّت")
+                tid = str(it.get("id") or "")
+                busy = tid in getattr(self, "_inst_busy", set())
+                # اسم الأداة جوه نص الزرار: 8 أزرار بنفس «ثبّت» كانوا يتلخبطوا في الفحص
+                b = QPushButton(("جاري… " + name) if busy else ("ثبّت " + name))
                 b.setObjectName("ghostBtn")
                 b.setCursor(Qt.PointingHandCursor)
                 b.setMinimumWidth(112)
-                b.setToolTip(self._hint)
-                lbl = QLabel("")
+                b.setToolTip((self._hint or "ثبّت الأداة دي على الجهاز") + " — " + name)
+                b.setEnabled(not busy)
+                lbl = QLabel(str(getattr(self, "_inst_status", {}).get(tid, "") or ""))
                 lbl.setObjectName("projMeta")
                 lbl.setWordWrap(True)
-                b.clicked.connect(lambda _=False, t=it.get("id"), l=lbl: self.install(t, l))
+                lbl.setMinimumWidth(1)
+                lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+                b.clicked.connect(lambda _=False, t=tid, l=lbl, bb=b, nm=name: self.install(t, l, bb, nm))
                 al.addWidget(b, 0, Qt.AlignLeft)
                 if self._hint:
                     hint = QLabel(self._hint)
                     hint.setObjectName("projMeta")
                     hint.setWordWrap(True)
+                    hint.setMinimumWidth(1)
+                    hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
                     al.addWidget(hint)
-                al.addWidget(lbl)
             else:
                 why = QLabel(str(it.get("why") or "مش متاحة"))
                 why.setObjectName("projMeta")
@@ -3967,6 +4098,8 @@ class KitPage(QWidget):
                     nl.setObjectName("projMeta")
                     nl.setWordWrap(True)
                     mid.addWidget(nl)
+                if lbl is not None:
+                    mid.addWidget(lbl)
                 rl.addLayout(mid, 1)
                 act.setFixedWidth(210)
                 rl.addWidget(act)
@@ -3989,6 +4122,8 @@ class KitPage(QWidget):
                     nl.setWordWrap(True)
                     rl.addWidget(nl)
                 rl.addWidget(act)
+                if lbl is not None:
+                    rl.addWidget(lbl)
             self.instBox.addWidget(row)
 
     def render(self, skills, tools, installers, runbook):
@@ -4381,7 +4516,7 @@ class SettingsPage(QWidget):
         elbl.setObjectName("cellText")
         erow.addWidget(elbl)
         self.everyBox = QComboBox()
-        for _m, _t in ((5, "5 دقايق"), (15, "15 دقيقة"), (30, "30 دقيقة")):
+        for _m, _t in ((5, "5 دقايق"), (15, "15 دقيقة"), (30, "30 دقيقة"), (60, "60 دقيقة")):
             self.everyBox.addItem(_t, _m)
         erow.addWidget(self.everyBox)
         self.modeLbl = QLabel("")
@@ -4514,7 +4649,7 @@ class SettingsPage(QWidget):
         self.autoChk.blockSignals(False)
         # the cadence and the path in use are shown, never assumed: the feed is free, the API
         # is what has a quota, and the owner asked to see which one is running
-        ev = int(info.get("check_every") or 5)
+        ev = _every_minutes(info.get("check_every"))
         feed = info.get("check_mode") == "feed"
         self.everyBox.blockSignals(True)
         _i = self.everyBox.findData(ev)
@@ -4584,9 +4719,14 @@ class SettingsPage(QWidget):
 
 
 class OpsPage(QWidget):
+    # كل حالة السيرفر ليها مقابل عربي. اللي مش في الجدول بيتقال «حالة غير معروفة»،
+    # مش النص الخام: قبل كده «failed» كانت بتطلع زي ما هي بالإنجليزي.
     ST = {"running": ("شغال", "ok"), "paused": ("واقف مؤقت", "warn"), "waiting": ("مستني موديلات", "warn"),
           "blocked": ("معلّق محتاج قرار", "err"), "done": ("خلص", "ok"), "stopped": ("اتوقف", "warn"),
-          "idle": ("مستني", "warn")}
+          "idle": ("مستني", "warn"), "failed": ("فشل", "err"), "error": ("خطأ", "err"),
+          "working": ("شغال", "ok"), "pending": ("مستني", "warn"), "queued": ("في الطابور", "warn"),
+          "paused_for_budget": ("واقف مؤقت (ميزانية)", "warn")}
+    UNKNOWN = ("حالة غير معروفة", "warn")
 
     def __init__(self):
         super().__init__()
@@ -4703,7 +4843,7 @@ class OpsPage(QWidget):
         acc = (run_state or {}).get("accepted", 0)
         tot = (run_state or {}).get("total", 0)
         status = st.get("status", "idle")
-        ar, kind = self.ST.get(status, (status, "warn"))
+        ar, kind = self.ST.get(status, self.UNKNOWN)
         if self.statePill is not None:
             self.statePill.hide()
             self.statePill.deleteLater()
@@ -5497,7 +5637,7 @@ def auto_tooltips(root):
 FEATURE_CARDS = (
 
         # (المعرّف، العنوان، المسار، طريقة النداء، حقل الإدخال، تلميح الحقل)
-        # DUP/feat: العنوان الداخلي مايكررش عنوان الصفحة «كل الميزات»
+        # DUP/feat: العنوان الداخلي مايكررش عنوان الصفحة «دليل الميزات»
         ("M01", "الأدوات السريعة", "/api/features", "GET", "", ""),
         ("M02", "صندوق الأفكار", "/api/ideas", "POST", "idea", "اكتب الفكرة"),
         ("M03", "ترجمة أي رد", "/api/translate", "POST", "text", "النص اللي عايز تترجمه"),
@@ -5532,7 +5672,7 @@ class FeaturePage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(30, 26, 30, 22)
         lay.setSpacing(12)
-        t = QLabel("كل الميزات")
+        t = QLabel("دليل الميزات")
         t.setObjectName("pageTitle")
         s = QLabel("19 أداة جوه البرنامج، كل واحدة بزرها ونتيجتها — من غير ما تفتح المتصفح")
         s.setObjectName("pageSub")
@@ -6505,15 +6645,20 @@ class MainWindow(QMainWindow):
     def skills_import(self, repo):
         if not repo:
             self.ops.skLbl.setText("اكتب owner/name")
+            self.ops._skMsg = "اكتب owner/name"
             return
         self.ops.skLbl.setText("بستورد… ممكن ياخد شوية")
+        self.ops._skMsg = "بستورد… ممكن ياخد شوية"
         r = api("/api/skills/import", {"repo": repo}, timeout=240)
         if r and r.get("ok"):
-            self.ops.skLbl.setText("%d مهارة جديدة من %s، الرخصة: %s، متوقفة لحد ما تفعّلها" % (
-                r.get("added", 0), repo, r.get("license", "?")))
+            msg = "%d مهارة جديدة من %s، الرخصة: %s، متوقفة لحد ما تفعّلها" % (
+                r.get("added", 0), repo, r.get("license", "?"))
         else:
-            self.ops.skLbl.setText("الاستيراد فشل: " + str((r or {}).get("error", ""))[:120])
+            msg = "الاستيراد فشل: " + str((r or {}).get("error", ""))[:120]
         self.refresh_skills()
+        # النص بيتكتب بعد إعادة الرسم، وإلا الصفحة الجديدة بتمسحه فيبان الزرار كأنه ماعملش حاجة
+        self.ops._skMsg = msg
+        self.ops.skLbl.setText(msg)
 
     def skills_toggle(self, coll, enabled):
         if not coll:
@@ -6840,9 +6985,11 @@ class MainWindow(QMainWindow):
         else:
             msg = ("اتضغط " + str(r.get("packed_files", 0)) + " ملف: من " +
                    fmt_bytes(r.get("original_bytes")) + " لـ " + fmt_bytes(r.get("packed_bytes")))
-        self.res.msg.setText(msg)
         self.res._stickyMsg = msg
         self.refresh()
+        # نفس الحكاية: الرسالة بتتكتب بعد إعادة الرسم عشان تفضل ظاهرة
+        self.res.msg.setText(msg)
+        self.res._stickyMsg = msg
 
     def store_export(self):
         r = api("/api/store/export", {}, timeout=60)

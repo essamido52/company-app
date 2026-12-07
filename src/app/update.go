@@ -92,19 +92,26 @@ type UpdateConfig struct {
 	// BlockedUntil is when the update source said checks may resume. It is saved so a
 	// restart does not walk straight back into a 403.
 	BlockedUntil string `json:"blocked_until,omitempty"`
-	// CheckEveryMinutes is the owner's choice from the settings page: 5, 15 or 30. It only
+	// CheckEveryMinutes is the owner's choice from the settings page: 5, 15, 30 or 60. It only
 	// sets the floor of the FREE path (the atom feed). The API path keeps its 15-minute
 	// floor whatever this says, because the API is what has a quota.
 	CheckEveryMinutes int `json:"check_every_minutes,omitempty"`
 }
 
-// everyMinutes is the chosen check interval, defaulting to 5 with the feed.
+// defaultEveryMinutes is the interval the app checks at when the owner has not chosen one.
+// Mo's call: 5 minutes on the free atom feed. A zero on disk (old state file, cleared
+// field, a save that never happened) is not an interval and falls back here too, instead
+// of reaching the page as "بيفحص كل 0 دقايق".
+const defaultEveryMinutes = 5
+
+// everyMinutes is the chosen check interval. Anything that is not one of the offered
+// values, including the zero an unset field leaves behind, is the default, never 0.
 func (c UpdateConfig) everyMinutes() int {
 	switch c.CheckEveryMinutes {
-	case 5, 15, 30:
+	case 5, 15, 30, 60:
 		return c.CheckEveryMinutes
 	}
-	return 5
+	return defaultEveryMinutes
 }
 
 type UpdateInfo struct {
@@ -166,7 +173,7 @@ func (g *Gateway) loadUpdateCfg() UpdateConfig {
 				c.BlockedUntil = f.BlockedUntil
 			}
 			switch f.CheckEveryMinutes {
-			case 5, 15, 30:
+			case 5, 15, 30, 60:
 				c.CheckEveryMinutes = f.CheckEveryMinutes
 			}
 			// updates always auto-install (zero clicks is a hard requirement);
@@ -1113,7 +1120,7 @@ func (g *Gateway) autoUpdatePass(lastApplyFail time.Time) (UpdateInfo, time.Time
 				restartLog("auto update installed " + info.Latest + ", restarting")
 				g.updateLog("apply ok " + info.Latest + ", restarting")
 				g.mu.Lock()
-				g.lastApply, g.lastApplyAt = "اتثبت "+info.Latest+" وبيتعمل restart", time.Now()
+				g.lastApply, g.lastApplyAt = "اتجهزت "+info.Latest+" وبيتم التبديل — البرنامج بيقفل ويرجع يفتح", time.Now()
 				g.mu.Unlock()
 				g.saveState()
 				restartFn(exe)
@@ -1247,15 +1254,15 @@ func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 		g.setUpdateState("فشل تشغيل مساعد التبديل: " + err.Error())
 		return errors.New("مقدرتش أشغّل مساعد التبديل: " + err.Error())
 	}
-	g.setUpdateState("اتثبت — البرنامج هيقفل لحظة ويرجع يفتح على النسخة الجديدة")
+	g.setUpdateState("اتجهزت " + info.Latest + " وبيتم التبديل — البرنامج هيقفل لحظة ويرجع يفتح، وبعدها الشاشة هتقول النسخة الشغالة فعلًا")
 	g.mu.Lock()
-	g.lastApply, g.lastApplyAt = "اتثبت "+info.Latest+" وبيتعمل restart", time.Now()
+	g.lastApply, g.lastApplyAt = "اتجهزت "+info.Latest+" وبيتم التبديل — البرنامج بيقفل ويرجع يفتح", time.Now()
 	// the helper swaps the files and restarts, so this process never sees the result:
 	// record the handoff and let the build that comes back confirm it
 	g.appliedVersion, g.appliedAt = info.Latest, time.Now()
 	// and say it in the same words the panel shows, so the old failure line stops being
 	// the last thing recorded: the install that landed is the state, the failure is history
-	g.lastApply, g.lastApplyAt = "اتثبت "+info.Latest+" الساعة "+time.Now().Format("15:04"), time.Now()
+	g.lastApply, g.lastApplyAt = "اتجهزت "+info.Latest+" الساعة "+time.Now().Format("15:04")+" وبيتم التبديل", time.Now()
 	g.mu.Unlock()
 	g.saveState()
 	exitFn(0)
@@ -1430,71 +1437,110 @@ func stageNativeZip(r io.ReaderAt, size int64, exePath, latest string) (string, 
 		os.RemoveAll(staging)
 		return "", errors.New("النسخة الجديدة ناقصها ملف التشغيل، التحديث اتلغى")
 	}
+	// name the staged version: a start that finds this file knows there is a newer bundle
+	// waiting and can try the swap again on its own
+	_ = os.WriteFile(filepath.Join(staging, stagedVersionFile), []byte(latest), 0o644)
+	// the helper replaces files one by one; it never moves the install folder
+	bat, err := writeSwapScript(installDir, staging, exePath)
+	if err != nil {
+		return "", err
+	}
+	return bat, nil
+}
+
+// writeSwapScript writes the helper that puts the staged bundle in place.
+//
+// The old helper moved the whole install folder to .prev and moved the new one in. On a
+// real machine that move fails while anything still holds a file inside the folder (the
+// closing shell, a scanner, the indexer), and it retried the same move twenty times, so a
+// machine that failed once failed every time and stayed on the old build forever.
+//
+// The helper now: runs from %TEMP% (never from the folder it touches), waits for this
+// process to exit, copies the old bundle to .prev, copies the new files over the old ones
+// file by file with the exe last, starts the new build, and checks it is still running 20
+// seconds later. If it is not, the backup goes back and the old build starts again. Every
+// step is one line in <install>-swap.log, and a failure ends with one clear line for the
+// owner plus the release link.
+func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	prev := installDir + ".prev"
 	shell := filepath.Join(installDir, "Zaynox.exe")
 	bat := installDir + "-swap.bat"
 	swapLog := swapLogPath(installDir)
-	// the moves retry (a virus scanner or indexer can hold a file briefly), a
-	// failed swap restores the old bundle and relaunches it, and the script only
-	// deletes itself after a SUCCESSFUL swap so a failure stays diagnosable
 	pid, ppid := fmt.Sprint(os.Getpid()), fmt.Sprint(os.Getppid())
 	logq := "\"" + swapLog + "\""
+	releaseURL := ""
+	if r := strings.TrimSpace(DefaultRepo); r != "" {
+		releaseURL = pinnedWebBase + "/" + r + "/releases/latest"
+	}
+	manual := "التحديث مش قادر يستبدل الملفات — اقفل البرنامج وافتحه تاني، أو نزّل النسخة من الرابط ده: " + releaseURL
+	if releaseURL == "" {
+		manual = "التحديث مش قادر يستبدل الملفات — اقفل البرنامج وافتحه تاني، أو نزّل النسخة من صفحة الإصدارات"
+	}
+	exeRel := "_internal\\zaynox-backend.exe"
 	lines := []string{
 		"@echo off",
-		// The helper must prove it ran: this line lands before anything else, so a log
-		// that never appears means the script never started at all (which is exactly
-		// what a cmd.exe rejection of the launch line looks like from the outside).
+		"setlocal",
+		// the working directory must never be inside the folder being replaced: a shell
+		// sitting in a folder keeps Windows from touching it
+		"cd /d \"%TEMP%\"",
+		// this line is the proof the helper ran at all
 		"echo %DATE% %TIME% swap helper started >> " + logq,
-		"rem waits for the app to exit, swaps the bundle, relaunches; every step is logged",
-		"ping -n 4 127.0.0.1 >nul",
-		"echo %DATE% %TIME% stopping this app pid " + pid + " >> " + logq,
+		"echo %DATE% %TIME% waiting for the running app to exit (pid " + pid + ") >> " + logq,
+		"set WAITN=0",
+		":waitpid",
+		"tasklist /FI \"PID eq " + pid + "\" /NH 2>nul | find \"" + pid + "\" >nul",
+		"if errorlevel 1 goto pidgone",
+		"set /a WAITN+=1",
+		"if %WAITN% GEQ 240 goto pidgone",
+		"ping -n 2 127.0.0.1 >nul",
+		"goto waitpid",
+		":pidgone",
+		"echo %DATE% %TIME% the app exited, waits used %WAITN% >> " + logq,
+		"echo %DATE% %TIME% stopping anything still running from the install folder >> " + logq,
 		"taskkill /PID " + pid + " /F >> " + logq + " 2>&1",
-		"echo %DATE% %TIME% stopping the parent tree pid " + ppid + " >> " + logq,
 		"taskkill /PID " + ppid + " /T /F >> " + logq + " 2>&1",
-		// A pid is not enough: the native shell is the parent only while it is alive,
-		// and any process still running an exe from inside the folder keeps Windows
-		// from renaming it. Kill everything that runs from this install, and nothing else.
-		"echo %DATE% %TIME% stopping anything running from the install folder >> " + logq,
 		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('` + installDir + `\') } | Stop-Process -Force" >> ` + logq + ` 2>&1`,
 		"ping -n 2 127.0.0.1 >nul",
-		"echo %DATE% %TIME% clearing an old previous folder >> " + logq,
+		"echo %DATE% %TIME% backing up the current bundle to .prev >> " + logq,
 		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\" >> " + logq + " 2>&1",
+		"robocopy \"" + installDir + "\" \"" + prev + "\" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >> " + logq + " 2>&1",
+		"echo %DATE% %TIME% copying the new files over the old ones >> " + logq,
 		"set TRIES=0",
-		":swap",
-		"if not exist \"" + installDir + "\" goto stage2",
-		"echo %DATE% %TIME% moving the install to .prev >> " + logq,
-		"move \"" + installDir + "\" \"" + prev + "\" >> " + logq + " 2>&1",
+		":copynew",
+		"xcopy \"" + staging + "\\*\" \"" + installDir + "\\\" /E /Y /R /C /I >> " + logq + " 2>&1",
 		"if errorlevel 1 goto again",
-		"echo %DATE% %TIME% moved the install to .prev >> " + logq,
-		":stage2",
-		"echo %DATE% %TIME% moving the staged bundle into place >> " + logq,
-		"move \"" + staging + "\" \"" + installDir + "\" >> " + logq + " 2>&1",
-		"if errorlevel 1 goto again",
-		"echo %DATE% %TIME% moved the staged bundle into place >> " + logq,
+		"echo %DATE% %TIME% copying the exe last >> " + logq,
+		"copy /Y \"" + filepath.Join(staging, exeRel) + "\" \"" + filepath.Join(installDir, exeRel) + "\" >> " + logq + " 2>&1",
 		"echo %DATE% %TIME% starting the new build >> " + logq,
 		"start \"\" \"" + shell + "\"",
-		"echo %DATE% %TIME% new build started, removing the helper >> " + logq,
-		// The helper deletes itself, so cmd cannot read the next line and ends with a
-		// non-zero status. That status means nothing: this line is the outcome, and it is
-		// written before the delete so the app can tell a finished swap from a failed one.
-		"echo %DATE% %TIME% swap done, the new build is in place >> " + logq,
-		// one line: cmd reads a batch file line by line, so a `del %~f0` on its own line
-		// leaves cmd trying to read the next line of a file it just deleted, which prints
-		// "The batch file cannot be found." and exits 1. That is not a failure, but it
-		// looked like one, so delete and exit in the same parsed line.
+		"echo %DATE% %TIME% checking the new build is still running after 20 seconds >> " + logq,
+		"ping -n 21 127.0.0.1 >nul",
+		"tasklist /FI \"IMAGENAME eq Zaynox.exe\" /NH 2>nul | find /I \"Zaynox.exe\" >nul",
+		"if errorlevel 1 goto rollback",
+		// the outcome line, written before the delete so the app can read it
+		"echo %DATE% %TIME% " + swapDoneMarker + " >> " + logq,
 		"del \"%~f0\" & exit /b 0",
 		":again",
 		"set /a TRIES+=1",
-		"echo %DATE% %TIME% swap attempt %TRIES% failed, errorlevel %ERRORLEVEL% >> " + logq,
-		"if %TRIES% GEQ 20 goto failed",
+		"echo %DATE% %TIME% copy attempt %TRIES% failed, errorlevel %ERRORLEVEL% >> " + logq,
+		"if %TRIES% GEQ 6 goto failed",
 		"ping -n 3 127.0.0.1 >nul",
-		"goto swap",
+		"goto copynew",
+		":rollback",
+		"echo %DATE% %TIME% the new build did not stay up, putting the backup back >> " + logq,
+		"robocopy \"" + prev + "\" \"" + installDir + "\" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >> " + logq + " 2>&1",
+		"start \"\" \"" + shell + "\"",
+		"echo %DATE% %TIME% rolled back, the old build is running >> " + logq,
+		"goto giveup",
 		":failed",
 		"echo %DATE% %TIME% swap failed after %TRIES% tries >> " + logq,
-		"echo %DATE% %TIME% restoring the previous bundle >> " + logq,
-		"if not exist \"" + installDir + "\" if exist \"" + prev + "\" move \"" + prev + "\" \"" + installDir + "\" >> " + logq + " 2>&1",
+		"robocopy \"" + prev + "\" \"" + installDir + "\" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >> " + logq + " 2>&1",
 		"if exist \"" + shell + "\" start \"\" \"" + shell + "\"",
 		"echo %DATE% %TIME% swap gave up, the old build is running again >> " + logq,
+		":giveup",
+		// one line for the owner: no steps to follow, no log to read
+		"echo %DATE% %TIME% " + swapNeedsManualMarker + " " + manual + " >> " + logq,
+		"del \"%~f0\" & exit /b 0",
 	}
 	content := []byte(strings.Join(lines, "\r\n"))
 	if err := os.WriteFile(bat, content, 0o755); err != nil {
@@ -1682,9 +1728,15 @@ func (g *Gateway) handleUpdateInterval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch in.Minutes {
-	case 5, 15, 30:
+	case 5, 15, 30, 60:
 	default:
-		writeErr(w, 400, "الفاصل لازم يبقى ٥ أو ١٥ أو ٣٠ دقيقة")
+		// zero is not a cadence: it would mean "check constantly", which the owner never
+		// asked for and the page then showed as "0 دقايق". Refuse it by name.
+		if in.Minutes <= 0 {
+			writeErr(w, 400, "الفاصل لازم يكون أكبر من صفر — اختار ٥ أو ١٥ أو ٣٠ أو ٦٠ دقيقة")
+			return
+		}
+		writeErr(w, 400, "الفاصل لازم يبقى ٥ أو ١٥ أو ٣٠ أو ٦٠ دقيقة")
 		return
 	}
 	cfg := g.loadUpdateCfg()
@@ -1865,6 +1917,14 @@ func updateTmpName(exeName string) string {
 // cannot be found"); that status is never read as a failure anywhere in the app.
 const swapDoneMarker = "swap done, the new build is in place"
 
+// stagedVersionFile sits inside <install>.new and names the version it holds, so a later
+// start can tell a leftover staged bundle from an older one without unzipping anything.
+const stagedVersionFile = ".zaynox-version"
+
+// swapNeedsManualMarker marks the one line the owner sees when the helper could not
+// replace the files at all: one sentence and the release link, no steps to follow.
+const swapNeedsManualMarker = "NEEDS-MANUAL:"
+
 // swapLogPath is where the swap helper records a failed attempt: next to the install
 // folder, so it survives the swap and the restart.
 func swapLogPath(installDir string) string { return installDir + "-swap.log" }
@@ -1921,7 +1981,13 @@ func (g *Gateway) surfaceSwapFailure() {
 		}
 		return
 	}
-	g.setUpdateState("التحديث اللي فات مكملش: " + last + " — النسخة الحالية شغالة، والبرنامج هيعيد المحاولة لوحده")
+	// the helper's last line can already be the one sentence the owner needs, with the
+	// release link: show it as it is instead of wrapping it in a second message
+	if i := strings.Index(last, swapNeedsManualMarker); i >= 0 {
+		g.setUpdateState(strings.TrimSpace(strings.TrimPrefix(last[i:], swapNeedsManualMarker)))
+	} else {
+		g.setUpdateState("التحديث اللي فات مكملش: " + last + " — النسخة الحالية شغالة، والبرنامج هيعيد المحاولة لوحده")
+	}
 	// keep the evidence as .1, but stop reporting the same old failure on every start
 	if err := os.Rename(p, p+".1"); err != nil {
 		g.updateLog("could not archive the swap log: " + err.Error())
