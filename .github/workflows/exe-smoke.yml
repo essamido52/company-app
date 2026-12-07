@@ -11,6 +11,7 @@ on:
   push:
     paths:
       - .github/workflows/exe-smoke.yml
+      - smoke-run-id.txt
   workflow_dispatch:
     inputs:
       release_tag:
@@ -42,6 +43,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          # a dispatch cannot be fired with this token, so the run to test is a file in the repo:
+          # change smoke-run-id.txt and the push runs this workflow against that run's artifact
+          if (-not $env:SMOKE_RUN_ID -and (Test-Path 'smoke-run-id.txt')) {
+            $fromFile = (Get-Content 'smoke-run-id.txt' -Raw).Trim()
+            if ($fromFile -match '^[0-9]+$' -and $fromFile -ne '0') { $env:SMOKE_RUN_ID = $fromFile }
+          }
+          "SMOKE_RUN_ID=$($env:SMOKE_RUN_ID)"
           if ($env:SMOKE_RUN_ID) {
             # nothing published: the artifact of a run carries the same zip the release would
             "testing the artifact of run $($env:SMOKE_RUN_ID) (nothing published)"
