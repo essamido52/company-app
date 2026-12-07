@@ -779,8 +779,14 @@ class Pill(QLabel):
         self.setObjectName("pill" + {"ok": "Ok", "warn": "Warn", "err": "Err"}[kind])
         # 39: شارة بنص طويل كانت بتفرض عرض أكبر من الكارت فيطلع سكرول أفقي.
         # الكلمة الطويلة بس هي الحد الأدنى، والباقي بيلتف.
-        self.setWordWrap(True)
-        self.setMinimumWidth(1)
+        # 68: الشارة القصيرة بتتكسر على 3 سطور في عمود ضيق. القصير على سطر واحد،
+        # والطويل بس هو اللي بيلتف (زي روابط الشروط).
+        short = len(text) <= 18
+        self.setWordWrap(not short)
+        if short:
+            self.setMinimumWidth(self.fontMetrics().horizontalAdvance(text) + 26)
+        else:
+            self.setMinimumWidth(1)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 
 
@@ -1038,7 +1044,8 @@ class HomePage(QWidget):
             self.on_create()
 
     def render(self, projects, online, version, note=""):
-        status = note if note else ("شغال running" if online else "متوقف offline")
+        # D08: الحالة عربي بس، من غير الكلمة الإنجليزية جنبها
+        status = note if note else ("شغال" if online else "متوقف")
         self.chips["status"].setText(status)
         self.chips["version"].setText(version or "—")
         self.chips["projects"].setText(str(len(projects)))
@@ -1083,8 +1090,12 @@ class HomePage(QWidget):
             top.addStretch(1)
             st = p.get("status", "idle")
             kind = "ok" if st in ("running", "working", "done") else ("warn" if st in ("idle", "pending", "waiting") else "err")
-            ar = {"running": "شغال", "working": "شغال", "done": "خلص", "idle": "مستني", "pending": "مستني", "waiting": "مستني"}.get(st, st)
-            top.addWidget(Pill(f"{ar} {st}", kind))
+            # D08: الشارة كانت بتكتب «مستني idle» — عربي وجنبه الحالة الخام بالإنجليزي.
+            # الحالة عربي بس، وكل حالات السيرفر لها مقابل عربي.
+            ar = {"running": "شغال", "working": "شغال", "done": "خلص", "idle": "مستني", "pending": "مستني",
+                  "waiting": "مستني", "failed": "فشل", "error": "خطأ", "stopped": "متوقف",
+                  "paused": "واقف مؤقت", "blocked": "معلّق محتاج قرار"}.get(st, st)
+            top.addWidget(Pill(ar, kind))
             if p.get("spec"):
                 top.addWidget(Pill("SPEC جاهزة" if p.get("approved") else "SPEC مستنية موافقتك", "ok" if p.get("approved") else "warn"))
             cl.addLayout(top)
@@ -1809,6 +1820,8 @@ class ModelsPage(QWidget):
         self._check_all = None
         self.on_add = None
         self.on_delete = None
+        self.on_toggle = None
+        self.on_rotate = None
         self.on_probe = None
         self.on_test = None
         self.on_discover = None
@@ -1861,7 +1874,7 @@ class ModelsPage(QWidget):
             name.setMinimumWidth(1)
             name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
             pcol.addWidget(name)
-            meta = QLabel(f"{p.get('model_count', p.get('ModelCount', 0))} موديل · {p.get('strong_count', p.get('StrongCount', 0))} قوي")
+            meta = QLabel(f"{p.get('model_count', p.get('ModelCount', 0))} موديل")
             meta.setObjectName("projMeta")
             pcol.addWidget(meta)
             if p.get("usage_total", 0):
@@ -1885,7 +1898,15 @@ class ModelsPage(QWidget):
                 br.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
                 pcol.addWidget(br)
             cl.addLayout(pcol, 1)
-            cl.addWidget(Pill("فيه حساب ✓" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "مفيش حساب", "ok" if any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs) else "warn"))
+            has = any(a.get("Provider", a.get("provider")) == p.get("id") for a in accs)
+            cl.addWidget(Pill("فيه حساب ✓" if has else "مفيش حساب", "ok" if has else "warn"))
+            if has:
+                pid = p.get("id", "")
+                rot = QPushButton("التبديل مقفول" if not p.get("rotate_accounts") else "بيبدّل بين الحسابات")
+                rot.setObjectName("ghostBtn")
+                rot.setToolTip("لما يبقى مفتوح، البرنامج بيوزّع الطلبات على حسابات المزود ده بدل ما يفضل على واحد")
+                rot.clicked.connect(lambda _=False, i=pid: self.on_rotate and self.on_rotate(i))
+                cl.addWidget(rot)
             self.bodyLay.addWidget(card)
 
         sec2 = QLabel("الحسابات")
@@ -1924,9 +1945,14 @@ class ModelsPage(QWidget):
                 cu = QLabel("موقوف لحد " + str(a["CooldownUntil"]).replace("T", " ")[:16])
                 cu.setObjectName("projMeta")
                 cl.addWidget(cu)
+            aid = a.get("ID", a.get("id", ""))
+            togBtn = QPushButton("وقّفه" if a.get("Enabled", True) else "شغّله")
+            togBtn.setObjectName("ghostBtn")
+            togBtn.setToolTip("بتوقّف الحساب من غير ما تمسح مفتاحه، وتشغّله تاني في أي وقت")
+            togBtn.clicked.connect(lambda _=False, i=aid: self.on_toggle and self.on_toggle(i))
+            cl.addWidget(togBtn)
             delBtn = QPushButton("مسح")
             delBtn.setObjectName("ghostBtn")
-            aid = a.get("ID", a.get("id", ""))
             delBtn.clicked.connect(lambda _=False, i=aid: self.on_delete and self.on_delete(i))
             cl.addWidget(delBtn)
             self.bodyLay.addWidget(card)
@@ -4323,6 +4349,8 @@ class MainWindow(QMainWindow):
         self.models.on_discover = self.discover_free
         self.models.on_check_all = self.check_all_accounts
         self.models.on_delete = self.account_delete
+        self.models.on_toggle = self.account_toggle
+        self.models.on_rotate = self.provider_rotate
 
         self.current_project = None
         self.home.on_open = self.open_project
@@ -4693,6 +4721,26 @@ class MainWindow(QMainWindow):
             return
         self.models._discover = r.get("models") or []
         self.models.addMsg.setText("اتلاقى " + str(r.get("count", 0)) + " موديل مجاني من " + str(r.get("total_catalog", "?")) + " في الكتالوج العام")
+        self._last_refresh_sig = None
+        self.refresh()
+
+    def account_toggle(self, aid):
+        """تفعيل/إيقاف حساب من غير مسح مفتاحه."""
+        r = api("/api/account/toggle?id=" + str(aid))
+        if r is None or r.get("error"):
+            self.models.addMsg.setText(api_fail_text("/api/account/toggle", next_step="جرّب تاني."))
+        else:
+            self.models.addMsg.setText("اتغيّرت حالة الحساب ✓")
+        self._last_refresh_sig = None
+        self.refresh()
+
+    def provider_rotate(self, pid):
+        """تبديل الحسابات: يوزّع الطلبات على حسابات المزود بدل حساب واحد."""
+        r = api("/api/provider/rotate?id=" + str(pid))
+        if r is None or r.get("error"):
+            self.models.addMsg.setText(api_fail_text("/api/provider/rotate", next_step="جرّب تاني."))
+        else:
+            self.models.addMsg.setText("التبديل بين الحسابات اتغيّر ✓")
         self._last_refresh_sig = None
         self.refresh()
 

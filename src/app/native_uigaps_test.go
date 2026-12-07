@@ -109,8 +109,16 @@ func TestErrorsHaveOneFixedPlaceAndNeverAPlaceholder(t *testing.T) {
 		}
 	}
 	// الفقاعة بتحمل خطأ الموديل، فمايتقالش تاني في سطر الخطأ
-	start := strings.Index(src, "def _on_send_done(self, r):")
-	body := src[start : start+900]
+	// البحث بالنمط مش باسم الباراميتر: أي تغيير في اسم المتغير مش عيب منتج
+	start := strings.Index(src, "def _on_send_done(self,")
+	if start < 0 {
+		t.Fatal("_on_send_done مش موجودة في الواجهة")
+	}
+	end := start + 900
+	if end > len(src) {
+		end = len(src)
+	}
+	body := src[start:end]
 	if !strings.Contains(body, "self.chat.clear_error()") {
 		t.Fatal("لازم يسيب الفقاعة هي اللي تقول خطأ الموديل، من غير تكرار")
 	}

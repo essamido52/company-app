@@ -31,7 +31,7 @@ func TestTheNativeChatDoesNotFreezeTheWindow(t *testing.T) {
 		t.Fatal("الإشارة مش متوصّلة بحاجة")
 	}
 	start := strings.Index(src, "def send_msg(self, text):")
-	end := strings.Index(src, "def _on_send_done(self, r):")
+	end := strings.Index(src, "def _on_send_done(self,")
 	if start < 0 || end < start {
 		t.Fatal("send_msg أو _on_send_done مش موجودين")
 	}
