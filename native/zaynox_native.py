@@ -269,7 +269,6 @@ def qss(p):
     QScrollBar::handle:vertical {{ background: {p['muted']}; border-radius: 6px; min-height: 30px; }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 12px; background: {p['faint']}; }}
     QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical {{ width: 8px; height: 8px; }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
     """
 
 
@@ -761,6 +760,9 @@ class Sidebar(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # 22/23: البار نفسه كان بيختفي لما الماوس يبعد، فالمستخدم مش شايف إن فيه
         # أقسام تحت. بقى ظاهر دايماً وبعرض يتشاف.
+        # من غير الحد الصريح ده، QScrollArea بتفرض حد أدنى بارتفاع المحتوى كله
+        # فالسايدبار تطلب 688 بكسل، والفوتر (الثيم) يتعصر تحت الأزرار ويتركبوا.
+        scroll.setMinimumSize(1, 1)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         scroll.verticalScrollBar().setFixedWidth(12)  # 12 بكسل: أقل من كده محدش بيشوفه
         scroll.setWidget(navw)
@@ -770,18 +772,35 @@ class Sidebar(QWidget):
         self.themeCap = cap
         cap.setObjectName("sideCaption")
         cap.setMinimumHeight(18)
-        lay.addWidget(cap)
+        navLay.addWidget(cap)
         lay.addSpacing(2)
         self.themeBox = QComboBox()
         self.themeBox.setMinimumHeight(30)  # 23: مايتقطعش من حد النافذة
         self.themeBox.addItems(list(THEMES.keys()))
         self.themeBox.currentTextChanged.connect(on_theme)
-        lay.addWidget(self.themeBox)
+        navLay.addWidget(self.themeBox)
         lay.addSpacing(6)
         self.verLbl = QLabel("Zaynox")
         self.verLbl.setObjectName("sideCaption")
         self.verLbl.setMinimumHeight(18)
-        lay.addWidget(self.verLbl)
+        navLay.addWidget(self.verLbl)
+        self.sync_nav()
+
+    def sync_nav(self):
+        """الحد الأدنى لارتفاع القايمة من الطول الحقيقي للأزرار بعد الثيم.
+
+        من غيرها الأزرار بتتعصر فوق بعض (كانت 216×8 تراكب لكل زرار) لأن
+        sizeHint وقت البناء أصغر من الطول بعد ما الـQSS يتطبق.
+        """
+        if not self.nav:
+            return
+        navw = self.nav["home"].parentWidget()
+        lay = navw.layout()
+        if lay is None:
+            return
+        lay.activate()
+        need = lay.sizeHint().height()  # الأزرار + الفوتر (الثيم) اللي بقى جوه نفس العمود
+        navw.setMinimumHeight(need)
 
     def set_active(self, key):
         for k, b in self.nav.items():
@@ -938,19 +957,24 @@ class ChatPage(QWidget):
         s.setObjectName("pageSub")
         head.addWidget(s)
         head.addStretch(1)
+        ctl = QHBoxLayout()
+        ctl.setSpacing(8)
+        ctl.addStretch(1)
         self.searchIn = QLineEdit()
         self.searchIn.setPlaceholderText("دوّر في المحادثة…")
-        self.searchIn.setMinimumWidth(180)
+        self.searchIn.setMinimumWidth(120)
         self.searchIn.textChanged.connect(self._research)
-        head.addWidget(self.searchIn)
+        ctl.addWidget(self.searchIn)
         expBtn = QPushButton("صدّر المحادثة")
         expBtn.setObjectName("ghostBtn")
         expBtn.clicked.connect(lambda: self.on_export and self.on_export())
-        head.addWidget(expBtn)
+        ctl.addWidget(expBtn)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
-        head.addWidget(self.projBox)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
+        ctl.addWidget(self.projBox)
         lay.addLayout(head)
+        lay.addLayout(ctl)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -1201,7 +1225,10 @@ class ChatPage(QWidget):
                 while sub.count():
                     sit = sub.takeAt(0)
                     if sit.widget():
-                        sit.widget().deleteLater()
+                        sw = sit.widget()
+                        sw.hide()
+                        sw.setParent(None)
+                        sw.deleteLater()
 
         if not msgs:
             box = QVBoxLayout()
@@ -1271,7 +1298,8 @@ class SpecsPage(QWidget):
         head.addWidget(s)
         head.addStretch(1)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -1326,7 +1354,10 @@ class SpecsPage(QWidget):
         while self.statusRow.count() > 1:
             it = self.statusRow.takeAt(0)
             if it.widget():
-                it.widget().deleteLater()
+                w = it.widget()
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         if not project:
             self._fill_lines(["لسه مفيش مشاريع — اعمل مشروع من الرئيسية الأول"])
             self.approveBtn.setEnabled(False)
@@ -1353,7 +1384,10 @@ class SpecsPage(QWidget):
         while self.linesLay.count() > 1:
             it = self.linesLay.takeAt(0)
             if it.widget():
-                it.widget().deleteLater()
+                w = it.widget()
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         import re as _re
         for i, ln in enumerate(lines):
             m = _re.match(r'^\s*-\s+(.*)$', ln)
@@ -1390,7 +1424,8 @@ class PlanPage(QWidget):
         head.addWidget(s)
         head.addStretch(1)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -1457,7 +1492,10 @@ class PlanPage(QWidget):
                 while sub.count():
                     sit = sub.takeAt(0)
                     if sit.widget():
-                        sit.widget().deleteLater()
+                        sw = sit.widget()
+                        sw.hide()
+                        sw.setParent(None)
+                        sw.deleteLater()
         acc = sum(1 for p in items if p.get("status") == "accepted")
         tot = len(items)
         self.pct.setText(f"{acc}/{tot}")
@@ -1603,13 +1641,18 @@ class ModelsPage(QWidget):
             it = self.bodyLay.takeAt(0)
             w = it.widget()
             if w:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
             elif it.layout():
                 sub = it.layout()
                 while sub.count():
                     sit = sub.takeAt(0)
                     if sit.widget():
-                        sit.widget().deleteLater()
+                        sw = sit.widget()
+                        sw.hide()
+                        sw.setParent(None)
+                        sw.deleteLater()
 
         provs = data.get("providers", [])
         accs = data.get("accounts", [])
@@ -1851,19 +1894,21 @@ class ModelsPage(QWidget):
             def work():
                 rep = api("/api/selfcheck", payload={}, timeout=180)
                 if not rep:
-                    drep.setText("الفحص مكملش — شوف ملف التقرير في مجلد diagnostics")
+                    QTimer.singleShot(0, lambda: drep.setText("الفحص مكملش — شوف ملف التقرير في مجلد diagnostics"))
                     return
                 lines = ["ناجح %d | فاشل %d | مش متختبرش %d" % (rep.get("pass", 0), rep.get("fail", 0), rep.get("not_tested", 0))]
                 for it in rep.get("items", []):
                     if it.get("status") != "pass":
                         lines.append("[%s] %s: %s" % (it.get("status"), it.get("id"), it.get("detail", "")))
-                drep.setText("\n".join(lines[:14]))
+                txt = "\n".join(lines[:14])
+                QTimer.singleShot(0, lambda: drep.setText(txt))
             threading.Thread(target=work, daemon=True).start()
         def send_diag():
             drep.setText("بيتم الرفع…")
             def work():
                 rep = api("/api/diagnostics/send", payload={}, timeout=60) or {}
-                drep.setText(rep.get("result") or rep.get("error") or "الرفع فشل — راجع الإعدادات")
+                txt = rep.get("result") or rep.get("error") or "الرفع فشل — راجع الإعدادات"
+                QTimer.singleShot(0, lambda: drep.setText(txt))
             threading.Thread(target=work, daemon=True).start()
         def toggle_auto():
             cfg = api("/api/diagnostics/config") or {}
@@ -2005,7 +2050,8 @@ class GatesPage(QWidget):
         head.addWidget(s)
         head.addStretch(1)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2105,7 +2151,8 @@ class RulesPage(QWidget):
         head.addWidget(s)
         head.addStretch(1)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2126,6 +2173,7 @@ class RulesPage(QWidget):
         h1.setObjectName("projName")
         c.addWidget(h1)
         self.coreText = QTextEdit()
+        self.coreText.setToolTip("القواعد الأساسية اللي بتتحقن في كل طلب للموديل (لكل المشاريع)")
         self.coreText.setAcceptRichText(False)
         self.coreText.setMinimumHeight(150)
         c.addWidget(self.coreText)
@@ -2143,6 +2191,7 @@ class RulesPage(QWidget):
         h2.setObjectName("projName")
         pl.addWidget(h2)
         self.projText = QTextEdit()
+        self.projText.setToolTip("قواعد المشروع الحالي بس، وبتتضاف فوق القواعد الأساسية")
         self.projText.setAcceptRichText(False)
         self.projText.setMinimumHeight(120)
         pl.addWidget(self.projText)
@@ -2204,7 +2253,8 @@ class MarketingPage(QWidget):
         head.addWidget(s)
         head.addStretch(1)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2368,7 +2418,8 @@ class ErrorsPage(QWidget):
         head.addWidget(s)
         head.addStretch(1)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -2907,7 +2958,8 @@ class OpsPage(QWidget):
         head.addWidget(s)
         head.addStretch(1)
         self.projBox = QComboBox()
-        self.projBox.setMinimumWidth(220)
+        self.projBox.setMinimumWidth(150)
+        self.projBox.setMaximumWidth(190)
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
@@ -3644,7 +3696,10 @@ class OwnerPage(QWidget):
         while self.statusPillHolder.count():
             it = self.statusPillHolder.takeAt(0)
             if it.widget():
-                it.widget().deleteLater()
+                w = it.widget()
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         self.statusPillHolder.addStretch(1)
         self.statusPillHolder.addWidget(Pill("مسجّل ✓" if reg else "غير مسجّل", "ok" if reg else "warn"))
         self.statusPillHolder.addStretch(1)
@@ -3730,6 +3785,8 @@ class StatusPage(QWidget):
             it = self.rows.takeAt(0)
             w = it.widget()
             if w:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
         for it in rep.get("items"):
             row = QFrame()
@@ -3769,6 +3826,10 @@ def auto_tooltips(root):
             label = (wdg.placeholderText() or "").strip()
         if not label and hasattr(wdg, "toPlainText"):
             label = (wdg.toPlainText() or "").strip()[:60]
+        if not label and isinstance(wdg, QComboBox):
+            label = (wdg.currentText() or "").strip()
+        if not label and isinstance(wdg, QComboBox):
+            label = "اختار من القايمة"
         if not label:
             label = (wdg.objectName() or "").strip()
         if label:
@@ -3781,6 +3842,8 @@ class MainWindow(QMainWindow):
     # بتتجمد طول ما الموديل شغال (لحد 300 ثانية) وأي كليك ما بيعملش حاجة.
     sendDone = Signal(object)
     planDone = Signal(object)
+    # فشل أي نداء بيترجع لخيط الواجهة بالإشارة دي، مش يتنفذ على خيط العامل.
+    apiError = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -3826,8 +3889,11 @@ class MainWindow(QMainWindow):
         for pg in self.pages.values():
             self.stack.addWidget(pg)
         # أي نداء للسيرفر بيفشل بيوصل هنا: رسالة السيرفر زي ما هي مش «جرّب تاني».
+        # بنمررها بإشارة لأن api() بتتنادى من خيوط تانية، وQt بتمنع لمس
+        # الودجتس من غير خيط الواجهة (كانت بتطبع «different thread» وتقفل).
         global API_ERROR_HANDLER
-        API_ERROR_HANDLER = self.on_api_error
+        self.apiError.connect(self.on_api_error)
+        API_ERROR_HANDLER = self.apiError.emit
         # 25: عنوان الصفحة الفرعي كان بيتزغط جنب مربع المشروع لحد ما يتقطع
         # (بقى عرضه 25 بكسل في صفحة الشات). بنشيله من صف العنوان وبنحطه تحته
         # على سطر لوحده بعرض الصفحة، من مكان واحد لكل الصفحات.
@@ -4003,6 +4069,9 @@ class MainWindow(QMainWindow):
     def goto(self, key):
         self.current_key = key
         self.sidebar.set_active(key)
+        pg = self.pages.get(key)
+        if pg is not None:
+            auto_tooltips(pg)  # الصفحات اللي عناصرها بتتبني وقت العرض
         self.stack.setCurrentWidget(self.pages.get(key, self.home))
 
     def quick_ask(self):
@@ -4031,6 +4100,10 @@ class MainWindow(QMainWindow):
         self.sidebar.themeBox.setCurrentText(name)
         self.sidebar.themeBox.blockSignals(False)
         self.setStyleSheet(qss(THEMES[name]))
+        try:
+            self.sidebar.sync_nav()
+        except Exception:
+            pass
         self.sidebar.logoLabel.setPixmap(logo_pixmap(40, THEMES[name]))
 
     def open_project(self, name):

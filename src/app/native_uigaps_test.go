@@ -183,7 +183,7 @@ func TestAPIKeepsTheServerErrorAndSaysWhatToDoNext(t *testing.T) {
 		"server_error_text(raw)",
 		"def api_fail_text(",
 		"next_step_for(status)",
-		"API_ERROR_HANDLER = self.on_api_error",
+		"API_ERROR_HANDLER = self.apiError.emit",
 		"def server_error_text(",
 	} {
 		if !strings.Contains(src, want) {
