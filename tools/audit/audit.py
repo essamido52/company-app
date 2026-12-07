@@ -260,9 +260,20 @@ class Win:
         return [l for l in self.page(pg).findChildren(QLineEdit) if l.isVisible()]
 
     def nav_buttons(self):
-        from PySide6.QtWidgets import QPushButton
-        return [b for b in self.w.findChildren(QPushButton)
-                if b.isVisible() and b.objectName() in ('navBtn', 'nav', 'navItem')]
+        from PySide6.QtWidgets import QPushButton, QWidget
+        out = [b for b in self.w.findChildren(QPushButton)
+               if b.isVisible() and b.objectName() in ('navBtn', 'nav', 'navItem')]
+        if out:
+            return out
+        side = None
+        for w in self.w.findChildren(QWidget):      # the sidebar renamed its buttons: find the panel
+            if (w.objectName() or '').lower() in ('sidebar', 'nav', 'navlist', 'navbox', 'navpanel'):
+                side = w
+                break
+        if side is None:
+            return []
+        return [b for b in side.findChildren(QPushButton)
+                if b.isVisible() and (b.text() or '').strip()]
 
 
 def runtime_checks(W, api):
@@ -658,6 +669,43 @@ def reset_scroll(W):
     W.pump(140)
 
 
+def expand_sidebar(W):
+    """Open the sidebar the way a person would before judging what is reachable:
+    expand every collapsed group (trees, group buttons, arrow toggles)."""
+    from PySide6.QtWidgets import QTreeWidget, QTreeView, QToolButton, QPushButton
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    did = False
+    for tv in W.w.findChildren(QTreeWidget):
+        tv.expandAll(); did = True
+    for tv in W.w.findChildren(QTreeView):
+        try:
+            tv.expandAll(); did = True
+        except Exception:
+            pass
+    cands = list(W.w.findChildren(QToolButton)) + list(W.w.findChildren(QPushButton))
+    for b in cands:
+        try:
+            if not b.isVisible():
+                continue
+            t = (b.text() or '').strip()
+            name = (b.objectName() or '').lower()
+            is_group = ('group' in name or 'header' in name or 'section' in name
+                        or t in ('▸', '▾', '›', '⌄', '+', '−', '-'))
+            if is_group and b.isCheckable() and not b.isChecked():
+                QTest.mouseClick(b, Qt.LeftButton)
+                W.pump(220)
+                did = True
+            elif is_group and not b.isCheckable() and b.isEnabled():
+                QTest.mouseClick(b, Qt.LeftButton)
+                W.pump(180)
+                did = True
+        except Exception:
+            pass
+    W.pump(150)
+    return did
+
+
 def nav_visibility_checks(W):
     """Every sidebar item, at every size and zoom: really reachable by eye and hand."""
     base = W.app.font()
@@ -667,6 +715,7 @@ def nav_visibility_checks(W):
         W.app.setFont(f); W.pump(250)
         for (wd, ht) in sizes:
             W.w.resize(wd, ht); W.pump(450)
+            expand_sidebar(W)
             navs = W.nav_buttons()
             bad = []
             need = 0
@@ -682,6 +731,8 @@ def nav_visibility_checks(W):
                         % ((b.text() or '').strip()[:18], zoom), ok, note,
                         warn=('السكرول بار' not in note))
             note = ('%d/%d محتاجين سكرول' % (need, len(navs))) if need else ''
+            if not navs:
+                note = 'مفيش أزرار قايمة اتلقطت في النافذة'
             if need:
                 import PySide6.QtWidgets as _qw
                 anc = navs[0].parentWidget()
@@ -704,6 +755,7 @@ def page_element_visibility(W):
     """At 900x620, is every button on every page actually on screen?"""
     from PySide6.QtWidgets import QPushButton
     W.w.resize(900, 620); W.pump(500)
+    expand_sidebar(W)
     for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
         W.goto(pg, wait=200)
         btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
@@ -788,6 +840,11 @@ def text_checks(W):
                 continue
             pars = [p for p, _ in lst]
             ys = sorted(y for _, y in lst)
+            err_markers = ('⚠', 'خطأ', 'فشل', 'تحذير', 'مش قادر', 'مفيش')
+            if any(m in t for m in err_markers):
+                # the same warning twice in the same place: the user sees the same error twice
+                dup.append('رسالة خطأ متكررة «%s» ×%d' % (t[:22], len(lst)))
+                continue
             stacked = any(b - a <= 8 for a, b in zip(ys, ys[1:]))
             if stacked:
                 dup.append('«%s» ×%d فوق بعض في نفس المكان' % (t[:22], len(lst)))

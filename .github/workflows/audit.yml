@@ -41,11 +41,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           COMPANYAPP_AUDIT_CACHE: ${{ runner.temp }}/audit-cache
         run: |
-          python3 src/tools/audit/audit.py \
-            --repo "$GITHUB_WORKSPACE" \
-            --json "$RUNNER_TEMP/audit.json" \
-            --out "$RUNNER_TEMP/coverage.md" \
-            --limit 900
+          python3 tools/audit/audit.py --repo . --json audit.json --out coverage.md
 
       - name: Keep the coverage table and the raw result
         if: always()
@@ -53,6 +49,6 @@ jobs:
         with:
           name: audit-coverage
           path: |
-            ${{ runner.temp }}/coverage.md
-            ${{ runner.temp }}/audit.json
+            coverage.md
+            audit.json
           if-no-files-found: warn
