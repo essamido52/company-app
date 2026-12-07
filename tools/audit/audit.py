@@ -224,15 +224,18 @@ class Win:
         except Exception:
             return False
 
-    def click(self, pg, label, nth=0, twice=False, wait=None, cond=None, timeout=5.0):
+    def click(self, pg, label, nth=0, twice=False, wait=None, cond=None, timeout=5.0, widget=None):
         """Click, then wait until the screen actually reacts (or `cond` holds), up to
         `timeout` seconds. Returns False if nothing happened in time."""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
-        cands = [b for l, b in self.buttons(pg) if l == label]
-        if not cands:
-            return False
-        b = cands[min(nth, len(cands) - 1)]
+        if widget is not None:
+            b = widget            # a specific button in a specific card, not "the label"
+        else:
+            cands = [b for l, b in self.buttons(pg) if l == label]
+            if not cands:
+                return False
+            b = cands[min(nth, len(cands) - 1)]
         try:
             before = self.snapshot(pg)
         except Exception:
@@ -475,14 +478,20 @@ def runtime_checks(W, api):
     crash = []
     for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
         W.goto(pg, wait=250)
-        for lbl, _ in list(W.buttons(pg)):
+        n_btn = len(W.buttons(pg))
+        for i in range(n_btn):
+            live = W.buttons(pg)
+            if i >= len(live):
+                break
+            lbl, _btn = live[i]
             before = W.text(pg)
             page_obj = W.page(pg)
             err = None
             t0 = time.time()
+            cname = card_name(_btn)
             W.last = {'found': False, 'changed': False, 'ms': 0, 'dlgs': []}
             try:
-                W.click(pg, lbl)
+                W.click(pg, lbl, widget=_btn)
             except Exception as e:
                 err = str(e)[:70]
             if err:
@@ -491,14 +500,17 @@ def runtime_checks(W, api):
             after = W.text(pg)
             moved = (after != before) or (W.w.stack.currentWidget() is not page_obj)
             dlg = W.last['dlgs'][-1] if W.last['dlgs'] else ''
-            add(COVERAGE, 'B/%s/%s' % (pg, lbl), 'زرار: ' + lbl,
+            rid = 'B/%s/%s' % (pg, lbl) + (('@' + cname) if cname else '')
+            ttl = 'زرار: ' + lbl + ((' في «%s»' % cname) if cname else '')
+            add(COVERAGE, rid, ttl,
                 err is None and (moved or bool(dlg)),
                 'crash: ' + err if err else ('فتح ديالوج: ' + dlg if dlg and not moved else ('' if moved else 'دوس ومفيش أي حاجة ظهرت على الشاشة')))
             if dt > 1000 and (moved or dlg):
-                add(COVERAGE, 'P/%s/%s' % (pg, lbl), 'وقت استجابة: ' + lbl, False,
+                add(COVERAGE, 'P/%s/%s' % (pg, lbl) + (('@' + cname) if cname else ''), 'وقت استجابة: ' + lbl, False,
                     '%d ms لحد ما الشاشة اتغيرت (أكتر من ثانية)' % dt, warn=True)
             if dlg:
-                add(COVERAGE, 'D/%s/%s' % (pg, lbl), 'ديالوج من زرار: ' + lbl, True, dlg)
+                add(COVERAGE, 'D/%s/%s' % (pg, lbl) + (('@' + cname) if cname else ''),
+                    'ديالوج من زرار: ' + lbl, True, dlg)
         for le in W.line_edits(pg):
             ph = le.placeholderText()
             ok = True; note = ''
@@ -667,6 +679,23 @@ def reset_scroll(W):
         vb = a.verticalScrollBar()
         vb.setValue(vb.minimum())
     W.pump(140)
+
+
+def card_name(b):
+    """The title of the card/row a button lives in, so repeated labels stay distinguishable."""
+    from PySide6.QtWidgets import QLabel
+    try:
+        par = b.parentWidget()
+        for _ in range(4):
+            if par is None:
+                return ''
+            labs = [l.text().strip() for l in par.findChildren(QLabel) if l.text().strip()]
+            if labs:
+                return labs[0][:18]
+            par = par.parentWidget()
+    except Exception:
+        pass
+    return ''
 
 
 def expand_sidebar(W):
@@ -841,7 +870,7 @@ def text_checks(W):
             pars = [p for p, _ in lst]
             ys = sorted(y for _, y in lst)
             err_markers = ('⚠', 'خطأ', 'فشل', 'تحذير', 'مش قادر', 'مفيش')
-            if any(m in t for m in err_markers):
+            if any(m in t for m in err_markers) and len({id(p) for p in pars}) == 1:
                 # the same warning twice in the same place: the user sees the same error twice
                 dup.append('رسالة خطأ متكررة «%s» ×%d' % (t[:22], len(lst)))
                 continue
