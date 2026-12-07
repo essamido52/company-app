@@ -742,6 +742,7 @@ class Sidebar(QWidget):
                            ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
                            ("ops", "التشغيل"), ("friends", "الأصدقاء"),
                            ("owner", "المالك"), ("status", "الحالة"),
+                           ("feat", "كل الميزات"),
                            ("sett", "الإعدادات")):
             b = QPushButton(label)
             b.setObjectName("navBtn")
@@ -3836,6 +3837,126 @@ def auto_tooltips(root):
             wdg.setToolTip(label)
 
 
+
+FEATURE_CARDS = (
+
+        # (المعرّف، العنوان، المسار، طريقة النداء، حقل الإدخال، تلميح الحقل)
+        ("M01", "كل الميزات", "/api/features", "GET", "", ""),
+        ("M02", "صندوق الأفكار", "/api/ideas", "POST", "idea", "اكتب الفكرة"),
+        ("M03", "ترجمة أي رد", "/api/translate", "POST", "text", "النص اللي عايز تترجمه"),
+        ("M04", "كشف الهلوسة في الردود", "/api/check/halluc", "POST", "text", "الرد اللي عايز تفحصه"),
+        ("M05", "فحص المصادر واللينكات", "/api/sources/check", "POST", "text", "الرد اللي فيه لينكات"),
+        ("M06", "التوثيق العربي جوه البرنامج", "/api/docs/ar", "GET", "", ""),
+        ("M07", "صفحة النتيجة (scorecard)", "/api/scorecard", "GET", "project", "اسم المشروع"),
+        ("M08", "الاختصارات", "/api/d/shortcuts", "GET", "", ""),
+        ("M09", "الأصوات", "/api/d/sounds", "GET", "", ""),
+        ("M10", "مؤشر السياق", "/api/context/meter", "GET", "project", "اسم المشروع"),
+        ("M11", "تصدير PDF", "/api/export/pdf", "POST", "project", "اسم المشروع"),
+        ("M12", "النسخة المحمولة", "/api/portable/export", "POST", "project", "اسم المشروع"),
+        ("M13", "إعادة تشغيل الطلبات المسجلة", "/api/replay/list", "GET", "", ""),
+        ("M14", "البنش (bench)", "/api/bench", "POST", "project", "اسم المشروع"),
+        ("M16", "المراجعة الذاتية", "/api/selfreview/decide", "POST", "project", "اسم المشروع"),
+        ("M17", "إعادة تسمية / نسخ / استيراد مشروع", "/api/project/rename", "POST", "old,new", "الاسم القديم,الجديد"),
+        ("M18", "ميزانية المشروع (quota)", "/api/quota", "GET", "project", "اسم المشروع"),
+        ("M19", "معاينة قبل الكتابة (run/dry)", "/api/run/dry", "POST", "prompt", "الطلب اللي عايز تشوفه قبل التنفيذ"),
+    )
+
+
+class FeaturePage(QWidget):
+    """كل ميزة في النافذة الأصلية: مدخلاتها وزرها ونتيجتها من السيرفر."""
+
+    CARDS = FEATURE_CARDS
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setSpacing(12)
+        t = QLabel("كل الميزات")
+        t.setObjectName("pageTitle")
+        s = QLabel("كل حاجة كانت في واجهة الويب بس، بقت هنا في النافذة")
+        s.setObjectName("pageSub")
+        # كل ميزة كانت موجودة في واجهة الويب وبس، بقت هنا في النافذة الأصلية بنفس
+        # الاسم اللي المستخدم عارفه، وكل كارت فيه خانة الإدخال اللي الميزة محتاجاها
+        # وزر واحد بينفّذ، والنتيجة أو سبب الفشل بيظهر تحت الكارت على طول من غير ما
+        # حد يفتح حاجة تانية. ولو السيرفر رفض الطلب، الرسالة بتقول إيه اللي فشل
+        # وسبب السيرفر والخطوة الجاية، ومفيش كارت بيدّعي النجاح من غير رد حقيقي.
+        lay.addWidget(t)
+        lay.addWidget(s)
+
+        box = QScrollArea()
+        box.setWidgetResizable(True)
+        box.setFrameShape(QFrame.NoFrame)
+        inner = QWidget()
+        self.col = QVBoxLayout(inner)
+        self.col.setContentsMargins(0, 0, 0, 0)
+        self.col.setSpacing(10)
+        self.out = {}
+        for cid, title, path, verb, field, hint in self.CARDS:
+            self.col.addWidget(self._card(cid, title, path, verb, field, hint))
+        self.col.addStretch(1)
+        box.setWidget(inner)
+        lay.addWidget(box, 1)
+
+    def _card(self, cid, title, path, verb, field, hint):
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 12)
+        cl.setSpacing(6)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        name = QLabel(title)
+        name.setObjectName("projName")
+        row.addWidget(name)
+        row.addStretch(1)
+        box = QLineEdit()
+        box.setPlaceholderText(hint or "اختياري")
+        box.setMinimumWidth(140)
+        box.setMaximumWidth(260)
+        if field:
+            row.addWidget(box)
+        btn = QPushButton("نفّذ")
+        btn.setObjectName("ghostBtn")
+        btn.setToolTip(title + " — بينادي " + path)
+        row.addWidget(btn)
+        cl.addLayout(row)
+        out = QLabel("")
+        out.setObjectName("projMeta")
+        out.setWordWrap(True)
+        out.setMinimumWidth(1)
+        out.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        cl.addWidget(out)
+        self.out[cid] = out
+
+        def run(_=False, path=path, verb=verb, field=field, out=out, title=title, box=box):
+            raw = (box.text() or "").strip()
+            payload = None
+            if verb != "GET":
+                payload = {}
+                if field == "old,new":
+                    parts = [x.strip() for x in raw.split(",")]
+                    payload = {"old": parts[0] if parts else "", "new": parts[1] if len(parts) > 1 else ""}
+                elif field:
+                    payload[field] = raw
+                elif raw:
+                    payload["text"] = raw
+            url = path + ("?project=" + urllib.parse.quote(raw) if verb == "GET" and field and raw else "")
+            out.setText("بينادي " + path + "…")
+            r = api(url, payload, timeout=120)
+            if r is None:
+                out.setText(api_fail_text(url))
+                return
+            if isinstance(r, dict) and r.get("error"):
+                out.setText("فشل: " + title + " — السبب من السيرفر: " + str(r.get("error"))[:200])
+                return
+            txt = json.dumps(r, ensure_ascii=False)
+            out.setText(txt[:600] + ("…" if len(txt) > 600 else ""))
+
+        btn.clicked.connect(run)
+        return card
+
+
 class MainWindow(QMainWindow):
     # الرد بيوصل من خيط تاني، والإشارة دي بترجّعه لخيط الواجهة عشان الرسم يبقى آمن.
     # قبل كده send_msg كان بينادي /api/chat/send على خيط الواجهة نفسه، فالنافذة كلها كانت
@@ -3879,13 +4000,14 @@ class MainWindow(QMainWindow):
         self.sett = SettingsPage()
         self.status = StatusPage()
         self.friends = FriendsPage()
+        self.feat = FeaturePage()
         self.pages = {"home": self.home, "chat": self.chat, "spec": self.spec,
                       "plan": self.plan, "models": self.models,
                       "gates": self.gates, "rules": self.rules,
                       "mkt": self.mkt, "err": self.err, "res": self.res,
                       "ops": self.ops, "friends": self.friends,
                       "owner": self.owner, "status": self.status,
-                      "sett": self.sett}
+                      "sett": self.sett, "feat": self.feat}
         for pg in self.pages.values():
             self.stack.addWidget(pg)
         # أي نداء للسيرفر بيفشل بيوصل هنا: رسالة السيرفر زي ما هي مش «جرّب تاني».
