@@ -72,8 +72,13 @@ func TestARefusedSaveAlwaysSaysWhy(t *testing.T) {
 	if strings.Contains(body, `"فشل الحفظ: " + str((r or {}).get("error", ""))`) {
 		t.Fatal("لسه بيطبع رسالة فاضية لما مفيش سبب")
 	}
-	if !strings.Contains(body, "من غير سبب واضح") || !strings.Contains(body, "مفيش رد من البرنامج") {
+	// السبب الحقيقي بقى من السيرفر (api_fail_text): إيه اللي فشل، سبب السيرفر،
+	// والخطوة الجاية. ممنوع ترجع صيغة «مفيش رد من البرنامج» اللي كانت بتخفي السبب.
+	if !strings.Contains(body, "من غير نص سبب في الرد") || !strings.Contains(body, `api_fail_text("/api/rules/set")`) {
 		t.Fatal("لازم يقول سبب مقروء في الحالتين")
+	}
+	if strings.Contains(body, "مفيش رد من البرنامج") {
+		t.Fatal("لسه بيرمي السبب ويقول «مفيش رد من البرنامج»")
 	}
 }
 
@@ -136,5 +141,59 @@ func TestTheSidebarScrollsInsteadOfHidingSections(t *testing.T) {
 		if !strings.Contains(body, key) {
 			t.Fatalf("القسم %s لازم يفضل في القايمة", key)
 		}
+	}
+}
+
+// 25: العنوان الفرعي لكل صفحة كان بيتزغط جنب مربع المشروع لحد ما يتقطع
+// (قيسناها: 25 بكسل في صفحة الشات والنص 246). الحل إنه يتنقل من صف العنوان
+// لسطر لوحده بعرض الصفحة، من مكان واحد، والاختبار بيمسك لو رجع صف تاني.
+func TestPageSubtitlesAreMovedOutOfTheHeaderRow(t *testing.T) {
+	src := nativeSrc(t)
+	if !strings.Contains(src, `if lbl.objectName() != "pageSub":`) {
+		t.Fatal("مفيش مكان واحد بيلف على العناوين الفرعية")
+	}
+	for _, want := range []string{"lbl.setWordWrap(True)", "head.removeWidget(lbl)", "lay.insertWidget(pos, lbl)"} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("العنوان الفرعي مش بيتنقل لسطر لوحده، ناقص %q", want)
+		}
+	}
+	if strings.Contains(src, "setFixedWidth") && strings.Contains(src, "pageSub") {
+		if i := strings.Index(src, "pageSub"); i > 0 && strings.Contains(src[i:i+400], "setFixedWidth") {
+			t.Fatal("عنوان فرعي بعرض ثابت بيتقطع تاني")
+		}
+	}
+	// كل صفحة بتعمل عنوان فرعي واحد: لو العدد اتغيّر لازم المراجعة تشوفه.
+	if n := strings.Count(src, `setObjectName("pageSub")`); n != 14 {
+		t.Fatalf("عدد العناوين الفرعية اتغيّر: %d", n)
+	}
+}
+
+// api() كانت بتمسك URLError، وHTTPError وارث منه، فكل رسالة خطأ مكتوبة في
+// الباك-إند كانت بتضيع والمستخدم يشوف «مفيش رد من البرنامج». الاختبار بيمسك
+// الترتيب (HTTPError الأول) وبيمسك إن السبب والخطوة الجاية بيوصلوا للمستخدم.
+func TestAPIKeepsTheServerErrorAndSaysWhatToDoNext(t *testing.T) {
+	src := nativeSrc(t)
+	iHTTP := strings.Index(src, "except urllib.error.HTTPError as e:")
+	iURL := strings.Index(src, "except (urllib.error.URLError, ValueError, OSError) as e:")
+	if iHTTP < 0 || iURL < 0 || iHTTP > iURL {
+		t.Fatal("HTTPError لازم يتلقط قبل URLError، وإلا كود الحالة ورسالة السيرفر بيضيعوا")
+	}
+	for _, want := range []string{
+		`"status": int(e.code)`,
+		"server_error_text(raw)",
+		"def api_fail_text(",
+		"next_step_for(status)",
+		"API_ERROR_HANDLER = self.on_api_error",
+		"def server_error_text(",
+	} {
+		if !strings.Contains(src, want) {
+			t.Fatalf("رسالة الفشل لازم تجيب سبب السيرفر والخطوة الجاية، ناقص %q", want)
+		}
+	}
+	if strings.Contains(src, "مفيش رد من البرنامج —") {
+		t.Fatal("لسه فيه «مفيش رد من البرنامج» بدل السبب الحقيقي")
+	}
+	if strings.Contains(src, `"جرّب تاني."`) {
+		t.Fatal("لسه فيه «جرّب تاني» لوحدها من غير سبب وخطوة جاية")
 	}
 }

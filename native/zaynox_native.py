@@ -26,7 +26,7 @@ from PySide6.QtGui import (
     QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
 )
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout,
     QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox,
 )
@@ -265,8 +265,10 @@ def qss(p):
     QCheckBox {{ color: {p['text']}; font-size: 13.5px; spacing: 6px; background: transparent; }}
     QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {p['inputBorder']}; background: {p['inputBg']}; }}
     QCheckBox::indicator:checked {{ background: {p['accent']}; border: 1px solid {p['accent']}; }}
-    QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
-    QScrollBar::handle:vertical {{ background: {p['faint']}; border-radius: 4px; min-height: 30px; }}
+    QScrollBar:vertical {{ background: {p['sidebarBorder']}; width: 12px; margin: 0px; }}
+    QScrollBar::handle:vertical {{ background: {p['muted']}; border-radius: 6px; min-height: 30px; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 12px; background: {p['faint']}; }}
+    QScrollBar::up-arrow:vertical, QScrollBar::down-arrow:vertical {{ width: 8px; height: 8px; }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
     """
 
@@ -316,8 +318,93 @@ def logline(msg):
         pass
 
 
+# آخر فشل في أي نداء للسيرفر: كود الحالة ورسالة السيرفر زي ما هي.
+# قبل كده api() كانت بتمسك URLError (وده أبو HTTPError) وترجع None، فكل رسالة
+# خطأ مكتوبة في الباك-إند كانت بتضيع والمستخدم يشوف «مفيش رد من البرنامج».
+LAST_ERROR = {"status": 0, "text": "", "path": "", "body": "", "network": False}
+API_ERROR_HANDLER = None
+QUIET_PATHS = ("/api/version",)
+_SHOWN = {"key": None, "at": 0.0}
+ACTION_NAMES = {
+    "/api/rules/set": "حفظ القواعد",
+    "/api/plan/generate": "توليد الخطة",
+    "/api/chat/send": "إرسال الرسالة",
+    "/api/projects/create": "إنشاء المشروع",
+    "/api/speech/transcribe": "تحويل الكلام لنص",
+    "/api/github/export": "التصدير على GitHub",
+}
+
+
+def api_action(path):
+    p = (path or "").split("?")[0]
+    return ACTION_NAMES.get(p, "الطلب " + p if p else "الطلب")
+
+
+def server_error_text(raw):
+    """رسالة السيرفر من الرد: {"error":{"message": ...}} أو نص خام."""
+    raw = raw or ""
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return raw.strip()[:400]
+    if isinstance(d, dict):
+        err = d.get("error")
+        if isinstance(err, dict):
+            return str(err.get("message") or err.get("type") or "").strip()[:400]
+        if isinstance(err, str):
+            return err.strip()[:400]
+        for k in ("message", "note", "detail"):
+            if d.get(k):
+                return str(d.get(k)).strip()[:400]
+    return raw.strip()[:400]
+
+
+def next_step_for(status):
+    return {
+        400: "راجع المدخلات اللي اتبعتت (الاسم أو المسار) وعدّلها.",
+        401: "المفتاح أو التوكن مرفوض. افتح صفحة الموديلات وجرّب المفتاح تاني.",
+        403: "الحساب مش مسموح له بالعملية دي. راجع صلاحيات الحساب في صفحة الموديلات.",
+        404: "الحاجة المطلوبة مش موجودة. اضغط تحديث عشان القايمة تتظبط.",
+        409: "الحاجة موجودة بالفعل. اختار اسم أو عنصر تاني.",
+        429: "وصلت لحد الاستخدام. استنى شوية أو غيّر المزود من صفحة الموديلات.",
+        500: "مشكلة جوه السيرفر. آخر تفاصيل في صفحة الأخطاء والدروس.",
+        502: "المزود مردّش. جرّب مزود تاني من صفحة الموديلات.",
+        503: "السيرفر مش جاهز للطلب ده دلوقتي. استنى ثانيتين وابعت تاني.",
+        504: "المزود اتأخر أكتر من الوقت المسموح. جرّب موديل أخف.",
+    }.get(status, "لو المشكلة فضلت، افتح صفحة الأخطاء والدروس وابعت آخر سطر منها.")
+
+
+def api_fail_text(path=None, status=None, server_text=None):
+    """رسالة واحدة كاملة: إيه اللي فشل، السبب من السيرفر، والخطوة الجاية."""
+    path = LAST_ERROR["path"] if path is None else path
+    status = LAST_ERROR["status"] if status is None else status
+    server_text = LAST_ERROR["text"] if server_text is None else server_text
+    if status:
+        reason = "السبب من السيرفر (%d): %s" % (status, server_text or "من غير نص")
+    else:
+        reason = "السبب: البرنامج مش بيرد على البورت %s (%s)" % (PORT, server_text or "مفيش اتصال")
+    return "فشل: %s — %s — الخطوة الجاية: %s" % (api_action(path), reason, next_step_for(status))
+
+
+def _report_api_error(path):
+    p = (path or "").split("?")[0]
+    if API_ERROR_HANDLER is None or p in QUIET_PATHS:
+        return
+    key = (p, LAST_ERROR["status"], LAST_ERROR["text"])
+    now = time.time()
+    if _SHOWN["key"] == key and now - _SHOWN["at"] < 10:  # نفس الفشل مش بيتكرر كل ثانية
+        return
+    _SHOWN["key"] = key
+    _SHOWN["at"] = now
+    try:
+        API_ERROR_HANDLER(api_fail_text(path))
+    except Exception:
+        pass
+
+
 def api(path, payload=None, timeout=5, port=None):
-    url = ("http://127.0.0.1:" + (port or PORT)) + path
+    global LAST_ERROR
+    url = ("http://127.0.0.1:" + str(port or PORT)) + path
     try:
         if payload is None:
             with urllib.request.urlopen(url, timeout=timeout) as r:
@@ -326,7 +413,23 @@ def api(path, payload=None, timeout=5, port=None):
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8"))
-    except (urllib.error.URLError, ValueError, OSError):
+    except urllib.error.HTTPError as e:
+        # لازم قبل URLError: HTTPError وارث منه، ولما كنا بنمسكه كـURLError
+        # كان رد السيرفر (400/409/503...) بيضيع بالكامل.
+        try:
+            raw = e.read().decode("utf-8", "replace")
+        except Exception:
+            raw = ""
+        LAST_ERROR = {"status": int(e.code), "text": server_error_text(raw),
+                      "path": path, "body": raw, "network": False}
+        logline("api %s -> HTTP %s %s" % (path, e.code, LAST_ERROR["text"][:160]))
+        _report_api_error(path)
+        return None
+    except (urllib.error.URLError, ValueError, OSError) as e:
+        LAST_ERROR = {"status": 0, "text": str(getattr(e, "reason", e)),
+                      "path": path, "body": "", "network": True}
+        logline("api %s -> no answer: %s" % (path, LAST_ERROR["text"][:160]))
+        _report_api_error(path)
         return None
 
 
@@ -620,6 +723,8 @@ class Sidebar(QWidget):
         sub.setMinimumHeight(26)
         col.addWidget(name)
         col.addWidget(sub)
+        self.appName = name
+        self.appSub = sub
         head.addLayout(col)
         head.addStretch(1)
         lay.addLayout(head)
@@ -650,14 +755,19 @@ class Sidebar(QWidget):
         # 22: من غير الحد ده QScrollArea بتضغط الأزرار بدل ما تعمل scroll، فتلات أقسام
         # بتختفي تماماً عند 900×620. الحد بيخلي القايمة تتحرك بدل ما تتقطع.
         navw.setMinimumHeight(navLay.sizeHint().height())
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # 22/23: البار نفسه كان بيختفي لما الماوس يبعد، فالمستخدم مش شايف إن فيه
+        # أقسام تحت. بقى ظاهر دايماً وبعرض يتشاف.
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        scroll.verticalScrollBar().setFixedWidth(12)  # 12 بكسل: أقل من كده محدش بيشوفه
         scroll.setWidget(navw)
         lay.addWidget(scroll, 1)  # nav scrolls if the window is short; the header never gets squeezed
 
         cap = QLabel("الثيم Theme")
+        self.themeCap = cap
         cap.setObjectName("sideCaption")
         cap.setMinimumHeight(18)
         lay.addWidget(cap)
@@ -881,6 +991,10 @@ class ChatPage(QWidget):
         self.errLine = QLabel("")
         self.errLine.setObjectName("composerStatus")
         self.errLine.setWordWrap(True)
+        # الرسالة الطويلة كانت بتفضل سطر واحد وتعمل سكرول أفقي، فآخر السبب
+        # والخطوة الجاية كانوا بره الشاشة. السياسة دي بتخليها تلف على عرض المكان.
+        self.errLine.setMinimumWidth(1)
+        self.errLine.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         self.errLine.hide()
         cvl.addWidget(self.errLine)
 
@@ -890,8 +1004,12 @@ class ChatPage(QWidget):
         self.input.setObjectName("composerInput")
         self.input.setPlaceholderText("اكتب رسالتك هنا… type your message")
         self.input.returnPressed.connect(self._send)
+        # 20: الزرار كان سهم لوحده من غير كلمة ولا tooltip. الكلمة والتلميح بيقولوا وظيفته
+        # والاختصار، والاسم المقروء بيساعد قارئ الشاشة.
         send = QPushButton("←")
         send.setObjectName("sendBtn")
+        send.setToolTip("ابعت الرسالة (Enter)")
+        send.setAccessibleName("ابعت الرسالة")
         send.clicked.connect(self._send)
         # 144: زرار المايك ظاهر دايماً، ولو الميزة مش مدعومة في النافذة الأصلية بيقولها
         # بصراحة بدل ما يختفي
@@ -959,7 +1077,7 @@ class ChatPage(QWidget):
             self._mic_hint("مقدرتش أفتح المايك: " + str(e))
             return
         if io is None:
-            self._mic_hint("المايك مفتحش. اتأكد من Settings > Privacy & security > Microphone إن تطبيقات سطح المكتب مسموحة، وبعدين جرّب تاني.")
+            self._mic_hint("المايك مفتحش. السبب: ويندوز مانع تطبيقات سطح المكتب من المايك. الخطوة الجاية: Settings > Privacy & security > Microphone واسمح لتطبيقات سطح المكتب، وبعدين دوس المايك تاني.")
             return
         self._audio_src, self._audio_io, self._audio_buf = src, io, bytearray()
         io.readyRead.connect(self._rec_chunk)
@@ -1017,7 +1135,7 @@ class ChatPage(QWidget):
             self._mic_hint(err)
             return
         if not text:
-            self._mic_hint("ماسمعتش كلام واضح. جرّب تاني.")
+            self._mic_hint("ماسمعتش كلام واضح. قرّب من المايك واتكلم بصوت أعلى شوية، وبعدين دوس المايك تاني.")
             return
         cur = self.input.text().strip()
         self.input.setText((cur + " " + text).strip() if cur else text)
@@ -1074,7 +1192,10 @@ class ChatPage(QWidget):
         while self.msgLay.count() > 1:
             it = self.msgLay.takeAt(0)
             if it.widget():
-                it.widget().deleteLater()
+                w = it.widget()
+                w.hide()
+                w.setParent(None)  # من غير كده النسخة القديمة تفضل مرئية لحد deleteLater
+                w.deleteLater()
             elif it.layout():
                 sub = it.layout()
                 while sub.count():
@@ -3634,6 +3755,26 @@ class StatusPage(QWidget):
         self.rows.addStretch(1)
 
 
+def auto_tooltips(root):
+    """كل عنصر بيتعامل معاه المستخدم يقول هو بيعمل إيه، من نصه أو placeholder."""
+    for wdg in root.findChildren(QWidget):
+        if not isinstance(wdg, (QAbstractButton, QComboBox, QLineEdit, QTextEdit)):
+            continue
+        if (wdg.toolTip() or "").strip():
+            continue
+        label = ""
+        if isinstance(wdg, QAbstractButton):
+            label = (wdg.text() or "").strip()
+        if not label and hasattr(wdg, "placeholderText"):
+            label = (wdg.placeholderText() or "").strip()
+        if not label and hasattr(wdg, "toPlainText"):
+            label = (wdg.toPlainText() or "").strip()[:60]
+        if not label:
+            label = (wdg.objectName() or "").strip()
+        if label:
+            wdg.setToolTip(label)
+
+
 class MainWindow(QMainWindow):
     # الرد بيوصل من خيط تاني، والإشارة دي بترجّعه لخيط الواجهة عشان الرسم يبقى آمن.
     # قبل كده send_msg كان بينادي /api/chat/send على خيط الواجهة نفسه، فالنافذة كلها كانت
@@ -3684,6 +3825,43 @@ class MainWindow(QMainWindow):
                       "sett": self.sett}
         for pg in self.pages.values():
             self.stack.addWidget(pg)
+        # أي نداء للسيرفر بيفشل بيوصل هنا: رسالة السيرفر زي ما هي مش «جرّب تاني».
+        global API_ERROR_HANDLER
+        API_ERROR_HANDLER = self.on_api_error
+        # 25: عنوان الصفحة الفرعي كان بيتزغط جنب مربع المشروع لحد ما يتقطع
+        # (بقى عرضه 25 بكسل في صفحة الشات). بنشيله من صف العنوان وبنحطه تحته
+        # على سطر لوحده بعرض الصفحة، من مكان واحد لكل الصفحات.
+        for pg in self.pages.values():
+            auto_tooltips(pg)
+            lbl = getattr(pg, "msg", None)
+            if lbl is not None and hasattr(lbl, "setWordWrap"):
+                lbl.setWordWrap(True)
+                lbl.setMinimumWidth(1)
+                lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+
+        self.subtitles = []
+        for pg in self.pages.values():
+            lay = pg.layout()
+            for lbl in pg.findChildren(QLabel):
+                if lbl.objectName() != "pageSub":
+                    continue
+                lbl.setWordWrap(True)
+                lbl.setMinimumWidth(1)
+                self.subtitles.append(lbl)
+                head = None
+                for h in pg.findChildren(QHBoxLayout):
+                    if h.indexOf(lbl) >= 0:
+                        head = h
+                        break
+                if head is None or lay is None:
+                    continue
+                pos = 1
+                for i in range(lay.count()):
+                    if lay.itemAt(i).layout() is head:
+                        pos = i + 1
+                        break
+                head.removeWidget(lbl)
+                lay.insertWidget(pos, lbl)
         self.sendDone.connect(self._on_send_done)  # the reply comes back on the UI thread
         self.planDone.connect(self._on_plan_done)
         self._sending = False
@@ -3807,7 +3985,23 @@ class MainWindow(QMainWindow):
         if self.backend_state != "online":
             self.starter.start(self._backend_path, PORT)
 
+    def on_api_error(self, text):
+        """فشل نداء: السبب الحقيقي يظهر في سطر الأخطاء تحت الشات وفي صفحة الحالة."""
+        self.last_api_error = text
+        try:
+            self.chat.show_error(text)
+        except Exception:
+            pass
+        pg = self.pages.get(getattr(self, "current_key", ""))
+        lbl = getattr(pg, "msg", None) if pg is not None else None
+        if lbl is not None and hasattr(lbl, "setText"):
+            try:
+                lbl.setText(text)
+            except Exception:
+                pass
+
     def goto(self, key):
+        self.current_key = key
         self.sidebar.set_active(key)
         self.stack.setCurrentWidget(self.pages.get(key, self.home))
 
@@ -3865,7 +4059,7 @@ class MainWindow(QMainWindow):
             return
         r = api("/api/projects/create", {"Name": name})
         if not r or r.get("error"):
-            why = str((r or {}).get("error") or "").strip() or "مفيش رد من البرنامج"
+            why = str((r or {}).get("error") or "").strip() or api_fail_text("/api/projects/create")
             QMessageBox.warning(self, "مشروع جديد", "فشل إنشاء المشروع: " + why)
             return
         self.current_project = name
@@ -3974,8 +4168,8 @@ class MainWindow(QMainWindow):
         if r and r.get("path"):
             self.chat.show_error("اتصدّرت: " + str(r["path"]), "info")
         else:
-            why = str((r or {}).get("error") or "").strip() or "مفيش رد من البرنامج"
-            self.chat.show_error("التصدير فشل: " + why[:140])
+            why = str((r or {}).get("error") or "").strip() or api_fail_text("/api/chat/export")
+            self.chat.show_error("التصدير فشل: " + why[:200])
 
     def rules_export(self):
         r = api("/api/rules/export", timeout=15)
@@ -4075,7 +4269,7 @@ class MainWindow(QMainWindow):
         if not self.current_project:
             self.ops.ghLbl.setText("اختار مشروع الأول")
             return
-        r = api("/api/github/export", {"repo": repo, "project": self.current_project, "message": "تحديث من زينوكس", "allow_public": False}, timeout=180)
+        r = api("/api/github/export", {"repo": repo, "project": self.current_project, "message": "تحديث من زاينوكس", "allow_public": False}, timeout=180)
         if r and (r.get("ok") or r.get("commit")):
             self.ops.ghLbl.setText("اتصدّر ✓ " + str(r.get("commit") or "")[:40])
         else:
@@ -4267,8 +4461,8 @@ class MainWindow(QMainWindow):
         else:
             why = str((r or {}).get("error") or "").strip()
             if not why:
-                why = "مفيش رد من البرنامج — جرّب تاني" if r is None else "البرنامج رفض الحفظ من غير سبب واضح"
-            self.rules.msg.setText("فشل الحفظ: " + why)
+                why = api_fail_text("/api/rules/set") if r is None else "البرنامج رفض الحفظ من غير نص سبب في الرد"
+            self.rules.msg.setText(why if why.startswith("فشل") else "فشل الحفظ: " + why)
         self.refresh()
 
     def gen_plan(self):
@@ -4287,7 +4481,7 @@ class MainWindow(QMainWindow):
 
     def _on_plan_done(self, r):
         if r is None:
-            self.plan.msg.setText("مفيش رد من البرنامج — جرّب تاني")
+            self.plan.msg.setText(api_fail_text("/api/plan/generate"))
         elif r.get("error"):
             self.plan.msg.setText("فشل توليد الخطة: " + str(r.get("error"))[:160])
         else:
@@ -4324,7 +4518,7 @@ class MainWindow(QMainWindow):
         self._sending = False
         self.chat.clear_pending()
         if r is None:
-            self.chat.show_error("مفيش رد من البرنامج — جرّب تاني")
+            self.chat.show_error(api_fail_text("/api/chat/send"))
         elif r.get("error"):
             # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
             self.chat.clear_error()
@@ -4495,6 +4689,8 @@ class MainWindow(QMainWindow):
         super().resizeEvent(e)
 
     def refresh(self, sync=False):
+        for pg in getattr(self, "pages", {}).values():
+            auto_tooltips(pg)
         if not sync and time.monotonic() - getattr(self, "_last_winevent", 0) < 0.4:  # a modal drag just happened: repaint nothing, retry shortly
             QTimer.singleShot(600, self.refresh)
             return

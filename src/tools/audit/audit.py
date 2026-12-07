@@ -1,0 +1,815 @@
+#!/usr/bin/env python3
+"""Zaynox native-window audit harness.
+
+Runs the real Qt window (native/zaynox_native.py) headless against a real backend
+and checks, one by one, the defects found by hand on 2026-12-07, the things that
+worked (regressions), and the features that exist in the web UI but not in the
+native window.
+
+    python3 audit.py --repo /path/to/company-app [--json out.json]
+
+Exit code is 0 only when every check is in the state it should be in:
+  - a DEFECT check passes once the defect is fixed (so a buggy tree is red),
+  - a REGRESSION check passes now and must keep passing,
+  - a MISSING check passes once the feature is in the native window.
+So the gate is red today on purpose; it turns green when the list is empty.
+
+Requires: Go toolchain, PySide6 (pip install PySide6-Essentials), and either a
+DISPLAY or QT_QPA_PLATFORM=offscreen (the script sets offscreen itself).
+"""
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, traceback
+
+DEFECT, REGRESSION, MISSING, COVERAGE = 'defect', 'regression', 'missing', 'coverage'
+results = []
+
+
+def add(kind, cid, title, ok, note=''):
+    print('  .. %s %s %s' % (cid, 'PASS' if ok else 'FAIL', title[:50]), flush=True)
+    results.append({'kind': kind, 'id': cid, 'title': title,
+                    'status': 'PASS' if ok else 'FAIL', 'note': note})
+
+
+def free_port():
+    s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1]; s.close(); return p
+
+
+def wait_port(port, timeout=40):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            s = socket.create_connection(('127.0.0.1', port), 0.5); s.close(); return True
+        except OSError:
+            time.sleep(0.2)
+    return False
+
+
+# ---------------------------------------------------------------- static checks
+def static_checks(native_src):
+    def has(pat):
+        return re.search(pat, native_src) is not None
+
+    add(DEFECT, 'D01', 'صفحة الخطة فيها زرار توليد الخطة أو لينك للمواصفات',
+        has(r'توليد الخطة[^\n]{0,80}(btn|Button|clicked)') or has(r'goto\([\'"]spec'),
+        'لو مفيش زرار على صفحة الخطة، المستخدم بيقف مكانه')
+
+    add(DEFECT, 'D02', 'مفيش مشروع اسمه demoapp بيتعمل لوحده',
+        not has(r'projects/create", \{"Name": "demoapp"\}'),
+        'send_msg و زر مشروع جديد بيعملوا demoapp بالاسم الثابت')
+
+    add(DEFECT, 'D03', 'الشات بيبعت streaming (نص جزئي قبل نهاية الرد)',
+        has(r'stream') and has(r'text/event-stream'),
+        'حاليًا طلب واحد طويل: الشاشة فاضية لحد ما الرد يكتمل')
+
+    add(DEFECT, 'D04', 'مفيش رسائل خطأ/حالة بتتكتب في placeholder خانة الكتابة',
+        not has(r'setPlaceholderText\("(فشل|مفيش|اتصدّرت|التصدير فشل)'),
+        'send_msg و chat_export بيكتبوا النتيجة في placeholder')
+
+    add(DEFECT, 'D05', 'عنوان الصفحة (pageSub) عربي بس من غير إنجليزي',
+        not re.search(r'pageSub', native_src) or not re.search(r'setObjectName\("pageSub"\)[\s\S]{0,400}?[A-Za-z]{4,} [A-Za-z]{2,}', native_src),
+        'عناوين زي "talk to your company" و"plan items and their status"')
+
+    add(DEFECT, 'D06', 'مفيش ids خام للمزودين في القايمة',
+        'self.provBox.addItem(p.get("id"' not in native_src and 'addItem(p["id"]' not in native_src,
+        'القايمة بتعرض openrouter / nvidia / google بدل أسماء مفهومة')
+
+    add(DEFECT, 'D07', 'زرار الإرسال في الشات عليه كلمة مش سهم لوحده',
+        not has(r'QPushButton\("←"\)'),
+        'المستخدم لازم يخمّن إن "←" هي الإرسال')
+
+    add(DEFECT, 'D08', 'حالات صفحة التشغيل عربي بس (idle/done/failed)',
+        not re.search(r'"(idle|done|failed)"', native_src),
+        'شارات "idle مستني" و"failed لسه مش متطبق"')
+
+    add(DEFECT, 'D09', 'صفحة النتائج مش بتعرض لوجات داخلية (data/logs)',
+        'data/logs' not in native_src or not re.search(r'store.*data/logs|data/logs.*store', native_src),
+        'بتعرض data/logs/update.log و gateway-*.jsonl للمستخدم')
+
+    add(DEFECT, 'D10', 'خانة اسم المشروع موجودة في الرئيسية',
+        not re.search(r'HomePage[\s\S]{0,3000}QLineEdit\(\)', native_src),
+        'الرئيسية فيها زرار واحد بس بيعمل demoapp')
+
+    # ---- missing features: the native window never calls these endpoints
+    feats = [
+        ('M01', 'صفحة كل الميزات', '/api/features'),
+        ('M02', 'صندوق الأفكار', '/api/ideas'),
+        ('M03', 'ترجمة أي رد', '/api/translate'),
+        ('M04', 'كشف الهلوسة في الردود', '/api/check/halluc'),
+        ('M05', 'فحص المصادر واللينكات', '/api/sources/check'),
+        ('M06', 'التوثيق العربي جوه البرنامج', '/api/docs/ar'),
+        ('M07', 'صفحة النتيجة (scorecard)', '/api/scorecard'),
+        ('M08', 'الاختصارات', '/api/d/shortcuts'),
+        ('M09', 'الأصوات', '/api/d/sounds'),
+        ('M10', 'مؤشر السياق', '/api/context/meter'),
+        ('M11', 'تصدير PDF', '/api/export/pdf'),
+        ('M12', 'النسخة المحمولة', '/api/portable/export'),
+        ('M13', 'إعادة تشغيل الطلبات المسجلة (replay)', '/api/replay/list'),
+        ('M14', 'البنش (bench)', '/api/bench'),
+        ('M15', 'المهارات (skills)', '/api/skills'),
+        ('M16', 'المراجعة الذاتية (selfreview)', '/api/selfreview/decide'),
+        ('M17', 'إعادة تسمية / نسخ / استيراد مشروع', '/api/project/rename'),
+        ('M18', 'ميزانية المشروع (quota)', '/api/quota'),
+        ('M19', 'معاينة قبل الكتابة (run/dry)', '/api/run/dry'),
+    ]
+    for cid, title, ep in feats:
+        add(MISSING, cid, title + ' موجود في النافذة الأصلية', ep in native_src,
+            'الويب بيستخدم ' + ep + ' والنافذة الأصلية مش بتستدعيه')
+
+
+# ------------------------------------------------------------- runtime helpers
+class Win:
+    def __init__(self, native_dir, port):
+        sys.path.insert(0, native_dir)
+        import zaynox_native as Z
+        self.Z = Z
+        Z.PORT = str(port)
+        Z.BASE = 'http://127.0.0.1:%d' % port
+        from PySide6.QtWidgets import QApplication
+        self.app = QApplication.instance() or QApplication(sys.argv)
+        self.w = Z.MainWindow()
+        self.w.apply_theme('نهار Day')
+        self.w.backend_state = 'online'
+        self.w.show()
+        self.w.refresh(sync=True)
+        self.pump(900)
+
+    def pump(self, ms=500):
+        t = time.time()
+        while time.time() - t < ms / 1000.0:
+            self.app.processEvents(); time.sleep(0.01)
+
+    def goto(self, pg, wait=450):
+        self.w.goto(pg); self.pump(wait)
+
+    def page(self, pg):
+        return self.w.pages[pg]
+
+    def text(self, pg):
+        from PySide6.QtWidgets import QLabel
+        return ' | '.join(l.text() for l in self.page(pg).findChildren(QLabel) if l.text().strip())
+
+    def buttons(self, pg):
+        from PySide6.QtWidgets import QPushButton
+        out = []
+        for b in self.page(pg).findChildren(QPushButton):
+            try:
+                if b.isVisible():
+                    out.append(((b.text() or '').strip(), b))
+            except Exception:
+                pass
+        return out
+
+    def click(self, pg, label, nth=0, twice=False, wait=900):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        cands = [b for l, b in self.buttons(pg) if l == label]
+        if not cands:
+            return False
+        b = cands[min(nth, len(cands) - 1)]
+        QTest.mouseClick(b, Qt.LeftButton)
+        if twice:
+            QTest.mouseClick(b, Qt.LeftButton)
+        self.pump(wait)
+        return True
+
+    def line_edits(self, pg):
+        from PySide6.QtWidgets import QLineEdit
+        return [l for l in self.page(pg).findChildren(QLineEdit) if l.isVisible()]
+
+    def nav_buttons(self):
+        from PySide6.QtWidgets import QPushButton
+        return [b for b in self.w.findChildren(QPushButton)
+                if b.isVisible() and b.objectName() in ('navBtn', 'nav', 'navItem')]
+
+
+def runtime_checks(W, api):
+    from PySide6.QtWidgets import QLabel, QComboBox, QCheckBox, QLineEdit, QPushButton
+
+    def wtext(pg):
+        return W.text(pg)
+
+    # ---- 1) first run, no project yet -------------------------------------
+    W.goto('home')
+    home_txt = wtext('home')
+
+    # D17 onboarding: does a brand-new user learn they need a key?
+    add(DEFECT, 'D17', 'الرئيسية بتقول للمستخدم الجديد إنه محتاج مفتاح API',
+        ('مفتاح' in home_txt and ('الموديلات' in home_txt or 'الحسابات' in home_txt)),
+        home_txt[:160])
+
+    # D12 sending with no project must not invent demoapp
+    W.goto('chat')
+    boxes = W.line_edits('chat')
+    if boxes:
+        boxes[-1].setText('عايز برنامج للمحل'); W.pump(200)
+        W.click('chat', '←', wait=1200)
+    projects = api('GET', '/api/projects')
+    names = [p.get('name') for p in (projects or [])] if isinstance(projects, list) else []
+    add(DEFECT, 'D12', 'إرسال رسالة من غير مشروع مش بيعمل مشروع لوحده',
+        'demoapp' not in names, 'المشاريع: %s' % names)
+
+    # D16 dashboard must not show a red update failure while the field holds a repo
+    api('POST', '/api/update/check', {'repo': '', 'auto': True})
+    W.goto('home'); home_txt = wtext('home')
+    W.goto('sett'); le = W.line_edits('sett'); repo_val = le[0].text() if le else ''
+    add(DEFECT, 'D16', 'الرئيسية مش بتحمر «فشل التحديث» والخانة فيها مصدر',
+        not (repo_val.strip() and 'فشل التحديث' in home_txt),
+        'الخانة=%r فشل_التحديث=%s' % (repo_val, 'فشل التحديث' in home_txt))
+
+    # ---- give the session a project so the chat checks are realistic ------
+    api('POST', '/api/projects/create', {'Name': 'audit1'})
+    W.w.current_project = 'audit1'
+    W.w.refresh(sync=True); W.pump(700)
+
+    # ---- 2) chat ----------------------------------------------------------
+    W.goto('chat'); W.pump(500)
+    labels = [l for l, _ in W.buttons('chat')]
+    add(DEFECT, 'D19', 'زرار الإرسال عليه كلمة مفهومة مش سهم لوحده',
+        '←' not in labels, str(labels))
+
+    boxes = W.line_edits('chat')
+    dup = False; ph = ''
+    if boxes:
+        box = boxes[-1]; default_ph = box.placeholderText()
+        box.setText('عايز برنامج صغير للمحل بيحسب الفاتورة'); W.pump(200)
+        W.click('chat', '←', wait=1500)
+        txt = wtext('chat')
+        bubble = ('مفيش' in txt)
+        ph = box.placeholderText()
+        dup = (ph != default_ph and bubble)
+    add(DEFECT, 'D11', 'رسالة الخطأ مش متكررة في placeholder مع الفقاعة', not dup, 'placeholder=%r' % ph[:70])
+    add(REGRESSION, 'R01', 'رسالة «مفيش مزود» في فقاعة عربي واضحة',
+        'مفيش' in wtext('chat') and 'الموديلات' in wtext('chat'), wtext('chat')[-140:])
+
+    before = wtext('chat')
+    W.click('chat', 'صدّر المحادثة', wait=1200)
+    add(DEFECT, 'D13', 'زرار «صدّر المحادثة» بيرجع تأكيد ظاهر بره الـplaceholder',
+        wtext('chat') != before, '')
+
+    # D20 one digit style for numbers
+    styles = set()
+    for pg in ('sett', 'chat'):
+        W.goto(pg)
+        for c in [c for c in W.page(pg).findChildren(QComboBox) if c.isVisible() and c.count()]:
+            item = c.itemText(0) or ''
+            if re.search(r'\d|[\u0660-\u0669]', item):
+                styles.add('ar' if re.search(r'[\u0660-\u0669]', item) else 'latin')
+    add(DEFECT, 'D20', 'كل الأرقام بنفس الشكل', len(styles) <= 1, str(styles))
+
+    # ---- 3) rules ---------------------------------------------------------
+    W.goto('rules')
+    W.w.current_project = ''   # a save with no project is the empty-reason case
+    W.click('rules', 'احفظ قواعد المشروع', wait=800)
+    rt = [l.text() for l in W.page('rules').findChildren(QLabel) if l.text().strip()]
+    bad = [t for t in rt if t.strip().rstrip().endswith('فشل الحفظ:') or t.strip() == 'فشل الحفظ:']
+    add(DEFECT, 'D14', 'فشل حفظ القواعد بيقول السبب', not bad, str(bad[:2]))
+    W.click('rules', 'احفظ القواعد الأساسية', wait=800)
+    add(REGRESSION, 'R02', 'حفظ القواعد الأساسية', 'اتحفظت' in wtext('rules'), wtext('rules')[-60:])
+    W.click('rules', 'صدّر كل القواعد', wait=700); exp_ok = 'اتصدّرت' in wtext('rules')
+    W.click('rules', 'استورد من آخر تصدير', wait=700); imp_ok = 'اتستوردت' in wtext('rules')
+    add(REGRESSION, 'R03', 'تصدير واستيراد القواعد', exp_ok and imp_ok, '')
+    W.w.current_project = 'audit1'
+
+    # ---- 4) settings ------------------------------------------------------
+    W.goto('sett')
+    W.click('sett', 'احفظ وافحص دلوقتي', wait=2500)
+    st = wtext('sett')
+    add(DEFECT, 'D15', '«احفظ وافحص دلوقتي» بيرجع تأكيد أو خطأ ظاهر ويفضل على الشاشة',
+        ('اتحفظ' in st) or ('خطأ' in st) or ('آخر نسخة' in st), st[-140:])
+
+    # D18 provider combo readable
+    W.goto('models')
+    combos = [c for c in W.page('models').findChildren(QComboBox) if c.isVisible() and c.count()]
+    items = [combos[0].itemText(i) for i in range(combos[0].count())] if combos else []
+    add(DEFECT, 'D18', 'قايمة المزودين بأسماء مفهومة مش ids',
+        bool(items) and not any(re.fullmatch(r'[a-z0-9_-]+', i or '') for i in items), str(items[:4]))
+
+    # D22 page subtitles not clipped
+    clipped = []
+    for pg in ('home', 'chat', 'spec', 'plan', 'gates', 'err', 'res', 'ops'):
+        W.goto(pg, wait=200)
+        for l in W.page(pg).findChildren(QLabel):
+            if l.objectName() == 'pageSub' and l.text():
+                if l.width() and l.fontMetrics().horizontalAdvance(l.text()) > l.width() + 2:
+                    clipped.append(pg)
+                break
+    add(DEFECT, 'D22', 'عناوين الصفحات مش مقطوعة', not clipped, str(clipped))
+
+    # D23 chat header: the project combo must not cover the subtitle
+    W.goto('chat')
+    overlap = False
+    try:
+        sub = [l for l in W.page('chat').findChildren(QLabel) if l.objectName() == 'pageSub'][0]
+        combo = [c for c in W.page('chat').findChildren(QComboBox) if c.isVisible()][0]
+        a = sub.mapTo(W.w, sub.rect().topLeft()); b = combo.mapTo(W.w, combo.rect().topLeft())
+        overlap = (a.x() < b.x() + combo.width() and b.x() < a.x() + sub.width())
+    except Exception:
+        overlap = False
+    add(DEFECT, 'D23', 'هيدر الشات مش متداخل', not overlap, '')
+
+    # D25 results page must not list internal logs
+    W.goto('res')
+    add(DEFECT, 'D25', 'صفحة النتائج مش بتعرض لوجات داخلية', 'data/logs' not in wtext('res'), wtext('res')[:110])
+
+    # ---- 5) window sizes --------------------------------------------------
+    W.w.resize(900, 620); W.pump(800)
+    inside = True
+    try:
+        combo = [c for c in W.w.findChildren(QComboBox) if c.isVisible() and 'نهار' in (c.currentText() or '')][0]
+        inside = combo.mapTo(W.w, combo.rect().topRight()).x() <= W.w.width()
+    except Exception:
+        pass
+    add(DEFECT, 'D27', 'قايمة الثيم جوه النافذة على 900×620', inside, '')
+
+    missing = []
+    for (wd, ht) in ((900, 620), (1100, 760), (1400, 900)):
+        W.w.resize(wd, ht); W.pump(700)
+        navs = W.nav_buttons()
+        vis = [b for b in navs if b.isVisible() and b.mapTo(W.w, b.rect().bottomLeft()).y() <= ht]
+        if navs and len(vis) < len(navs):
+            missing.append('%dx%d: %d/%d' % (wd, ht, len(vis), len(navs)))
+    add(DEFECT, 'D28', 'كل أقسام القايمة توصّل في التلات أحجام', not missing, str(missing))
+    W.w.resize(1100, 760); W.pump(500)
+
+    # ---- 6) regressions ---------------------------------------------------
+    W.goto('status')
+    W.click('status', 'اعمل فحص شامل دلوقتي', wait=2000)
+    add(REGRESSION, 'R04', 'الفحص الشامل في صفحة الحالة', 'آخر فحص' in wtext('status'), '')
+    W.click('status', 'نفّذ الطابور', wait=900)
+    add(REGRESSION, 'R05', 'تنفيذ الطابور', 'اتنفذ' in wtext('status'), '')
+    W.goto('res'); W.click('res', 'اضغط القديم دلوقتي', wait=1200)
+    add(REGRESSION, 'R06', 'ضغط الملفات القديمة', 'اتضغط' in wtext('res'), '')
+
+    # ---- 7) coverage: every visible element, one row each ----------------
+    # modal dialogs would block a headless sweep forever: intercept them, record them, return at once
+    from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+    dlgs = []
+
+    def _fake_exec(self):
+        dlgs.append(self.windowTitle() or type(self).__name__)
+        return QDialog.Rejected
+    QDialog.exec = _fake_exec
+    QDialog.exec_ = _fake_exec
+
+    def _ret(val):
+        def f(*a, **k):
+            dlgs.append('file/input dialog')
+            return val
+        return staticmethod(f)
+    QFileDialog.getExistingDirectory = _ret('')
+    QFileDialog.getOpenFileName = _ret(('', ''))
+    QFileDialog.getSaveFileName = _ret(('', ''))
+    QFileDialog.getOpenFileNames = _ret(([], ''))
+    QInputDialog.getText = _ret(('', False))
+    QInputDialog.getMultiLineText = _ret(('', False))
+    QInputDialog.getInt = _ret((0, False))
+    QMessageBox.question = staticmethod(lambda *a, **k: (dlgs.append('سؤال'), QMessageBox.No)[1])
+    QMessageBox.information = staticmethod(lambda *a, **k: (dlgs.append('رسالة'), QMessageBox.Ok)[1])
+    QMessageBox.warning = staticmethod(lambda *a, **k: (dlgs.append('تحذير'), QMessageBox.Ok)[1])
+    QMessageBox.critical = staticmethod(lambda *a, **k: (dlgs.append('خطأ'), QMessageBox.Ok)[1])
+
+    from PySide6.QtGui import QShortcut
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    crash = []
+    for pg in list(W.w.pages.keys()):
+        W.goto(pg, wait=250)
+        for lbl, _ in list(W.buttons(pg)):
+            before = W.text(pg)
+            page_obj = W.page(pg)
+            err = None
+            t0 = time.time()
+            try:
+                W.click(pg, lbl, wait=260)
+            except Exception as e:
+                err = str(e)[:70]
+            if err:
+                crash.append('%s/%s' % (pg, lbl))
+            dt = int((time.time() - t0) * 1000)
+            if dt > 1000:
+                add(COVERAGE, 'P/%s/%s' % (pg, lbl), 'وقت استجابة: ' + lbl, False, '%d ms (أكتر من ثانية)' % dt)
+            after = W.text(pg)
+            moved = (after != before) or (W.w.stack.currentWidget() is not page_obj)
+            dlg = dlgs[-1] if dlgs else ''
+            add(COVERAGE, 'B/%s/%s' % (pg, lbl), 'زرار: ' + lbl,
+                err is None and (moved or bool(dlg)),
+                'crash: ' + err if err else ('فتح ديالوج: ' + dlg if dlg and not moved else ('' if moved else 'دوس ومفيش أي حاجة ظهرت على الشاشة')))
+            if dlg:
+                add(COVERAGE, 'D/%s/%s' % (pg, lbl), 'ديالوج من زرار: ' + lbl, True, dlg)
+        for le in W.line_edits(pg):
+            ph = le.placeholderText()
+            ok = True; note = ''
+            try:
+                le.setFocus(); le.clear()
+                QTest.keyClicks(le, 'abc 123 /test'); W.pump(80)
+                if le.text().strip() == '':
+                    ok = False; note = 'الكتابة في الخانة مش ظاهرة'
+            except Exception as e:
+                ok = False; note = str(e)[:70]
+            add(COVERAGE, 'F/%s/%s' % (pg, ph[:24]), 'خانة: ' + (ph or 'بدون عنوان'), ok, note)
+    add(REGRESSION, 'R07', 'كل الأزرار بتتدوس من غير crash', not crash, str(crash[:3]))
+
+    # ---- 8) keyboard shortcuts -------------------------------------------
+    W.goto('home', wait=400)
+    scs = W.w.findChildren(QShortcut)
+    seqs = []
+    for sc in scs:
+        k = sc.key().toString()
+        if k:
+            seqs.append(k)
+    add(COVERAGE, 'K/registered', 'اختصارات مسجلة في النافذة', True,
+        '%d اختصار: %s' % (len(seqs), ', '.join(seqs[:8])))
+    dead = []
+    for sc in scs:
+        seq = sc.key()
+        if seq.isEmpty():
+            continue
+        before = W.text(getattr(W.w, 'current_page', 'home'))
+        try:
+            QTest.keyClick(W.w, seq[0].key(), seq[0].keyboardModifiers())
+            W.pump(300)
+        except Exception as e:
+            dead.append(seq.toString() + ' (' + str(e)[:30] + ')')
+            continue
+        add(COVERAGE, 'K/' + seq.toString(), 'اختصار: ' + seq.toString(), True, 'اتضغط')
+    if dead:
+        add(COVERAGE, 'K/dead', 'اختصارات مش بتشتغل', False, str(dead[:4]))
+
+
+
+LIMIT_SECONDS = 240
+OUT_PATH = ''
+
+
+def report(json_path=''):
+    order = {DEFECT: 0, REGRESSION: 1, MISSING: 2, COVERAGE: 3}
+    results.sort(key=lambda r: (order[r['kind']], r['id']))
+    head = {'defect': 'عيوب', 'regression': 'حاجات لازم تفضل شغالة', 'missing': 'ناقص في النافذة', 'coverage': 'تغطية العناصر'}
+    fails = 0
+    for kind in (DEFECT, REGRESSION, MISSING, COVERAGE):
+        rows = [r for r in results if r['kind'] == kind]
+        if not rows:
+            continue
+        print('\n== %s ==' % head[kind], flush=True)
+        for r in rows:
+            mark = 'PASS' if r['status'] == 'PASS' else 'FAIL'
+            if r['status'] != 'PASS':
+                fails += 1
+            print('%-4s %-4s %-55s %s' % (mark, r['id'], r['title'], r['note'][:90]), flush=True)
+    total = len(results)
+    print('\n%d check / %d pass / %d fail' % (total, total - fails, fails), flush=True)
+    if json_path:
+        json.dump(results, open(json_path, 'w'), ensure_ascii=False, indent=1)
+    md = OUT_PATH or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'coverage.md')
+    with open(md, 'w', encoding='utf-8') as f:
+        f.write('# جدول التغطية\n\n| العنصر | النوع | الحالة | ملاحظة |\n|---|---|---|---|\n')
+        for r in results:
+            f.write('| %s | %s | %s | %s |\n' % (r['title'], r['kind'], r['status'], r['note'][:80]))
+    print('coverage table: ' + md, flush=True)
+    return fails
+
+
+MIN_SCROLLBAR = 12  # a hairline you can't see or grab doesn't count as a way to reach the rest
+
+
+def reach(W, wd, min_sb=MIN_SCROLLBAR):
+    """Can a person sitting in front of the screen actually get to this widget?
+
+    Not "is it in the layout": it must be visible, its real rectangle (window
+    coordinates) must sit inside the window, and if it lives in a scroll area
+    whose content overflows, that scroll area's scrollbar must be visible and
+    thick enough to see and grab. Returns (ok, note, needed_scroll).
+    """
+    from PySide6.QtWidgets import QAbstractScrollArea
+    from PySide6.QtCore import QPoint
+    w = W.w
+    probs = []
+    need = False
+    if wd.width() <= 2 or wd.height() <= 2:
+        probs.append('حجمه صفر')
+    if not wd.isVisible() or not wd.isVisibleTo(w):
+        probs.append('مش ظاهر خالص (isVisible=False)')
+
+    areas = []
+    anc = wd.parentWidget()
+    while anc is not None and anc is not w:
+        if isinstance(anc, QAbstractScrollArea):
+            areas.append(anc)
+        anc = anc.parentWidget()
+
+    # always judge from the state a person first sees: scroll areas at the top
+    from PySide6.QtWidgets import QAbstractScrollArea as _ASA
+    for a in w.findChildren(_ASA):
+        vb0 = a.verticalScrollBar()
+        if vb0.value() != vb0.minimum():
+            vb0.setValue(vb0.minimum())
+    W.pump(45)
+
+    def inside():
+        tl = wd.mapTo(w, QPoint(0, 0))
+        br = wd.mapTo(w, QPoint(wd.width() - 1, wd.height() - 1))
+        r = w.rect()
+        return r.contains(tl) and r.contains(br), tl, br
+
+    ok_now, tl, br = inside()
+    sbw = None
+    if not ok_now:
+        need = True
+        for a in areas:
+            a.ensureWidgetVisible(wd, 4, 4)
+        W.pump(160)
+        ok_now, tl, br = inside()
+        if not ok_now:
+            probs.append('مستطيله بره النافذة حتى بعد السكرول (y=%d..%d من %d)'
+                         % (tl.y(), br.y(), w.rect().height()))
+        for a in areas:
+            vb = a.verticalScrollBar()
+            if vb.maximum() > vb.minimum():
+                sbw = vb.width() if sbw is None else min(sbw, vb.width())
+                if not vb.isVisible() or vb.width() < min_sb:
+                    probs.append('محتاج سكرول والسكرول بار %s'
+                                 % ('مش ظاهر' if not vb.isVisible() else 'عرضه %dpx بس' % vb.width()))
+    return (not probs), '; '.join(probs), need
+
+
+def shot(W, name):
+    import os as _os
+    d = _os.path.join(_os.path.dirname(_os.path.abspath(OUT_PATH or __file__)), 'shots')
+    _os.makedirs(d, exist_ok=True)
+    f = _os.path.join(d, name + '.png')
+    try:
+        W.w.grab().save(f)
+        return f
+    except Exception:
+        return ''
+
+
+def reset_scroll(W):
+    from PySide6.QtWidgets import QAbstractScrollArea
+    for a in W.w.findChildren(QAbstractScrollArea):
+        vb = a.verticalScrollBar()
+        vb.setValue(vb.minimum())
+    W.pump(140)
+
+
+def nav_visibility_checks(W):
+    """Every sidebar item, at every size and zoom: really reachable by eye and hand."""
+    base = W.app.font()
+    sizes = ((900, 620), (1100, 760), (1400, 900))
+    for zoom in (100, 125, 150):
+        f = W.app.font(); f.setPointSizeF(max(6.0, base.pointSizeF() * zoom / 100.0))
+        W.app.setFont(f); W.pump(250)
+        for (wd, ht) in sizes:
+            W.w.resize(wd, ht); W.pump(450)
+            navs = W.nav_buttons()
+            bad = []
+            need = 0
+            for b in navs:
+                ok, note, sc = reach(W, b)
+                if sc:
+                    need += 1
+                if not ok:
+                    bad.append('%s (%s)' % ((b.text() or '').strip()[:22], note))
+                if zoom in (100, 150) and (wd, ht) == (900, 620):
+                    add(COVERAGE, 'NV/%d/%s' % (zoom, (b.text() or '').strip()[:18]),
+                        'قسم القايمة «%s» مرئي على 900×620 بتكبير %d%%'
+                        % ((b.text() or '').strip()[:18], zoom), ok, note)
+            note = ('%d/%d محتاجين سكرول' % (need, len(navs))) if need else ''
+            if need:
+                import PySide6.QtWidgets as _qw
+                anc = navs[0].parentWidget()
+                while anc is not None and not isinstance(anc, _qw.QAbstractScrollArea):
+                    anc = anc.parentWidget()
+                if anc is not None:
+                    note += ' والسكرول بار عرضه %dpx' % anc.verticalScrollBar().width()
+            if bad:
+                note += ' | صورة: ' + shot(W, 'nav-%dx%d-z%d' % (wd, ht, zoom))
+            if bad:
+                note = (note + ' | ' if note else '') + 'مش بيوصل: ' + '، '.join(bad[:5])
+            add(COVERAGE, 'Z/%d/%dx%d' % (zoom, wd, ht),
+                'كل عناصر القايمة مرئية على %d×%d بتكبير %d%%' % (wd, ht, zoom),
+                not bad and bool(navs), note)
+    W.app.setFont(base); W.w.resize(1100, 760); W.pump(350)
+
+
+def page_element_visibility(W):
+    """At 900x620, is every button on every page actually on screen?"""
+    from PySide6.QtWidgets import QPushButton
+    W.w.resize(900, 620); W.pump(500)
+    for pg in list(W.w.pages.keys()):
+        W.goto(pg, wait=200)
+        btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
+        bad = []
+        for b in btns:
+            ok, note, _ = reach(W, b)
+            if not ok:
+                bad.append('%s (%s)' % ((b.text() or '').strip()[:20], note))
+                add(COVERAGE, 'V/%s/%s' % (pg, (b.text() or '').strip()[:18]),
+                    'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg), False, note)
+        add(COVERAGE, 'V/%s' % pg, 'كل أزرار صفحة %s مرئية على 900×620' % pg, not bad,
+            ('%d من %d مش بيوصلوا' % (len(bad), len(btns))) if bad else '%d زرار' % len(btns))
+    W.w.resize(1100, 760); W.pump(300)
+
+
+def text_checks(W):
+    """Duplicate static text, overlapping visible elements, and clipped labels."""
+    from collections import Counter
+    from PySide6.QtWidgets import (QLabel, QPushButton, QLineEdit, QComboBox,
+                                   QTextEdit, QCheckBox, QWidget)
+    from PySide6.QtCore import QPoint, QRect
+    CONTENT = (QLabel, QPushButton, QLineEdit, QComboBox, QTextEdit, QCheckBox)
+
+    def _nm(x):
+        if isinstance(x, (QLabel, QPushButton, QCheckBox)):
+            t = x.text()
+        elif isinstance(x, QLineEdit):
+            t = x.placeholderText() or 'خانة كتابة'
+        elif isinstance(x, QTextEdit):
+            t = x.placeholderText() or 'مربع نص'
+        elif isinstance(x, QComboBox):
+            t = x.currentText() or 'قايمة اختيار'
+        else:
+            t = ''
+        return '%s «%s»' % (type(x).__name__, (t or 'بدون نص').strip().replace('\n', ' ')[:22])
+
+    for pg in list(W.w.pages.keys()):
+        W.goto(pg, wait=200)
+        reset_scroll(W)
+        page = W.page(pg)
+
+        # 1) the same static text shown twice on one page
+        from PySide6.QtWidgets import QAbstractScrollArea
+        def in_list(wd):
+            a = wd.parentWidget()
+            while a is not None and a is not page:
+                if isinstance(a, QAbstractScrollArea):
+                    return True
+                a = a.parentWidget()
+            return False
+        import re as _re
+        texts = []
+        for l in page.findChildren(QLabel):
+            t = l.text().strip()
+            if not l.isVisible() or len(t) < 10:
+                continue
+            if _re.search(r'\d{1,2}:\d{2}', t):
+                continue
+            texts.append(t)
+        cnt = Counter(texts)
+        # more than 3 copies is a list rendering the same row, not a duplicated static text
+        dup = [t for t, n in cnt.items() if 1 < n <= 3]
+        add(COVERAGE, 'DUP/%s' % pg, 'مفيش نص ثابت مكرر في صفحة %s' % pg, not dup,
+            ('مكرر: ' + '، '.join('«%s» ×%d' % (t[:30], texts.count(t)) for t in dup[:3])) if dup else '')
+
+        # 2) clipped labels: text wider than the space it has
+        clipped = []
+        for l in page.findChildren(QLabel):
+            t = l.text().strip()
+            if not t or not l.isVisible() or l.width() <= 4:
+                continue
+            adv = l.fontMetrics().horizontalAdvance(t)
+            if not l.wordWrap() and adv > l.width() + 2:
+                clipped.append('«%s» %d>%d' % (t[:24], adv, l.width()))
+        add(COVERAGE, 'CLIP/%s' % pg, 'مفيش نص مقصوص في صفحة %s' % pg, not clipped,
+            ('؛ '.join(clipped[:3])) if clipped else '')
+
+    # 3) overlapping visible elements (whole window, so header-vs-search counts too)
+    for (wd, ht) in ((1100, 760), (900, 620)):
+        W.w.resize(wd, ht); W.pump(500)
+        reset_scroll(W)
+        ws = [x for x in W.w.findChildren(QWidget)
+              if isinstance(x, CONTENT) and x.isVisible() and x.isVisibleTo(W.w)
+              and x.width() > 2 and x.height() > 2]
+        rects = [(x, QRect(x.mapTo(W.w, QPoint(0, 0)), x.size())) for x in ws]
+        pairs = []
+        for i in range(len(rects)):
+            a, ra = rects[i]
+            for j in range(i + 1, len(rects)):
+                b, rb = rects[j]
+                if a.isAncestorOf(b) or b.isAncestorOf(a):
+                    continue
+                inter = ra.intersected(rb)
+                if inter.width() > 4 and inter.height() > 4:
+                    pairs.append('%s فوق %s (%dx%d)' % (_nm(a), _nm(b), inter.width(), inter.height()))
+        add(COVERAGE, 'OVL/%dx%d' % (wd, ht), 'مفيش عناصر مرئية متداخلة على %d×%d' % (wd, ht),
+            not pairs, ('؛ '.join(pairs[:3])) if pairs else '')
+    W.w.resize(1100, 760); W.pump(300)
+
+
+def extra_checks(W, api, native_src):
+    from PySide6.QtWidgets import QWidget
+    # ---- 9) zoom 125% / 150%: is every sidebar item really reachable? ----
+    nav_visibility_checks(W)
+    page_element_visibility(W)
+    text_checks(W)
+
+    # ---- 10) tooltips: one row per page, one row per tooltip text --------
+    seen = set()
+    for pg in list(W.w.pages.keys()):
+        W.goto(pg, wait=180)
+        tips = [wd.toolTip().strip() for wd in W.page(pg).findChildren(QWidget) if wd.toolTip().strip()]
+        add(COVERAGE, 'T/%s' % pg, 'تولتيبس في صفحة ' + pg, bool(tips),
+            ('%d تولتيب' % len(tips)) if tips else 'مفيش أي tooltip في الصفحة')
+        for t in tips:
+            if t in seen:
+                continue
+            seen.add(t)
+            add(COVERAGE, 'T/tip/%s' % t[:18], 'تولتيب: ' + t[:40], True, t[:70])
+
+    # ---- 11) sounds ------------------------------------------------------
+    snd = api('GET', '/api/d/sounds')
+    n_web = 0
+    if isinstance(snd, dict):
+        for k in ('sounds', 'items', 'data'):
+            if isinstance(snd.get(k), list):
+                n_web = len(snd[k]); break
+        else:
+            n_web = len(snd)
+    add(COVERAGE, 'S/web', 'الويب عنده أصوات (endpoint)', bool(n_web), '%d صوت من /api/d/sounds' % n_web)
+    uses = ('QSoundEffect' in native_src) or ('QMediaPlayer' in native_src) or ('/api/d/sounds' in native_src)
+    add(MISSING if not uses else COVERAGE, 'S/native', 'صوت في النافذة الأصلية',
+        uses, '' if uses else 'النافذة الأصلية مش بتستخدم أي تشغيل صوت ومش بتنادي /api/d/sounds')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--repo', required=True, help='path to the company-app checkout')
+    ap.add_argument('--json', default='')
+    ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--limit', type=int, default=240, help='hard wall-clock cap in seconds')
+    ap.add_argument('--out', default='', help='where to write the coverage table (default: next to this script)')
+    a = ap.parse_args()
+    global OUT_PATH
+    OUT_PATH = a.out
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+    repo = os.path.abspath(a.repo)
+    native_dir = os.path.join(repo, 'native')
+    src = os.path.join(repo, 'src')
+    if not os.path.isdir(native_dir) or not os.path.isdir(src):
+        print('not a company-app checkout: ' + repo); return 2
+
+    native_src = open(os.path.join(native_dir, 'zaynox_native.py'), encoding='utf-8').read()
+    static_checks(native_src)
+
+    tmp = tempfile.mkdtemp(prefix='zaynox-audit-')
+    home = os.path.join(tmp, 'home'); os.makedirs(home, exist_ok=True)
+    sha = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, capture_output=True, text=True).stdout.strip()[:12] or 'work'
+    cache = os.path.join(os.environ.get('COMPANYAPP_AUDIT_CACHE') or
+                         os.path.join(tempfile.gettempdir(), 'zaynox-audit-cache'), sha)
+    os.makedirs(cache, exist_ok=True)
+    binp = os.path.join(cache, 'zaynox')
+    if not os.path.exists(binp):
+        print('building backend for %s…' % sha, flush=True)
+        b = subprocess.run(['go', 'build', '-o', binp, './cmd/zaynox'], cwd=src,
+                           capture_output=True, text=True)
+        if b.returncode != 0:
+            print(b.stderr[-2000:]); return 2
+    else:
+        print('using cached backend for %s' % sha, flush=True)
+
+    port = free_port()
+    env = dict(os.environ, COMPANYAPP_HOME=home, COMPANYAPP_PORT=str(port), COMPANYAPP_NOBROWSER='1')
+    proc = subprocess.Popen([binp], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not wait_port(port):
+        proc.kill(); print('backend did not start'); return 2
+
+    import urllib.request
+    def api(method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request('http://127.0.0.1:%d%s' % (port, path), data=data,
+                                     headers={'Content-Type': 'application/json'}, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read().decode() or 'null')
+        except Exception:
+            return None
+
+    def _watchdog():
+        time.sleep(a.limit)
+        add(DEFECT, 'X99', 'الهارنس وقف في نص الطريق: عنصر علّق النافذة',
+            False, 'الوقت المسموح %ds خلص والجدول ناقص' % a.limit)
+        report(a.json)
+        os._exit(3)
+    threading.Thread(target=_watchdog, daemon=True).start()
+
+    try:
+        W = Win(native_dir, port)
+        runtime_checks(W, api)
+        extra_checks(W, api, native_src)
+    except Exception:
+        add(DEFECT, 'X00', 'الهارنس نفسه اشتغل لآخره', False, traceback.format_exc()[-400:])
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        if not a.keep:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    fails = report(a.json)
+    return 1 if fails else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
