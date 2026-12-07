@@ -136,7 +136,7 @@ window.addEventListener('keydown',e=>{if(shcHit('quickask',e)){e.preventDefault(
 // 45: كل عنصر تفاعلي في الصفحة بياخد سطر شرحه من كتالوج runbook.go نفسه، مش نص مكتوب هنا.
 // السطر بيتحط تحت العنصر، والكلام كله من رد /api/runbook عشان مايبقاش عندنا نسختين.
 let EH={},ehOn=(localStorage.getItem('eh')!=='0');
-async function ehLoad(){try{const r=await api('/api/runbook');EH=(r&&r.elements)||{}}catch(e){EH={}}}
+async function ehLoad(){try{const r=await api('/api/runbook');EH=(r&&r.elements)||{}}catch(e){EH={}}try{ehApply()}catch(e){}}
 function ehKey(el){if(el.id)return 'id:'+el.id;const t=(el.tagName==='BUTTON'||el.tagName==='A')?(el.innerText||el.title||'').trim():(el.placeholder||el.title||el.type||el.tagName);return 'label:'+t.slice(0,40)}
 function ehApply(){if(!ehOn)return;const map=EH[cur]||{};const seen={};const nodes=document.querySelectorAll('#v button, #v input, #v select, #v textarea, #v a[href], #v [onclick]');nodes.forEach(el=>{if(el.dataset.eh||el.closest('#rb'))return;let k=ehKey(el);if(k.indexOf('id:')!==0){seen[k]=(seen[k]||0)+1;if(seen[k]>1)k=k+'#'+seen[k]}const line=map[k]||map['*'];if(!line)return;el.dataset.eh='1';const d=document.createElement('div');d.className='ehint';d.textContent=line;el.insertAdjacentElement('afterend',d)})}
 function ehToggle(on){ehOn=!!on;localStorage.setItem('eh',ehOn?'1':'0');document.querySelectorAll('.ehint').forEach(x=>x.remove());document.querySelectorAll('[data-eh]').forEach(x=>delete x.dataset.eh);if(ehOn)ehApply()}
@@ -447,7 +447,7 @@ async function libFind(){const q=$('lq').value;const r=await api('/api/library/s
 async function loadSkills(){const r=await api('/api/skills');const el=$('skl');if(!el)return;el.innerHTML=(r.skills||[]).map(s=>`<span class="tag" style="margin:2px">${esc(s.title)}</span>`).join('')+`<div class="mut" style="margin-top:6px">${r.tools} أداة مدمجة · ${r.packs} حزم معرفة (${r.entries} مدخلة) جوه البرنامج</div>`}
 async function kitExplain(){const t=KIT_TOOLS[+$('kt').value];const r=await api('/api/tools/explain?tool='+encodeURIComponent(t.ID));$('kout').textContent=r.error?r.error.message:r.explanation}
 async function loadInstallers(){const r=await api('/api/installers');const el=$('inst');if(!el)return;const rows=(r.installers||[]).map(i=>`<tr><td>${esc(i.name)}</td><td class="mut">${esc(i.category)}</td><td class="mut">${esc(i.license)}</td><td>${i.needs_admin?'<span class="tag warn">admin</span>':''}</td><td class="mut">${esc(i.note)}</td><td>${i.installed?'<span class="ok">متثبتة</span>':i.available?`<button class="g" onclick="installTool('${i.id}')">ثبّت</button>`:`<span class="mut">${esc(i.why||'مش متاحة')}</span>`}</td></tr>`).join('');
- el.innerHTML=`<table><tr><th>الأداة</th><th>النوع</th><th>الرخصة</th><th></th><th>ليه</th><th></th></tr>${rows}</table>`}
+ el.innerHTML=`<table><tr><th>الأداة</th><th>النوع</th><th>الرخصة</th><th></th><th>ليه</th><th></th></tr>${rows}</table>`;if(typeof ehApply==='function')ehApply()}
 async function installTool(id){const r=await api('/api/installers/run?id='+encodeURIComponent(id),{method:'POST'});toast(r.error?r.error.message:r.message,r.error?1:0);setTimeout(loadInstallers,30000)}
 
 let TK=null;

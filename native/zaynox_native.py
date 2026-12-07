@@ -989,25 +989,25 @@ class Sidebar(QWidget):
         return [t for t, g in self.groups.items() if g["head"].isChecked()]
 
     def fit_width(self):
-        """عرض السايدبار من أطول عنوان بالخط الفعلي، مش رقم ثابت.
+        """عرض السايدبار من أطول عنوان زي ما هو مرسوم فعلاً، مش من نص مجرّد.
 
-        على ويندوز بخط عربي أعرض من الافتراضي، العرض الثابت 252 كان بيقص
-        «الأخطاء والدروس» و«كل الميزات». الحساب من fontMetrics بيخلي أي خط وأي
-        DPI يبان كامل، والسقف بيمنع السايدبار إنه ياكل الصفحة.
+        sizeHint بتاع الزرار بتشمل الحشو والمسافة البادئة للعناصر المتفرعة، فالحساب
+        منها بيغطي أي عمق وأي خط وأي DPI. والعناصر نفسها بتاخد حد أدنى بعرض نصها،
+        فالـlayout ما يقدرش يعصرها ويقص العنوان. السقف بيمنع السايدبار إنه ياكل الصفحة.
         """
-        try:
-            fm = self.nav["home"].fontMetrics()
-        except Exception:
+        items = list(self.nav.values()) + [g["head"] for g in self.groups.values()]
+        if not items:
             return
-        texts = [b.text() for b in self.nav.values()]
-        texts += [g["head"].text() for g in self.groups.values()]
-        need = max([fm.horizontalAdvance(t) for t in texts] or [0])
-        # 76 = حشو الزرار (20) + شريط التمرير (12) + هوامش السايدبار (24) + هامش أمان
-        want = max(252, min(need + 76, 340))
+        need = max([max(b.sizeHint().width(), b.minimumSizeHint().width()) for b in items] or [0])
+        # 44 = شريط التمرير (12) + هوامش السايدبار (24) + هامش أمان
+        want = max(252, min(need + 44, 380))
         if want != self.width():
             self.setFixedWidth(want)
-        for b in self.nav.values():  # الاسم الكامل في tooltip دايماً، حتى لو اتقص
-            if b.toolTip() != b.text():
+        for b in items:
+            # العنوان ما يتقصش أبداً: الزرار ما يصحّش يكون أضيق من نصه
+            if b.minimumWidth() < b.sizeHint().width():
+                b.setMinimumWidth(b.sizeHint().width())
+            if b.toolTip() != b.text():  # والاسم الكامل في tooltip كمان
                 b.setToolTip(b.text())
 
     def sync_nav(self):
@@ -1019,7 +1019,6 @@ class Sidebar(QWidget):
         """
         if not self.nav:
             return
-        self.fit_width()
         navw = self.nav["home"].parentWidget()
         lay = navw.layout()
         if lay is None:
@@ -1044,6 +1043,8 @@ class Sidebar(QWidget):
                 if row <= 28:
                     spacing = 0
             navw.setStyleSheet("#navBtn { padding: 4px 10px 6px; font-size: 13px; }" if row < 34 else "")
+        # العرض بعد ما الخط يتحدد، لأن الخط بيغيّر عرض النص
+        self.fit_width()
         lay.setSpacing(spacing)
         for g in self.groups.values():
             g["head"].setFixedHeight(head_h)
