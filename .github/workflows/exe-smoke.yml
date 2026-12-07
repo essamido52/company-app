@@ -541,9 +541,12 @@ jobs:
             $upd = Join-Path $env:COMPANYAPP_HOME 'data\logs\update.log'
             if (Test-Path $upd) { Get-Content $upd } else { "no update log at $upd" }
             "=== staging still there: $(Test-Path $staging), prev: $(Test-Path $prevDir) ==="
-            $bat = $installDir + '-swap.bat'
-            "=== swap helper written: $(Test-Path $bat) at $bat ==="
-            if (Test-Path $bat) { Get-Content $bat | Select-Object -First 6 }
+            # the helper's location moved: older builds wrote it beside the folder,
+            # the current one writes it inside the install folder
+            foreach ($bat in @((Join-Path $installDir 'Zaynox-swap.bat'), ($installDir + '-swap.bat'))) {
+              "=== swap helper at $bat : $(Test-Path $bat) ==="
+              if (Test-Path $bat) { Get-Content $bat | Select-Object -First 6 }
+            }
             $exeState = Join-Path $installDir 'data\state.json'
             "=== state next to the exe: $(Test-Path $exeState) at $exeState ==="
             if (Test-Path $exeState) { Get-Content $exeState }
