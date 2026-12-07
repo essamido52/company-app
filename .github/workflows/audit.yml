@@ -41,7 +41,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           COMPANYAPP_AUDIT_CACHE: ${{ runner.temp }}/audit-cache
         run: |
-          python3 tools/audit/audit.py --repo . --json audit.json --out coverage.md
+          python3 tools/audit/audit.py --repo . --json audit.json --out coverage.md --limit 900
 
       - name: Keep the coverage table and the raw result
         if: always()
