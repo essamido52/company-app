@@ -321,7 +321,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-smoke-${{ env.SMOKE_RUN_ID != '' && env.SMOKE_RUN_ID != '0' && format('run-{0}', env.SMOKE_RUN_ID) || (github.event.inputs.release_tag || 'native-win-74') }}
+          name: exe-smoke-${{ github.event.inputs.release_tag || 'native-win-77' }}
           path: |
             ${{ runner.temp }}/shots/*
             ${{ runner.temp }}/exe-stdout.log
