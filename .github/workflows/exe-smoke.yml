@@ -131,31 +131,30 @@ jobs:
               foreach ($b in $buttons) { "  button '$($b.Current.Name)'" }
             } catch { "automation unavailable: $($_.Exception.Message)" }
 
+            # the sidebar is on the right (RTL): click a row by its distance from the window's right edge
+            $navX = $r.Right - 75
+            function Nav([int]$y) {
+              [void][W]::SetForegroundWindow($h)
+              [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $navX, ($r.Top + $y)
+              Start-Sleep -Milliseconds 250
+              [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
+              Start-Sleep -Milliseconds 900
+            }
+            # rows measured from the first screenshot of this window: الشغل اليومي 164, الرئيسية 197, الشات 233,
+            # الحالة 269, المشروع 304, الجودة 340, الإدارة 376, الحساب 412
             $pages = @(
-              @{ name = '01-home';    match = 'الرئيسية' },
-              @{ name = '02-chat';    match = 'الشات' },
-              @{ name = '03-run';     match = 'التشغيل' },
-              @{ name = '04-models';  match = 'الموديلات' },
-              @{ name = '05-quality'; match = 'الجودة' }
+              @{ name = '01-home';        ys = @(197) },
+              @{ name = '02-chat';        ys = @(233) },
+              @{ name = '05-quality';     ys = @(340) },
+              @{ name = '03a-run-open';   ys = @(164) },
+              @{ name = '03-run';         ys = @(197) },
+              @{ name = '03b-run-close';  ys = @(164) },
+              @{ name = '04a-admin-open'; ys = @(376) }
             )
-            $i = 0
             foreach ($pg in $pages) {
-              $hit = $null
-              foreach ($b in $buttons) { if ($b.Current.Name -and $b.Current.Name.Contains($pg.match)) { $hit = $b; break } }
-              if ($hit) {
-                "invoking automation button '$($hit.Current.Name)' for $($pg.match)"
-                try { $hit.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { "invoke failed: $($_.Exception.Message)" }
-              } else {
-                $x = $r.Left + 90; $y = $r.Top + 150 + ($i * 44)
-                "no automation button for $($pg.match); clicking at $x,$y"
-                [void][W]::SetForegroundWindow($h)
-                [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $x, $y
-                Start-Sleep -Milliseconds 200
-                [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
-              }
-              Start-Sleep -Seconds 2
+              foreach ($y in $pg.ys) { Nav $y }
+              Start-Sleep -Seconds 1
               Shot $pg.name
-              $i++
             }
             "SHOTS_DONE"
           } finally {
