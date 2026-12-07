@@ -292,10 +292,15 @@ jobs:
                 Start-Sleep -Milliseconds 250
                 [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
                 Start-Sleep -Milliseconds 1100
+                # hovering a row paints it too, so take the cursor off the sidebar before
+                # reading the selection: otherwise a hover looks exactly like a selection
+                $after = ContentHash
+                [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($rr.Left + 40)), ([int]($rr.Top + 40))
+                Start-Sleep -Milliseconds 600
                 $cy = HighlightCenterY
                 $moved = ($null -ne $cy) -and ([Math]::Abs($cy - ($y + $d)) -le 6)
-                if ($moved -and ((ContentHash) -ne $before)) { "nav '$label': clicked at y=$($y + $d) (offset $d), highlight moved to $cy"; return $true }
-                if ($moved) { "nav '$label': highlight moved to $cy but the page did not change" }
+                if ($moved -and ($after -ne $before)) { "nav '$label': clicked at y=$($y + $d) (offset $d), row selected at $cy and the page changed"; return $true }
+                if ($moved) { "nav '$label': row selected at $cy but the page did not change" }
               }
               "nav '$label': the row never got selected"
               return $false
