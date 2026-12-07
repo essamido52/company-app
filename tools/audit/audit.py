@@ -22,6 +22,7 @@ import argparse, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfil
 DEFECT, REGRESSION, MISSING, COVERAGE = 'defect', 'regression', 'missing', 'coverage'
 _HIDDEN_SEEN = set()
 results = []
+REPO = None       # --repo, so a check can run the rendered test that lives in the tree
 PAGES = None      # --pages a,b,c : only sweep these pages (keeps a single call under the time cap)
 SKIP_COVERAGE = False
 DLGS = []   # dialogs that opened during a click (filled by the modal interceptor)
@@ -56,6 +57,28 @@ def wait_port(port, timeout=40):
 
 
 # ---------------------------------------------------------------- static checks
+def _rendered_status_check():
+    """Run native/tests/test_status_arabic.py: it renders every status value in the real
+    OpsPage and fails if the badge shows a Latin letter or an unknown status is not
+    Arabic. Returns (ok, note)."""
+    if not REPO:
+        return False, 'مفيش مسار المستودع، فالفحص المرندر مش قادر يجري'
+    t = os.path.join(REPO, 'native', 'tests', 'test_status_arabic.py')
+    if not os.path.exists(t):
+        return False, 'تست الحالات المرندرة مش موجود في الشجرة: native/tests/test_status_arabic.py'
+    try:
+        r = subprocess.run([sys.executable, t], cwd=os.path.join(REPO, 'native'),
+                           capture_output=True, text=True, timeout=120,
+                           env=dict(os.environ, QT_QPA_PLATFORM='offscreen'))
+    except Exception as e:  # noqa: BLE001 - a broken check must not kill the sweep
+        return False, 'الفحص المرندر ماقدرش يجري: %s' % e
+    out = (r.stdout or '') + (r.stderr or '')
+    if r.returncode == 0:
+        return True, 'كل الحالات بتتعرض عربي في الشارة المرندرة'
+    lines = [l.strip() for l in out.splitlines() if l.strip().startswith('-')]
+    return False, ('الحالة بتظهر إنجليزي: ' + ' | '.join(lines[:3])) if lines else out[-300:]
+
+
 def static_checks(native_src):
     def has(pat):
         return re.search(pat, native_src) is not None
@@ -86,7 +109,11 @@ def static_checks(native_src):
         not has(r'QPushButton\("←"\)'),
         'المستخدم لازم يخمّن إن "←" هي الإرسال')
 
-    # D08 moved to runtime_checks: it reads the badge the user sees, not the source
+    # D08 is a rendering defect, so it is judged on the rendered pill, not on the source:
+    # the status names are translation-table keys and must stay in the code. The tree's own
+    # test renders every status value and fails if a Latin letter reaches the badge.
+    _d08_ok, _d08_note = _rendered_status_check()
+    add(DEFECT, 'D08', 'حالات صفحة التشغيل عربي بس (idle/done/failed)', _d08_ok, _d08_note)
 
     add(DEFECT, 'D09', 'صفحة النتائج مش بتعرض لوجات داخلية (data/logs)',
         'data/logs' not in native_src or not re.search(r'store.*data/logs|data/logs.*store', native_src),
@@ -411,8 +438,12 @@ def runtime_checks(W, api):
         W.goto(pg, wait=200)
         for l in W.page(pg).findChildren(QLabel):
             if l.objectName() == 'pageSub' and l.text():
+                # a wrapped subtitle is not a clipped one: judge it by whether the height
+                # it needs fits, not by the single-line width it would have needed
+                need_h = l.heightForWidth(l.width()) if l.wordWrap() and l.width() else 0
                 if l.width() and l.fontMetrics().horizontalAdvance(l.text()) > l.width() + 2:
-                    clipped.append(pg)
+                    if not (l.wordWrap() and need_h and need_h <= l.height() + 2):
+                        clipped.append(pg)
                 break
     add(DEFECT, 'D22', 'عناوين الصفحات مش مقطوعة', not clipped, str(clipped), warn=True)
 
@@ -1044,7 +1075,9 @@ def main():
     SKIP_COVERAGE = a.skip_coverage
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+    global REPO
     repo = os.path.abspath(a.repo)
+    REPO = repo
     native_dir = os.path.join(repo, 'native')
     src = os.path.join(repo, 'src')
     if not os.path.isdir(native_dir) or not os.path.isdir(src):
