@@ -17,7 +17,7 @@ So the gate is red today on purpose; it turns green when the list is empty.
 Requires: Go toolchain, PySide6 (pip install PySide6-Essentials), and either a
 DISPLAY or QT_QPA_PLATFORM=offscreen (the script sets offscreen itself).
 """
-import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, traceback
+import argparse, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time, traceback
 
 DEFECT, REGRESSION, MISSING, COVERAGE = 'defect', 'regression', 'missing', 'coverage'
 results = []
@@ -964,7 +964,21 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix='zaynox-audit-')
     home = os.path.join(tmp, 'home'); os.makedirs(home, exist_ok=True)
-    sha = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, capture_output=True, text=True).stdout.strip()[:12] or 'work'
+    sha = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, capture_output=True, text=True).stdout.strip()[:12]
+    if not sha:
+        # a tar tree has no git history: key the cache on the actual Go sources so two
+        # different builds can never share one cached binary
+        h = hashlib.sha1()
+        for root, _dirs, files in os.walk(src):
+            for fn in sorted(files):
+                if fn.endswith('.go') or fn == 'go.mod':
+                    fp = os.path.join(root, fn)
+                    h.update(os.path.relpath(fp, src).encode())
+                    try:
+                        h.update(open(fp, 'rb').read())
+                    except Exception:
+                        pass
+        sha = 'tree-' + h.hexdigest()[:10]
     cache = os.path.join(os.environ.get('COMPANYAPP_AUDIT_CACHE') or
                          os.path.join(tempfile.gettempdir(), 'zaynox-audit-cache'), sha)
     os.makedirs(cache, exist_ok=True)
