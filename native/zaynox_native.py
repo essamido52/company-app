@@ -445,6 +445,23 @@ def emoji_safe(widget):
     return widget
 
 
+# D18: المستخدم بيشوف اسم المزود، مش الـid الداخلي
+PROVIDER_AR = {
+    "openrouter": "OpenRouter", "nvidia": "NVIDIA", "google": "Google", "cloudflare": "Cloudflare",
+    "openai": "OpenAI", "anthropic": "Anthropic", "groq": "Groq", "mistral": "Mistral",
+    "deepseek": "DeepSeek", "together": "Together", "fireworks": "Fireworks", "opencode": "OpenCode",
+    "ollama": "Ollama", "xai": "xAI", "cerebras": "Cerebras", "sambanova": "SambaNova",
+}
+
+
+def provider_name(pid):
+    """اسم المزود اللي المستخدم يشوفه، ولو مش معروف بنكتبه بحرف كبير من غير ما نخترع اسماً."""
+    p = str(pid or "").strip()
+    if not p:
+        return ""
+    return PROVIDER_AR.get(p.lower(), p[:1].upper() + p[1:])
+
+
 def api(path, payload=None, timeout=5, port=None):
     global LAST_ERROR
     # خطأ أي نداء بيخص النداء نفسه: بنصفّره قبل كل محاولة عشان خطأ ميزة قديمة
@@ -1068,9 +1085,15 @@ class HomePage(QWidget):
             b = QLabel("دوس «مشروع جديد» أو ابعت رسالة في الشات، وأول مشروع هيظهر هنا")
             b.setObjectName("emptySub")
             b.setAlignment(Qt.AlignCenter)
+            # D17: المستخدم الجديد لازم يعرف إن الشركة محتاجة مفتاح API قبل أي حاجة
+            k = QLabel("ولو لسه ماعندكش مفتاح API: ضيفه من صفحة الموديلات — من غيره الشركة مش هتقدر ترد على رسايلك.")
+            k.setObjectName("emptySub")
+            k.setAlignment(Qt.AlignCenter)
+            k.setWordWrap(True)
             box.addStretch(1)
             box.addWidget(a)
             box.addWidget(b)
+            box.addWidget(k)
             box.addStretch(1)
             holder = QWidget()
             holder.setLayout(box)
@@ -1362,6 +1385,28 @@ class ChatPage(QWidget):
     def clear_error(self):
         self.errLine.setText("")
         self.errLine.hide()
+
+    def show_no_provider(self):
+        """R01: «مفيش مزود» تظهر كفقاعة عربي واضحة في الشات، مش كسطر خطأ."""
+        if getattr(self, "_noProv", None) is not None:
+            return
+        lbl = QLabel("مفيش مزود متظبط لسه. ضيف مفتاح من صفحة الموديلات والحسابات، "
+                     "وبعدها الشركة ترد على رسايلك.")
+        lbl.setObjectName("bubbleBot")
+        lbl.setWordWrap(True)
+        emoji_safe(lbl)
+        self.msgLay.addWidget(lbl)
+        self._noProv = lbl
+
+    def clear_no_provider(self):
+        lbl = getattr(self, "_noProv", None)
+        self._noProv = None
+        if lbl is not None:
+            try:
+                self.msgLay.removeWidget(lbl)
+                lbl.deleteLater()
+            except Exception:
+                pass
 
     def show_pending(self, text):
         """رسالتك تظهر فوراً، وتحتها سطر «بيفكر…» بدل شاشة ساكتة."""
@@ -1800,7 +1845,8 @@ class ModelsPage(QWidget):
         self.addMsg.setWordWrap(True)
         al.addWidget(self.addMsg)
         lay.addWidget(addCard)
-        self.provBox.currentTextChanged.connect(self._prov_changed)
+        # D18: القايمة بتعرض اسم المزود، والـid بيتخزن جوه العنصر نفسه
+        self.provBox.currentIndexChanged.connect(lambda _i: self._prov_changed(self.provBox.currentData() or ""))
 
         row2 = QHBoxLayout()
         row2.setSpacing(10)
@@ -1868,7 +1914,7 @@ class ModelsPage(QWidget):
             cl.setContentsMargins(18, 12, 18, 12)
             pcol = QVBoxLayout()
             pcol.setSpacing(2)
-            name = QLabel(p.get("name") or p.get("id", ""))
+            name = QLabel(provider_name(p.get("name") or p.get("id", "")))
             name.setObjectName("projName")
             name.setWordWrap(True)
             name.setMinimumWidth(1)
@@ -1927,7 +1973,7 @@ class ModelsPage(QWidget):
             lab = QLabel(a.get("Label", a.get("label", "")) or a.get("ID", a.get("id", "")))
             lab.setObjectName("projName")
             col.addWidget(lab)
-            meta = QLabel(f"{a.get('Provider', a.get('provider', ''))} · {a.get('KeyMask', a.get('key_mask', ''))} · {a.get('Requests', a.get('requests', 0))} طلب")
+            meta = QLabel(f"{provider_name(a.get('Provider', a.get('provider', '')))} · {a.get('KeyMask', a.get('key_mask', ''))} · {a.get('Requests', a.get('requests', 0))} طلب")
             meta.setObjectName("projMeta")
             col.addWidget(meta)
             if a.get("LastError"):
@@ -2194,14 +2240,15 @@ class ModelsPage(QWidget):
         # refresh the fixed add-form's provider list without wiping typed text
         self._prov_data = provs
         ids = [p.get("id", "") for p in provs]
-        cur = self.provBox.currentText()
+        cur = self.provBox.currentData() or ""
         self.provBox.blockSignals(True)
         self.provBox.clear()
-        self.provBox.addItems(ids)
+        for pid in ids:
+            self.provBox.addItem(provider_name(pid), pid)
         if cur in ids:
-            self.provBox.setCurrentText(cur)
+            self.provBox.setCurrentIndex(ids.index(cur))
         self.provBox.blockSignals(False)
-        self._prov_changed(self.provBox.currentText())
+        self._prov_changed(self.provBox.currentData() or "")
         self.bodyLay.addStretch(1)
 
     # key shapes are hints only: the user can always override the dropdown
@@ -2213,8 +2260,8 @@ class ModelsPage(QWidget):
         for pref, pid in self.KEY_PREFIXES:
             if t.startswith(pref):
                 ids = [p.get("id", "") for p in self._prov_data]
-                if pid in ids and self.provBox.currentText() != pid:
-                    self.provBox.setCurrentText(pid)
+                if pid in ids and (self.provBox.currentData() or "") != pid:
+                    self.provBox.setCurrentIndex(ids.index(pid))
                 return
 
     def _prov_changed(self, pid):
@@ -2243,11 +2290,11 @@ class ModelsPage(QWidget):
 
     def _add(self):
         if self.on_add:
-            self.on_add(self.provBox.currentText(), self.labelIn.text().strip(), self.keyIn.text().strip(), self._extra())
+            self.on_add(self.provBox.currentData() or "", self.labelIn.text().strip(), self.keyIn.text().strip(), self._extra())
 
     def _test(self):
         if self.on_test:
-            self.on_test(self.provBox.currentText(), self.keyIn.text().strip(), self._extra())
+            self.on_test(self.provBox.currentData() or "", self.keyIn.text().strip(), self._extra())
 
 
 class GatesPage(QWidget):
@@ -2866,6 +2913,8 @@ class ResultsPage(QWidget):
                 it.widget().hide()
                 it.widget().deleteLater()
         files = files or []
+        # D25: لوجات البرنامج الداخلية مش شغل المستخدم، فمش بتتعرض في صفحة النتائج
+        files = [f for f in files if "data/logs" not in str(f.get("path", "")).replace("\\", "/")]
         if not files:
             e = QLabel("لسه مفيش ملفات — أول ما الشركة تشتغل هتلاقي كل حاجة هنا")
             e.setObjectName("emptyTitle")
@@ -2969,7 +3018,7 @@ class SettingsPage(QWidget):
         elbl.setObjectName("cellText")
         erow.addWidget(elbl)
         self.everyBox = QComboBox()
-        for _m, _t in ((5, "٥ دقايق"), (15, "١٥ دقيقة"), (30, "٣٠ دقيقة")):
+        for _m, _t in ((5, "5 دقايق"), (15, "15 دقيقة"), (30, "30 دقيقة")):
             self.everyBox.addItem(_t, _m)
         erow.addWidget(self.everyBox)
         self.modeLbl = QLabel("")
@@ -2996,6 +3045,8 @@ class SettingsPage(QWidget):
         brow.addStretch(1)
         l2.addLayout(brow)
         self.updMsg = QLabel("")
+        # D15: نتيجة «احفظ وافحص دلوقتي» لازم تفضل ظاهرة بعد ما الصفحة تترسم تاني
+        self._sticky = ""
         self.updMsg.setObjectName("projMeta")
         self.updMsg.setWordWrap(True)
         l2.addWidget(self.updMsg)
@@ -3129,6 +3180,9 @@ class SettingsPage(QWidget):
                 txt = "في نسخة جديدة " + str(info.get("latest", "")) + " (عندك " + str(cur) + ")"
             else:
                 txt = "إنت على آخر نسخة (" + str(cur) + "). اتفحص الساعة " + str(chk)
+            if self._sticky:
+                txt = self._sticky
+                self._sticky = ""
             self.updMsg.setText(txt)
         self.applyBtn.setVisible(bool(info.get("available")))
         ap = (upd or {}).get("apply") or {}
@@ -4728,7 +4782,7 @@ class MainWindow(QMainWindow):
         """تفعيل/إيقاف حساب من غير مسح مفتاحه."""
         r = api("/api/account/toggle?id=" + str(aid))
         if r is None or r.get("error"):
-            self.models.addMsg.setText(api_fail_text("/api/account/toggle", next_step="جرّب تاني."))
+            self.models.addMsg.setText(api_fail_text("/api/account/toggle", next_step="دوس الزرار تاني، ولو كرر افتح صفحة الحالة."))
         else:
             self.models.addMsg.setText("اتغيّرت حالة الحساب ✓")
         self._last_refresh_sig = None
@@ -4738,7 +4792,7 @@ class MainWindow(QMainWindow):
         """تبديل الحسابات: يوزّع الطلبات على حسابات المزود بدل حساب واحد."""
         r = api("/api/provider/rotate?id=" + str(pid))
         if r is None or r.get("error"):
-            self.models.addMsg.setText(api_fail_text("/api/provider/rotate", next_step="جرّب تاني."))
+            self.models.addMsg.setText(api_fail_text("/api/provider/rotate", next_step="دوس الزرار تاني، ولو كرر افتح صفحة الحالة."))
         else:
             self.models.addMsg.setText("التبديل بين الحسابات اتغيّر ✓")
         self._last_refresh_sig = None
@@ -5120,12 +5174,8 @@ class MainWindow(QMainWindow):
         self._sending = False
         self.chat.clear_pending()
         if r is None:
-            if err:
-                self.chat.show_error(api_fail_text("/api/chat/send", status=err.get("status"),
-                                                   server_text=err.get("text"),
-                                                   next_step="ابعت الرسالة تاني."))
-            else:
-                self.chat.show_error(api_fail_text("/api/chat/send"))
+            # لو الفقاعة فيها سبب الفشل، السطر تحت مايكررش نفس السبب
+            self.chat.show_error("الرد مجاش. لو كرر، ابعت تاني.")
         elif r.get("error"):
             # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
             self.chat.clear_error()
@@ -5193,6 +5243,7 @@ class MainWindow(QMainWindow):
         else:
             m = "إنت على آخر نسخة (" + str(info.get("current", "")) + ")"
         self.sett.updMsg.setText(m)
+        self.sett._sticky = m
         self.refresh()
 
     def upd_apply(self):
@@ -5419,6 +5470,11 @@ class MainWindow(QMainWindow):
         st_models["_usage_today"] = data.get("usage_today") or {}
         st_models["_cooldowns"] = data.get("cooldowns") or {}
         self.models.render(st_models, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
+        # R01: من غير مزود، الشات بيقولها في فقاعة واضحة
+        if st_models.get("accounts"):
+            self.chat.clear_no_provider()
+        else:
+            self.chat.show_no_provider()
         for pg in (self.gates, self.rules, self.mkt, self.err, self.ops):
             self.fill_proj(pg.projBox, names)
             if want:
