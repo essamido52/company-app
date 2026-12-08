@@ -104,6 +104,7 @@ var headRe = regexp.MustCompile(`^(#{1,6})\s+(.*\S)\s*$`)
 // numbered line is one item, and keeps its full text. Headings give phase (level 1-2) and step.
 // Re-importing keeps the status of items whose text did not change and resets changed ones.
 func (m *Memory) ImportPlan(project, md string) (added, kept, changed int, err error) {
+	md = mergeNonCodePlan(md) // a plan item that asks for no code would stop the run
 	tx, err := m.DB.Begin()
 	if err != nil {
 		return
@@ -705,4 +706,59 @@ func planEmptyReason(m *Memory, project string) string {
 		}
 	}
 	return "مفيش نقاط في الخطة لسه — ولّد الخطة الأول"
+}
+
+// mergeNonCodePlan folds a plan item that asks for no code (a decision, a README note)
+// into the next item that does. A run cannot build an item whose acceptance criterion is
+// "document this choice", and retrying it five times only wastes the day.
+func mergeNonCodePlan(md string) string {
+	lines := strings.Split(md, "\n")
+	var carry []string
+	lastCode := -1
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		b := bulletRe.FindStringSubmatch(line)
+		if b == nil {
+			out = append(out, line)
+			continue
+		}
+		if isCodePlanItem(b[1]) {
+			txt := b[1]
+			if len(carry) > 0 {
+				txt += " (ومعاها: " + strings.Join(carry, "؛ ") + ")"
+				carry = nil
+			}
+			lastCode = len(out)
+			out = append(out, strings.Replace(line, b[1], txt, 1))
+			continue
+		}
+		carry = append(carry, b[1])
+	}
+	if len(carry) > 0 && lastCode >= 0 {
+		out[lastCode] += " (ومعاها: " + strings.Join(carry, "؛ ") + ")"
+	}
+	return strings.Join(out, "\n")
+}
+
+// isCodePlanItem decides from the acceptance criterion whether an item asks for real code.
+// An item with no criterion at all is treated as code work, because we cannot tell.
+func isCodePlanItem(text string) bool {
+	l := strings.ToLower(text)
+	crit := l
+	for _, k := range []string{"معيار القبول", "معايير القبول", "acceptance"} {
+		if i := strings.Index(l, k); i >= 0 {
+			crit = l[i:]
+		}
+	}
+	for _, k := range []string{"كود", "اختبار", "دالة", "build", "test", ".go", ".py", ".js", "endpoint", "api", "صفحة"} {
+		if strings.Contains(crit, k) {
+			return true
+		}
+	}
+	for _, k := range []string{"توثيق", "readme", "قرار", "تسمية", "اختيار"} {
+		if strings.Contains(crit, k) {
+			return false
+		}
+	}
+	return true
 }

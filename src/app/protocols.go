@@ -104,8 +104,7 @@ var anthropicAdapter = wireAdapter{
 			w.WriteHeader(200)
 			fmt.Fprintf(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_gw\",\"type\":\"message\",\"role\":\"assistant\",\"model\":%q,\"content\":[],\"stop_reason\":null}}\n\n", o.Model)
 			fmt.Fprintf(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
-			d, _ := json.Marshal(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": text}})
-			fmt.Fprintf(w, "event: content_block_delta\ndata: %s\n\n", d)
+			streamChunks(w, text)
 			fmt.Fprintf(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
 			fmt.Fprintf(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
 			fmt.Fprintf(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
@@ -189,6 +188,36 @@ var geminiAdapter = wireAdapter{
 		w.WriteHeader(200)
 		w.Write(resp)
 	},
+}
+
+// streamChunks writes a finished reply as a series of small deltas, so the text appears
+// as it is written instead of landing all at once. One chunk of 350 characters reads to
+// the owner as "the program froze, then printed".
+func streamChunks(w http.ResponseWriter, text string) {
+	fl, _ := w.(http.Flusher)
+	for _, part := range splitForStream(text, 24) {
+		d, _ := json.Marshal(map[string]any{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": part}})
+		fmt.Fprintf(w, "event: content_block_delta\ndata: %s\n\n", d)
+		if fl != nil {
+			fl.Flush()
+		}
+		time.Sleep(12 * time.Millisecond)
+	}
+}
+
+// splitForStream cuts a reply into pieces of at most n runes.
+func splitForStream(s string, n int) []string {
+	var out []string
+	r := []rune(s)
+	for len(r) > 0 {
+		k := n
+		if k > len(r) {
+			k = len(r)
+		}
+		out = append(out, string(r[:k]))
+		r = r[k:]
+	}
+	return out
 }
 
 // ollamaAdapter translates the Ollama chat/generate API.

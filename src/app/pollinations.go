@@ -131,7 +131,12 @@ func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
 	case <-time.After(maxWait):
 		return nil, errPollBusy
 	}
-	release := func() { <-slot }
+	release := func() {
+		ps.mu.Lock()
+		ps.lastStart = g.now() // the 45 s gap counts from the end of a call, not its start
+		ps.mu.Unlock()
+		<-slot
+	}
 	ps.mu.Lock()
 	g.pollRolloverLocked(g.now())
 	wait := ps.lastStart.Add(pollMinGap).Sub(g.now())
@@ -154,7 +159,6 @@ func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
 		return nil, errPollDaily
 	}
 	ps.used++
-	ps.lastStart = g.now()
 	writeJSON(g.pollFile(), pollSaved{Day: ps.day, Used: ps.used})
 	ps.mu.Unlock()
 	return release, nil

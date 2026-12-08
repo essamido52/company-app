@@ -1,6 +1,14 @@
+//go:build zxlive
+
+// These are live network checks: they only exist when the binary is built with
+// -tags zxlive (and ZX_LIVE=1), so the normal test matrix never skips them.
+
 package app
 
 import (
+	"io"
+	"encoding/json"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,4 +94,48 @@ func TestZ126LiveKeylessBuildProducesBuildableCode(t *testing.T) {
 		t.Fatalf("الكود اللي طلع مش بيتبني: %v\n%s", err, string(out))
 	}
 	t.Logf("نجح: %d نداء موديل، %v، والكود بيتبني", calls, time.Since(start).Round(time.Second))
+}
+
+// TestZ125RealKeylessReply is a live check against the real keyless endpoint: no key, no
+// account, the program's own request path. Skipped unless ZX_LIVE=1.
+func TestZ125RealKeylessReply(t *testing.T) {
+	if os.Getenv("ZX_LIVE") != "1" {
+		t.Skip("live network check: set ZX_LIVE=1")
+	}
+	g, _ := engGW(t, buildLLM(nil))
+	p := pollinationsDefault()
+	req := map[string]any{
+		"model":    pollModel,
+		"messages": []any{map[string]any{"role": "user", "content": "Reply with exactly: OK"}},
+	}
+	resp, err := g.pollPost(context.Background(), p, req)
+	if err != nil {
+		t.Fatalf("الطلب فشل: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != 200 {
+		t.Fatalf("رد %d: %s", resp.StatusCode, string(body[:min(len(body), 300)]))
+	}
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("الرد مش JSON: %v", err)
+	}
+	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
+		t.Fatalf("رد فاضي: %s", string(body[:min(len(body), 300)]))
+	}
+	t.Logf("رد حقيقي بدون مفتاح: %q", out.Choices[0].Message.Content)
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
