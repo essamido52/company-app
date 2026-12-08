@@ -134,8 +134,11 @@ PACK_NONE = {"packed_files": 0, "original_bytes": 0, "packed_bytes": 0, "skipped
              "skipped_bytes": 0, "max_file_bytes": 200 << 20, "errors": []}
 zn.api = router({"/api/store/pack": PACK_NONE, "/api/store/stats": {}, "/api/store/list": []})
 w.store_pack()
-if not settle(lambda: "مفيش ملفات أقدم من ساعة" in w.res.msg.text()):
+if not settle(lambda: "اتضغط 0 ملف — مفيش ملفات أقدم من ساعة" in w.res.msg.text()):
     fails.append("حالة «مفيش حاجة تستاهل» مش واضحة: %r" % w.res.msg.text())
+# الشكل واحد في الحالتين: السطر بيبدأ بـ«اتضغط» والعدد موجود، عشان القارئ يعرف اتعمل إيه
+if not w.res.msg.text().startswith("اتضغط 0 ملف"):
+    fails.append("سطر حالة الصفر مش بنفس شكل سطر الشغل: %r" % w.res.msg.text())
 
 # ------------------- 3) الشغل التقيل مابيقفلش الواجهة: المحرك بطيء 1.5 ثانية والزرار بيرجع فورًا
 def slow_pack(path, *a, **k):
