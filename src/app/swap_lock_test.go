@@ -664,7 +664,7 @@ func TestHelperJudgesTheCopyByTheStagedBundleNotByXcopy(t *testing.T) {
 	}
 	// it is inside the retry loop, and its verdict is what sends a mismatch back into it
 	loop, end := strings.Index(s, ":copynew"), strings.Index(s, ":killbe")
-	verdict := strings.Index(s, `if not "%CHKRC%"=="0" goto again`)
+	verdict := strings.Index(s, `if not "%CHKRES%"=="OK" goto again`)
 	if loop < 0 || end < 0 || !(loop < check && check < verdict && verdict < end) {
 		t.Fatalf("the check and its verdict must sit inside the copy loop (%d %d %d):\n%s", loop, check, verdict, s)
 	}
@@ -677,7 +677,7 @@ func TestHelperJudgesTheCopyByTheStagedBundleNotByXcopy(t *testing.T) {
 		t.Fatalf("the helper must write the check script: %v", err)
 	}
 	cs := string(script)
-	for _, want := range []string{"Get-FileHash", "Get-ChildItem", "Test-Path", "staged files ", "wrong in the install"} {
+	for _, want := range []string{"SHA256]::Create()", "Get-ChildItem", "Test-Path", "staged files ", "wrong in the install"} {
 		if !strings.Contains(cs, want) {
 			t.Fatalf("the check script must hold %q:\n%s", want, cs)
 		}
@@ -721,8 +721,28 @@ func TestHelperTreatsAnUnreadableHashAsAMismatch(t *testing.T) {
 		t.Fatalf("a difference must print both sizes:\n%s", cs)
 	}
 	// and the verdict is the count, not the loop
-	if !strings.Contains(cs, "if ($bad -gt 0) { exit 1 }") || !strings.Contains(cs, "exit 0") {
-		t.Fatalf("the check must exit non-zero on any wrong file:\n%s", cs)
+	if !strings.Contains(cs, "if ($bad -gt 0) { Fail") {
+		t.Fatalf("the check must fail on any wrong file:\n%s", cs)
+	}
+	// no cmdlet does the hashing: the host that ran the check had no Get-FileHash at all
+	if strings.Contains(cs, "Get-FileHash -LiteralPath") {
+		t.Fatalf("the hash must not depend on the Get-FileHash cmdlet:\n%s", cs)
+	}
+	for _, want := range []string{
+		"[System.Security.Cryptography.SHA256]::Create()",
+		"[System.IO.File]::Open",
+		"$PSVersionTable.PSVersion",
+		"Get-Command Get-FileHash",
+	} {
+		if !strings.Contains(cs, want) {
+			t.Fatalf("the check must hold %q:\n%s", want, cs)
+		}
+	}
+	// and it writes the verdict itself, so a check that dies cannot look like a pass
+	for _, want := range []string{"$result", "'OK'", "'FAIL '", "[System.IO.File]::WriteAllText"} {
+		if !strings.Contains(cs, want) {
+			t.Fatalf("the check must write its own verdict (%q):\n%s", want, cs)
+		}
 	}
 }
 
@@ -746,19 +766,22 @@ func TestHelperStopsTheCopyCheckWhenItRunsTooLong(t *testing.T) {
 		`-File '+$q+$env:SWAPCHECK+$q`,       // the check runs as its own script
 		`-RedirectStandardOutput $env:SWAPOUT`,
 		`-RedirectStandardError $env:SWAPERR`,
-		`set CHKRC=%ERRORLEVEL%`, // the verdict is kept before the log lines are read
-		`if not "%CHKRC%"=="0" goto again`,
-		`type "%SWAPOUT%"`,
-		`type "%SWAPERR%"`,
+		`if not "%CHKRES%"=="OK" goto again`, // the verdict is the result file
+		`set /p CHKRES=<"%SWAPRESULT%"`,
+		`if exist "%SWAPRESULT%" del /q "%SWAPRESULT%"`,
+		`if exist "%SWAPOUT%" type "%SWAPOUT%"`,
+		`if exist "%SWAPERR%" type "%SWAPERR%"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("the copy check must hold %q:\n%s", want, s)
 		}
 	}
-	// the exit code is captured before anything else can overwrite it
-	rc, ty := strings.Index(s, "set CHKRC=%ERRORLEVEL%"), strings.Index(s, `type "%SWAPOUT%"`)
-	if rc < 0 || ty < 0 || rc > ty {
-		t.Fatalf("the check's exit code must be kept before the log lines are read:\n%s", s)
+	// a missing result file is a failed copy: the verdict is never the process exit code
+	if strings.Contains(s, "CHKRC") {
+		t.Fatalf("the copy verdict must not depend on an exit code:\n%s", s)
+	}
+	if strings.Index(s, `set CHKRES=`) > strings.Index(s, `set /p CHKRES=`) {
+		t.Fatalf("the result variable must be cleared before it is read:\n%s", s)
 	}
 }
 
@@ -810,6 +833,10 @@ func TestHelperHasATimeLimitOnEveryStepAndAWatchdog(t *testing.T) {
 		"Stop-Process -Id $h -Force",
 		"if (-not (Test-Path -LiteralPath $bat)) { exit 0 }",
 		"if ($helpers.Count -eq 0) { exit 0 }",
+		"$started.AddSeconds($limit)",                         // never the first verdict: a grace period
+		"if ($stale -lt 3) { continue }",                      // three stale readings in a row, not one
+		"if ($busy) { $stale = 0; continue }",                 // a running check is progress, not a stall
+		"if (-not (Test-Path -LiteralPath $lock)) { exit 0 }", // nothing to judge, do nothing
 	} {
 		if !strings.Contains(w, want) {
 			t.Fatalf("the watchdog must hold %q:\n%s", want, w)
@@ -820,7 +847,7 @@ func TestHelperHasATimeLimitOnEveryStepAndAWatchdog(t *testing.T) {
 		t.Fatalf("the stall line needs its own Arabic sentence, got %q", got)
 	}
 	// and both scripts are removed on every exit path
-	for _, f := range []string{"SWAPCHECK", "SWAPWATCH", "SWAPOUT", "SWAPERR"} {
+	for _, f := range []string{"SWAPCHECK", "SWAPWATCH", "SWAPOUT", "SWAPERR", "SWAPRESULT"} {
 		if n := strings.Count(s, `del "%`+f+`%"`); n != 3 {
 			t.Fatalf("%s must be removed on all three exit paths, found %d", f, n)
 		}

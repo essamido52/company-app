@@ -1493,30 +1493,51 @@ func swapWatchScriptPath() string {
 // swapCheckScript compares what landed with what was staged. A hash that cannot be read is
 // a difference, never a pass: the check once reported a match for a file it could not read,
 // and the helper then said the swap was done over a half-replaced install.
-const swapCheckScript = `# the copy is judged here, and any hash that cannot be read counts as a difference
+const swapCheckScript = `# the copy is judged here: what landed against what was staged. No cmdlet is used for the
+# hash, because the host that runs this script does not always have Get-FileHash, and any
+# read that fails counts as a difference. The verdict is written to a result file the helper
+# reads, so a check that dies or is stopped can never look like a pass.
 $ErrorActionPreference = 'Continue'
 $s = $env:SWAPS
 $i = $env:SWAPI
+$lock = $env:SWAPLOCK
+$result = $env:SWAPRESULT
 $exe = 'Zaynox.exe'
-$a = (Get-FileHash -LiteralPath (Join-Path $i $exe) -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
-$b = (Get-FileHash -LiteralPath (Join-Path $s $exe) -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+$bad = 0
+
+function Beat() {
+    try { if ($lock) { [System.IO.File]::SetLastWriteTime($lock, (Get-Date)) } } catch { }
+}
+function Get-Sha([string]$path) {
+    try {
+        $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            $bytes = $sha.ComputeHash($fs)
+            return [System.BitConverter]::ToString($bytes).Replace('-', '').ToLower()
+        } finally { $fs.Close() }
+    } catch { return '' }
+}
+function Fail([string]$why) {
+    Write-Output ('FAIL: ' + $why)
+    try { [System.IO.File]::WriteAllText($result, 'FAIL ' + $why) } catch { }
+    exit 1
+}
+
+Beat()
+Write-Output ('host: ' + $PSVersionTable.PSVersion.ToString() + ' Get-FileHash: ' + [string][bool](Get-Command Get-FileHash -ErrorAction SilentlyContinue))
+
+$a = Get-Sha (Join-Path $i $exe)
+$b = Get-Sha (Join-Path $s $exe)
 Write-Output ('installed exe ' + $a + ' staged exe ' + $b)
-if (-not $a -or -not $b) {
-    Write-Output 'the exe hash could not be read, so the copy cannot be trusted'
-    exit 1
-}
-if ($a -ne $b) {
-    Write-Output 'the installed exe does not match the staged exe'
-    exit 1
-}
+if (-not $a -or -not $b) { Fail 'the exe hash could not be read' }
+if ($a -ne $b) { Fail 'the installed exe does not match the staged exe' }
+
 $f = @(Get-ChildItem -LiteralPath $s -Recurse -File)
 $n = $f.Count
-if ($n -lt 1) {
-    Write-Output 'the staged bundle is empty'
-    exit 1
-}
-$bad = 0
+if ($n -lt 1) { Fail 'the staged bundle is empty' }
 for ($x = 0; $x -lt $n; $x++) {
+    if (($x % 5) -eq 0) { Beat() }
     $rel = $f[$x].FullName.Substring($s.Length + 1)
     $t = Join-Path $i $rel
     if (-not (Test-Path -LiteralPath $t)) {
@@ -1524,35 +1545,47 @@ for ($x = 0; $x -lt $n; $x++) {
         $bad++
         continue
     }
-    $h1 = (Get-FileHash -LiteralPath $f[$x].FullName -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
-    $h2 = (Get-FileHash -LiteralPath $t -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+    $h1 = Get-Sha $f[$x].FullName
+    $h2 = Get-Sha $t
     if (-not $h1 -or -not $h2) {
         Write-Output ('could not read the hash of ' + $rel + ', counting it as wrong')
         $bad++
         continue
     }
     if ($h1 -ne $h2) {
-        $len = (Get-Item -LiteralPath $t -ErrorAction SilentlyContinue).Length
+        $len = ''
+        try { $len = (Get-Item -LiteralPath $t).Length } catch { }
         Write-Output ('different: ' + $rel + ' (staged ' + $f[$x].Length + ' bytes, install ' + $len + ' bytes)')
         $bad++
     }
 }
 $k = @(Get-ChildItem -LiteralPath $i -Recurse -File).Count
 Write-Output ('staged files ' + $n + ', wrong in the install ' + $bad + ', files in the install ' + $k)
-if ($bad -gt 0) { exit 1 }
+Beat()
+if ($bad -gt 0) { Fail ($bad.ToString() + ' files do not match') }
+try { [System.IO.File]::WriteAllText($result, 'OK') } catch { exit 1 }
+Write-Output 'the copy matches the staged bundle'
 exit 0
 `
 
 // swapWatchScript is the helper's own watchdog: the helper refreshes the lock at every step,
 // and a helper that stops refreshing is stopped instead of sitting silent for ever. It
 // leaves on its own once the helper script is gone or no helper process is left.
-const swapWatchScript = `# a helper that hangs is worse than a helper that fails
+const swapWatchScript = `# a helper that hangs is worse than a helper that fails, but a guard that stops a working
+# helper is worse than both: it only acts after a grace period, only when the lock has been
+# stale for three readings in a row, and never while the copy check is still running.
 $ErrorActionPreference = 'SilentlyContinue'
 $log = $env:SWAPLOG
 $lock = $env:SWAPLOCK
 $bat = $env:SWAPBAT
+$check = $env:SWAPCHECK
+if (-not $log -or -not $lock -or -not $bat) { exit 0 }
 $leaf = Split-Path -Leaf $bat
+$checkLeaf = ''
+if ($check) { $checkLeaf = Split-Path -Leaf $check }
 $limit = 180
+$started = Get-Date
+$stale = 0
 while ($true) {
     Start-Sleep -Seconds 5
     if (-not (Test-Path -LiteralPath $bat)) { exit 0 }
@@ -1561,11 +1594,19 @@ while ($true) {
         if ($x.CommandLine -like ('*' + $leaf + '*')) { $helpers += $x.ProcessId }
     }
     if ($helpers.Count -eq 0) { exit 0 }
-    $fresh = $false
-    if (Test-Path -LiteralPath $lock) {
-        if ((Get-Item -LiteralPath $lock).LastWriteTime -gt (Get-Date).AddSeconds(-1 * $limit)) { $fresh = $true }
+    if ($checkLeaf) {
+        $busy = $false
+        foreach ($x in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'")) {
+            if ($x.CommandLine -like ('*' + $checkLeaf + '*')) { $busy = $true }
+        }
+        if ($busy) { $stale = 0; continue }
     }
-    if ($fresh) { continue }
+    if ((Get-Date) -lt $started.AddSeconds($limit)) { continue }
+    if (-not (Test-Path -LiteralPath $lock)) { exit 0 }
+    $age = ((Get-Date) - (Get-Item -LiteralPath $lock).LastWriteTime).TotalSeconds
+    if ($age -lt $limit) { $stale = 0; continue }
+    $stale = $stale + 1
+    if ($stale -lt 3) { continue }
     $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     Add-Content -LiteralPath $log -Value ($stamp + ' the helper made no progress for ' + $limit + ' seconds; stopping it')
     foreach ($h in $helpers) { Stop-Process -Id $h -Force }
@@ -1613,6 +1654,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	instP := strings.TrimRight(installDir, `\/`)
 	checkPS, watchPS := swapCheckScriptPath(), swapWatchScriptPath()
 	checkOut, checkErr := checkPS+".out", checkPS+".err"
+	resultPS := checkPS + ".result"
 	if err := os.WriteFile(checkPS, []byte(swapCheckScript), 0o644); err != nil {
 		return "", errors.New("مقدرتش أكتب فحص التبديل: " + err.Error())
 	}
@@ -1632,6 +1674,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"del \"%SWAPWATCH%\" >> " + logq + " 2>&1",
 		"del \"%SWAPOUT%\" >> " + logq + " 2>&1",
 		"del \"%SWAPERR%\" >> " + logq + " 2>&1",
+		"del \"%SWAPRESULT%\" >> " + logq + " 2>&1",
 	}
 	lines := []string{
 		"@echo off",
@@ -1653,6 +1696,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"set \"SWAPWATCH=" + watchPS + "\"",
 		"set \"SWAPOUT=" + checkOut + "\"",
 		"set \"SWAPERR=" + checkErr + "\"",
+		"set \"SWAPRESULT=" + resultPS + "\"",
 		"set \"SWAPS=" + stageP + "\"",
 		"set \"SWAPI=" + instP + "\"",
 		"start \"\" /b powershell -NoProfile -ExecutionPolicy Bypass -File \"%SWAPWATCH%\"",
@@ -1729,6 +1773,8 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% copying the new files over the old ones >> " + logq,
 		"set TRIES=0",
 		":copynew",
+		// every attempt starts with a heartbeat: the guard reads the lock, not the clock
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		// /C keeps xcopy going past a single locked file, which a retry loop wants, but it
 		// also makes xcopy's errorlevel useless: what landed is compared with what was staged
 		"xcopy \"" + staging + "\\*\" \"" + installDir + "\\\" /E /Y /R /C /I >> " + logq + " 2>&1",
@@ -1740,12 +1786,16 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% checking the copy against the staged bundle >> " + logq,
 		"if exist \"%SWAPOUT%\" del /q \"%SWAPOUT%\" >> " + logq + " 2>&1",
 		"if exist \"%SWAPERR%\" del /q \"%SWAPERR%\" >> " + logq + " 2>&1",
+		"if exist \"%SWAPRESULT%\" del /q \"%SWAPRESULT%\" >> " + logq + " 2>&1",
 		checkLine,
-		"set CHKRC=%ERRORLEVEL%",
-		// the check's own lines go into the log before its verdict is used
-		"type \"%SWAPOUT%\" >> " + logq + " 2>&1",
-		"type \"%SWAPERR%\" >> " + logq + " 2>&1",
-		"if not \"%CHKRC%\"==\"0\" goto again",
+		// the check's own lines go into the log, and its verdict is the result file it wrote:
+		// a check that dies, is stopped or writes nothing is a failed copy, never a pass
+		"if exist \"%SWAPOUT%\" type \"%SWAPOUT%\" >> " + logq + " 2>&1",
+		"if exist \"%SWAPERR%\" type \"%SWAPERR%\" >> " + logq + " 2>&1",
+		"set CHKRES=",
+		"if exist \"%SWAPRESULT%\" set /p CHKRES=<\"%SWAPRESULT%\"",
+		"if not \"%CHKRES%\"==\"OK\" goto again",
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"echo %DATE% %TIME% the copy matches the staged bundle >> " + logq,
 		// A stale engine from this folder keeps the port and answers with the old
 		// version: the new window then looks up to date forever. Kill it by path
