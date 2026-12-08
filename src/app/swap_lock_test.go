@@ -883,3 +883,73 @@ func TestSwapScriptsCallFunctionsWithoutParentheses(t *testing.T) {
 		t.Fatalf("the check needs a script-level trap that writes FAIL")
 	}
 }
+
+// A copy that stopped half way used to say "the old build is running again" while the new
+// files were the ones in place, so the owner sat on a version that was not there and the app
+// saw no update. The give-up path now restores .prev and checks it before it claims anything.
+func TestGiveUpRestoresTheBackupAndOnlyThenSaysTheOldBuildIsRunning(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	prev := install + ".prev"
+	bat, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	shell := filepath.Join(install, "Zaynox.exe")
+	restore := strings.Index(s, ":restoreprev")
+	bad := strings.Index(s, ":restorebad")
+	giveup := strings.Index(s, ":giveup")
+	if restore < 0 || bad < 0 || giveup < 0 || !(restore < bad && bad < giveup) {
+		t.Fatalf("the restore blocks are missing or out of order (%d %d %d):\n%s", restore, bad, giveup, s)
+	}
+	// every give-up path goes through the same restore, and none of them claims anything first
+	for _, label := range []string{":failed", ":rollback"} {
+		at := strings.Index(s, label)
+		if at < 0 || at > restore {
+			t.Fatalf("%s must come before the restore block:\n%s", label, s)
+		}
+		block := s[at:restore]
+		if !strings.Contains(block, "goto restoreprev") {
+			t.Fatalf("%s must hand over to the restore:\n%s", label, block)
+		}
+		if strings.Contains(block, "the old build is running") {
+			t.Fatalf("%s claims the old build is running before any restore:\n%s", label, block)
+		}
+	}
+	ok := s[restore:bad]
+	for _, want := range []string{
+		"robocopy \"" + prev + "\" \"" + install + "\"",
+		".zaynox-version",
+		`set "SWAPS=` + prev + `"`,
+		"WaitForExit(60000)",
+		`if not "%RESTRES%"=="OK" goto restorebad`,
+		`start "" "` + shell + `"`,
+		"the old build is running again",
+		"the backup is back in place, checked against .prev",
+	} {
+		if !strings.Contains(ok, want) {
+			t.Fatalf("the restore block must hold %q:\n%s", want, ok)
+		}
+	}
+	// the claim comes after the check and after the start, never before
+	verdict := strings.Index(ok, `if not "%RESTRES%"=="OK" goto restorebad`)
+	start := strings.Index(ok, `start "" "`+shell+`"`)
+	claim := strings.Index(ok, "the old build is running again")
+	if !(verdict < start && start < claim) {
+		t.Fatalf("the claim must come after the check and the start (%d %d %d):\n%s", verdict, start, claim, ok)
+	}
+	// a restore that fails says what is true, with the backup path
+	badBlock := s[bad:giveup]
+	for _, want := range []string{"could not be restored", prev} {
+		if !strings.Contains(badBlock, want) {
+			t.Fatalf("the failed restore must hold %q:\n%s", want, badBlock)
+		}
+	}
+	if strings.Contains(badBlock, "is running again") {
+		t.Fatalf("a failed restore must not claim the old build is running:\n%s", badBlock)
+	}
+}
