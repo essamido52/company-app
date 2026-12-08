@@ -1499,6 +1499,9 @@ class ChatPage(QWidget):
         ctl.addWidget(self.searchIn)
         expBtn = QPushButton("صدّر المحادثة")
         expBtn.setObjectName("ghostBtn")
+        # الزرار ده بيكتب نتيجته بنفسه (مكان الملف أو سبب الفشل) في سطر الصفحة،
+        # فسطر «جاري التنفيذ» بتاع الغلاف كان بيقعد جنبها ويقول حاجتين متضادتين
+        expBtn.setProperty("zxSelfStatus", True)
         expBtn.clicked.connect(lambda: self.on_export and self.on_export())
         ctl.addWidget(expBtn)
         self.projBox = QComboBox()
@@ -6380,6 +6383,8 @@ class MainWindow(QMainWindow):
         pg = self.stack.currentWidget()
         if pg is None:
             return
+        if btn.property("zxSelfStatus"):
+            return  # الزرار بيكتب نتيجته بنفسه
         name = (btn.text() or "").strip() or btn.objectName() or "زرار"
         lab = self._status_near(btn, pg)
         btn._zxStatus = lab
@@ -6412,6 +6417,20 @@ class MainWindow(QMainWindow):
             lab.setText(msg)
         except Exception:
             pass
+
+    def _clear_button_status(self):
+        """الزرار خلّص ونتيجته اتكتبت: سطر «جاري التنفيذ» بيتشال فورًا.
+
+        من غير كده كان بيقعد جنب النتيجة 5 ثواني، والصفحة بتقول حاجتين متضادتين.
+        """
+        pg = self.stack.currentWidget()
+        lab = getattr(pg, "_zxStatusCur", None) if pg is not None else None
+        if lab is not None:
+            try:
+                lab.setText("")
+                lab.hide()
+            except Exception:
+                pass
 
     def action_status(self, pg):
         """سطر حالة ثابت أول الصفحة، بيتعمل أول مرة تحتاجه بس."""
@@ -6684,14 +6703,43 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def chat_export(self):
-        if not self.current_project:
+        """تصدير المحادثة: بيكتب ملف جوه مجلد المشروع وبيقول مكانه في سطر.
+
+        الزرار ده كان بيرجع من غير أي كلام لما مفيش مشروع مختار، فالدوسة كانت
+        بتبان كإنها مابتزبطش. دلوقتي بيدوّر على المشروع (المختار، وبعده اللي في
+        القايمة)، ولو مفيش ولا واحد بيقول الحاجة الوحيدة الناقصة.
+        """
+        proj = (self.current_project or "").strip()
+        if not proj and self.chat.projBox.currentIndex() >= 0:
+            # الـplaceholder («اختار مشروع») مش اسم مشروع: القايمة الفاضية كانت
+            # بتقراه كإنه اختيار، فيروح الطلب باسم مش موجود
+            t = (self.chat.projBox.currentText() or "").strip()
+            if t and t != self.chat.projBox.placeholderText().strip():
+                proj = t
+        if not proj:
+            self.chat.show_error("مفيش مشروع مختار — اختار مشروع من القايمة اللي فوق، "
+                                 "والتصدير هيكتب ملف chat-export.md جوه مجلد المشروع.", "error")
+            self._clear_button_status()
             return
-        r = api("/api/chat/export?project=" + self.current_project, timeout=15)
-        if r and r.get("path"):
-            self.chat.show_error("اتصدّرت: " + str(r["path"]), "info")
+        r = api("/api/chat/export?project=" + urllib.parse.quote(proj), timeout=15)
+        path = str((r or {}).get("path") or "").strip()
+        if path:
+            n = r.get("messages")
+            extra = (" (%s رسالة)" % n) if isinstance(n, int) else ""
+            # الوقت في السطر مقصود: كل دوسة ليها أثر ظاهر، حتى لو الملف هو هو،
+            # ومكانش كده الدوسة التانية كانت بتبان كإنها ماعملتش حاجة
+            self.chat.show_error("اتصدّرت محادثة %s الساعة %s في: %s%s"
+                                 % (proj, time.strftime("%H:%M:%S"), path, extra), "info")
+            self._clear_button_status()
+            return
+        why = str((r or {}).get("error") or "").strip()
+        if why:
+            why = "التصدير فشل: " + why[:240]
         else:
-            why = str((r or {}).get("error") or "").strip() or api_fail_text("/api/chat/export")
-            self.chat.show_error("التصدير فشل: " + why[:200])
+            # api_fail_text بتبدأ بـ«فشل:» بنفسها، فمفيش داعي نكررها
+            why = api_fail_text("/api/chat/export", next_step="دوس تاني، ولو كرر افتح صفحة الحالة.")
+        self.chat.show_error(why, "error")
+        self._clear_button_status()
 
     def rules_export(self):
         r = api("/api/rules/export", timeout=15)
