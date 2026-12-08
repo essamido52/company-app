@@ -75,8 +75,12 @@ func TestPollinationsShipsOnLightAndKeyless(t *testing.T) {
 	if g.tierOf(pollModel) != 9 {
 		t.Fatal("a light model, never strong work")
 	}
-	if len(g.candidates("auto")) != 0 || len(g.candidates("auto-build")) != 0 {
+	if len(g.candidates("auto-build")) != 0 || len(g.candidates("auto-strong")) != 0 {
 		t.Fatal("never picked for strong or build work")
+	}
+	// z125: من غير أي مفتاح، الشات العادي هو اللي بيشتغل على الموديل المجاني
+	if !g.hasAnyKey() && len(g.candidates("auto")) == 0 {
+		t.Fatal("z125: الشات العادي فاضي من غير مفتاح")
 	}
 	w := post(g, pollProviderID+"|"+pollModel, false)
 	if w.Code != 200 || *hits != 1 {

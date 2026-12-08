@@ -90,6 +90,22 @@ func (g *Gateway) usableAccounts(p Provider) []Account {
 }
 
 // routerAccounts is usableAccounts plus the keyless provider's built-in account.
+// hasAnyKey reports whether any provider other than the keyless one has a usable account.
+func (g *Gateway) hasAnyKey() bool {
+	g.mu.Lock()
+	provs := append([]Provider(nil), g.Providers...)
+	g.mu.Unlock()
+	for _, p := range provs {
+		if !p.Enabled || isPollinationsProvider(p) {
+			continue
+		}
+		if len(g.usableAccounts(p)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *Gateway) routerAccounts(p Provider) []Account {
 	if isPollinationsProvider(p) {
 		return []Account{pollAnon()}
@@ -259,6 +275,10 @@ func (g *Gateway) candidates(req string) []candidate {
 		wantProv, want = req[:i], req[i+1:]
 	}
 	auto := req == "" || req == "auto" || req == "auto-build" || req == "auto-strong"
+	// A fresh install with no key at all: the keyless free provider is the only thing that
+	// can answer. Plain chat may fall back to it; building and strong work never do (the
+	// owner ruled out running work on a weaker model), so auto-build/auto-strong stay empty.
+	keyless := (req == "" || req == "auto") && !g.hasAnyKey()
 	quality := g.modelQuality()
 	taste := g.modelTaste()
 	light := req == "auto-light"
@@ -270,6 +290,11 @@ func (g *Gateway) candidates(req string) []candidate {
 			g.mu.Lock()
 			models := g.Models[p.ID]
 			g.mu.Unlock()
+			// the keyless provider is never probed (a probe would spend one of its 100
+			// daily replies), so its model comes from the provider's own static list
+			if len(models) == 0 && isPollinationsProvider(p) {
+				models = p.StaticModels
+			}
 			for _, m := range models {
 				t := g.tierOf(m)
 				if avoid != "" && m == avoid {
@@ -283,9 +308,11 @@ func (g *Gateway) candidates(req string) []candidate {
 				}
 				switch {
 				case auto:
-					// strong work runs on a strong model or not at all: tier 3 is the
-					// medium band the build team uses on purpose, never a fallback
-					if req == "auto-build" {
+					if keyless && t == 9 {
+						// the keyless free model: answers plain chat with no key at all
+					} else if req == "auto-build" {
+						// strong work runs on a strong model or not at all: tier 3 is the
+						// medium band the build team uses on purpose, never a fallback
 						if t < 1 || t > 3 {
 							continue
 						}
