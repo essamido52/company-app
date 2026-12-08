@@ -290,6 +290,8 @@ jobs:
           $backupsAfter = @(Get-ChildItem 'C:\pinned test' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue).Count
           if ($backupsAfter -ne $backupsBefore) { throw 'a refused run made a backup' }
           'refused cleanly, nothing touched'
+          # the child was expected to fail: end the step with its own success
+          exit 0
 
       - name: The right files with the wrong version answering is a failure
         shell: powershell
@@ -310,6 +312,7 @@ jobs:
           if ($text -notmatch 'VERSION MISMATCH') { throw 'the script did not say plainly that the version did not match' }
           Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           'a wrong answering version is reported as a failure'
+          exit 0
 
       - name: A tag that is not published is refused by name
         shell: powershell
@@ -327,6 +330,7 @@ jobs:
           if ($code -eq 0) { throw 'the script did not refuse a release that does not exist' }
           if ($text -notmatch 'native-win-999999') { throw 'the refusal did not name the tag' }
           'an unpublished tag is refused by name'
+          exit 0
 
       - name: The exact one-liner at this commit, through raw.githubusercontent.com
         shell: pwsh
