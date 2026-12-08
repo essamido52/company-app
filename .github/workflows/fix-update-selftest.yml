@@ -1,0 +1,71 @@
+name: fix-update selftest
+
+# Rehearsal for tools/fix-update.ps1 on a real Windows machine: a genuine native
+# install on a path with a space, the script finding it by itself, downloading a
+# release-shaped zip, extracting the bundle out of its folder, overlaying it and
+# starting the app. No release is created or touched here.
+
+on:
+  push:
+    paths:
+      - 'tools/fix-update.ps1'
+      - '.github/workflows/fix-update-selftest.yml'
+  workflow_dispatch:
+
+jobs:
+  selftest:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SMOKE_RUN_ID: '47978625177'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Put a real native install on a path with a space
+        shell: pwsh
+        run: |
+          $h = @{ Authorization = "token $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $arts = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SMOKE_RUN_ID/artifacts"
+          $a = @($arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }) | Select-Object -First 1
+          if (-not $a) { throw "run $env:SMOKE_RUN_ID has no Zaynox-windows-amd64-native artifact" }
+          New-Item -ItemType Directory -Force -Path 'C:\zay test\Zaynox' | Out-Null
+          Invoke-WebRequest -Headers $h -Uri $a.archive_download_url -OutFile "$env:RUNNER_TEMP\native.zip"
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\native.zip" -DestinationPath 'C:\zay test\Zaynox' -Force
+          if (-not (Test-Path 'C:\zay test\Zaynox\Zaynox.exe')) { throw "no Zaynox.exe in the artifact" }
+          if (-not (Test-Path 'C:\zay test\Zaynox\_internal\zaynox-backend.exe')) { throw "no backend next to Zaynox.exe in the artifact" }
+          "install ready at C:\zay test\Zaynox"
+
+      - name: Build a release-shaped zip with the bundle inside a folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\rel" | Out-Null
+          Copy-Item -Path 'C:\zay test\Zaynox' -Destination "$env:RUNNER_TEMP\rel\Zaynox" -Recurse -Force
+          Compress-Archive -Path "$env:RUNNER_TEMP\rel\Zaynox" -DestinationPath "$env:RUNNER_TEMP\fake-release.zip" -Force
+          "fake release zip: $((Get-Item "$env:RUNNER_TEMP\fake-release.zip").Length) bytes, the bundle sits in a Zaynox folder inside it"
+
+      - name: Dry run, the script has to find the install by itself
+        shell: powershell
+        run: |
+          $env:ZAYNOX_FIX_DRYRUN = '1'
+          $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\fake-release.zip"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1
+          if ($LASTEXITCODE -ne 0) { throw "dry run exited $LASTEXITCODE" }
+          "dry run passed"
+
+      - name: Real run against a copy of the install
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path 'C:\zay test2' | Out-Null
+          Copy-Item -Path 'C:\zay test\Zaynox' -Destination 'C:\zay test2\Zaynox' -Recurse -Force
+          $env:ZAYNOX_FIX_INSTALL = 'C:\zay test2\Zaynox'
+          $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\fake-release.zip"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1
+          if ($LASTEXITCODE -ne 0) { throw "real run exited $LASTEXITCODE" }
+          $bk = @(Get-ChildItem 'C:\zay test2' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue)
+          "backups made: $($bk.Count) -> $($bk.FullName -join ', ')"
+          if ($bk.Count -lt 1) { throw "no Zaynox.old-<date> backup next to the install" }
+          if (-not (Test-Path 'C:\zay test2\Zaynox\Zaynox.exe')) { throw "Zaynox.exe missing after the overlay" }
+          if (-not (Test-Path 'C:\zay test2\Zaynox\_internal\zaynox-backend.exe')) { throw "backend missing after the overlay" }
+          Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          "real run passed"
