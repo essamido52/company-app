@@ -1,0 +1,96 @@
+name: native update check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: the app itself sees native-win-94
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+
+      - name: install the published native-win-94 zip
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'pub94.zip'
+          $u = 'https://github.com/essamido52/company-app/releases/download/native-win-94/Zaynox-windows-amd64-native.zip'
+          Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $zip
+          $fs = [System.IO.File]::OpenRead($zip)
+          $h = [System.Security.Cryptography.SHA256]::Create().ComputeHash($fs)
+          $fs.Close()
+          $sha = ($h | ForEach-Object { $_.ToString('x2') }) -join ''
+          "published zip: $((Get-Item $zip).Length) bytes sha256 $sha"
+          New-Item -ItemType Directory -Force -Path 'C:\zay test' | Out-Null
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, 'C:\zay test')
+          "installed files: $((Get-ChildItem 'C:\zay test\Zaynox' -Recurse -File).Count)"
+          Get-ChildItem 'C:\zay test' | ForEach-Object { "root: $($_.Name)" }
+          exit 0
+
+      - name: give the install an older engine that says version 65
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location src
+          $ld = '-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=65'
+          go build -trimpath -ldflags $ld -o "$env:RUNNER_TEMP\engine65.exe" ./cmd/zaynox
+          if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'build failed' }
+          Pop-Location
+          Copy-Item "$env:RUNNER_TEMP\engine65.exe" 'C:\zay test\Zaynox\_internal\zaynox-backend.exe' -Force
+          'the install now runs an engine that says version 65 (same source as the published build)'
+          exit 0
+
+      - name: run the installed app and ask it about updates
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          Start-Process -FilePath 'C:\zay test\Zaynox\Zaynox.exe' -WorkingDirectory 'C:\zay test\Zaynox'
+          $port = 0
+          for ($i = 0; $i -lt 150; $i++) {
+            foreach ($p in 8787, 8788, 8789, 8790) {
+              try {
+                $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$p/api/version" -TimeoutSec 2
+                if ($r.StatusCode -eq 200) { $port = $p; break }
+              } catch { }
+            }
+            if ($port -ne 0) { break }
+            Start-Sleep -Seconds 1
+          }
+          if ($port -eq 0) { throw 'the app never answered /api/version' }
+          "port: $port"
+          "version: " + (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/api/version").Content
+          try {
+            $c = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/api/update/check" -TimeoutSec 90
+            "CHECK JSON: " + $c.Content
+          } catch {
+            "check request failed: " + $_.Exception.Message
+            if ($_.Exception.Response) {
+              $sr = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
+              "check body: " + $sr.ReadToEnd()
+            }
+          }
+          $log = 'C:\zay test\Zaynox\logs\update.log'
+          if (Test-Path $log) { '--- logs\update.log ---'; Get-Content $log -Tail 40 } else { 'no logs\update.log yet' }
+          try { '--- /api/update/log ---'; (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/api/update/log" -TimeoutSec 20).Content } catch { 'update log endpoint: ' + $_.Exception.Message }
+          exit 0
+
+      - name: what the two sources return right now
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $feed = (Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/essamido52/company-app/releases.atom').Content
+          "atom entries: " + ([regex]::Matches($feed, '<entry>')).Count
+          "atom /releases/tag/native-win- hits: " + ([regex]::Matches($feed, '/releases/tag/native-win-')).Count
+          "atom /releases/tag/nativebuild- hits: " + ([regex]::Matches($feed, '/releases/tag/nativebuild-')).Count
+          $api = Invoke-WebRequest -UseBasicParsing -Uri 'https://api.github.com/repos/essamido52/company-app/releases?per_page=10' -Headers @{ 'User-Agent' = 'CompanyApp-updater'; 'Accept' = 'application/vnd.github+json' }
+          $rels = $api.Content | ConvertFrom-Json
+          'api tags: ' + (($rels | ForEach-Object { $_.tag_name }) -join ', ')
+          'api first tag: ' + $rels[0].tag_name + ' prerelease=' + $rels[0].prerelease
+          'api first tag ships the native zip: ' + [bool](($rels[0].assets | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native.zip' }))
+          exit 0
