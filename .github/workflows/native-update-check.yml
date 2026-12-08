@@ -84,6 +84,30 @@ jobs:
           try { '--- /api/update/log ---'; (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/api/update/log" -TimeoutSec 20).Content } catch { 'update log endpoint: ' + $_.Exception.Message }
           exit 0
 
+      - name: let the app update itself, then ask again
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $port = 8787
+          $last = ''
+          $done = $false
+          for ($i = 0; $i -lt 100; $i++) {
+            try { $v = (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/api/version" -TimeoutSec 3).Content } catch { $v = '(no answer)' }
+            if ($v -ne $last) { "$([DateTime]::Now.ToString('HH:mm:ss')) version: $v"; $last = $v }
+            if ($v -match 'native-win-94') { $done = $true; break }
+            Start-Sleep -Seconds 5
+          }
+          "SELF-UPDATE REACHED native-win-94: $done"
+          'final /api/version: ' + $last
+          if (Test-Path 'C:\zay test\Zaynox\.zaynox-version') { 'marker: ' + (Get-Content 'C:\zay test\Zaynox\.zaynox-version' -Raw).Trim() } else { 'marker: none' }
+          if (Test-Path 'C:\zay test\Zaynox.prev') { 'backup: C:\zay test\Zaynox.prev exists' } else { 'backup: none' }
+          '--- logs\update.log ---'
+          if (Test-Path 'C:\zay test\Zaynox\logs\update.log') { Get-Content 'C:\zay test\Zaynox\logs\update.log' -Tail 30 }
+          '--- Zaynox-swap.log ---'
+          if (Test-Path 'C:\zay test\Zaynox\Zaynox-swap.log') { Get-Content 'C:\zay test\Zaynox\Zaynox-swap.log' -Tail 30 } else { 'no swap log' }
+          if ($done) { exit 0 } else { throw 'the app did not reach native-win-94 by itself' }
+
       - name: what the two sources return right now
         shell: powershell
         run: |
