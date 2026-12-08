@@ -2,6 +2,7 @@ name: native update check
 
 on:
   push:
+    branches: ["main"]
     paths:
       - .github/workflows/native-update-check.yml
   workflow_dispatch:
