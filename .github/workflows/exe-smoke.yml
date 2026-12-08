@@ -663,27 +663,38 @@ jobs:
           "=== CASE2 zaynox-native.log ($nat2) ==="
           if (Test-Path $nat2) { Get-Content $nat2; Copy-Item -Force $nat2 (Join-Path $install 'Zaynox-native2.log') } else { "no native log at $nat2" }
 
-          # CASE 3, the failure path: a locked file in the install folder makes the copy
-          # fail, so the helper must put .prev back and the old build must answer again.
-          # This runs even when case 1 or case 2 failed, so the failure path is measured
-          # every round instead of only on a green swap.
+          # CASE 3, the failure path: a file the copy has to overwrite is held open, so the
+          # copy must fail, the helper must put .prev back, and the build answering after
+          # that must be the same one that answered before the attempt. This runs even when
+          # case 1 or case 2 failed.
           $case3 = ""
           StopAll
-          $verBefore = GetVersion
-          "CASE3: the build answering before the locked attempt = $verBefore"
           try {
             if (Test-Path $stateFile) { Remove-Item -Force $stateFile }
             if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
             if (Test-Path $prevDir) { Remove-Item -Recurse -Force $prevDir }
             if (Test-Path $swapLog) { Remove-Item -Force $swapLog }
+            $p5b = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
+            "CASE3: started pid $($p5b.Id) to read the version that is installed now"
+            $verBefore = ""
+            $vDeadline = (Get-Date).AddSeconds(120)
+            while ((Get-Date) -lt $vDeadline) { $verBefore = GetVersion; if ($verBefore) { break }; Start-Sleep -Seconds 2 }
+            "CASE3: the build answering before the locked attempt = $verBefore"
+            if (-not $verBefore) { throw "no build answered /api/version before the locked attempt" }
+            StopAll
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline -and (GetVersion)) { Start-Sleep -Milliseconds 500 }
+            # the locked file is created BEFORE the staging copy, so it exists in both trees
+            # and the copy has to overwrite it: a lock on a file the copy never touches
+            # proves nothing, which is what happened on the first try
+            $lockFile = Join-Path $installDir ("_internal\locked-by-the-test.txt")
+            Set-Content -Path $lockFile -Value 'locked' -Encoding ascii
             New-Item -ItemType Directory -Force -Path $staging | Out-Null
             Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
             Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
             Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '2') -NoNewline -Encoding ascii
-            $lockFile = Join-Path $installDir ("_internal\locked-by-the-test.txt")
-            Set-Content -Path $lockFile -Value 'locked' -Encoding ascii
             $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-            "CASE3: holding $lockFile open with FileShare.None"
+            "CASE3: holding $lockFile open with FileShare.None; it is inside the staged copy too, so the copy has to overwrite it"
             $p6 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
             "CASE3: restarted pid $($p6.Id) with a locked file in the install folder"
             $deadline = (Get-Date).AddSeconds(300)
@@ -695,16 +706,19 @@ jobs:
             $fs.Dispose()
             "=== CASE3 $swapLog (after the locked attempt) ==="
             if (Test-Path $swapLog) { Get-Content $swapLog; Copy-Item -Force $swapLog (Join-Path $install 'Zaynox-swap3.log') }
-            if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
             if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
-            Start-Sleep -Seconds 6
-            $alive3 = GetVersion
+            if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
+            $alive3 = ""
+            $vDeadline = (Get-Date).AddSeconds(120)
+            while ((Get-Date) -lt $vDeadline) { $alive3 = GetVersion; if ($alive3) { break }; Start-Sleep -Seconds 2 }
             if ($alive3 -ne $verBefore) { throw "after the failed swap the running build answers $alive3, expected the one from before the attempt ($verBefore)" }
             "CASE3 SWAP FAILURE OK: .prev exists, the old build answers $alive3 again (same as before the attempt), the log says why"
+            Remove-Item -Force $lockFile -ErrorAction SilentlyContinue
           } catch {
             $case3 = $_.Exception.Message
             "CASE3 FAILED: $case3"
             try { $fs.Dispose() } catch { }
+            try { Remove-Item -Force (Join-Path $installDir ("_internal\locked-by-the-test.txt")) -ErrorAction SilentlyContinue } catch { }
           }
           StopAll
           if ($case1) { throw "case 1 did not pass: $case1" }
