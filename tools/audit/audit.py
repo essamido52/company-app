@@ -403,8 +403,10 @@ def runtime_checks(W, api):
             before_ids = {str(a.get('id') or '') for a in (_st0.get('accounts') or [])}
         except Exception:
             before_ids = set()
-        api('POST', '/api/account/add', {'Provider': 'custom', 'Key': 'd03-fake',
-                                         'Extra': {'base_url': fake_base}})
+        _add = api('POST', '/api/account/add', {'Provider': 'custom', 'Key': 'd03-fake',
+                                                'Extra': {'base_url': fake_base}})
+        # api() already returns parsed JSON, so the account id is a dict lookup, not a re-parse
+        added_ids = [str((_add or {}).get('id') or '')] if isinstance(_add, dict) else []
         # the refresh that picks up the new account also drops the selected project
         W.w.refresh(sync=True); W.pump(400)
         W.w.current_project = 'audit1'; W.w.refresh(sync=True); W.pump(500)
@@ -457,10 +459,13 @@ def runtime_checks(W, api):
     # keeps exactly one copy of that error on the page, which is what DUP/chat counts.
     try:
         _st1 = api('GET', '/api/state') or {}
-        added_ids = [str(a.get('id') or '') for a in (_st1.get('accounts') or [])
-                     if str(a.get('id') or '') not in before_ids]
+        for a in (_st1.get('accounts') or []):
+            _aid = str(a.get('id') or '')
+            if _aid and _aid not in before_ids and _aid not in added_ids:
+                added_ids.append(_aid)
     except Exception:
-        added_ids = []
+        pass
+    added_ids = [x for x in added_ids if x]
     for _aid in added_ids:
         api('POST', '/api/account/delete?id=' + _aid)
     if added_ids:
