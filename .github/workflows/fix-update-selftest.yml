@@ -125,6 +125,38 @@ jobs:
             Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           }
 
+      - name: probe - the child powershell the swap helper launches for its copy check
+        shell: pwsh
+        run: |
+          # the swap helper starts its check with Start-Process -RedirectStandardOutput/.Error
+          # and then reads $p.ExitCode after WaitForExit(60000). This step reproduces that
+          # exactly and prints what the child can see, because z112's check reported
+          # "Get-FileHash is not recognized" and its non-zero exit did not reach the helper.
+          $dir = Join-Path $env:RUNNER_TEMP 'probe'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $script = Join-Path $dir 'check.ps1'
+          $body = @'
+          Write-Output ('psversion ' + $PSVersionTable.PSVersion.ToString())
+          Write-Output ('pshome ' + $PSHOME)
+          Write-Output ('modulepath ' + $env:PSModulePath)
+          $c = Get-Command Get-FileHash -ErrorAction SilentlyContinue
+          if ($c) { Write-Output 'Get-FileHash present' } else { Write-Output 'Get-FileHash MISSING' }
+          exit 1
+          '@
+          Set-Content -Path $script -Value $body -Encoding UTF8
+          $out = Join-Path $dir 'out.txt'
+          $err = Join-Path $dir 'err.txt'
+          $p = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File', $script -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err
+          $done = $p.WaitForExit(60000)
+          "WaitForExit returned $done"
+          "child ExitCode $($p.ExitCode)"
+          "child stdout:"; Get-Content $out
+          "child stderr:"; Get-Content $err
+          if (-not (Test-Path $out)) { throw "the child wrote no stdout" }
+          $text = (Get-Content $out -Raw)
+          if ($text -notmatch 'psversion') { throw "the child did not run" }
+          "probe done"
+
       - name: Wait until raw.githubusercontent.com serves this pushed script
         shell: pwsh
         run: |
