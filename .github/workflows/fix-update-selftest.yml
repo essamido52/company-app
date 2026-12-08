@@ -189,7 +189,7 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      SMOKE_RUN_ID: '48037560494'
+      SMOKE_RUN_ID: '48049876092'
     steps:
       - uses: actions/checkout@v4
 
@@ -234,13 +234,13 @@ jobs:
             Move-Item -LiteralPath $hit.DirectoryName -Destination 'C:\pinned test\Zaynox'
           }
           Push-Location src
-          $ld = '-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=native-win-93-old'
+          $ld = '-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=native-win-94-old'
           go build -trimpath -ldflags $ld -o "$env:RUNNER_TEMP\old-backend.exe" ./cmd/zaynox
           if ($LASTEXITCODE -ne 0) { throw "the old build failed with exit code $LASTEXITCODE" }
           Pop-Location
           Copy-Item -Force "$env:RUNNER_TEMP\old-backend.exe" 'C:\pinned test\Zaynox\_internal\zaynox-backend.exe'
           Remove-Item -Force 'C:\pinned test\Zaynox\.zaynox-version' -ErrorAction SilentlyContinue
-          "install ready at C:\pinned test\Zaynox with Version=native-win-93-old and no version marker"
+          "install ready at C:\pinned test\Zaynox with Version=native-win-94-old and no version marker"
 
       - name: The pinned script installs exactly that build and says so
         shell: powershell
@@ -255,14 +255,15 @@ jobs:
           $text = ($out | Out-String)
           if ($code -ne 0) { throw "the pinned script exited $code" }
           if ($text -notmatch 'sha256 ok') { throw 'the script did not report the hash check' }
-          if ($text -notmatch 'VERSION OK native-win-93') { throw 'the script did not confirm the pinned version' }
+          if ($text -notmatch 'FILES OK') { throw 'the script did not check the installed files against the bundle' }
+          if ($text -notmatch 'VERSION OK native-win-94') { throw 'the script did not confirm the pinned version' }
           $bk = @(Get-ChildItem 'C:\pinned test' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue)
           "backups: $($bk.Count)"
           if ($bk.Count -lt 1) { throw 'no backup next to the install' }
           $marker = ''
           if (Test-Path 'C:\pinned test\Zaynox\.zaynox-version') { $marker = (Get-Content 'C:\pinned test\Zaynox\.zaynox-version' -Raw).Trim() }
           "version marker after the run: $marker"
-          if ($marker -ne 'native-win-93') { throw "the version marker is '$marker' after installing native-win-93" }
+          if ($marker -ne 'native-win-94') { throw "the version marker is '$marker' after installing native-win-94" }
           Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           'pinned install passed'
 

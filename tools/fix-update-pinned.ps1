@@ -19,10 +19,10 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::
 
 $ScriptVersion = '1'
 $Repo       = 'essamido52/company-app'
-$PinTag     = 'native-win-93'
+$PinTag     = 'native-win-94'
 $PinAsset   = 'Zaynox-windows-amd64-native.zip'
-$PinSha256  = '1e1945e368925943b5a9f00ce544dcc53c284072b01d85a52c923352178ebf55'
-$PinVersion = 'native-win-93'
+$PinSha256  = '9307a7d59bcb369b19561c9c8900273cd7d183e4f45f5c77f87c0661abd7f744'
+$PinVersion = 'native-win-94'
 
 $DryRun   = ($env:ZAYNOX_FIX_DRYRUN -eq '1')
 $ForceDir = $env:ZAYNOX_FIX_INSTALL
@@ -227,11 +227,28 @@ if ($LASTEXITCODE -ge 8) {
   exit 1
 }
 
-# 7) نكتب نسخة التثبيت جنب Zaynox.exe زي ما المساعد بيعمل بعد أي تبديل،
-#    عشان النافذة تقول النسخة الصح مش نسخة قديمة سايبة ملفها من تثبيت أقدم
-Set-Content -Path (Join-Path $Install '.zaynox-version') -Value $PinVersion -NoNewline -Encoding ascii
+# 7) الملفات اللي في التثبيت لازم تكون هي الملفات المثبّتة بالحرف: الهاش هو الدليل،
+#    مش رقم نسخة النافذة بتقوله
+$instBackend = Join-Path $Install '_internal\zaynox-backend.exe'
+$srcBackend  = Join-Path $Src '_internal\zaynox-backend.exe'
+$instHash = Get-Sha256 $instBackend
+$srcHash  = Get-Sha256 $srcBackend
+Say ('installed backend ' + $instHash)
+Say ('staged backend    ' + $srcHash)
+if ($instHash -ne $srcHash) {
+  Say ''
+  Say 'فشل: الملفات اللي في مجلد التثبيت مش هي الملفات المثبّتة — النسخ مكملش.'
+  Say ('الباك أب موجود في: ' + $Backup)
+  Say ('FILES MISMATCH installed ' + $instHash + ' staged ' + $srcHash)
+  exit 1
+}
+Say ('FILES OK ' + $instHash)
 
-# 8) نشغّل البرنامج ونتأكد إن النسخة اللي ردّت هي المثبّتة
+# 8) نشيل أي علامة نسخة قديمة قبل التشغيل، عشان البرنامج يقول النسخة اللي شغالة
+#    فعلًا، مش علامة سايبها تثبيت أقدم
+Remove-Item -Force (Join-Path $Install '.zaynox-version') -ErrorAction SilentlyContinue
+
+# 9) نشغّل البرنامج ونتأكد إن النسخة اللي ردّت هي المثبّتة
 $Exe = Join-Path $Install 'Zaynox.exe'
 Say ('بشغّل: ' + $Exe)
 Start-Process -FilePath $Exe -WorkingDirectory $Install | Out-Null
@@ -265,6 +282,8 @@ if ($got -ne $PinVersion) {
 }
 
 Say ''
+# 10) نسيب علامة النسخة جنب Zaynox.exe زي ما مساعد التبديل بيعمل بعد أي تبديل
+Set-Content -Path (Join-Path $Install '.zaynox-version') -Value $PinVersion -NoNewline -Encoding ascii
 Say ('تم: البرنامج دلوقتي على ' + $PinVersion + ' (بورت ' + $portUsed + ').')
 Say ('الباك أب لو حبيت ترجع: ' + $Backup)
 Say ('VERSION OK ' + $PinVersion)
