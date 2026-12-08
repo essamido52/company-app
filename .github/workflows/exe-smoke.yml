@@ -734,7 +734,9 @@ jobs:
               if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap gave up|NEEDS-MANUAL' -Quiet)) { $gaveUp = $true; break }
               Start-Sleep -Seconds 3
             }
-            $fs.Dispose()
+            # the lock stays held on purpose: with it released, the app the helper started
+            # would retry the staged bundle and could legitimately swap it in, which is not
+            # what this case measures
             "=== CASE3 $swapLog (after the locked attempt) ==="
             if (Test-Path $swapLog) { Get-Content $swapLog; Copy-Item -Force $swapLog (Join-Path $install 'Zaynox-swap3.log') }
             # the copy check writes its verdict to files in TEMP; the swap log only carries
@@ -766,8 +768,13 @@ jobs:
             $im = '<missing>'; if (Test-Path $mk) { $im = (Get-Content $mk -Raw).Trim() }
             $pm = '<missing>'; if (Test-Path $pmk) { $pm = (Get-Content $pmk -Raw).Trim() }
             "CASE3 DIAG: install marker = $im | .prev marker = $pm"
-            "CASE3 DIAG: install backend = " + (Get-FileHash (Join-Path $installDir '_internal\zaynox-backend.exe') -Algorithm SHA256).Hash
-            "CASE3 DIAG: .prev backend   = " + (Get-FileHash (Join-Path $prevDir '_internal\zaynox-backend.exe') -Algorithm SHA256).Hash
+            $instBackendHash = (Get-FileHash (Join-Path $installDir '_internal\zaynox-backend.exe') -Algorithm SHA256).Hash
+            $prevBackendHash = (Get-FileHash (Join-Path $prevDir '_internal\zaynox-backend.exe') -Algorithm SHA256).Hash
+            "CASE3 DIAG: install backend = $instBackendHash"
+            "CASE3 DIAG: .prev backend   = $prevBackendHash"
+            if ($im -ne $pm) { throw "the install's version marker is '$im' but the backup's is '$pm'" }
+            if ($instBackendHash -ne $prevBackendHash) { throw "the installed backend ($instBackendHash) is not the backup's ($prevBackendHash)" }
+            "CASE3 RESTORE OK: the install holds the backup's files and version label"
             "CASE3 DIAG: robocopy or error lines in the swap log = " + @(Select-String -Path $swapLog -Pattern 'robocopy', 'ERROR', 'Invalid', 'denied').Count
             $diag = Join-Path $env:RUNNER_TEMP 'restoretest'
             if (Test-Path $diag) { Remove-Item -Recurse -Force $diag }
@@ -795,12 +802,21 @@ jobs:
             if ($logText -match 'swap done') { throw "the swap log says 'swap done' over a locked file" }
             "CASE3 LINES OK: copy attempt 1 did not match the staged bundle, swap failed after 6 tries, putting the backup back, restoring the backup from, the backup is back in place, the old build is running again, no swap done"
             if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
+            # the helper starts the app again after a failed swap, and that app tries the
+            # staged bundle once more by design; that retry can succeed once the locked file
+            # is free. So the staged bundle goes, and the installed build is started once,
+            # alone, and asked for its version: this measures the restore and nothing else
+            StopAll
+            if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+            $p7 = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
+            "CASE3: started pid $($p7.Id) from the restored install (staged bundle removed, locked file still held)"
             $alive3 = ""
             $vDeadline = (Get-Date).AddSeconds(120)
             while ((Get-Date) -lt $vDeadline) { $alive3 = GetVersion; if ($alive3) { break }; Start-Sleep -Seconds 2 }
             if ($alive3 -ne $verBefore) { throw "after the failed swap the running build answers $alive3, expected the one from before the attempt ($verBefore)" }
             if ($alive3 -eq ($env:TESTVER + '3')) { throw "the staged build $($env:TESTVER)3 went in over a locked file" }
             "CASE3 SWAP FAILURE OK: .prev exists, the old build answers $alive3 again (same as before the attempt), the log says why"
+            $fs.Dispose()
             Remove-Item -Force $lockFile -ErrorAction SilentlyContinue
           } catch {
             $case3 = $_.Exception.Message

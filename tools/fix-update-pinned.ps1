@@ -1,4 +1,4 @@
-﻿# Zaynox - إصلاح يدوي مرة واحدة لنسخة معيّنة بالحرف (مش "آخر إصدار").
+# Zaynox - إصلاح يدوي مرة واحدة لنسخة معيّنة بالحرف (مش "آخر إصدار").
 #
 # الاستخدام: الصق السطر ده في cmd أو في PowerShell (مش محتاج admin، ومفيش أي سؤال):
 #   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/essamido52/company-app/<COMMIT>/tools/fix-update-pinned.ps1 | iex"
@@ -164,7 +164,10 @@ Say ('sha256 ok ' + $actual)
 
 # 3) نفك ونلاقي جوه الزيب المكان اللي فيه Zaynox.exe
 $Extract = Join-Path $Tmp 'extract'
-Expand-Archive -LiteralPath $Zip -DestinationPath $Extract -Force
+# Expand-Archive with -Force asks for a .NET overload that Windows PowerShell 5.1
+# does not have when the script is run through irm | iex, so the zip is opened directly
+Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+[System.IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Extract)
 $exeHit = @(Get-ChildItem -LiteralPath $Extract -Filter 'Zaynox.exe' -File -Recurse -ErrorAction SilentlyContinue) | Select-Object -First 1
 if (-not $exeHit) {
   Say 'الملف اللي نزل مش فيه Zaynox.exe — مش هلمس أي حاجة.'
