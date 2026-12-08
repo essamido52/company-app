@@ -229,8 +229,19 @@ func gatePlanMap(dir string, files []srcFile) GateResult {
 		return na(id, name, "مفيش SPEC.md")
 	}
 	var items []string
+	outOfScope := false
 	for _, l := range strings.Split(string(b), "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "#") || (strings.HasSuffix(t, ":") && !strings.HasPrefix(t, "-")) {
+			outOfScope = outOfScopeHeading(t)
+		}
+		if outOfScope {
+			continue // a line the spec itself puts outside the scope is not a requirement
+		}
 		if m := planItemRe.FindStringSubmatch(l); m != nil {
+			if skippedSpecItem(m[1]) {
+				continue // language not decided yet, a user story, an assumption, an open question
+			}
 			items = append(items, m[1])
 		}
 	}
@@ -284,4 +295,27 @@ func gatePlanMap(dir string, files []srcFile) GateResult {
 		}
 	}
 	return done(id, name, f)
+}
+
+// outOfScopeHeading reports a spec section that lists what the project does NOT do.
+func outOfScopeHeading(t string) bool {
+	l := strings.ToLower(t)
+	for _, k := range []string{"خارج النطاق", "خارج نطاق", "غير داخل في النطاق", "out of scope", "not in scope"} {
+		if strings.Contains(l, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// skippedSpecItem reports a spec line that is not a requirement the code must cover.
+func skippedSpecItem(t string) bool {
+	l := strings.ToLower(t)
+	for _, k := range []string{"غير محدد", "غير محددة", "بصفتي", "as a user", "قصة المستخدم",
+		"افتراض", "assumption", "سؤال مفتوح", "أسئلة مفتوحة", "open question"} {
+		if strings.Contains(l, k) {
+			return true
+		}
+	}
+	return false
 }

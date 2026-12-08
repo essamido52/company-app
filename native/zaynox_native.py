@@ -2061,27 +2061,42 @@ class ChatPage(QWidget):
         """فقاعة الشركة بتبدأ فاضية وتكبر مع الأجزاء."""
         if getattr(self, "_streamLab", None) is not None:
             return self._streamLab
-        lbl = QLabel("")
+        lbl = QLabel("✍️ بيكتب…")  # the first thing the owner sees, before any piece
         lbl.setObjectName("bubbleBot")
         lbl.setWordWrap(True)
         emoji_safe(lbl)
         self.msgLay.addWidget(lbl)
         self._streamLab = lbl
+        self._streamBuf = ""
+        self._streamTyping = True
         return lbl
 
     def stream_add(self, piece):
+        """كل جزء بيزوّد على الفقاعة الموجودة، والرسم محدود بـ50 مللي عشان ماترعشش."""
         lbl = self.stream_begin()
-        lbl.setText(lbl.text() + str(piece))
+        self._streamBuf = (getattr(self, "_streamBuf", "") or "") + str(piece)
+        now = time.monotonic()
+        last = getattr(self, "_streamPainted", 0.0) or 0.0
+        if (now - last) < 0.05:
+            return
+        self._streamPainted = now
+        self._streamTyping = False
+        lbl.setText(self._streamBuf)
+        lbl.repaint()
 
     def stream_end(self):
+        """الفقاعة بتفضل مكانها بالنص الكامل: ممنوع تتمسح وتتبدل بواحدة تنقص الطول."""
         lbl = getattr(self, "_streamLab", None)
         self._streamLab = None
         if lbl is not None:
             try:
-                self.msgLay.removeWidget(lbl)
-                lbl.deleteLater()
+                txt = getattr(self, "_streamBuf", "") or ""
+                if txt:
+                    lbl.setText(txt)
+                self._streamKeep = (lbl, txt)
             except Exception:
                 pass
+        self._streamPainted = 0.0
 
     def show_pending(self, text):
         """رسالتك تظهر فوراً، وتحتها سطر «بيفكر…» بدل شاشة ساكتة."""

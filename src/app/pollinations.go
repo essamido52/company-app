@@ -82,8 +82,9 @@ func pollinationsDefault() Provider {
 func (g *Gateway) pollFile() string { return filepath.Join(g.P.Data(), "pollinations.json") }
 
 type pollSaved struct {
-	Day  string `json:"day"`
-	Used int    `json:"used"`
+	Day       string `json:"day"`
+	Used      int    `json:"used"`
+	LastStart int64  `json:"last_start"` // unix nano of the end of the last call, so the 45 s gap survives a restart
 }
 
 // rolloverLocked loads the saved counter once and resets it on a new UTC day.
@@ -93,6 +94,9 @@ func (g *Gateway) pollRolloverLocked(now time.Time) {
 		var s pollSaved
 		if readJSON(g.pollFile(), &s) == nil {
 			ps.day, ps.used = s.Day, s.Used
+			if s.LastStart > 0 {
+				ps.lastStart = time.Unix(0, s.LastStart)
+			}
 		}
 		ps.loaded = true
 	}
@@ -134,6 +138,7 @@ func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
 	release := func() {
 		ps.mu.Lock()
 		ps.lastStart = g.now() // the 45 s gap counts from the end of a call, not its start
+		writeJSON(g.pollFile(), pollSaved{Day: ps.day, Used: ps.used, LastStart: ps.lastStart.UnixNano()})
 		ps.mu.Unlock()
 		<-slot
 	}
