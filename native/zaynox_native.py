@@ -2826,6 +2826,7 @@ class ModelsPage(QWidget):
                 row.addWidget(Pill("واقع", "err"))
                 pl.addLayout(row)
         pbtn = QPushButton("افحص الموديلات دلوقتي")
+        self.probeBtn = pbtn  # مقفول وهو بيفحص، فالدوسة بتبان فورًا
         pbtn.setObjectName("ghostBtn")
         pbtn.clicked.connect(lambda: self.on_probe and self.on_probe())
         pl.addWidget(pbtn)
@@ -6768,21 +6769,32 @@ class MainWindow(QMainWindow):
         if not self.current_project:
             self.spec.actMsg.setText("اختار مشروع الأول")
             return
-        r = api("/api/spec/approve", {"Project": self.current_project}, timeout=10)
-        if not r or r.get("error"):
-            self.spec.actMsg.setText("فشلت الموافقة: " + str((r or {}).get("error", "مفيش رد"))[:200])
-        else:
-            self.spec.actMsg.setText("اتوافق عليها ✓")
-        self._last_refresh_sig = None
-        self.refresh()
+        proj = self.current_project
+
+        def work():
+            return api("/api/spec/approve", {"Project": proj}, timeout=10)
+
+        def done(r):
+            if not r or r.get("error"):
+                self.spec.actMsg.setText("فشلت الموافقة: " + str((r or {}).get("error", "مفيش رد"))[:200])
+            else:
+                self.spec.actMsg.setText("اتوافق عليها ✓")
+            self._last_refresh_sig = None
+            self.refresh()
+
+        self._bg_run(work, done, btns=(getattr(self.spec, "approveBtn", None),),
+                     busy="بوافق على المواصفات…", say=self.spec.actMsg.setText)
 
     def spec_plan(self):
         if not self.current_project:
             self.spec.actMsg.setText("اختار مشروع الأول")
             return
-        self.spec.actMsg.setText("بولّد الخطة…")
-        QApplication.processEvents()
-        r = api("/api/plan/generate", {"Project": self.current_project}, timeout=280)
+        proj = self.current_project
+        self._bg_run(lambda: api("/api/plan/generate", {"Project": proj}, timeout=280),
+                     self._spec_plan_done, busy="بولّد الخطة… النافذة شغالة",
+                     say=self.spec.actMsg.setText)
+
+    def _spec_plan_done(self, r):
         if not r or r.get("error"):
             self.spec.actMsg.setText("فشل توليد الخطة: " + str((r or {}).get("error", "مفيش رد من الموديل"))[:200])
         elif not r.get("added"):
@@ -6798,21 +6810,26 @@ class MainWindow(QMainWindow):
             return
         self.models.addMsg.setText("بيحفظ ويفحص المفتاح…")
         QApplication.processEvents()
-        r = api("/api/account/add", {"Provider": provider, "Label": label, "Key": key, "Extra": extra or {}}, timeout=30)
-        ok = bool(r and not r.get("error"))
-        if ok:
-            m = str(r.get("message") or "اتضاف ✓")
-            if r.get("free_models"):
-                m += " — اتلاقوا " + str(r["free_models"]) + " موديل"
-            if r.get("note"):
-                m += "\n" + str(r["note"])
-            self.models.addMsg.setText(m)
-            self.models.keyIn.clear()
-            self.models.labelIn.clear()
-        else:
-            self.models.addMsg.setText("فشل: " + str((r or {}).get("error", "مفيش رد")))
-        self._last_refresh_sig = None
-        self.refresh()
+        def work():
+            return api("/api/account/add", {"Provider": provider, "Label": label, "Key": key, "Extra": extra or {}}, timeout=30)
+
+        def done(r):
+            ok = bool(r and not r.get("error"))
+            if ok:
+                m = str(r.get("message") or "اتضاف ✓")
+                if r.get("free_models"):
+                    m += " — اتلاقوا " + str(r["free_models"]) + " موديل"
+                if r.get("note"):
+                    m += "\n" + str(r["note"])
+                self.models.addMsg.setText(m)
+                self.models.keyIn.clear()
+                self.models.labelIn.clear()
+            else:
+                self.models.addMsg.setText("فشل: " + str((r or {}).get("error", "مفيش رد")))
+            self._last_refresh_sig = None
+            self.refresh()
+
+        self._bg_run(work, done, busy="بربط الحساب…", say=self.models.addMsg.setText)
 
     def discover_free(self):
         self.models.addMsg.setText("بيكتشف الموديلات المجانية من OpenRouter…")
@@ -7002,11 +7019,19 @@ class MainWindow(QMainWindow):
         if not self.current_project:
             self.ops.ghLbl.setText("اختار مشروع الأول")
             return
-        r = api("/api/github/export", {"repo": repo, "project": self.current_project, "message": "تحديث من زينوكس", "allow_public": False}, timeout=180)
-        if r and (r.get("ok") or r.get("commit")):
-            self.ops.ghLbl.setText("اتصدّر ✓ " + str(r.get("commit") or "")[:40])
-        else:
-            self.ops.ghLbl.setText("التصدير فشل: " + str((r or {}).get("error", ""))[:120])
+        proj = self.current_project
+
+        def work():
+            return api("/api/github/export", {"repo": repo, "project": proj, "message": "تحديث من زينوكس", "allow_public": False}, timeout=180)
+
+        def done(r):
+            if r and (r.get("ok") or r.get("commit")):
+                self.ops.ghLbl.setText("اتصدّر ✓ " + str(r.get("commit") or "")[:40])
+            else:
+                self.ops.ghLbl.setText("التصدير فشل: " + str((r or {}).get("error", ""))[:120])
+
+        self._bg_run(work, done, btns=(getattr(self.ops, "ghExportBtn", None),),
+                     busy="بصدّر لـ GitHub…", say=self.ops.ghLbl.setText)
 
     def _sk_say(self, msg):
         """رسالة الاستيراد في المكان اللي المستخدم (والفحص) بيشوفه: جانب الزرار.
@@ -7038,6 +7063,35 @@ class MainWindow(QMainWindow):
         """جسر لخيط الواجهة: أي نتيجة بترجع من خيط عامل بتتكتب من هنا بس."""
         if not hasattr(self, "_uicall"):
             self._uicall = UiCall()
+
+    def _bg_run(self, work, done, btns=(), busy=None, say=None):
+        """شغل ممكن ياخد وقت من غير ما يجمّد النافذة.
+
+        الأثر الأول بيظهر فورًا (الزرار بيتقفل أو سطر الحالة بيتكتب) قبل أي نداء،
+        والنداء بيتنفذ على خيط، والنتيجة بترجع على خيط الواجهة عبر UiCall.
+        """
+        self._uicall_init()
+        for b in btns:
+            if b is not None:
+                b.setEnabled(False)
+        if busy and say:
+            say(busy)
+        QApplication.processEvents()
+
+        def finish(res):
+            for b in btns:
+                if b is not None:
+                    b.setEnabled(True)
+            done(res)
+
+        def run():
+            try:
+                res = work()
+            except Exception as e:
+                res = {"error": str(e)}
+            self._uicall.call(lambda: finish(res))
+
+        threading.Thread(target=run, name="zx-bg", daemon=True).start()
 
     def _sk_busy(self, busy, msg=None):
         """قفل أزرار المهارات وسطر «جاري…» فورًا، قبل أي نداء ممكن ياخد وقت."""
@@ -7253,16 +7307,23 @@ class MainWindow(QMainWindow):
 
     def save_rules(self, scope):
         text = self.rules.coreText.toPlainText() if scope == "core" else self.rules.projText.toPlainText()
-        r = api("/api/rules/set", {"Scope": scope, "Project": self.current_project or "", "Text": text}, timeout=15)
-        ok = bool(r and not r.get("error"))
-        if ok:
-            self.rules.msg.setText("اتحفظت ✓")
-        else:
-            why = str((r or {}).get("error") or "").strip()
-            if not why:
-                why = api_fail_text("/api/rules/set") if r is None else "البرنامج رفض الحفظ من غير نص سبب في الرد"
-            self.rules.msg.setText(why if why.startswith("فشل") else "فشل الحفظ: " + why)
-        self.refresh()
+        proj = self.current_project or ""
+
+        def work():
+            return api("/api/rules/set", {"Scope": scope, "Project": proj, "Text": text}, timeout=15)
+
+        def done(r):
+            ok = bool(r and not r.get("error"))
+            if ok:
+                self.rules.msg.setText("اتحفظت ✓")
+            else:
+                why = str((r or {}).get("error") or "").strip()
+                if not why:
+                    why = api_fail_text("/api/rules/set") if r is None else "البرنامج رفض الحفظ من غير نص سبب في الرد"
+                self.rules.msg.setText(why if why.startswith("فشل") else "فشل الحفظ: " + why)
+            self.refresh()
+
+        self._bg_run(work, done, busy="بحفظ القواعد…", say=self.rules.msg.setText)
 
     def gen_plan(self):
         """توليد الخطة من صفحة الخطة نفسها، في خيط، والحالة بتظهر على طول."""
@@ -7474,23 +7535,30 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def upd_save(self, repo, auto):
-        self.sett.updMsg.setText("بفحص دلوقتي…")
-        QApplication.processEvents()
-        r = api("/api/update/check", {"repo": repo, "auto": auto}, timeout=60)
-        info = (r or {}).get("info") or {}
-        if r is None or r.get("error"):
-            m = "خطأ: " + str((r or {}).get("error", "مفيش رد"))
-        elif info.get("rate_limited"):
-            m = str(info.get("message") or ("GitHub بيحدّ الطلبات مؤقتًا. الفحص الجاي الساعة " + str(info.get("next_check", ""))))
-        elif info.get("error"):
-            m = "خطأ في الفحص: " + str(info["error"])
-        elif info.get("available"):
-            m = "لقيت نسخة جديدة " + str(info.get("latest", "")) + " (عندك " + str(info.get("current", "")) + ")"
-        else:
-            m = "إنت على آخر نسخة (" + str(info.get("current", "")) + ")"
-        self.sett.updMsg.setText(m)
-        self.sett._sticky = m
-        self.refresh()
+        # الأثر الأول فورًا: سطر الحالة بيقول «بفحص…» قبل أي نداء، والفحص على خيط
+        self.sett.updMsg.setText("بحفظ وبفحص التحديث… النافذة شغالة")
+        self.sett._sticky = self.sett.updMsg.text()
+
+        def work():
+            return api("/api/update/check", {"repo": repo, "auto": auto}, timeout=60)
+
+        def done(r):
+            info = (r or {}).get("info") or {}
+            if r is None or r.get("error"):
+                m = "خطأ: " + str((r or {}).get("error", "مفيش رد"))
+            elif info.get("rate_limited"):
+                m = str(info.get("message") or ("GitHub بيحدّ الطلبات مؤقتًا. الفحص الجاي الساعة " + str(info.get("next_check", ""))))
+            elif info.get("error"):
+                m = "خطأ في الفحص: " + str(info["error"])
+            elif info.get("available"):
+                m = "لقيت نسخة جديدة " + str(info.get("latest", "")) + " (عندك " + str(info.get("current", "")) + ")"
+            else:
+                m = "إنت على آخر نسخة (" + str(info.get("current", "")) + ")"
+            self.sett.updMsg.setText(m)
+            self.sett._sticky = m
+            self.refresh()
+
+        self._bg_run(work, done, btns=(getattr(self.sett, "saveBtn", None),))
 
     def upd_apply(self):
         if swap_probe_active():
@@ -7567,8 +7635,9 @@ class MainWindow(QMainWindow):
         self.sett.lxState.setText(str((r or {}).get("message") or (r or {}).get("error") or ""))
 
     def models_probe(self):
-        api("/api/models/probe", {}, timeout=30)
-        self.refresh()
+        btn = getattr(self.models, "probeBtn", None)
+        self._bg_run(lambda: api("/api/models/probe", {}, timeout=30), lambda r: self.refresh(),
+                     btns=(btn,))
 
     def run_action(self, action):
         # 70: الأمر كان بيسكت لما ينجح، فالزرار يبان كأنه مابيعملش حاجة
