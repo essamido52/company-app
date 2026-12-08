@@ -466,6 +466,14 @@ jobs:
           $installDir = Join-Path $install 'Zaynox'
           $staging = $installDir + '.new'
           $swapLog = $installDir + '-swap.log'
+          # the app archives a finished swap log as <log>.1 (a successful swap must not keep
+          # looking like a pending one), so every read follows it there instead of failing on
+          # a missing file: the helper's own lines are the evidence either way
+          function SwapLogPath {
+            if (Test-Path $swapLog) { return $swapLog }
+            if (Test-Path ($swapLog + '.1')) { return ($swapLog + '.1') }
+            return $swapLog
+          }
           $prevDir = $installDir + '.prev'
           $zip = Join-Path $env:RUNNER_TEMP 'rel\Zaynox-windows-amd64-native.zip'
           $exe = Join-Path $installDir 'Zaynox.exe'
@@ -510,7 +518,7 @@ jobs:
           foreach ($d in @($install, $staging, $prevDir)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
           $dataDir = Split-Path $stateFile
           if (Test-Path $dataDir) { Remove-Item -Recurse -Force $dataDir }
-          if (Test-Path $swapLog) { Remove-Item -Force $swapLog }
+          foreach ($lf in @($swapLog, ($swapLog + '.1'))) { if (Test-Path $lf) { Remove-Item -Force $lf } }
           Expand-Archive -Path $zip -DestinationPath $install -Force
           if (-not (Test-Path $exe)) { throw "Zaynox.exe is not in $install" }
           $origHash = (Get-FileHash $backend -Algorithm SHA256).Hash
@@ -562,10 +570,10 @@ jobs:
             "    temp files matching *swap*: $($tmpSwap -join ', ')"
             foreach ($h in $helpers) { "    helper pid $($h.ProcessId): $($h.CommandLine)" }
             # keep a copy now: the helper or the app may remove the log later
-            if (Test-Path $swapLog) {
-              "    swap log lines so far: $((Get-Content $swapLog).Count)"
-              Copy-Item -Force $swapLog (Join-Path $install ("Zaynox-swap-$at.log"))
-              $tail = (Get-Content $swapLog -Raw)
+            if (Test-Path (SwapLogPath)) {
+              "    swap log lines so far: $(@(Get-Content (SwapLogPath)).Count)"
+              Copy-Item -Force (SwapLogPath) (Join-Path $install ("Zaynox-swap-$at.log"))
+              $tail = (Get-Content (SwapLogPath) -Raw)
               $m = [regex]::Match($tail, 'window pid (\d+), engine pid (\d+)')
               if ($m.Success) {
                 foreach ($pair in @(@('window', $m.Groups[1].Value), @('engine', $m.Groups[2].Value))) {
@@ -587,8 +595,8 @@ jobs:
           $case1 = ""
           try {
             $swapped = WaitVersion $env:TESTVER 430
-            "=== $swapLog ==="
-            if (Test-Path $swapLog) { Get-Content $swapLog } else { "no swap log at $swapLog" }
+            "=== $((SwapLogPath)) ==="
+            if (Test-Path (SwapLogPath)) { Get-Content (SwapLogPath) } else { "no swap log at $((SwapLogPath))" }
             # the copy check writes its verdict to files in TEMP; the swap log only carries
             # the helper's summary, so a mismatch line says nothing without these
             foreach ($chk in @('Zaynox-swap-check.ps1.out', 'Zaynox-swap-check.ps1.err')) {
@@ -619,7 +627,7 @@ jobs:
             if (Test-Path $natPrev) {
               Get-Content $natPrev
               Copy-Item -Force $natPrev (Join-Path $install 'Zaynox-native-prev.log')
-              "=== kept-log lines: $(@(Select-String -Path $swapLog -Pattern 'keeping the previous zaynox-native.log' -SimpleMatch).Count) ==="
+              "=== kept-log lines: $(@(Select-String -Path (SwapLogPath) -Pattern 'keeping the previous zaynox-native.log' -SimpleMatch).Count) ==="
             } else { "no kept log at $natPrev" }
             "=== staging still there: $(Test-Path $staging), prev: $(Test-Path $prevDir) ==="
             # the helper's location moved: older builds wrote it beside the folder,
@@ -639,7 +647,7 @@ jobs:
             if (-not (Test-Path (Join-Path $installDir ("_internal\$sentinel")))) { throw "the staged sentinel never reached the install folder: the files were not copied" }
             $newHash = (Get-FileHash $backend -Algorithm SHA256).Hash
             if ($newHash -ne $testHash) { throw "the installed backend is still the old one: $newHash vs $testHash" }
-            if (-not (Select-String -Path $swapLog -Pattern 'swap done, the new build is in place' -SimpleMatch -Quiet)) { throw "the swap log has no done line" }
+            if (-not (Select-String -Path (SwapLogPath) -Pattern 'swap done, the new build is in place' -SimpleMatch -Quiet)) { throw "the swap log has no done line" }
             "SWAP OK: /api/version = $(GetVersion), pid $($p2.Id) is gone, backend $newHash (was $origHash)"
             StopAll
 
@@ -651,7 +659,7 @@ jobs:
           }
           # one case, one helper: a second one means something else started a swap on this
           # folder while the first was still checking the build it had just started.
-          $helpers = @(Select-String -Path $swapLog -Pattern 'swap helper started' -SimpleMatch -ErrorAction SilentlyContinue).Count
+          $helpers = @(Select-String -Path (SwapLogPath) -Pattern 'swap helper started' -SimpleMatch -ErrorAction SilentlyContinue).Count
           "CASE1: swap helpers started = $helpers"
           if ($helpers -ne 1) { throw "case 1 ran $helpers swap helpers: the build updated itself mid-case" }
 
@@ -662,7 +670,7 @@ jobs:
           if (Test-Path $stateFile) { Remove-Item -Force $stateFile }
           if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
           if (Test-Path $prevDir) { Remove-Item -Recurse -Force $prevDir }
-          if (Test-Path $swapLog) { Remove-Item -Force $swapLog }
+          foreach ($lf in @($swapLog, ($swapLog + '.1'))) { if (Test-Path $lf) { Remove-Item -Force $lf } }
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
           Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
@@ -674,11 +682,11 @@ jobs:
           $case2Done = $false
           while ((Get-Date) -lt $case2Deadline) {
             if ((GetVersion) -eq ($env:TESTVER + '-case2')) { $case2Done = $true; break }
-            if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap done, the new build is in place|NEEDS-MANUAL|swap gave up' -Quiet)) { $case2Done = $true; break }
+            if ((Test-Path (SwapLogPath)) -and (Select-String -Path (SwapLogPath) -Pattern 'swap done, the new build is in place|NEEDS-MANUAL|swap gave up' -Quiet)) { $case2Done = $true; break }
             Start-Sleep -Seconds 3
           }
           "CASE2: waited for the helper's own result line, done = $case2Done"
-          $case2Log = if (Test-Path $swapLog) { @(Get-Content $swapLog) } else { @() }
+          $case2Log = if (Test-Path (SwapLogPath)) { @(Get-Content (SwapLogPath)) } else { @() }
           $case2Tried = ($case2Log | Measure-Object).Count -gt 0
           $case2Ver = GetVersion
           "CASE2: swap log lines = $($case2Log.Count), /api/version = $case2Ver, staging still there = $(Test-Path $staging)"
@@ -710,7 +718,7 @@ jobs:
             if (Test-Path $stateFile) { Remove-Item -Force $stateFile }
             if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
             if (Test-Path $prevDir) { Remove-Item -Recurse -Force $prevDir }
-            if (Test-Path $swapLog) { Remove-Item -Force $swapLog }
+            foreach ($lf in @($swapLog, ($swapLog + '.1'))) { if (Test-Path $lf) { Remove-Item -Force $lf } }
             $p5b = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
             "CASE3: started pid $($p5b.Id) to read the version that is installed now"
             $verBefore = ""
@@ -748,14 +756,14 @@ jobs:
             $deadline = (Get-Date).AddSeconds(900)
             $gaveUp = $false
             while ((Get-Date) -lt $deadline) {
-              if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap gave up|NEEDS-MANUAL' -Quiet)) { $gaveUp = $true; break }
+              if ((Test-Path (SwapLogPath)) -and (Select-String -Path (SwapLogPath) -Pattern 'swap gave up|NEEDS-MANUAL' -Quiet)) { $gaveUp = $true; break }
               Start-Sleep -Seconds 3
             }
             # the lock stays held on purpose: with it released, the app the helper started
             # would retry the staged bundle and could legitimately swap it in, which is not
             # what this case measures
-            "=== CASE3 $swapLog (after the locked attempt) ==="
-            if (Test-Path $swapLog) { Get-Content $swapLog; Copy-Item -Force $swapLog (Join-Path $install 'Zaynox-swap3.log') }
+            "=== CASE3 $((SwapLogPath)) (after the locked attempt) ==="
+            if (Test-Path (SwapLogPath)) { Get-Content (SwapLogPath); Copy-Item -Force (SwapLogPath) (Join-Path $install 'Zaynox-swap3.log') }
             # the copy check writes its verdict to files in TEMP; the swap log only carries
             # the helper's summary, so a mismatch line says nothing without these
             foreach ($chk in @('Zaynox-swap-check.ps1.out', 'Zaynox-swap-check.ps1.err')) {
@@ -792,7 +800,7 @@ jobs:
             if ($im -ne $pm) { throw "the install's version marker is '$im' but the backup's is '$pm'" }
             if ($instBackendHash -ne $prevBackendHash) { throw "the installed backend ($instBackendHash) is not the backup's ($prevBackendHash)" }
             "CASE3 RESTORE OK: the install holds the backup's files and version label"
-            "CASE3 DIAG: robocopy or error lines in the swap log = " + @(Select-String -Path $swapLog -Pattern 'robocopy', 'ERROR', 'Invalid', 'denied').Count
+            "CASE3 DIAG: robocopy or error lines in the swap log = " + @(Select-String -Path (SwapLogPath) -Pattern 'robocopy', 'ERROR', 'Invalid', 'denied').Count
             $diag = Join-Path $env:RUNNER_TEMP 'restoretest'
             if (Test-Path $diag) { Remove-Item -Recurse -Force $diag }
             New-Item -ItemType Directory -Force -Path $diag | Out-Null
@@ -809,7 +817,7 @@ jobs:
             if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
             # the literal lines the owner asked for: the first attempt reports a mismatch,
             # six tries end in swap failed, and the log never claims the swap was done
-            $logText = if (Test-Path $swapLog) { Get-Content $swapLog -Raw } else { '' }
+            $logText = if (Test-Path (SwapLogPath)) { Get-Content (SwapLogPath) -Raw } else { '' }
             if ($logText -notmatch 'copy attempt 1 did not match the staged bundle, errorlevel') { throw "the swap log has no 'copy attempt 1 did not match the staged bundle, errorlevel' line" }
             if ($logText -notmatch 'swap failed after 6 tries') { throw "the swap log has no 'swap failed after 6 tries' line" }
             if ($logText -notmatch 'putting the backup back after a failed copy') { throw "the swap log has no 'putting the backup back after a failed copy' line" }
