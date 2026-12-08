@@ -577,3 +577,46 @@ func TestHelperClearsTheLockBeforeCheckingTheNewBuild(t *testing.T) {
 		t.Fatalf("the probe marker must be cleared on the failed copy too:\n%s", failed)
 	}
 }
+
+// The copy replaces the log the running app was writing, and the handoff lines went with
+// it twice. The helper keeps it next to the new one instead, dropping an older kept copy
+// first so the rename cannot fail on it.
+func TestHelperKeepsTheLiveLogBeforeCopyingTheNewFiles(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	bat, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, swapKeepLogsSlot) {
+		t.Fatalf("the log-keeping lines never made it into the script:\n%s", s)
+	}
+	live := filepath.Join(install, "zaynox-native.log")
+	kept := filepath.Join(install, "zaynox-native.prev.log")
+	del := "del /q \"" + kept + "\""
+	ren := "ren \"" + live + "\" \"zaynox-native.prev.log\""
+	copyStep := "copying the new files over the old ones"
+	d, r, c := strings.Index(s, del), strings.Index(s, ren), strings.Index(s, copyStep)
+	if d < 0 || r < 0 || c < 0 {
+		t.Fatalf("the helper must drop the old kept log, rename the live one and then copy (%d %d %d):\n%s", d, r, c, s)
+	}
+	if !(d < r && r < c) {
+		t.Fatalf("the order must be: drop the old kept log, rename the live log, then copy (%d %d %d):\n%s", d, r, c, s)
+	}
+	// the backup comes first, so .prev keeps the log under its real name
+	if backup := strings.Index(s, "backing up the current bundle"); backup < 0 || backup > d {
+		t.Fatalf("the backup must be taken before the log is renamed:\n%s", s)
+	}
+	// and only after the window is gone: renaming a log the app still holds fails on Windows
+	if gone := strings.Index(s, ":pidgone"); gone < 0 || gone > d {
+		t.Fatalf("the log is kept only after the window is gone:\n%s", s)
+	}
+	// the retry loop re-copies: the log must be kept once, before it, not on every attempt
+	if again := strings.Index(s, ":copynew"); again < 0 || again < c {
+		t.Fatalf("the log is kept before the copy loop, once:\n%s", s)
+	}
+}

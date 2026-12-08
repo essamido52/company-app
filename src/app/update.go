@@ -1469,6 +1469,14 @@ func stageNativeZip(r io.ReaderAt, size int64, exePath, latest string) (string, 
 // the swap over: with this set it skips the handoff exit at boot.
 const swapProbeEnv = "ZAYNOX_SWAP_PROBE"
 
+// swapKeptLogs are the logs the app writes inside the install folder. The copy replaces
+// whatever sits there, so each one is kept next to the new file (<name>.prev.log) instead
+// of being wiped: the handoff lines were lost twice that way.
+var swapKeptLogs = []string{"zaynox-native.log"}
+
+// swapKeepLogsSlot stands where the generated log-keeping lines go in the script.
+const swapKeepLogsSlot = "@@keep-logs@@"
+
 func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	prev := installDir + ".prev"
 	shell := filepath.Join(installDir, "Zaynox.exe")
@@ -1487,6 +1495,20 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		manual = "التحديث مش قادر يستبدل الملفات — اقفل البرنامج وافتحه تاني، أو نزّل النسخة من صفحة الإصدارات"
 	}
 	exeRel := "_internal\\zaynox-backend.exe"
+	// the live log is kept before the copy, not after: once xcopy has run the file the app
+	// was writing is gone, and with it the handoff lines that say what happened
+	keepLogs := []string{}
+	for _, name := range swapKeptLogs {
+		prevName := strings.TrimSuffix(name, ".log") + ".prev.log"
+		live := filepath.Join(installDir, name)
+		kept := filepath.Join(installDir, prevName)
+		keepLogs = append(keepLogs,
+			"echo %DATE% %TIME% keeping the previous "+name+" as "+prevName+" >> "+logq,
+			// an older copy of the kept log is dropped first, or the rename fails on it
+			"if exist \""+kept+"\" del /q \""+kept+"\" >> "+logq+" 2>&1",
+			"if exist \""+live+"\" ren \""+live+"\" \""+prevName+"\" >> "+logq+" 2>&1",
+		)
+	}
 	lines := []string{
 		"@echo off",
 		"setlocal",
@@ -1566,6 +1588,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"if exist \"" + prev + "\" rmdir /s /q \"" + prev + "\" >> " + logq + " 2>&1",
 		"robocopy \"" + installDir + "\" \"" + prev + "\" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >> " + logq + " 2>&1",
 		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
+		swapKeepLogsSlot,
 		"echo %DATE% %TIME% copying the new files over the old ones >> " + logq,
 		"set TRIES=0",
 		":copynew",
@@ -1641,7 +1664,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"del \"" + lock + "\" >> " + logq + " 2>&1",
 		"del \"%~f0\" & exit /b 0",
 	}
-	content := []byte(strings.Join(lines, "\r\n"))
+	content := []byte(strings.Join(expandKeepLogs(lines, keepLogs), "\r\n"))
 	if err := os.WriteFile(bat, content, 0o755); err != nil {
 		// some machines block .bat creation next to the install; TEMP usually works
 		alt := filepath.Join(os.TempDir(), "Zaynox-swap.bat")
@@ -1651,6 +1674,20 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		bat = alt
 	}
 	return bat, nil
+}
+
+// expandKeepLogs puts the generated log-keeping lines where the slot sits, so the script
+// stays one readable list.
+func expandKeepLogs(lines, keepLogs []string) []string {
+	out := make([]string, 0, len(lines)+len(keepLogs))
+	for _, l := range lines {
+		if l == swapKeepLogsSlot {
+			out = append(out, keepLogs...)
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 func stagingErr(err error) error {
