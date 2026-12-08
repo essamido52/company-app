@@ -1,0 +1,43 @@
+name: toolchain probe
+
+# Proves on a real Windows runner that the app installs its own Go when the machine has
+# none, checks the official sha256, and that the installed copy really builds and tests.
+# Harness only: no release, no product change.
+on:
+  push:
+    paths:
+      - 'src/cmd/toolchainprobe/**'
+      - 'src/app/toolchain.go'
+      - '.github/workflows/toolchain-probe.yml'
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: Build the probe
+        shell: pwsh
+        working-directory: src
+        run: |
+          go build -o "$env:RUNNER_TEMP\probe.exe" ./cmd/toolchainprobe
+          if ($LASTEXITCODE -ne 0) { throw "the probe did not build" }
+          "probe built"
+
+      - name: Take go off PATH and run the probe
+        shell: pwsh
+        run: |
+          # every folder that holds go.exe leaves PATH, so the probe starts where the owner starts
+          $clean = ($env:PATH -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'go.exe')) }) -join ';'
+          $env:PATH = $clean
+          if (Get-Command go -ErrorAction SilentlyContinue) { throw "go is still on PATH after the strip" }
+          "PATH stripped of go"
+          & "$env:RUNNER_TEMP\probe.exe"
+          if ($LASTEXITCODE -ne 0) { throw "the probe failed with exit code $LASTEXITCODE" }
