@@ -1,7 +1,7 @@
 ﻿# Zaynox - إصلاح يدوي مرة واحدة للنسخة اللي مش قادرة تحدّث نفسها.
 #
-# الاستخدام: الصق السطر ده في PowerShell (مش محتاج admin، ومفيش أي سؤال):
-#   irm https://raw.githubusercontent.com/essamido52/company-app/main/tools/fix-update.ps1 | iex
+# الاستخدام: الصق السطر ده في PowerShell أو في cmd (مش محتاج admin، ومفيش أي سؤال):
+#   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/essamido52/company-app/main/tools/fix-update.ps1 | iex"
 #
 # اللي بيعمله: بيلاقي مجلد التثبيت، بيقفل البرنامج، بياخد باك أب، بينزّل آخر نسخة
 # من GitHub، بيفكها فوق المجلد، وبيشغّل البرنامج ويقول النسخة اللي اتثبتت.
@@ -14,7 +14,9 @@
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
+$ScriptVersion = '2'
 $Repo     = 'essamido52/company-app'
+$ZipName  = 'Zaynox-windows-amd64-native.zip'
 $DryRun   = ($env:ZAYNOX_FIX_DRYRUN -eq '1')
 $ForceDir = $env:ZAYNOX_FIX_INSTALL
 $ForceUrl = $env:ZAYNOX_FIX_ASSET_URL
@@ -53,7 +55,35 @@ function Find-InstallDirs {
   return $dirs
 }
 
-Say '=== إصلاح تحديث Zaynox (مرة واحدة) ==='
+# نفس قاعدة البرنامج نفسه في التحديث: اسم الأصل بالحرف
+# Zaynox-windows-amd64-native.zip ولازم يكون جنبه ملف الـ sha256 بتاعه،
+# والأحدث هو أعلى رقم native-win-N. البرنامج بيقرا قائمة الإصدارات مش
+# releases/latest، والسكربت بيعمل نفس الحاجة.
+function Get-NativeRelease {
+  $headers = @{ 'User-Agent' = 'Zaynox-fix-update'; 'Accept' = 'application/vnd.github+json' }
+  $rels = Invoke-RestMethod -Uri ('https://api.github.com/repos/' + $Repo + '/releases?per_page=30') -Headers $headers
+  $cands = @()
+  foreach ($r in $rels) {
+    if ($r.draft) { continue }
+    $zip = $null
+    $sum = $null
+    foreach ($a in $r.assets) {
+      if ($a.name -eq $ZipName) { $zip = $a }
+      elseif ($a.name -eq ($ZipName + '.sha256')) { $sum = $a }
+    }
+    if ($zip -and $sum) {
+      $cands += [pscustomobject]@{ Tag = $r.tag_name; ZipUrl = $zip.browser_download_url; SumUrl = $sum.browser_download_url; Size = $zip.size; When = $r.created_at }
+    }
+  }
+  if ($cands.Count -eq 0) { return $null }
+  $numbered = @($cands | Where-Object { $_.Tag -match '^native-win-(\d+)$' })
+  if ($numbered.Count -gt 0) {
+    return ($numbered | Sort-Object { [int]($_.Tag -replace '^native-win-', '') } -Descending | Select-Object -First 1)
+  }
+  return ($cands | Sort-Object When -Descending | Select-Object -First 1)
+}
+
+Say ('=== إصلاح تحديث Zaynox (مرة واحدة) - سكربت إصدار ' + $ScriptVersion + ' ===')
 if ($DryRun) { Say 'وضع التجربة: مفيش أي ملف هيتغير.' }
 
 # 1) مجلد التثبيت
@@ -89,24 +119,10 @@ if ($ForceDir) {
 }
 
 # 2) آخر نسخة native من GitHub
-function Get-NativeAsset {
-  $headers = @{ 'User-Agent' = 'Zaynox-fix-update'; 'Accept' = 'application/vnd.github+json' }
-  $rels = Invoke-RestMethod -Uri ('https://api.github.com/repos/' + $Repo + '/releases?per_page=30') -Headers $headers
-  foreach ($r in $rels) {
-    if ($r.draft) { continue }
-    foreach ($a in $r.assets) {
-      if ($a.name -like '*windows-amd64-native.zip') {
-        return [pscustomobject]@{ Tag = $r.tag_name; Name = $a.name; Url = $a.browser_download_url; Size = $a.size }
-      }
-    }
-  }
-  return $null
-}
-
 $AssetTag = ''
 $Tmp = Join-Path $env:TEMP ('zaynox-fix-' + $Stamp)
 New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
-$Zip = Join-Path $Tmp 'zaynox-native.zip'
+$Zip = Join-Path $Tmp $ZipName
 
 if ($ForceUrl) {
   Say ('بستخدم مصدر التجربة: ' + $ForceUrl)
@@ -118,19 +134,27 @@ if ($ForceUrl) {
   $AssetTag = 'تجربة'
 } else {
   Say 'بدور على آخر إصدار على GitHub...'
-  $asset = $null
-  try { $asset = Get-NativeAsset } catch {
+  $rel = $null
+  try { $rel = Get-NativeRelease } catch {
     Say ('مقدرتش أوصل لـ GitHub: ' + $_.Exception.Message)
     exit 1
   }
-  if (-not $asset) {
-    Say 'مفيش إصدار فيه نسخة ويندوز native على GitHub لحد الآن.'
+  if (-not $rel) {
+    Say ('مفيش إصدار فيه ملف ' + $ZipName + ' وملف الـ sha256 بتاعه على GitHub لحد الآن.')
     Say 'لما النسخة تتنشر، شغّل الأمر ده تاني وهيلاقيها.'
     exit 1
   }
-  Say ('هنزّل: ' + $asset.Name + ' من ' + $asset.Tag + ' (' + [math]::Round($asset.Size / 1MB, 1) + ' MB)')
-  Invoke-WebRequest -Uri $asset.Url -OutFile $Zip -UseBasicParsing
-  $AssetTag = $asset.Tag
+  Say ('هنزّل: ' + $ZipName + ' من ' + $rel.Tag + ' (' + [math]::Round($rel.Size / 1MB, 1) + ' MB)')
+  Invoke-WebRequest -Uri $rel.ZipUrl -OutFile $Zip -UseBasicParsing
+  $sumText = (Invoke-WebRequest -Uri $rel.SumUrl -UseBasicParsing).Content
+  $expected = (($sumText -split '\s+') | Where-Object { $_ } | Select-Object -First 1)
+  $actual = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash
+  if (-not $expected -or ($expected.ToLower() -ne $actual.ToLower())) {
+    Say 'الملف اللي نزل مش مطابق للـ sha256 اللي على GitHub — مش هلمس حاجة.'
+    exit 1
+  }
+  Say ('الـ sha256 مطابق: ' + $actual)
+  $AssetTag = $rel.Tag
 }
 Say ('اتنزّل في: ' + $Zip + ' (' + [math]::Round((Get-Item -LiteralPath $Zip).Length / 1MB, 1) + ' MB)')
 
@@ -203,13 +227,18 @@ if ($LASTEXITCODE -ge 8) {
 $Exe = Join-Path $Install 'Zaynox.exe'
 Say ('بشغّل: ' + $Exe)
 Start-Process -FilePath $Exe -WorkingDirectory $Install | Out-Null
+# البرنامج بيبدأ على 8787 وبينتقل لبورت تاني لو ده مشغول، فبنسأل الأربعة
 $ver = ''
+$portUsed = 0
 $deadline = (Get-Date).AddSeconds(90)
 while ((Get-Date) -lt $deadline) {
-  try {
-    $r = Invoke-RestMethod -Uri 'http://127.0.0.1:8787/api/version' -TimeoutSec 2
-    if ($r.version) { $ver = [string]$r.version; break }
-  } catch { }
+  foreach ($port in 8787, 8788, 8789, 8790) {
+    try {
+      $r = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $port + '/api/version') -TimeoutSec 2
+      if ($r.version) { $ver = [string]$r.version; $portUsed = $port; break }
+    } catch { }
+  }
+  if ($ver) { break }
   Start-Sleep -Seconds 2
 }
 
@@ -217,9 +246,9 @@ Say ''
 Say '=== خلص ==='
 if ($AssetTag -and $AssetTag -ne 'تجربة') { Say ('الإصدار اللي نزل: ' + $AssetTag) }
 if ($ver) {
-  Say ('البرنامج شغال دلوقتي على: ' + $ver)
+  Say ('البرنامج شغال دلوقتي على: ' + $ver + ' (بورت ' + $portUsed + ')')
 } else {
-  Say 'البرنامج اتشغّل بس لسه ماردش على /api/version — افتحه وشوف الإصدار في الإعدادات.'
+  Say 'البرنامج اتشغّل بس لسه ماردش على /api/version على 8787 أو 8788 — افتحه وشوف الإصدار في الإعدادات.'
 }
 Say ('الباك أب لو حبيت ترجع: ' + $Backup)
 exit 0

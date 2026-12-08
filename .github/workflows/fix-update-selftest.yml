@@ -69,6 +69,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "dry run exited $LASTEXITCODE" }
           "dry run passed"
 
+      - name: Dry run against the real GitHub lookup (asset name must match a published release)
+        shell: powershell
+        run: |
+          # no ZAYNOX_FIX_ASSET_URL here: the script has to find a real published
+          # release by itself and pick Zaynox-windows-amd64-native.zip + its .sha256
+          $env:ZAYNOX_FIX_DRYRUN = '1'
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { "$_" }
+          if ($code -ne 0) { throw "real-lookup dry run exited $code" }
+          $text = ($out | Out-String)
+          if ($text -notmatch 'Zaynox-windows-amd64-native\.zip') { throw "the script did not report the native asset name" }
+          if ($text -notmatch 'sha256') { throw "the script did not verify the sha256 of the downloaded asset" }
+          "real-lookup dry run passed"
+
       - name: Real run against a copy of the install
         shell: powershell
         run: |
@@ -85,3 +100,24 @@ jobs:
           if (-not (Test-Path 'C:\zay test2\Zaynox\_internal\zaynox-backend.exe')) { throw "backend missing after the overlay" }
           Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           "real run passed"
+
+      - name: Wait until raw.githubusercontent.com serves this pushed script
+        shell: pwsh
+        run: |
+          $u = 'https://raw.githubusercontent.com/essamido52/company-app/main/tools/fix-update.ps1'
+          for ($i = 0; $i -lt 40; $i++) {
+            try {
+              $t = (Invoke-WebRequest -Uri $u -UseBasicParsing -Headers @{ 'Cache-Control' = 'no-cache' }).Content
+              if ($t -match 'ScriptVersion = .2.') { "raw serves the pushed script (attempt $($i + 1))"; exit 0 }
+            } catch { }
+            Start-Sleep -Seconds 3
+          }
+          throw 'raw.githubusercontent.com still serves an older copy of tools/fix-update.ps1'
+
+      - name: The exact one-liner, pasted into cmd.exe
+        shell: cmd
+        run: |
+          set ZAYNOX_FIX_DRYRUN=1
+          powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/essamido52/company-app/main/tools/fix-update.ps1 | iex"
+          if errorlevel 1 exit /b 1
+          echo cmd one-liner passed
