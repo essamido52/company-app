@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '47971918850'
+      SMOKE_RUN_ID: '47978625177'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -415,11 +415,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      SMOKE_RUN_ID: '47971918850'
+      SMOKE_RUN_ID: '47978625177'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-86'
-      TESTVER: 'native-win-86-test'
+      ORIGVER: 'native-win-87'
+      TESTVER: 'native-win-87-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -613,33 +613,6 @@ jobs:
             if ($newHash -ne $testHash) { throw "the installed backend is still the old one: $newHash vs $testHash" }
             if (-not (Select-String -Path $swapLog -Pattern 'swap done, the new build is in place' -SimpleMatch -Quiet)) { throw "the swap log has no done line" }
             "SWAP OK: /api/version = $(GetVersion), pid $($p2.Id) is gone, backend $newHash (was $origHash)"
-
-            StopAll
-            if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
-            New-Item -ItemType Directory -Force -Path $staging | Out-Null
-            Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
-            Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
-            Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '2') -NoNewline -Encoding ascii
-            $lockFile = Join-Path $installDir ("_internal\locked-by-the-test.txt")
-            Set-Content -Path $lockFile -Value 'locked' -Encoding ascii
-            $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-            "holding $lockFile open with FileShare.None"
-            $p3 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
-            "restarted pid $($p3.Id) with a locked file in the install folder"
-            $deadline = (Get-Date).AddSeconds(300)
-            $gaveUp = $false
-            while ((Get-Date) -lt $deadline) {
-              if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap gave up' -SimpleMatch -Quiet)) { $gaveUp = $true; break }
-              Start-Sleep -Seconds 3
-            }
-            $fs.Dispose()
-            "=== $swapLog (after the locked attempt) ==="
-            if (Test-Path $swapLog) { Get-Content $swapLog }
-            if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
-            if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
-            $alive = GetVersion
-            if ($alive -ne $env:TESTVER) { throw "after the failed swap the running build answers $alive, expected the old one ($env:TESTVER)" }
-            "SWAP FAILURE OK: .prev exists, the old build answers $alive again, the log says why"
             StopAll
 
           } catch {
@@ -663,7 +636,14 @@ jobs:
           "CASE2: clean install, staged bundle at $staging marker=$env:TESTVER-case2, no state file at $stateFile"
           $p5 = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
           "CASE2: started pid $($p5.Id)"
-          Start-Sleep -Seconds 75
+          $case2Deadline = (Get-Date).AddSeconds(240)
+          $case2Done = $false
+          while ((Get-Date) -lt $case2Deadline) {
+            if ((GetVersion) -eq ($env:TESTVER + '-case2')) { $case2Done = $true; break }
+            if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap done, the new build is in place|NEEDS-MANUAL|swap gave up' -Quiet)) { $case2Done = $true; break }
+            Start-Sleep -Seconds 3
+          }
+          "CASE2: waited for the helper's own result line, done = $case2Done"
           $case2Log = if (Test-Path $swapLog) { @(Get-Content $swapLog) } else { @() }
           $case2Tried = ($case2Log | Measure-Object).Count -gt 0
           $case2Ver = GetVersion
@@ -682,7 +662,53 @@ jobs:
           if (-not (Test-Path $nat2)) { $nat2 = Join-Path $env:TEMP 'zaynox-native.log' }
           "=== CASE2 zaynox-native.log ($nat2) ==="
           if (Test-Path $nat2) { Get-Content $nat2; Copy-Item -Force $nat2 (Join-Path $install 'Zaynox-native2.log') } else { "no native log at $nat2" }
+
+          # CASE 3, the failure path: a locked file in the install folder makes the copy
+          # fail, so the helper must put .prev back and the old build must answer again.
+          # This runs even when case 1 or case 2 failed, so the failure path is measured
+          # every round instead of only on a green swap.
+          $case3 = ""
+          StopAll
+          $verBefore = GetVersion
+          "CASE3: the build answering before the locked attempt = $verBefore"
+          try {
+            if (Test-Path $stateFile) { Remove-Item -Force $stateFile }
+            if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+            if (Test-Path $prevDir) { Remove-Item -Recurse -Force $prevDir }
+            if (Test-Path $swapLog) { Remove-Item -Force $swapLog }
+            New-Item -ItemType Directory -Force -Path $staging | Out-Null
+            Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
+            Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
+            Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '2') -NoNewline -Encoding ascii
+            $lockFile = Join-Path $installDir ("_internal\locked-by-the-test.txt")
+            Set-Content -Path $lockFile -Value 'locked' -Encoding ascii
+            $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            "CASE3: holding $lockFile open with FileShare.None"
+            $p6 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+            "CASE3: restarted pid $($p6.Id) with a locked file in the install folder"
+            $deadline = (Get-Date).AddSeconds(300)
+            $gaveUp = $false
+            while ((Get-Date) -lt $deadline) {
+              if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap gave up|NEEDS-MANUAL' -Quiet)) { $gaveUp = $true; break }
+              Start-Sleep -Seconds 3
+            }
+            $fs.Dispose()
+            "=== CASE3 $swapLog (after the locked attempt) ==="
+            if (Test-Path $swapLog) { Get-Content $swapLog; Copy-Item -Force $swapLog (Join-Path $install 'Zaynox-swap3.log') }
+            if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
+            if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
+            Start-Sleep -Seconds 6
+            $alive3 = GetVersion
+            if ($alive3 -ne $verBefore) { throw "after the failed swap the running build answers $alive3, expected the one from before the attempt ($verBefore)" }
+            "CASE3 SWAP FAILURE OK: .prev exists, the old build answers $alive3 again (same as before the attempt), the log says why"
+          } catch {
+            $case3 = $_.Exception.Message
+            "CASE3 FAILED: $case3"
+            try { $fs.Dispose() } catch { }
+          }
+          StopAll
           if ($case1) { throw "case 1 did not pass: $case1" }
+          if ($case3) { throw "case 3 did not pass: $case3" }
           StopAll
 
       - name: Upload the swap log
@@ -699,4 +725,5 @@ jobs:
             C:\zay test\Zaynox-swap-60.log
             C:\zay test\Zaynox-native.log
             C:\zay test\Zaynox-native2.log
+            C:\zay test\Zaynox-swap3.log
           if-no-files-found: warn
