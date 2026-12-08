@@ -721,6 +721,17 @@ jobs:
             $fs.Dispose()
             "=== CASE3 $swapLog (after the locked attempt) ==="
             if (Test-Path $swapLog) { Get-Content $swapLog; Copy-Item -Force $swapLog (Join-Path $install 'Zaynox-swap3.log') }
+            # the reason matters as much as the verdict: did the copy skip the locked file,
+            # or did it get through anyway? Print what the locked file looks like now and
+            # what the staged copy carried, so a red run says which of the two happened.
+            $stagedLock = Join-Path $staging ("_internal\locked-by-the-test.txt")
+            if (Test-Path $stagedLock) { "CASE3: the staged copy carried $((Get-Item $stagedLock).Length) bytes for the locked file" }
+            if (Test-Path $lockFile) {
+              "CASE3: after the attempt the locked file is $((Get-Item $lockFile).Length) bytes, content: $((Get-Content $lockFile -Raw).Trim())"
+            } else {
+              "CASE3: after the attempt the locked file is gone"
+            }
+            "CASE3: gaveUp = $gaveUp"
             if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
             if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
             $alive3 = ""

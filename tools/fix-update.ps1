@@ -146,11 +146,17 @@ if ($ForceUrl) {
   }
   Say ('هنزّل: ' + $ZipName + ' من ' + $rel.Tag + ' (' + [math]::Round($rel.Size / 1MB, 1) + ' MB)')
   Invoke-WebRequest -Uri $rel.ZipUrl -OutFile $Zip -UseBasicParsing
-  $sumText = (Invoke-WebRequest -Uri $rel.SumUrl -UseBasicParsing).Content
+  # الملف بيتنزّل على القرص وبيتقري كنص: Invoke-WebRequest بيرجّع Content كمصفوفة
+  # بايتات لملفات مش HTML، وقراءته كنص هي الطريقة اللي بتشتغل على كل نسخ PowerShell
+  $sumFile = Join-Path $Tmp ($ZipName + '.sha256')
+  Invoke-WebRequest -Uri $rel.SumUrl -OutFile $sumFile -UseBasicParsing
+  $sumText = [System.IO.File]::ReadAllText($sumFile)
   $expected = (($sumText -split '\s+') | Where-Object { $_ } | Select-Object -First 1)
   $actual = (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash
   if (-not $expected -or ($expected.ToLower() -ne $actual.ToLower())) {
-    Say 'الملف اللي نزل مش مطابق للـ sha256 اللي على GitHub — مش هلمس حاجة.'
+    Say ('الملف اللي نزل مش مطابق للـ sha256 اللي على GitHub — مش هلمس حاجة.')
+    Say ('  المتوقع: ' + $expected)
+    Say ('  اللي عندنا: ' + $actual)
     exit 1
   }
   Say ('الـ sha256 مطابق: ' + $actual)
