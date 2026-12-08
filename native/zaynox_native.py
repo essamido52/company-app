@@ -6776,11 +6776,12 @@ class MainWindow(QMainWindow):
 
         def done(r):
             if not r or r.get("error"):
-                self.spec.actMsg.setText("فشلت الموافقة: " + str((r or {}).get("error", "مفيش رد"))[:200])
+                m = "فشلت الموافقة: " + str((r or {}).get("error", "مفيش رد"))[:200]
             else:
-                self.spec.actMsg.setText("اتوافق عليها ✓")
+                m = "اتوافق عليها ✓"
             self._last_refresh_sig = None
             self.refresh()
+            self.spec.actMsg.setText(m)
 
         self._bg_run(work, done, btns=(getattr(self.spec, "approveBtn", None),),
                      busy="بوافق على المواصفات…", say=self.spec.actMsg.setText)
@@ -6821,13 +6822,13 @@ class MainWindow(QMainWindow):
                     m += " — اتلاقوا " + str(r["free_models"]) + " موديل"
                 if r.get("note"):
                     m += "\n" + str(r["note"])
-                self.models.addMsg.setText(m)
                 self.models.keyIn.clear()
                 self.models.labelIn.clear()
             else:
-                self.models.addMsg.setText("فشل: " + str((r or {}).get("error", "مفيش رد")))
+                m = "فشل: " + str((r or {}).get("error", "مفيش رد"))
             self._last_refresh_sig = None
             self.refresh()
+            self.models.addMsg.setText(m)
 
         self._bg_run(work, done, busy="بربط الحساب…", say=self.models.addMsg.setText)
 
@@ -7315,13 +7316,14 @@ class MainWindow(QMainWindow):
         def done(r):
             ok = bool(r and not r.get("error"))
             if ok:
-                self.rules.msg.setText("اتحفظت ✓")
+                m = "اتحفظت ✓"
             else:
                 why = str((r or {}).get("error") or "").strip()
                 if not why:
                     why = api_fail_text("/api/rules/set") if r is None else "البرنامج رفض الحفظ من غير نص سبب في الرد"
-                self.rules.msg.setText(why if why.startswith("فشل") else "فشل الحفظ: " + why)
+                m = why if why.startswith("فشل") else "فشل الحفظ: " + why
             self.refresh()
+            self.rules.msg.setText(m)
 
         self._bg_run(work, done, busy="بحفظ القواعد…", say=self.rules.msg.setText)
 
@@ -7554,11 +7556,13 @@ class MainWindow(QMainWindow):
                 m = "لقيت نسخة جديدة " + str(info.get("latest", "")) + " (عندك " + str(info.get("current", "")) + ")"
             else:
                 m = "إنت على آخر نسخة (" + str(info.get("current", "")) + ")"
+            # النص بعد إعادة الرسم: الكتابة قبله بتمسحها الصفحة الجديدة
+            self.refresh()
             self.sett.updMsg.setText(m)
             self.sett._sticky = m
-            self.refresh()
 
-        self._bg_run(work, done, btns=(getattr(self.sett, "saveBtn", None),))
+        self._bg_run(work, done, btns=(getattr(self.sett, "saveBtn", None),),
+                     busy="بحفظ وبفحص التحديث… النافذة شغالة", say=self.sett.updMsg.setText)
 
     def upd_apply(self):
         if swap_probe_active():
@@ -7636,8 +7640,16 @@ class MainWindow(QMainWindow):
 
     def models_probe(self):
         btn = getattr(self.models, "probeBtn", None)
-        self._bg_run(lambda: api("/api/models/probe", {}, timeout=30), lambda r: self.refresh(),
-                     btns=(btn,))
+        msg = getattr(self.models, "addMsg", None)
+
+        def done(r):
+            self.refresh()
+            if msg is not None:
+                msg.setText("الفحص خلص" if not (r or {}).get("error") else "الفحص فشل: " + str(r.get("error"))[:80])
+
+        self._bg_run(lambda: api("/api/models/probe", {}, timeout=30), done, btns=(btn,),
+                     busy="بفحص الموديلات… النافذة شغالة",
+                     say=(msg.setText if msg is not None else None))
 
     def run_action(self, action):
         # 70: الأمر كان بيسكت لما ينجح، فالزرار يبان كأنه مابيعملش حاجة
