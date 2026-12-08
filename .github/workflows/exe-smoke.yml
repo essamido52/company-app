@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '47985309006'
+      SMOKE_RUN_ID: '47991281076'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -413,13 +413,13 @@ jobs:
   # place or the old one comes back with a reason. Runs on a path with a space on purpose.
   swap:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     env:
-      SMOKE_RUN_ID: '47985309006'
+      SMOKE_RUN_ID: '47991281076'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-88'
-      TESTVER: 'native-win-88-test'
+      ORIGVER: 'native-win-89'
+      TESTVER: 'native-win-89-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -702,7 +702,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path $staging | Out-Null
             Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
             Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
-            Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '2') -NoNewline -Encoding ascii
+            Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '3') -NoNewline -Encoding ascii
             # the staged copy of the locked file must differ from the installed one, or xcopy
             # sees identical files, skips them and never touches the lock (which is what made
             # this case pass silently twice)
@@ -712,7 +712,9 @@ jobs:
             "CASE3: holding $lockFile open with FileShare.None; it is inside the staged copy too, so the copy has to overwrite it"
             $p6 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
             "CASE3: restarted pid $($p6.Id) with a locked file in the install folder"
-            $deadline = (Get-Date).AddSeconds(300)
+            # the helper now judges the copy by hashing the staged bundle every attempt, so
+            # six attempts plus the rollback can take minutes: wait long enough for its verdict
+            $deadline = (Get-Date).AddSeconds(900)
             $gaveUp = $false
             while ((Get-Date) -lt $deadline) {
               if ((Test-Path $swapLog) -and (Select-String -Path $swapLog -Pattern 'swap gave up|NEEDS-MANUAL' -Quiet)) { $gaveUp = $true; break }
@@ -733,11 +735,20 @@ jobs:
             }
             "CASE3: gaveUp = $gaveUp"
             if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
+            # the literal lines the owner asked for: the first attempt reports a mismatch,
+            # six tries end in swap failed, and the log never claims the swap was done
+            $logText = if (Test-Path $swapLog) { Get-Content $swapLog -Raw } else { '' }
+            if ($logText -notmatch 'copy attempt 1 did not match the staged bundle, errorlevel') { throw "the swap log has no 'copy attempt 1 did not match the staged bundle, errorlevel' line" }
+            if ($logText -notmatch 'swap failed after 6 tries') { throw "the swap log has no 'swap failed after 6 tries' line" }
+            if ($logText -notmatch 'swap gave up, the old build is running again') { throw "the swap log has no 'swap gave up, the old build is running again' line" }
+            if ($logText -match 'swap done') { throw "the swap log says 'swap done' over a locked file" }
+            "CASE3 LINES OK: copy attempt 1 did not match the staged bundle, swap failed after 6 tries, swap gave up, no swap done"
             if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
             $alive3 = ""
             $vDeadline = (Get-Date).AddSeconds(120)
             while ((Get-Date) -lt $vDeadline) { $alive3 = GetVersion; if ($alive3) { break }; Start-Sleep -Seconds 2 }
             if ($alive3 -ne $verBefore) { throw "after the failed swap the running build answers $alive3, expected the one from before the attempt ($verBefore)" }
+            if ($alive3 -eq ($env:TESTVER + '3')) { throw "the staged build $($env:TESTVER)3 went in over a locked file" }
             "CASE3 SWAP FAILURE OK: .prev exists, the old build answers $alive3 again (same as before the attempt), the log says why"
             Remove-Item -Force $lockFile -ErrorAction SilentlyContinue
           } catch {
