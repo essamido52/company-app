@@ -7,6 +7,9 @@ name: swap restore probe
 # the new files. These steps answer why, on the same Windows image.
 
 on:
+  push:
+    paths:
+      - '.github/workflows/swap-restore-probe.yml'
   workflow_dispatch:
 
 jobs:
