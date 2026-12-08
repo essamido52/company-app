@@ -525,27 +525,35 @@ func TestHelperClearsTheLockBeforeCheckingTheNewBuild(t *testing.T) {
 	del := "del \"" + lock + "\""
 	start := "start \"\" \"" + shell + "\""
 
-	// 1) after the copy and before the check: no lock left, and the probe marker set
+	// 1) the probe marker is set before the check starts, and the lock is still there
 	copyIdx := strings.Index(s, "copying the exe last")
 	startIdx := strings.Index(s, start)
 	if copyIdx < 0 || startIdx < 0 || copyIdx > startIdx {
 		t.Fatalf("the copy and the check are out of order (%d, %d):\n%s", copyIdx, startIdx, s)
 	}
 	check := s[copyIdx:startIdx]
-	if !strings.Contains(check, del) {
-		t.Fatalf("the swap lock must be cleared before the new build is checked:\n%s", check)
+	// the lock stays through the check now: the probe marker is what keeps the new build
+	// from reading it as a handoff, and the lock is what keeps every other start out
+	if !strings.Contains(check, "set "+swapProbeEnv+"=1") {
+		t.Fatalf("the probe marker must be set before the new build starts:\n%s", check)
 	}
-	// a heartbeat is written before the check so the watchdog can tell a slow check from a
-	// hung one, but the last thing done to the lock before the start is clearing it
-	if strings.LastIndex(check, write) > strings.LastIndex(check, del) {
-		t.Fatalf("the lock must be cleared after the last write, before the new build starts:\n%s", check)
+	if strings.Contains(check, del) {
+		t.Fatalf("the lock must not be cleared before the check:\n%s", check)
+	}
+	// it goes after the health check passes, and before the helper removes itself
+	started := strings.Index(s, `start "" "`+shell+`"`)
+	health := strings.Index(s, "checking the new build is still running")
+	done := strings.Index(s, swapDoneMarker)
+	cleared := strings.Index(s[done:], del)
+	if !(started < health && health < done) || cleared < 0 {
+		t.Fatalf("the lock must be cleared only after the health check (%d %d %d %d):\n%s", started, health, done, cleared, s)
 	}
 	if !strings.Contains(check, "set "+swapProbeEnv+"=1") {
 		t.Fatalf("the new build must be told it is being checked, not handed the swap:\n%s", check)
 	}
-	// the delete really is after the last lock write of the copy phase
-	if last := strings.LastIndex(s[:startIdx], write); last < 0 || last > strings.LastIndex(s[:startIdx], del) {
-		t.Fatalf("the lock is written after it was cleared:\n%s", s)
+	// the lock is fresh right before the probe boots, not stale from the copy phase
+	if last := strings.LastIndex(s[:startIdx], write); last < 0 || startIdx-last > 400 {
+		t.Fatalf("the lock must be refreshed just before the probe starts:\n%s", s)
 	}
 
 	// 2) the rollback writes a lock again, restores, clears it, then starts the old build
@@ -951,5 +959,48 @@ func TestGiveUpRestoresTheBackupAndOnlyThenSaysTheOldBuildIsRunning(t *testing.T
 	}
 	if strings.Contains(badBlock, "is running again") {
 		t.Fatalf("a failed restore must not claim the old build is running:\n%s", badBlock)
+	}
+}
+
+// A probe build found a newer release and started an update of its own: two helpers worked on
+// one install folder and left it with no window and no engine. A probe may look, never install.
+func TestProbeBuildNeverStartsAnotherSwap(t *testing.T) {
+	install, _, g, spawned, _ := swapRig(t)
+	dir := install
+	lock := swapLockPath(dir)
+	os.WriteFile(lock, []byte("4321 Mon 12/08/2026"), 0o644)
+	t.Setenv("COMPANYAPP_NO_AUTOUPDATE", "1")
+	info := UpdateInfo{Available: true, Latest: "native-win-200"}
+	g.mu.Lock()
+	g.lastUpdate = info
+	g.mu.Unlock()
+	// the automatic pass may report the version, it must not stage or spawn anything
+	if _, _ = g.autoUpdatePass(time.Time{}); *spawned != 0 {
+		t.Fatalf("a probe build must never spawn a swap helper")
+	}
+	// and the manual path refuses instead of starting a second helper
+	if err := g.ApplyUpdateNative(info, filepath.Join(install, "Zaynox.exe")); err == nil {
+		t.Fatalf("a probe build must refuse to apply an update")
+	}
+	if *spawned != 0 {
+		t.Fatalf("no helper may be spawned while the probe is checking")
+	}
+}
+
+// Two helpers on one install folder is what killed a real install: the second swap refuses to
+// start while the first one is still alive, and says why.
+func TestSwapRefusesToStartWhileAnotherHelperIsAlive(t *testing.T) {
+	install, _, g, spawned, _ := swapRig(t)
+	os.WriteFile(swapLockPath(install), []byte("999 Mon 12/08/2026"), 0o644)
+	info := UpdateInfo{Available: true, Latest: "native-win-201"}
+	err := g.ApplyUpdateNative(info, filepath.Join(install, "Zaynox.exe"))
+	if err == nil {
+		t.Fatalf("a live helper's lock must stop a second swap")
+	}
+	if !strings.Contains(err.Error(), "مساعد تبديل") {
+		t.Fatalf("the refusal must say why: %v", err)
+	}
+	if *spawned != 0 {
+		t.Fatalf("no second helper may be spawned (%d)", *spawned)
 	}
 }

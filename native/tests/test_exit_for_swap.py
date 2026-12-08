@@ -93,10 +93,14 @@ zn.exit_for_swap = real_exit_fn
 
 # 4) القفل كمان بيتشاف في التحديث الدوري (التحديث التلقائي مش النافذة اللي طلبته)
 src = open(SRC, encoding="utf-8").read()
-if "if not online and swap_handed_off():" not in src:
+MARK = "if not SWAP_PROBE and not online and swap_handed_off():"
+if MARK not in src:
     fails.append("التحديث الدوري مش بيشوف التسليمة، فالتحديث التلقائي هيفضل معلّق")
+# ونسخة الفحص نفسها مابتخرجش على القفل: القفل بيفضل موجود طول فحص الصحة
+if "if SWAP_PROBE and not swap_handed_off():" not in src:
+    fails.append("نسخة الفحص مش بتتخطى الخروج على القفل، فهتختفي وهي بتتفحص")
 # والخروج في التحديث الدوري كمان بيتأكد إن المساعد عايش قبل ما النافذة تخرج
-tail = src.split("if not online and swap_handed_off():", 1)[1][:200]
+tail = src.split(MARK, 1)[1][:200]
 if "swap_helper_alive()" not in tail:
     fails.append("التحديث الدوري بيخرج على القفل من غير ما يتأكد إن المساعد عايش")
 

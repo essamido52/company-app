@@ -1052,6 +1052,16 @@ func (g *Gateway) updateLoop(primary <-chan struct{}) {
 // autoUpdatePass runs one zero-click update pass: check, install when newer, restart by itself.
 // The banner only informs; it never requires a click. Returns the info and the failure time.
 func (g *Gateway) autoUpdatePass(lastApplyFail time.Time) (UpdateInfo, time.Time) {
+	if noAutoUpdate() {
+		// this build was started by the swap helper to check that the new version comes up:
+		// it may say an update exists, it must never start a second swap on this install
+		g.updateLog("auto update skipped: this build is a swap probe")
+		info := g.CheckUpdate()
+		g.mu.Lock()
+		g.lastUpdate = info
+		g.mu.Unlock()
+		return info, lastApplyFail
+	}
 	info := g.CheckUpdate()
 	g.mu.Lock()
 	g.lastUpdate = info
@@ -1220,6 +1230,14 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 // returns: the process exits. exePath is the running backend exe
 // (<install>/_internal/zaynox-backend.exe in the PyInstaller bundle).
 func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
+	// one helper per install folder: a second one copies over the same files while the
+	// first is still working, which killed a real install outright
+	if dir := installDirOf(exePath); dir != "" && swapHelperRunning(dir, g.now()) {
+		msg := "فيه مساعد تبديل شغال على نفس المجلد دلوقتي — التبديل مايبدأش قبل ما يخلص (" + swapLockPath(dir) + ")"
+		g.updateLog("native apply refused: a swap helper is at work on " + dir)
+		g.setUpdateState(msg)
+		return errors.New(msg)
+	}
 	g.setUpdateState("بينزّل النسخة الجديدة " + info.Latest + "…")
 	zipPath, err := g.downloadToFile(info)
 	if err != nil {
@@ -1465,6 +1483,24 @@ func stageNativeZip(r io.ReaderAt, size int64, exePath, latest string) (string, 
 // seconds later. If it is not, the backup goes back and the old build starts again. Every
 // step is one line in <install>-swap.log, and a failure ends with one clear line for the
 // owner plus the release link.
+// noAutoUpdate marks the build the swap helper starts to check that the new version comes
+// up. It may look for updates and show them, but it must never start a second swap: two
+// helpers on one install folder left the machine with no window and no engine at all.
+func noAutoUpdate() bool { return os.Getenv("COMPANYAPP_NO_AUTOUPDATE") == "1" }
+
+// installDirOf is the folder the bundle lives in, given the running exe (which may sit in
+// _internal).
+func installDirOf(exePath string) string {
+	if strings.TrimSpace(exePath) == "" {
+		return ""
+	}
+	dir := filepath.Dir(exePath)
+	if strings.EqualFold(filepath.Base(dir), "_internal") {
+		dir = filepath.Dir(dir)
+	}
+	return dir
+}
+
 // swapProbeEnv is how the new build knows the helper started it to check it, not to hand
 // the swap over: with this set it skips the handoff exit at boot.
 const swapProbeEnv = "ZAYNOX_SWAP_PROBE"
@@ -1826,8 +1862,11 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// fresh lock plus a live helper as a handoff: it would exit at its first line and
 		// the helper would put the old build back for no reason. So the lock goes first,
 		// and the probe marker tells the new build it is the one being checked.
-		"echo %DATE% %TIME% the copy is done, clearing the swap lock before the check >> " + logq,
-		"del \"" + lock + "\" >> " + logq + " 2>&1",
+		// the lock stays through the check: it is what tells every other start that a swap is
+		// still in progress, and the probe marker is what keeps the new build from reading it
+		// as a handoff. It is cleared only after the check passes.
+		"echo %DATE% %TIME% the copy is done, starting the new build to check it >> " + logq,
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"set " + swapProbeEnv + "=1",
 		"echo %DATE% %TIME% starting the new build >> " + logq,
 		"start \"\" \"" + shell + "\"",
@@ -2126,6 +2165,10 @@ func (g *Gateway) handleUpdateInterval(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		writeErr(w, 405, "POST only")
+		return
+	}
+	if noAutoUpdate() {
+		writeErr(w, 409, "النسخة دي شغالة تحت فحص التبديل، مش هتحدّث نفسها — استنى الفحص يخلص وافتح البرنامج عادي")
 		return
 	}
 	exe, err := os.Executable()

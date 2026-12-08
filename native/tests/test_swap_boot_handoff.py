@@ -109,7 +109,11 @@ if not (r or {}).get("ok"):
     fails.append("نسخة الفحص ماقامتش: %r" % (r,))
 if "ZAYNOX_SWAP_PROBE" in os.environ:
     fails.append("علامة الفحص فضلت في البيئة، فالنسخة اللي بتكمل تبقى في وضع الفحص")
-# وبعد ما العلامة اتشالت، قفل حديث ومساعد حي بيرجعوا للخروج الصح
+# والنسخة دي بقت في وضع الفحص: مش هتحدّث نفسها، والـengine بياخد علم يمنع التحديث التلقائي
+if not zn.SWAP_PROBE:
+    fails.append("نسخة الفحص ماعلنتش وضع الفحص بعد الإقلاع")
+# وبعد ما الفحص يخلص (المساعد يمسح القفل) الوضع بيرجع عادي، والخروج بيرجع شغال
+zn.SWAP_PROBE = False
 calls["exit"] = calls["popen"] = 0
 zn.backend_start_sync(fake_bin, "8787")
 if calls["exit"] != 1:
