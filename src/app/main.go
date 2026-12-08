@@ -428,8 +428,13 @@ func (g *Gateway) retryStagedSwap() (bool, string) {
 		g.updateLog("retry: could not write the swap helper: " + err.Error())
 		return false, ""
 	}
+	swapSpawnLog = g.updateLog
 	if err := spawnDetachedFn(script); err != nil {
-		g.updateLog("retry: could not start the swap helper: " + err.Error())
+		// every start would be refused the same way: say it once, on screen and in the
+		// log, and stop leaving the bundle staged to be retried on each boot
+		g.updateLog("retry: " + err.Error())
+		g.setUpdateState(err.Error())
+		g.dropStaged(staging, err.Error())
 		return false, ""
 	}
 	return true, staged

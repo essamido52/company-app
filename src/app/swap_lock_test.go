@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -197,39 +199,39 @@ func lineWith(s string, needles ...string) bool {
 
 // The helper must outlive the app that starts it. That is a Windows-only path, so it is
 // checked at the level of the run code: the three flags that take it out of this process's
-// console, process group and job object, and a file for its output instead of a pipe that
-// dies with the app.
+// console, process group and job object, cmd by full path, and a file for its output
+// instead of a pipe that dies with the app.
 func TestSwapHelperIsStartedDetachedAndWritesToAFile(t *testing.T) {
-	b, err := os.ReadFile("proc_windows_swap.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
+	spawnSrc := readSource(t, "proc_windows_swap.go")
+	chainSrc := readSource(t, "swap_spawn.go")
 	for _, want := range []struct{ why, needle string }{
 		{"its own process group", "0x00000200"},
-		{"no console window", "0x00000008"},
+		{"no console of its own", "0x00000008"},
 		{"out of the job object that kills the app's tree", "0x01000000"},
-		{"a window-less start", "HideWindow:"},
 	} {
-		if !strings.Contains(s, want.needle) {
+		if !strings.Contains(chainSrc, want.needle) {
 			t.Fatalf("%s: %q is missing from the way the helper is started", want.why, want.needle)
 		}
 	}
-	if !lineWith(s, "HideWindow:", "true") {
+	if !lineWith(spawnSrc, "HideWindow:", "true") {
 		t.Fatalf("the helper must start without a console window")
 	}
-	if !lineWith(s, "detachedProcess", "newProcessGroup", "breakawayFromJob") {
-		t.Fatalf("the three flags must be used together, not one of them")
+	if !strings.Contains(spawnSrc, "COMSPEC") || !strings.Contains(spawnSrc, `C:\Windows\System32\cmd.exe`) {
+		t.Fatalf("cmd must be started by full path, not by whatever PATH holds")
 	}
-	if !strings.Contains(s, `.out.log`) || !strings.Contains(s, "os.OpenFile(") {
+	if !strings.Contains(spawnSrc, "exec.Command(swapCmdExe())") {
+		t.Fatalf("the start must use the resolved cmd path")
+	}
+	if !strings.Contains(spawnSrc, `.out.log`) || !strings.Contains(spawnSrc, "os.OpenFile(") {
 		t.Fatalf("the helper's console output must go to a file of its own")
 	}
-	if !lineWith(s, "c.Stdout", "c.Stderr", "out") {
+	if !lineWith(spawnSrc, "c.Stdout", "c.Stderr", "out") {
 		t.Fatalf("both streams must be the file handle, or stderr is lost with the app")
 	}
-	if strings.Contains(s, "StdoutPipe") || strings.Contains(s, "StderrPipe") {
+	if strings.Contains(spawnSrc, "StdoutPipe") || strings.Contains(spawnSrc, "StderrPipe") {
 		t.Fatalf("a pipe dies with this process and takes the helper's stderr with it")
 	}
+	// one start mechanism only: the handles on the file, never a redirect in the line too
 	line := swapCmdLine(`C:\Program Files\Zaynox\Zaynox-swap.bat`)
 	if !strings.HasPrefix(line, "cmd /c ") {
 		t.Fatalf("the helper is a cmd script: %q", line)
@@ -237,7 +239,109 @@ func TestSwapHelperIsStartedDetachedAndWritesToAFile(t *testing.T) {
 	if strings.Contains(line, "|") {
 		t.Fatalf("the run line must have no pipe, it is what hung the helper: %q", line)
 	}
-	if !strings.Contains(line, ">>") || !strings.Contains(line, "2>&1") {
-		t.Fatalf("its stderr must be captured too: %q", line)
+	if strings.Contains(line, ">>") || strings.Contains(line, "2>&1") || strings.Contains(line, "%TEMP%") {
+		t.Fatalf("the line must carry the script and nothing else: a redirect here broke the start: %q", line)
 	}
+}
+
+// A refused start is the one failure with no trace on its own. Each flag set is tried and
+// each refusal is written down with its literal error and its flags.
+func TestSwapSpawnChainTriesEveryFlagSetAndRecordsEachRefusal(t *testing.T) {
+	var tried []uint32
+	var lines []string
+	err := swapSpawnChain(
+		func(f uint32) error { tried = append(tried, f); return errors.New("Access is denied.") },
+		func(l string) { lines = append(lines, l) },
+	)
+	if err == nil {
+		t.Fatalf("three refused starts must come back as an error")
+	}
+	if len(tried) != 3 {
+		t.Fatalf("the helper must be started three ways before giving up, tried %d", len(tried))
+	}
+	if tried[0]&swapFlagBreakawayFromJob == 0 {
+		t.Fatalf("the first try must be the one that leaves the job object")
+	}
+	if tried[1]&swapFlagBreakawayFromJob != 0 || tried[2]&swapFlagBreakawayFromJob != 0 {
+		t.Fatalf("a job that forbids breakaway needs a try without it: %v", tried)
+	}
+	for _, f := range tried {
+		if f&swapFlagDetachedProcess == 0 || f&swapFlagNewProcessGroup == 0 {
+			t.Fatalf("every try must detach and get its own group, got 0x%x", f)
+		}
+	}
+	if len(lines) != 3 {
+		t.Fatalf("every refusal must be recorded, got %d lines: %v", len(lines), lines)
+	}
+	for i, l := range lines {
+		if !strings.Contains(l, "Access is denied.") {
+			t.Fatalf("the literal error must be in the line: %q", l)
+		}
+		if !strings.Contains(l, "0x"+strconv.FormatUint(uint64(tried[i]), 16)) {
+			t.Fatalf("the flags must be in the line: %q", l)
+		}
+	}
+	if !strings.Contains(err.Error(), "مش قادر أشغّل مساعد التبديل") || !strings.Contains(err.Error(), "Access is denied.") {
+		t.Fatalf("the error the panel shows must say what happened: %q", err)
+	}
+}
+
+// One start is enough: the chain stops at the first flag set that works, and a start that
+// works writes nothing to the log.
+func TestSwapSpawnChainStopsAtTheFirstStartThatWorks(t *testing.T) {
+	calls := 0
+	var lines []string
+	err := swapSpawnChain(
+		func(f uint32) error {
+			calls++
+			if calls == 1 {
+				return errors.New("Access is denied.")
+			}
+			return nil
+		},
+		func(l string) { lines = append(lines, l) },
+	)
+	if err != nil {
+		t.Fatalf("the second try works, so the chain must stop with no error: %v", err)
+	}
+	if calls != 2 || len(lines) != 1 {
+		t.Fatalf("calls=%d lines=%d: one refusal, then a start", calls, len(lines))
+	}
+}
+
+// A start that never works must not be retried on every boot: the bundle is dropped and
+// the reason is on screen and in the log.
+func TestRefusedStartIsSaidOnceAndNotRetriedEveryBoot(t *testing.T) {
+	install, _, g, _, _ := swapRig(t)
+	spawnDetachedFn = func(string) error {
+		return errors.New("مش قادر أشغّل مساعد التبديل: Access is denied.")
+	}
+	ok, _ := g.retryStagedSwap()
+	if ok {
+		t.Fatalf("a refused start is not a handoff")
+	}
+	if _, err := os.Stat(install + ".new"); !os.IsNotExist(err) {
+		t.Fatalf("the bundle must not stay staged for the next boot, stat err=%v", err)
+	}
+	g.mu.Lock()
+	st := g.updState
+	g.mu.Unlock()
+	if !strings.Contains(st, "مش قادر أشغّل مساعد التبديل") {
+		t.Fatalf("the screen must say it: %q", st)
+	}
+	log, _ := os.ReadFile(filepath.Join(g.P.Logs(), "update.log"))
+	if !strings.Contains(string(log), "مش قادر أشغّل مساعد التبديل") {
+		t.Fatalf("update.log must say it: %s", log)
+	}
+}
+
+// readSource reads a file next to this test, so a check can look at code that only builds
+// on another system.
+func readSource(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

@@ -371,8 +371,9 @@ func TestSurfaceSwapFailureTreatsAFinishedSwapAsSuccess(t *testing.T) {
 func TestSwapCmdLineIsWhatCmdExpects(t *testing.T) {
 	script := `C:\Program Files\Zaynox\Zaynox-swap.bat`
 	got := swapCmdLine(script)
-	// the helper's console output goes to its own file, never to an inherited handle
-	want := `cmd /c ""C:\Program Files\Zaynox\Zaynox-swap.bat"" >> "%TEMP%\zay-swap.out" 2>&1`
+	// the line carries the script and nothing else: its console output goes to a file
+	// through the handles the child is given, never through a redirect here
+	want := `cmd /c ""C:\Program Files\Zaynox\Zaynox-swap.bat""`
 	if got != want {
 		t.Fatalf("swap command line = %q, want %q", got, want)
 	}

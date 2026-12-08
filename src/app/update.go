@@ -1247,12 +1247,13 @@ func (g *Gateway) ApplyUpdateNative(info UpdateInfo, exePath string) error {
 	g.updateLog("native apply: staged, swapping and restarting")
 	restartLogDir = g.P.Logs()
 	restartLog("native update to " + info.Latest + " staged, swapping")
+	swapSpawnLog = g.updateLog
 	if err := spawnDetachedFn(script); err != nil {
 		// do NOT exit: the staged bundle stays for the next attempt and the app
 		// keeps running, with the reason visible in settings and update.log
-		g.updateLog("native apply: swap helper failed to start: " + err.Error())
-		g.setUpdateState("فشل تشغيل مساعد التبديل: " + err.Error())
-		return errors.New("مقدرتش أشغّل مساعد التبديل: " + err.Error())
+		g.updateLog("native apply: " + err.Error())
+		g.setUpdateState(err.Error())
+		return err
 	}
 	g.setUpdateState("اتجهزت " + info.Latest + " وبيتم التبديل — البرنامج هيقفل لحظة ويرجع يفتح، وبعدها الشاشة هتقول النسخة الشغالة فعلًا")
 	g.mu.Lock()
@@ -1314,10 +1315,10 @@ var spawnDetachedFn = swapSpawn
 // an untouched .bat and no log. `cmd /c ""<script>""` is the form cmd documents for a
 // quoted script path, and it is passed verbatim (SysProcAttr.CmdLine), never re-escaped.
 func swapCmdLine(script string) string {
-	// the helper's console output goes to its own file: inheriting this process's handles
-	// means the helper's stderr dies with this process, which is how a stuck step became
-	// invisible. No pipe anywhere on this line.
-	return `cmd /c ""` + script + `"" >> "%TEMP%\zay-swap.out" 2>&1`
+	// nothing on this line but the script: a redirect here is parsed by cmd before the
+	// script runs, and mixing a redirect with the handles the child already has on a file
+	// is how a start that "succeeded" produced no helper at all. No pipe, no redirect.
+	return `cmd /c ""` + script + `""`
 }
 
 var exitFn = os.Exit
