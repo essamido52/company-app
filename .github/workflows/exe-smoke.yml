@@ -828,6 +828,10 @@ jobs:
           if ($case1) { throw "case 1 did not pass: $case1" }
           if ($case3) { throw "case 3 did not pass: $case3" }
           StopAll
+          # robocopy and Get-FileHash leave a non-zero $LASTEXITCODE behind, and the step
+          # would inherit it: the assertions above are the result, not that
+          'all three cases passed'
+          exit 0
 
       - name: Upload the swap log
         if: always()
