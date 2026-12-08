@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '47978625177'
+      SMOKE_RUN_ID: '47985309006'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -415,11 +415,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      SMOKE_RUN_ID: '47978625177'
+      SMOKE_RUN_ID: '47985309006'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-87'
-      TESTVER: 'native-win-87-test'
+      ORIGVER: 'native-win-88'
+      TESTVER: 'native-win-88-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -593,6 +593,13 @@ jobs:
               "=== native exit-for-swap lines: $($exitLine.Count) ==="
               $exitLine | ForEach-Object { "    $($_.Line.Trim())" }
             } else { "no native log at $nat" }
+            $natPrev = Join-Path $installDir 'zaynox-native.prev.log'
+            "=== zaynox-native.prev.log ($natPrev) ==="
+            if (Test-Path $natPrev) {
+              Get-Content $natPrev
+              Copy-Item -Force $natPrev (Join-Path $install 'Zaynox-native-prev.log')
+              "=== kept-log lines: $(@(Select-String -Path $swapLog -Pattern 'keeping the previous zaynox-native.log' -SimpleMatch).Count) ==="
+            } else { "no kept log at $natPrev" }
             "=== staging still there: $(Test-Path $staging), prev: $(Test-Path $prevDir) ==="
             # the helper's location moved: older builds wrote it beside the folder,
             # the current one writes it inside the install folder
@@ -662,6 +669,9 @@ jobs:
           if (-not (Test-Path $nat2)) { $nat2 = Join-Path $env:TEMP 'zaynox-native.log' }
           "=== CASE2 zaynox-native.log ($nat2) ==="
           if (Test-Path $nat2) { Get-Content $nat2; Copy-Item -Force $nat2 (Join-Path $install 'Zaynox-native2.log') } else { "no native log at $nat2" }
+          $natPrev2 = Join-Path $installDir 'zaynox-native.prev.log'
+          "=== CASE2 zaynox-native.prev.log ($natPrev2) ==="
+          if (Test-Path $natPrev2) { Get-Content $natPrev2; Copy-Item -Force $natPrev2 (Join-Path $install 'Zaynox-native-prev2.log') } else { "no kept log at $natPrev2" }
 
           # CASE 3, the failure path: a file the copy has to overwrite is held open, so the
           # copy must fail, the helper must put .prev back, and the build answering after
@@ -693,6 +703,11 @@ jobs:
             Copy-Item -Path (Join-Path $installDir '*') -Destination $staging -Recurse -Force
             Copy-Item -Force $testBackend (Join-Path $staging $backendRel)
             Set-Content -Path (Join-Path $staging '.zaynox-version') -Value ($env:TESTVER + '2') -NoNewline -Encoding ascii
+            # the staged copy of the locked file must differ from the installed one, or xcopy
+            # sees identical files, skips them and never touches the lock (which is what made
+            # this case pass silently twice)
+            Set-Content -Path (Join-Path $staging ("_internal\locked-by-the-test.txt")) -Value ('staged copy that has to overwrite the locked one ' + $Stamp) -Encoding ascii
+            "CASE3: staged locked file $((Get-Item (Join-Path $staging ("_internal\locked-by-the-test.txt"))).Length) bytes vs installed $((Get-Item $lockFile).Length) bytes"
             $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
             "CASE3: holding $lockFile open with FileShare.None; it is inside the staged copy too, so the copy has to overwrite it"
             $p6 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
@@ -739,5 +754,7 @@ jobs:
             C:\zay test\Zaynox-swap-60.log
             C:\zay test\Zaynox-native.log
             C:\zay test\Zaynox-native2.log
+            C:\zay test\Zaynox-native-prev.log
+            C:\zay test\Zaynox-native-prev2.log
             C:\zay test\Zaynox-swap3.log
           if-no-files-found: warn
