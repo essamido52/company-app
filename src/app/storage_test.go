@@ -21,9 +21,9 @@ func TestPackViewRestoreAndSizes(t *testing.T) {
 	today := filepath.Join(g.P.Logs(), "gateway-today.jsonl")
 	os.WriteFile(today, []byte(line), 0o644)
 
-	n, o, c, errs := g.PackOld(time.Hour)
-	if n != 1 || len(errs) != 0 || c*4 > o {
-		t.Fatalf("packed %d orig %d packed %d errs %v", n, o, c, errs)
+	rep := g.PackOld(time.Hour)
+	if rep.Files != 1 || len(rep.Errors) != 0 || rep.Packed*4 > rep.Orig {
+		t.Fatalf("packed %d orig %d packed %d errs %v", rep.Files, rep.Orig, rep.Packed, rep.Errors)
 	}
 	if _, err := os.Stat(lp); !os.IsNotExist(err) {
 		t.Fatal("original not removed")

@@ -22,9 +22,19 @@ import (
 
 const zstExt = ".zst"
 
+// maxPackBytes is the largest file compacted in place. Packing reads a file, compresses it,
+// decompresses it again and compares hashes, so a bigger file would need several hundred MB of
+// RAM and can exceed the decoder's own memory cap: the check then fails after the whole file was
+// compressed for nothing, and the button looks dead. Files above this are skipped before anything
+// is read, and the count goes to the window.
+const maxPackBytes = 200 << 20
+
+// ErrTooBigToPack: the file is bigger than maxPackBytes, so it is left exactly as it is.
+var ErrTooBigToPack = errors.New("الملف أكبر من الحد اللي نقدر نضغطه ونتحقق منه")
+
 var (
 	zenc, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
-	zdec, _ = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(256<<20))
+	zdec, _ = zstd.NewReader(nil, zstd.WithDecoderMaxMemory(maxPackBytes+(64<<20)))
 )
 
 // extensions that are already compressed or opaque: no gain, never touched.
@@ -39,6 +49,9 @@ func Decompress(b []byte) ([]byte, error) { return zdec.DecodeAll(b, nil) }
 func PackFile(path string) (orig, packed int64, err error) {
 	if incompressible[strings.ToLower(filepath.Ext(path))] {
 		return 0, 0, nil
+	}
+	if fi, e := os.Stat(path); e == nil && fi.Size() > maxPackBytes {
+		return 0, 0, ErrTooBigToPack
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -171,7 +184,19 @@ func (g *Gateway) StorageStats() StoreStats {
 }
 
 // PackOld compresses logs and backups older than minAge. Today's log stays plain because it is still being written.
-func (g *Gateway) PackOld(minAge time.Duration) (files int, orig, packed int64, errs []string) {
+// PackReport is what one compaction pass did, and it is what the window shows.
+type PackReport struct {
+	Files        int      `json:"packed_files"`
+	Orig         int64    `json:"original_bytes"`
+	Packed       int64    `json:"packed_bytes"`
+	Skipped      int      `json:"skipped_files"`
+	SkippedBytes int64    `json:"skipped_bytes"`
+	MaxFileBytes int64    `json:"max_file_bytes"`
+	Errors       []string `json:"errors"`
+}
+
+func (g *Gateway) PackOld(minAge time.Duration) PackReport {
+	rep := PackReport{MaxFileBytes: maxPackBytes, Errors: []string{}}
 	for _, r := range []string{g.P.Logs(), filepath.Join(g.P.Data(), "backups")} {
 		filepath.WalkDir(r, func(p string, d fs.DirEntry, err error) error {
 			if d != nil && scLinkType(d.Type()) { // never read through a symlink or junction
@@ -185,19 +210,26 @@ func (g *Gateway) PackOld(minAge time.Duration) (files int, orig, packed int64, 
 				return nil
 			}
 			o, c, e := PackFile(p)
+			if e == ErrTooBigToPack {
+				rep.Skipped++
+				if fi, se := d.Info(); se == nil {
+					rep.SkippedBytes += fi.Size()
+				}
+				return nil
+			}
 			if e != nil {
-				errs = append(errs, filepath.Base(p)+": "+e.Error())
+				rep.Errors = append(rep.Errors, filepath.Base(p)+": "+e.Error())
 				return nil
 			}
 			if o > 0 {
-				files++
-				orig += o
-				packed += c
+				rep.Files++
+				rep.Orig += o
+				rep.Packed += c
 			}
 			return nil
 		})
 	}
-	return
+	return rep
 }
 
 func (g *Gateway) handleStoreStats(w http.ResponseWriter, r *http.Request) {
@@ -209,8 +241,7 @@ func (g *Gateway) handleStorePack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 405, "POST only")
 		return
 	}
-	n, o, c, errs := g.PackOld(time.Hour)
-	jsonOut(w, map[string]any{"packed_files": n, "original_bytes": o, "packed_bytes": c, "errors": errs})
+	jsonOut(w, g.PackOld(time.Hour))
 }
 
 func (g *Gateway) handleStoreList(w http.ResponseWriter, r *http.Request) {

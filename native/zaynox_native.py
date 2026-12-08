@@ -7034,6 +7034,21 @@ class MainWindow(QMainWindow):
         # النص بيتكتب بعد إعادة الرسم، وإلا الصفحة الجديدة بتمسحه فيبان الزرار كأنه ماعملش حاجة
         self._sk_say(msg)
 
+    def _uicall_init(self):
+        """جسر لخيط الواجهة: أي نتيجة بترجع من خيط عامل بتتكتب من هنا بس."""
+        if not hasattr(self, "_uicall"):
+            self._uicall = UiCall()
+
+    def _sk_busy(self, busy, msg=None):
+        """قفل أزرار المهارات وسطر «جاري…» فورًا، قبل أي نداء ممكن ياخد وقت."""
+        for name in ("skOnBtn", "skOffBtn", "skImportBtn"):
+            b = getattr(self.ops, name, None)
+            if b is not None:
+                b.setEnabled(not busy)
+        if msg:
+            self._sk_say(msg)
+        QApplication.processEvents()
+
     def skills_toggle(self, coll, enabled):
         if not coll:
             # الرسالة بتقول الفعل نفسه: «فعّل» و«وقّف» كانوا بيكتبوا نفس الجملة،
@@ -7041,16 +7056,36 @@ class MainWindow(QMainWindow):
             self._sk_say("اختار مجموعة الأول قبل ما تفعّلها" if enabled
                          else "اختار مجموعة الأول قبل ما توقفها")
             return
-        r = api("/api/skills/toggle", {"collection": coll, "enabled": enabled}, timeout=20)
-        # الرسالة بتقول الفعل: «فعّل» و«وقّف» على نفس المجموعة كانوا بيكتبوا نفس
-        # السطر، فالدوسة التانية كانت بتبان كأنها ماعملتش حاجة
+        self._uicall_init()
         verb = "اتفعّلت" if enabled else "اتوقفت"
-        if r and r.get("ok"):
-            self.ops.skLbl.setText("%s %s مهارة في %s" % (verb, r.get("changed"), coll))
-        else:
-            self.ops.skLbl.setText(("التفعيل فشل: " if enabled else "الإيقاف فشل: ")
-                                   + str((r or {}).get("error", ""))[:80])
-        self.refresh_skills()
+        # الأثر الأول فورًا: الزرار بيتقفل وسطر «جاري…» بيظهر قبل أي نداء، والنداء
+        # نفسه بيتنفذ على خيط تاني فالواجهة مابتعلّقش. قبل كده كان المستخدم بيدوس
+        # ومفيش أي حاجة بتحصل لثواني.
+        self._sk_busy(True, ("بفعّل مهارات " if enabled else "بوقف مهارات ") + coll + "…")
+
+        def work():
+            r = api("/api/skills/toggle", {"collection": coll, "enabled": enabled}, timeout=20)
+            if r and r.get("ok"):
+                msg = "%s %s مهارة في %s" % (verb, r.get("changed"), coll)
+            else:
+                msg = (("التفعيل فشل: " if enabled else "الإيقاف فشل: ")
+                       + str((r or {}).get("error", ""))[:80])
+            # كل لمس للواجهة على خيط الواجهة، مش على خيط الشغل
+            self._uicall.call(lambda: self._skills_toggled(msg))
+
+        threading.Thread(target=work, name="zx-skills-toggle", daemon=True).start()
+
+    def _skills_toggled(self, msg):
+        """النتيجة على خيط الواجهة: ملخص المكتبة بيتحدّث، والنتيجة بتظهر جنب الزرار.
+
+        قبل كده كانت بتتكتب في skLbl وrefresh_skills بتكتب فوقه ملخص المكتبة،
+        فالنتيجة كانت بتتمسح والدوسة كانت بتبان كأنها ماعملتش أي حاجة.
+        """
+        try:
+            self.refresh_skills()
+        finally:
+            self._sk_busy(False)
+        self._sk_say(msg)
 
     def save_gateway_key(self, key):
         if not key:
@@ -7356,19 +7391,49 @@ class MainWindow(QMainWindow):
         self.res.show_file(path, text if err is None else ("خطأ: " + str(err)), ok=err is None)
 
     def store_pack(self):
-        self.res.msg.setText("بضغط الملفات القديمة…")
+        self._uicall_init()
+        busy = "بضغط الملفات القديمة…"
+        # الأثر الأول فورًا: الزرار بيتقفل والسطر بيقول «بضغط…» قبل أي شغل،
+        # والشغل نفسه على خيط تاني فالنافذة مابتعلّقش لثواني.
+        self.res._stickyMsg = busy
+        self.res.msg.setText(busy)
+        btn = getattr(self.res, "packBtn", None)
+        if btn is not None:
+            btn.setEnabled(False)
         QApplication.processEvents()
-        r = api("/api/store/pack", {}, timeout=60)
-        if r is None:
-            msg = api_fail_text("/api/store/pack", next_step="دوس تاني، ولو كرر افتح صفحة الحالة.")
-        elif r.get("error"):
-            msg = "فشل الضغط: " + str(r.get("error"))
-        else:
-            msg = ("اتضغط " + str(r.get("packed_files", 0)) + " ملف: من " +
-                   fmt_bytes(r.get("original_bytes")) + " لـ " + fmt_bytes(r.get("packed_bytes")))
+
+        def work():
+            r = api("/api/store/pack", {}, timeout=60)
+            if r is None:
+                msg = api_fail_text("/api/store/pack", next_step="دوس تاني، ولو كرر افتح صفحة الحالة.")
+            elif r.get("error"):
+                msg = "فشل الضغط: " + str(r.get("error"))
+            else:
+                msg = ("اتضغط " + str(r.get("packed_files", 0)) + " ملف: من " +
+                       fmt_bytes(r.get("original_bytes")) + " لـ " + fmt_bytes(r.get("packed_bytes")))
+                sk = int(r.get("skipped_files") or 0)
+                if sk:
+                    msg += (" · اتخطى " + str(sk) + " ملف أكبر من " + fmt_bytes(r.get("max_file_bytes")) +
+                            " (" + fmt_bytes(r.get("skipped_bytes")) + ") وسابهم زي ما هم")
+                errs = r.get("errors") or []
+                if errs:
+                    msg += " · فشل " + str(len(errs)) + " ملف: " + str(errs[0])[:120]
+                if not r.get("packed_files") and not sk and not errs:
+                    msg = "مفيش ملفات أقدم من ساعة محتاجة ضغط — كل حاجة متضغوطة"
+            # وقت المحاولة في آخر السطر: الضغط شغلة متكررة، والملفات بتخلص من أول مرة،
+            # فمن غير الوقت الدوسة التانية بتطلع بنفس الكلام وتبان كأنها ماعملتش حاجة.
+            msg += " · " + time.strftime("%H:%M:%S")
+            self._uicall.call(lambda: self._store_packed(msg))
+
+        threading.Thread(target=work, name="zx-store-pack", daemon=True).start()
+
+    def _store_packed(self, msg):
+        """النتيجة على خيط الواجهة: الزرار يرجع شغال، والرسالة تفضل بعد إعادة الرسم."""
+        btn = getattr(self.res, "packBtn", None)
+        if btn is not None:
+            btn.setEnabled(True)
         self.res._stickyMsg = msg
         self.refresh()
-        # نفس الحكاية: الرسالة بتتكتب بعد إعادة الرسم عشان تفضل ظاهرة
         self.res.msg.setText(msg)
         self.res._stickyMsg = msg
 
