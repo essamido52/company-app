@@ -757,6 +757,30 @@ jobs:
             } else {
               "CASE3: after the attempt the locked file is gone"
             }
+            # WHY the give-up left the new files in place: the helper's own restore line
+            # (robocopy "<install>.prev" "<install>" /E /R:3 /W:1 ...) is in the bat, so print
+            # what the install and the backup hold, then run that exact line on copies so the
+            # assertion below still means what it says.
+            $mk = Join-Path $installDir '.zaynox-version'
+            $pmk = Join-Path $prevDir '.zaynox-version'
+            $im = '<missing>'; if (Test-Path $mk) { $im = (Get-Content $mk -Raw).Trim() }
+            $pm = '<missing>'; if (Test-Path $pmk) { $pm = (Get-Content $pmk -Raw).Trim() }
+            "CASE3 DIAG: install marker = $im | .prev marker = $pm"
+            "CASE3 DIAG: install backend = " + (Get-FileHash (Join-Path $installDir '_internal\zaynox-backend.exe') -Algorithm SHA256).Hash
+            "CASE3 DIAG: .prev backend   = " + (Get-FileHash (Join-Path $prevDir '_internal\zaynox-backend.exe') -Algorithm SHA256).Hash
+            "CASE3 DIAG: robocopy or error lines in the swap log = " + @(Select-String -Path $swapLog -Pattern 'robocopy', 'ERROR', 'Invalid', 'denied').Count
+            $diag = Join-Path $env:RUNNER_TEMP 'restoretest'
+            if (Test-Path $diag) { Remove-Item -Recurse -Force $diag }
+            New-Item -ItemType Directory -Force -Path $diag | Out-Null
+            Copy-Item -Path $installDir -Destination (Join-Path $diag 'install') -Recurse -Force
+            Copy-Item -Path $prevDir -Destination (Join-Path $diag 'prev') -Recurse -Force
+            & robocopy (Join-Path $diag 'prev') (Join-Path $diag 'install') /E /R:3 /W:1 /NFL /NDL /NJH /NJS
+            "CASE3 DIAG: the helper's restore line on copies exited $LASTEXITCODE"
+            $im2 = '<missing>'
+            $mk2 = Join-Path $diag 'install\.zaynox-version'
+            if (Test-Path $mk2) { $im2 = (Get-Content $mk2 -Raw).Trim() }
+            "CASE3 DIAG: marker after that restore = $im2 (the backup says $pm)"
+            "CASE3 DIAG: backend after that restore = " + (Get-FileHash (Join-Path $diag 'install\_internal\zaynox-backend.exe') -Algorithm SHA256).Hash
             "CASE3: gaveUp = $gaveUp"
             if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
             # the literal lines the owner asked for: the first attempt reports a mismatch,
