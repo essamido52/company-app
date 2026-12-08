@@ -708,8 +708,12 @@ jobs:
             # this case pass silently twice)
             Set-Content -Path (Join-Path $staging ("_internal\locked-by-the-test.txt")) -Value ('staged copy that has to overwrite the locked one ' + $Stamp) -Encoding ascii
             "CASE3: staged locked file $((Get-Item (Join-Path $staging ("_internal\locked-by-the-test.txt"))).Length) bytes vs installed $((Get-Item $lockFile).Length) bytes"
-            $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-            "CASE3: holding $lockFile open with FileShare.None; it is inside the staged copy too, so the copy has to overwrite it"
+            # a realistic "file in use": reads are allowed, writes and deletes are not. A
+            # FileShare.None lock also blocks reads, which no program does to its own
+            # install folder, and that made the helper's own copy check stall instead of
+            # failing on the locked file (run 47993812975)
+            $fs = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+            "CASE3: holding $lockFile open with FileShare.Read (writes denied, reads allowed); it is inside the staged copy too, so the copy has to overwrite it"
             $p6 = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
             "CASE3: restarted pid $($p6.Id) with a locked file in the install folder"
             # the helper now judges the copy by hashing the staged bundle every attempt, so
