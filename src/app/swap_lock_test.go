@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -851,5 +852,34 @@ func TestHelperHasATimeLimitOnEveryStepAndAWatchdog(t *testing.T) {
 		if n := strings.Count(s, `del "%`+f+`%"`); n != 3 {
 			t.Fatalf("%s must be removed on all three exit paths, found %d", f, n)
 		}
+	}
+}
+
+// PowerShell defines and calls a function without parentheses: "function Beat {" and "Beat".
+// "Beat()" is a syntax error that killed the whole check script on a real run, so the helper
+// never got a verdict and refused a good build six times. This catches that shape here.
+func TestSwapScriptsCallFunctionsWithoutParentheses(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	if _, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe")); err != nil {
+		t.Fatal(err)
+	}
+	def := regexp.MustCompile(`function\s+[A-Za-z_]\w*\s*\(\s*\)`)
+	call := regexp.MustCompile(`(?m)(^|[{;])\s*[A-Za-z_]\w*\(\)\s*($|[};])`)
+	for _, f := range []string{swapCheckScriptPath(), swapWatchScriptPath()} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		script := string(b)
+		if m := def.FindString(script); m != "" {
+			t.Fatalf("%s: a function is defined with empty parentheses (%q)", f, m)
+		}
+		if m := call.FindString(script); m != "" {
+			t.Fatalf("%s: a function is called with empty parentheses (%q), which does not parse", f, m)
+		}
+	}
+	// and an unexpected error still writes a verdict instead of leaving no result file
+	if !strings.Contains(swapCheckScript, "trap {") || !strings.Contains(swapCheckScript, "'FAIL ' + $why") {
+		t.Fatalf("the check needs a script-level trap that writes FAIL")
 	}
 }

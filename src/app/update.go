@@ -1498,6 +1498,12 @@ const swapCheckScript = `# the copy is judged here: what landed against what was
 # read that fails counts as a difference. The verdict is written to a result file the helper
 # reads, so a check that dies or is stopped can never look like a pass.
 $ErrorActionPreference = 'Continue'
+trap {
+    $why = $_.Exception.Message
+    Write-Output ('FAIL: ' + $why)
+    try { [System.IO.File]::WriteAllText($env:SWAPRESULT, 'FAIL ' + $why) } catch { }
+    exit 1
+}
 $s = $env:SWAPS
 $i = $env:SWAPI
 $lock = $env:SWAPLOCK
@@ -1505,7 +1511,7 @@ $result = $env:SWAPRESULT
 $exe = 'Zaynox.exe'
 $bad = 0
 
-function Beat() {
+function Beat {
     try { if ($lock) { [System.IO.File]::SetLastWriteTime($lock, (Get-Date)) } } catch { }
 }
 function Get-Sha([string]$path) {
@@ -1524,7 +1530,7 @@ function Fail([string]$why) {
     exit 1
 }
 
-Beat()
+Beat
 Write-Output ('host: ' + $PSVersionTable.PSVersion.ToString() + ' Get-FileHash: ' + [string][bool](Get-Command Get-FileHash -ErrorAction SilentlyContinue))
 
 $a = Get-Sha (Join-Path $i $exe)
@@ -1537,7 +1543,7 @@ $f = @(Get-ChildItem -LiteralPath $s -Recurse -File)
 $n = $f.Count
 if ($n -lt 1) { Fail 'the staged bundle is empty' }
 for ($x = 0; $x -lt $n; $x++) {
-    if (($x % 5) -eq 0) { Beat() }
+    if (($x % 5) -eq 0) { Beat }
     $rel = $f[$x].FullName.Substring($s.Length + 1)
     $t = Join-Path $i $rel
     if (-not (Test-Path -LiteralPath $t)) {
@@ -1561,7 +1567,7 @@ for ($x = 0; $x -lt $n; $x++) {
 }
 $k = @(Get-ChildItem -LiteralPath $i -Recurse -File).Count
 Write-Output ('staged files ' + $n + ', wrong in the install ' + $bad + ', files in the install ' + $k)
-Beat()
+Beat
 if ($bad -gt 0) { Fail ($bad.ToString() + ' files do not match') }
 try { [System.IO.File]::WriteAllText($result, 'OK') } catch { exit 1 }
 Write-Output 'the copy matches the staged bundle'
