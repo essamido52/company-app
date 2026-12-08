@@ -30,9 +30,11 @@ jobs:
           $a = @($arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }) | Select-Object -First 1
           if (-not $a) { throw "run $env:SMOKE_RUN_ID has no Zaynox-windows-amd64-native artifact" }
           New-Item -ItemType Directory -Force -Path 'C:\zay test' | Out-Null
-          Invoke-WebRequest -Headers $h -Uri $a.archive_download_url -OutFile "$env:RUNNER_TEMP\native.zip"
+          & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o "$env:RUNNER_TEMP\native.zip" $a.archive_download_url
+          "downloaded $((Get-Item "$env:RUNNER_TEMP\native.zip").Length) bytes"
           # the artifact zip carries a Zaynox folder at its root, so it extracts into C:\zay test
           Expand-Archive -LiteralPath "$env:RUNNER_TEMP\native.zip" -DestinationPath 'C:\zay test' -Force
+          "top level after extract: $((Get-ChildItem -LiteralPath 'C:\zay test' | Select-Object -ExpandProperty Name) -join ', ')"
           $exeHit = @(Get-ChildItem -LiteralPath 'C:\zay test' -Filter 'Zaynox.exe' -File -Recurse -ErrorAction SilentlyContinue) | Select-Object -First 1
           if (-not $exeHit) { throw "no Zaynox.exe anywhere in the extracted artifact" }
           "artifact layout: Zaynox.exe sits at $($exeHit.DirectoryName)"
