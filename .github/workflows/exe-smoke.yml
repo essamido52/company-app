@@ -545,7 +545,10 @@ jobs:
             if ($wait -gt 0) { Start-Sleep -Seconds $wait }
             $helpers = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -like '*swap*' })
             $locks = @(Get-ChildItem -Path $install, $installDir -Filter '*lock*' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-            "=== after ${at}s: swap helpers running = $($helpers.Count), lock files = $($locks -join ', '), /api/version = $(GetVersion) ==="
+            $allcmd = @(Get-Process -Name cmd -ErrorAction SilentlyContinue)
+            $tmpSwap = @(Get-ChildItem -Path $env:TEMP -Filter '*swap*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            "=== after ${at}s: swap helpers running = $($helpers.Count), all cmd.exe = $($allcmd.Count), lock files = $($locks -join ', '), /api/version = $(GetVersion) ==="
+            "    temp files matching *swap*: $($tmpSwap -join ', ')"
             foreach ($h in $helpers) { "    helper pid $($h.ProcessId): $($h.CommandLine)" }
             # keep a copy now: the helper or the app may remove the log later
             if (Test-Path $swapLog) {
