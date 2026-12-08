@@ -33,7 +33,14 @@ jobs:
           Invoke-WebRequest -Headers $h -Uri $a.archive_download_url -OutFile "$env:RUNNER_TEMP\native.zip"
           # the artifact zip carries a Zaynox folder at its root, so it extracts into C:\zay test
           Expand-Archive -LiteralPath "$env:RUNNER_TEMP\native.zip" -DestinationPath 'C:\zay test' -Force
-          if (-not (Test-Path 'C:\zay test\Zaynox\Zaynox.exe')) { throw "no Zaynox.exe in the artifact" }
+          $exeHit = @(Get-ChildItem -LiteralPath 'C:\zay test' -Filter 'Zaynox.exe' -File -Recurse -ErrorAction SilentlyContinue) | Select-Object -First 1
+          if (-not $exeHit) { throw "no Zaynox.exe anywhere in the extracted artifact" }
+          "artifact layout: Zaynox.exe sits at $($exeHit.DirectoryName)"
+          if ($exeHit.DirectoryName -ne 'C:\zay test\Zaynox') {
+            if (Test-Path 'C:\zay test\Zaynox') { Remove-Item -Recurse -Force 'C:\zay test\Zaynox' }
+            Move-Item -LiteralPath $exeHit.DirectoryName -Destination 'C:\zay test\Zaynox'
+          }
+          if (-not (Test-Path 'C:\zay test\Zaynox\Zaynox.exe')) { throw "no Zaynox.exe at C:\zay test\Zaynox after the move" }
           if (-not (Test-Path 'C:\zay test\Zaynox\_internal\zaynox-backend.exe')) { throw "no backend next to Zaynox.exe in the artifact" }
           "install ready at C:\zay test\Zaynox"
 
