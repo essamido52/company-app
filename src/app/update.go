@@ -1477,6 +1477,102 @@ var swapKeptLogs = []string{"zaynox-native.log"}
 // swapKeepLogsSlot stands where the generated log-keeping lines go in the script.
 const swapKeepLogsSlot = "@@keep-logs@@"
 
+// swapCleanupSlot stands where the generated cleanup lines go in the script.
+const swapCleanupSlot = "@@cleanup@@"
+
+// swapCheckScriptPath and swapWatchScriptPath live in the temp folder, next to nothing the
+// swap replaces, and the helper deletes them when it is done.
+func swapCheckScriptPath() string {
+	return filepath.Join(os.TempDir(), "Zaynox-swap-check.ps1")
+}
+
+func swapWatchScriptPath() string {
+	return filepath.Join(os.TempDir(), "Zaynox-swap-watch.ps1")
+}
+
+// swapCheckScript compares what landed with what was staged. A hash that cannot be read is
+// a difference, never a pass: the check once reported a match for a file it could not read,
+// and the helper then said the swap was done over a half-replaced install.
+const swapCheckScript = `# the copy is judged here, and any hash that cannot be read counts as a difference
+$ErrorActionPreference = 'Continue'
+$s = $env:SWAPS
+$i = $env:SWAPI
+$exe = 'Zaynox.exe'
+$a = (Get-FileHash -LiteralPath (Join-Path $i $exe) -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+$b = (Get-FileHash -LiteralPath (Join-Path $s $exe) -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+Write-Output ('installed exe ' + $a + ' staged exe ' + $b)
+if (-not $a -or -not $b) {
+    Write-Output 'the exe hash could not be read, so the copy cannot be trusted'
+    exit 1
+}
+if ($a -ne $b) {
+    Write-Output 'the installed exe does not match the staged exe'
+    exit 1
+}
+$f = @(Get-ChildItem -LiteralPath $s -Recurse -File)
+$n = $f.Count
+if ($n -lt 1) {
+    Write-Output 'the staged bundle is empty'
+    exit 1
+}
+$bad = 0
+for ($x = 0; $x -lt $n; $x++) {
+    $rel = $f[$x].FullName.Substring($s.Length + 1)
+    $t = Join-Path $i $rel
+    if (-not (Test-Path -LiteralPath $t)) {
+        Write-Output ('missing in the install: ' + $rel)
+        $bad++
+        continue
+    }
+    $h1 = (Get-FileHash -LiteralPath $f[$x].FullName -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+    $h2 = (Get-FileHash -LiteralPath $t -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+    if (-not $h1 -or -not $h2) {
+        Write-Output ('could not read the hash of ' + $rel + ', counting it as wrong')
+        $bad++
+        continue
+    }
+    if ($h1 -ne $h2) {
+        $len = (Get-Item -LiteralPath $t -ErrorAction SilentlyContinue).Length
+        Write-Output ('different: ' + $rel + ' (staged ' + $f[$x].Length + ' bytes, install ' + $len + ' bytes)')
+        $bad++
+    }
+}
+$k = @(Get-ChildItem -LiteralPath $i -Recurse -File).Count
+Write-Output ('staged files ' + $n + ', wrong in the install ' + $bad + ', files in the install ' + $k)
+if ($bad -gt 0) { exit 1 }
+exit 0
+`
+
+// swapWatchScript is the helper's own watchdog: the helper refreshes the lock at every step,
+// and a helper that stops refreshing is stopped instead of sitting silent for ever. It
+// leaves on its own once the helper script is gone or no helper process is left.
+const swapWatchScript = `# a helper that hangs is worse than a helper that fails
+$ErrorActionPreference = 'SilentlyContinue'
+$log = $env:SWAPLOG
+$lock = $env:SWAPLOCK
+$bat = $env:SWAPBAT
+$leaf = Split-Path -Leaf $bat
+$limit = 180
+while ($true) {
+    Start-Sleep -Seconds 5
+    if (-not (Test-Path -LiteralPath $bat)) { exit 0 }
+    $helpers = @()
+    foreach ($x in @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'")) {
+        if ($x.CommandLine -like ('*' + $leaf + '*')) { $helpers += $x.ProcessId }
+    }
+    if ($helpers.Count -eq 0) { exit 0 }
+    $fresh = $false
+    if (Test-Path -LiteralPath $lock) {
+        if ((Get-Item -LiteralPath $lock).LastWriteTime -gt (Get-Date).AddSeconds(-1 * $limit)) { $fresh = $true }
+    }
+    if ($fresh) { continue }
+    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    Add-Content -LiteralPath $log -Value ($stamp + ' the helper made no progress for ' + $limit + ' seconds; stopping it')
+    foreach ($h in $helpers) { Stop-Process -Id $h -Force }
+    exit 1
+}
+`
+
 func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	prev := installDir + ".prev"
 	shell := filepath.Join(installDir, "Zaynox.exe")
@@ -1511,21 +1607,32 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	}
 	// the copy is judged by the staged bundle, not by xcopy's exit code: /C keeps xcopy
 	// going past a locked file and still reports success, which is how the helper said
-	// "swap done" over a half-replaced install
+	// "swap done" over a half-replaced install. The check is its own script with a hard
+	// deadline: a hash read that never comes back must fail the swap, not hang the helper.
 	stageP := strings.TrimRight(staging, `\/`)
 	instP := strings.TrimRight(installDir, `\/`)
-	exeCheck := `powershell -NoProfile -Command "$a=(Get-FileHash -LiteralPath '` + shell + `' -Algorithm SHA256).Hash; ` +
-		`$b=(Get-FileHash -LiteralPath '` + filepath.Join(staging, "Zaynox.exe") + `' -Algorithm SHA256).Hash; ` +
-		`Write-Output ('installed exe '+$a+' staged exe '+$b); if ($a -ne $b) { exit 1 } else { exit 0 }" >> ` + logq + ` 2>&1`
-	treeCheck := `powershell -NoProfile -Command "$s='` + stageP + `'; $i='` + instP + `'; ` +
-		`$f=@(Get-ChildItem -LiteralPath $s -Recurse -File); $n=$f.Count; $bad=0; ` +
-		`for($x=0;$x -lt $n;$x++){ $rel=$f[$x].FullName.Substring($s.Length+1); $t=Join-Path $i $rel; ` +
-		`if(-not (Test-Path -LiteralPath $t)){ $bad++; continue }; ` +
-		`$h1=(Get-FileHash -LiteralPath $f[$x].FullName -Algorithm SHA256).Hash; ` +
-		`$h2=(Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash; if ($h1 -ne $h2) { $bad++ } }; ` +
-		`$k=@(Get-ChildItem -LiteralPath $i -Recurse -File).Count; ` +
-		`Write-Output ('staged files '+$n+', wrong in the install '+$bad+', files in the install '+$k); ` +
-		`if ($n -lt 1) { exit 1 }; if ($bad -gt 0) { exit 1 } else { exit 0 }" >> ` + logq + ` 2>&1`
+	checkPS, watchPS := swapCheckScriptPath(), swapWatchScriptPath()
+	checkOut, checkErr := checkPS+".out", checkPS+".err"
+	if err := os.WriteFile(checkPS, []byte(swapCheckScript), 0o644); err != nil {
+		return "", errors.New("مقدرتش أكتب فحص التبديل: " + err.Error())
+	}
+	if err := os.WriteFile(watchPS, []byte(swapWatchScript), 0o644); err != nil {
+		return "", errors.New("مقدرتش أكتب حارس التبديل: " + err.Error())
+	}
+	// the check runs in its own process with a deadline: past 60 seconds it is stopped and
+	// counted as a failed copy, so no hash read can hold the helper hostage
+	checkLine := `powershell -NoProfile -Command "$q=[char]34; ` +
+		`$a1='-NoProfile -ExecutionPolicy Bypass -File '+$q+$env:SWAPCHECK+$q; ` +
+		`$p=Start-Process -FilePath 'powershell.exe' -ArgumentList $a1 -PassThru -WindowStyle Hidden ` +
+		`-RedirectStandardOutput $env:SWAPOUT -RedirectStandardError $env:SWAPERR; ` +
+		`if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; ` +
+		`Write-Output 'the copy check ran past 60 seconds and was stopped'; exit 1 }; exit $p.ExitCode" >> ` + logq + ` 2>&1`
+	cleanup := []string{
+		"del \"%SWAPCHECK%\" >> " + logq + " 2>&1",
+		"del \"%SWAPWATCH%\" >> " + logq + " 2>&1",
+		"del \"%SWAPOUT%\" >> " + logq + " 2>&1",
+		"del \"%SWAPERR%\" >> " + logq + " 2>&1",
+	}
 	lines := []string{
 		"@echo off",
 		"setlocal",
@@ -1537,6 +1644,18 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// the lock is how the app knows a helper is already at work: without it the app
 		// restarts, sees the same bundle, and burns every attempt in a few seconds
 		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
+		// the helper's own watchdog: a step that hangs leaves the owner with a window that
+		// never comes back and no message at all, which is worse than a swap that fails
+		"set \"SWAPLOG=" + swapLog + "\"",
+		"set \"SWAPLOCK=" + lock + "\"",
+		"set \"SWAPBAT=%~f0\"",
+		"set \"SWAPCHECK=" + checkPS + "\"",
+		"set \"SWAPWATCH=" + watchPS + "\"",
+		"set \"SWAPOUT=" + checkOut + "\"",
+		"set \"SWAPERR=" + checkErr + "\"",
+		"set \"SWAPS=" + stageP + "\"",
+		"set \"SWAPI=" + instP + "\"",
+		"start \"\" /b powershell -NoProfile -ExecutionPolicy Bypass -File \"%SWAPWATCH%\"",
 		// the window is what the owner sees, and it is the process whose files have to be
 		// released: waiting only for the engine left the helper spinning while the window
 		// stayed open. The window pid is used only when it really is Zaynox.exe, so a
@@ -1580,6 +1699,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% the window did not exit and could not be stopped, nothing was touched >> " + logq,
 		"echo %DATE% %TIME% " + swapNeedsManualMarker + " " + manual + " >> " + logq,
 		"del \"" + lock + "\" >> " + logq + " 2>&1",
+		swapCleanupSlot,
 		"del \"%~f0\" & exit /b 1",
 		":pidgone",
 		"echo %DATE% %TIME% the window is gone, waits used %WAITN% >> " + logq,
@@ -1614,12 +1734,18 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"xcopy \"" + staging + "\\*\" \"" + installDir + "\\\" /E /Y /R /C /I >> " + logq + " 2>&1",
 		"echo %DATE% %TIME% copying the exe last >> " + logq,
 		"copy /Y \"" + filepath.Join(staging, exeRel) + "\" \"" + filepath.Join(installDir, exeRel) + "\" >> " + logq + " 2>&1",
-		// the proof, not the exit code: the installed exe and every staged file must match
+		// the proof, not the exit code: the installed exe and every staged file must match.
+		// the lock is refreshed first, so the watchdog can tell a slow check from a hung one
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"echo %DATE% %TIME% checking the copy against the staged bundle >> " + logq,
-		exeCheck,
-		"if errorlevel 1 goto again",
-		treeCheck,
-		"if errorlevel 1 goto again",
+		"if exist \"%SWAPOUT%\" del /q \"%SWAPOUT%\" >> " + logq + " 2>&1",
+		"if exist \"%SWAPERR%\" del /q \"%SWAPERR%\" >> " + logq + " 2>&1",
+		checkLine,
+		"set CHKRC=%ERRORLEVEL%",
+		// the check's own lines go into the log before its verdict is used
+		"type \"%SWAPOUT%\" >> " + logq + " 2>&1",
+		"type \"%SWAPERR%\" >> " + logq + " 2>&1",
+		"if not \"%CHKRC%\"==\"0\" goto again",
 		"echo %DATE% %TIME% the copy matches the staged bundle >> " + logq,
 		// A stale engine from this folder keeps the port and answers with the old
 		// version: the new window then looks up to date forever. Kill it by path
@@ -1656,9 +1782,11 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// the outcome line, written before the delete so the app can read it
 		"echo %DATE% %TIME% " + swapDoneMarker + " >> " + logq,
 		"del \"" + lock + "\" >> " + logq + " 2>&1",
+		swapCleanupSlot,
 		"del \"%~f0\" & exit /b 0",
 		":again",
 		"set /a TRIES+=1",
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"echo %DATE% %TIME% copy attempt %TRIES% did not match the staged bundle, errorlevel %ERRORLEVEL% >> " + logq,
 		"if %TRIES% GEQ 6 goto failed",
 		"ping -n 3 127.0.0.1 >nul",
@@ -1687,9 +1815,13 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// one line for the owner: no steps to follow, no log to read
 		"echo %DATE% %TIME% " + swapNeedsManualMarker + " " + manual + " >> " + logq,
 		"del \"" + lock + "\" >> " + logq + " 2>&1",
+		swapCleanupSlot,
 		"del \"%~f0\" & exit /b 0",
 	}
-	content := []byte(strings.Join(expandKeepLogs(lines, keepLogs), "\r\n"))
+	content := []byte(strings.Join(expandSwapSlots(lines, map[string][]string{
+		swapKeepLogsSlot: keepLogs,
+		swapCleanupSlot:  cleanup,
+	}), "\r\n"))
 	if err := os.WriteFile(bat, content, 0o755); err != nil {
 		// some machines block .bat creation next to the install; TEMP usually works
 		alt := filepath.Join(os.TempDir(), "Zaynox-swap.bat")
@@ -1701,13 +1833,13 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	return bat, nil
 }
 
-// expandKeepLogs puts the generated log-keeping lines where the slot sits, so the script
-// stays one readable list.
-func expandKeepLogs(lines, keepLogs []string) []string {
-	out := make([]string, 0, len(lines)+len(keepLogs))
+// expandSwapSlots puts the generated lines where their slot sits, so the script stays one
+// readable list instead of a hand-assembled sequence.
+func expandSwapSlots(lines []string, slots map[string][]string) []string {
+	out := make([]string, 0, len(lines)+8)
 	for _, l := range lines {
-		if l == swapKeepLogsSlot {
-			out = append(out, keepLogs...)
+		if gen, ok := slots[l]; ok {
+			out = append(out, gen...)
 			continue
 		}
 		out = append(out, l)
@@ -2128,6 +2260,10 @@ func arabicSwapStep(line string) string {
 		{"rolled back", "رجّع النسخة القديمة"},
 		{"swap failed", "التبديل فشل"},
 		{"swap gave up", "التبديل وقف"},
+		{"made no progress", "المساعد وقف ومابقاش بيتقدم، فوقفناه قبل ما يعلّق البرنامج"},
+		{"checking the copy", "بيتحقق من النسخ"},
+		{"the copy matches", "النسخ طابق الحزمة"},
+		{"the copy check ran past", "التحقق من النسخ أخد وقت أطول من حده، فوقفناه"},
 	} {
 		if strings.Contains(l, m.needle) {
 			return m.arabic

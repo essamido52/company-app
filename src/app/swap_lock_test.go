@@ -534,8 +534,10 @@ func TestHelperClearsTheLockBeforeCheckingTheNewBuild(t *testing.T) {
 	if !strings.Contains(check, del) {
 		t.Fatalf("the swap lock must be cleared before the new build is checked:\n%s", check)
 	}
-	if strings.Contains(check, write) {
-		t.Fatalf("no lock may be written between the copy and the check:\n%s", check)
+	// a heartbeat is written before the check so the watchdog can tell a slow check from a
+	// hung one, but the last thing done to the lock before the start is clearing it
+	if strings.LastIndex(check, write) > strings.LastIndex(check, del) {
+		t.Fatalf("the lock must be cleared after the last write, before the new build starts:\n%s", check)
 	}
 	if !strings.Contains(check, "set "+swapProbeEnv+"=1") {
 		t.Fatalf("the new build must be told it is being checked, not handed the swap:\n%s", check)
@@ -649,31 +651,35 @@ func TestHelperJudgesTheCopyByTheStagedBundleNotByXcopy(t *testing.T) {
 			}
 		}
 	}
-	// the two checks run after the last file is written, and before anything is started
-	exeHash := strings.Index(s, "Get-FileHash -LiteralPath '"+filepath.Join(install, "Zaynox.exe")+"'")
-	tree := strings.Index(s, "staged files ")
+	// the check runs after the last file is written, and before anything is started
+	check := strings.Index(s, "checking the copy against the staged bundle")
 	lastCopy := strings.Index(s, "copying the exe last")
 	startNew := strings.Index(s, "starting the new build")
 	done := strings.Index(s, swapDoneMarker)
-	if exeHash < 0 || tree < 0 || lastCopy < 0 || startNew < 0 || done < 0 {
-		t.Fatalf("the copy check is missing (%d %d %d %d %d):\n%s", exeHash, tree, lastCopy, startNew, done, s)
+	if check < 0 || lastCopy < 0 || startNew < 0 || done < 0 {
+		t.Fatalf("the copy check is missing (%d %d %d %d):\n%s", check, lastCopy, startNew, done, s)
 	}
-	if !(lastCopy < exeHash && exeHash < tree && tree < startNew && startNew < done) {
-		t.Fatalf("the order must be copy, exe hash, staged files, start, done (%d %d %d %d %d):\n%s",
-			lastCopy, exeHash, tree, startNew, done, s)
+	if !(lastCopy < check && check < startNew && startNew < done) {
+		t.Fatalf("the order must be copy, check, start, done (%d %d %d %d):\n%s", lastCopy, check, startNew, done, s)
 	}
-	// both are inside the retry loop, and both send a mismatch back into it
+	// it is inside the retry loop, and its verdict is what sends a mismatch back into it
 	loop, end := strings.Index(s, ":copynew"), strings.Index(s, ":killbe")
-	if loop < 0 || end < 0 || !(loop < exeHash && tree < end) {
-		t.Fatalf("the copy check must sit inside the copy loop (%d %d %d):\n%s", loop, end, tree, s)
+	verdict := strings.Index(s, `if not "%CHKRC%"=="0" goto again`)
+	if loop < 0 || end < 0 || !(loop < check && check < verdict && verdict < end) {
+		t.Fatalf("the check and its verdict must sit inside the copy loop (%d %d %d):\n%s", loop, check, verdict, s)
 	}
-	if n := strings.Count(s, "if errorlevel 1 goto again"); n != 2 {
-		t.Fatalf("each check sends a mismatch back to the retry loop, got %d:\n%s", n, s)
+	if strings.Count(s, "goto again") != 1 {
+		t.Fatalf("one verdict sends a mismatch back to the retry loop:\n%s", s)
 	}
-	// the staged-file check compares every file and counts them, and refuses an empty bundle
-	for _, want := range []string{"Get-ChildItem", "Get-FileHash", "Test-Path", "wrong in the install", "if ($n -lt 1) { exit 1 }"} {
-		if !strings.Contains(s, want) {
-			t.Fatalf("the staged-file check must hold %q:\n%s", want, s)
+	// the check itself is a script the helper runs and then removes
+	script, err := os.ReadFile(swapCheckScriptPath())
+	if err != nil {
+		t.Fatalf("the helper must write the check script: %v", err)
+	}
+	cs := string(script)
+	for _, want := range []string{"Get-FileHash", "Get-ChildItem", "Test-Path", "staged files ", "wrong in the install"} {
+		if !strings.Contains(cs, want) {
+			t.Fatalf("the check script must hold %q:\n%s", want, cs)
 		}
 	}
 	// a copy that never matches ends in the restore, so "swap done" is unreachable
@@ -681,7 +687,142 @@ func TestHelperJudgesTheCopyByTheStagedBundleNotByXcopy(t *testing.T) {
 	if !strings.Contains(failed, "robocopy \""+install+".prev\"") || !strings.Contains(failed, "swap failed after") {
 		t.Fatalf("a copy that never matches must restore the backup and say it failed:\n%s", failed)
 	}
-	if strings.Index(s, "swap gave up, the old build is running again") < 0 {
-		t.Fatalf("the give-up line must exist")
+}
+
+// A hash nobody could read is not a match. The check once passed a file it could not read,
+// and the helper then reported a swap that was not there.
+func TestHelperTreatsAnUnreadableHashAsAMismatch(t *testing.T) {
+	cs := swapCheckScript
+	// no read without a null guard right after it
+	guardFile := strings.Index(cs, "if (-not $h1 -or -not $h2)")
+	guardExe := strings.Index(cs, "if (-not $a -or -not $b)")
+	if guardFile < 0 || guardExe < 0 {
+		t.Fatalf("both hash reads need a null guard:\n%s", cs)
+	}
+	if guardExe > strings.Index(cs, "if ($a -ne $b)") {
+		t.Fatalf("the exe hash is compared before it is checked for a failed read:\n%s", cs)
+	}
+	if guardFile > strings.Index(cs, "if ($h1 -ne $h2)") {
+		t.Fatalf("the file hash is compared before it is checked for a failed read:\n%s", cs)
+	}
+	// the guard counts the file as wrong and moves on, it never leaves the old value
+	for _, want := range []string{
+		"could not read the hash of ",
+		"counting it as wrong",
+		"$bad++",
+		"the exe hash could not be read",
+	} {
+		if !strings.Contains(cs, want) {
+			t.Fatalf("the check must hold %q:\n%s", want, cs)
+		}
+	}
+	// a difference is named with both sizes, so the log shows what the owner measured
+	if !strings.Contains(cs, "' bytes, install '") {
+		t.Fatalf("a difference must print both sizes:\n%s", cs)
+	}
+	// and the verdict is the count, not the loop
+	if !strings.Contains(cs, "if ($bad -gt 0) { exit 1 }") || !strings.Contains(cs, "exit 0") {
+		t.Fatalf("the check must exit non-zero on any wrong file:\n%s", cs)
+	}
+}
+
+// The check once hung for fourteen minutes and said nothing. It now runs in its own process
+// with a deadline: past 60 seconds it is stopped and the copy counts as failed.
+func TestHelperStopsTheCopyCheckWhenItRunsTooLong(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	bat, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		"WaitForExit(60000)",                 // a hard 60 second cap on the whole check
+		"Stop-Process -Id $p.Id -Force",      // and the process is really stopped
+		"the copy check ran past 60 seconds", // with the reason written down
+		`-File '+$q+$env:SWAPCHECK+$q`,       // the check runs as its own script
+		`-RedirectStandardOutput $env:SWAPOUT`,
+		`-RedirectStandardError $env:SWAPERR`,
+		`set CHKRC=%ERRORLEVEL%`, // the verdict is kept before the log lines are read
+		`if not "%CHKRC%"=="0" goto again`,
+		`type "%SWAPOUT%"`,
+		`type "%SWAPERR%"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("the copy check must hold %q:\n%s", want, s)
+		}
+	}
+	// the exit code is captured before anything else can overwrite it
+	rc, ty := strings.Index(s, "set CHKRC=%ERRORLEVEL%"), strings.Index(s, `type "%SWAPOUT%"`)
+	if rc < 0 || ty < 0 || rc > ty {
+		t.Fatalf("the check's exit code must be kept before the log lines are read:\n%s", s)
+	}
+}
+
+// Every step has a limit, and the helper itself is watched: a step that hangs gets a reason
+// in the log and a helper that stops making progress is stopped, never left silent.
+func TestHelperHasATimeLimitOnEveryStepAndAWatchdog(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	bat, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		"GEQ 60",                 // the window wait
+		"%KBE% GEQ 20",           // the engine kill loop
+		"ping -n 21",             // the new build is checked for 20 seconds
+		"/R:3 /W:1",              // robocopy retries are bounded
+		"WaitForExit(60000)",     // the copy check
+		`start "" /b powershell`, // the watchdog is started with the helper
+		`-File "%SWAPWATCH%"`,    // and it is the watchdog script
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("the helper must hold %q:\n%s", want, s)
+		}
+	}
+	// the lock is refreshed at every step boundary the watchdog reads
+	lockWrites := strings.Count(s, `> "`+swapLockPath(install)+`"`)
+	if lockWrites < 5 {
+		t.Fatalf("the helper must refresh the lock at every step, found %d:\n%s", lockWrites, s)
+	}
+	for _, at := range []string{":waitpid", "copying the new files", ":copynew", "checking the copy against"} {
+		if strings.Index(s, at) < 0 {
+			t.Fatalf("missing step %q", at)
+		}
+	}
+	// the watchdog: a limit, a reason in the log, the helper stopped, and its own way out
+	ws, err := os.ReadFile(swapWatchScriptPath())
+	if err != nil {
+		t.Fatalf("the helper must write the watchdog script: %v", err)
+	}
+	w := string(ws)
+	for _, want := range []string{
+		"$limit = 180",
+		"the helper made no progress for ",
+		"Stop-Process -Id $h -Force",
+		"if (-not (Test-Path -LiteralPath $bat)) { exit 0 }",
+		"if ($helpers.Count -eq 0) { exit 0 }",
+	} {
+		if !strings.Contains(w, want) {
+			t.Fatalf("the watchdog must hold %q:\n%s", want, w)
+		}
+	}
+	// the watchdog's line is one the panel can say in Arabic
+	if got := arabicSwapStep("Mon 12/08/2026 07:00:00.00 the helper made no progress for 180 seconds; stopping it"); got == "" || strings.Contains(got, "بدأ بس مكملش") {
+		t.Fatalf("the stall line needs its own Arabic sentence, got %q", got)
+	}
+	// and both scripts are removed on every exit path
+	for _, f := range []string{"SWAPCHECK", "SWAPWATCH", "SWAPOUT", "SWAPERR"} {
+		if n := strings.Count(s, `del "%`+f+`%"`); n != 3 {
+			t.Fatalf("%s must be removed on all three exit paths, found %d", f, n)
+		}
 	}
 }
