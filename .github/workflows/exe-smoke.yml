@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '48037560494'
+      SMOKE_RUN_ID: '48049876092'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -415,11 +415,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 75
     env:
-      SMOKE_RUN_ID: '48037560494'
+      SMOKE_RUN_ID: '48049876092'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-93'
-      TESTVER: 'native-win-93-test'
+      ORIGVER: 'native-win-94'
+      TESTVER: 'native-win-94-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -788,9 +788,12 @@ jobs:
             $logText = if (Test-Path $swapLog) { Get-Content $swapLog -Raw } else { '' }
             if ($logText -notmatch 'copy attempt 1 did not match the staged bundle, errorlevel') { throw "the swap log has no 'copy attempt 1 did not match the staged bundle, errorlevel' line" }
             if ($logText -notmatch 'swap failed after 6 tries') { throw "the swap log has no 'swap failed after 6 tries' line" }
-            if ($logText -notmatch 'swap gave up, the old build is running again') { throw "the swap log has no 'swap gave up, the old build is running again' line" }
+            if ($logText -notmatch 'putting the backup back after a failed copy') { throw "the swap log has no 'putting the backup back after a failed copy' line" }
+            if ($logText -notmatch 'restoring the backup from') { throw "the swap log has no 'restoring the backup from' line" }
+            if ($logText -notmatch 'the backup is back in place, checked against \.prev') { throw 'the swap log does not say the restore was checked against .prev' }
+            if ($logText -notmatch 'the old build is running again') { throw "the swap log has no 'the old build is running again' line" }
             if ($logText -match 'swap done') { throw "the swap log says 'swap done' over a locked file" }
-            "CASE3 LINES OK: copy attempt 1 did not match the staged bundle, swap failed after 6 tries, swap gave up, no swap done"
+            "CASE3 LINES OK: copy attempt 1 did not match the staged bundle, swap failed after 6 tries, putting the backup back, restoring the backup from, the backup is back in place, the old build is running again, no swap done"
             if (-not (Test-Path $prevDir)) { throw "no .prev backup after a failed swap" }
             $alive3 = ""
             $vDeadline = (Get-Date).AddSeconds(120)
