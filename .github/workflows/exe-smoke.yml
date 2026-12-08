@@ -476,6 +476,17 @@ jobs:
           $stateFile = Join-Path $env:COMPANYAPP_HOME 'data\state.json'
           $env:COMPANYAPP_PORT = '8899'
 
+          # This bundle is a real native build: it always auto-installs a newer release
+          # (a saved auto=false is ignored on purpose in loadUpdateCfg), and the swap helper
+          # clears the lock before it starts the new build to check it. So the moment a real
+          # native-win-N is published, the test build updates itself in the middle of case 1,
+          # a second helper starts on the same folder and the install ends up dead.
+          # The cases test the swap, not the update source: point the app's updater at a
+          # closed port so its check cannot reach GitHub, and let the staged bundle do the work.
+          $env:HTTP_PROXY = 'http://127.0.0.1:9'
+          $env:HTTPS_PROXY = 'http://127.0.0.1:9'
+          $env:NO_PROXY = '127.0.0.1,localhost'
+
           function GetVersion {
             foreach ($p in @(8899) + (8787..8800)) {
               try { $r = Invoke-RestMethod -Uri "http://127.0.0.1:$p/api/version" -TimeoutSec 2; if ($r.version) { return [string]$r.version } } catch { }
@@ -638,6 +649,12 @@ jobs:
             try { $fs.Dispose() } catch { }
             StopAll
           }
+          # one case, one helper: a second one means something else started a swap on this
+          # folder while the first was still checking the build it had just started.
+          $helpers = @(Select-String -Path $swapLog -Pattern 'swap helper started' -SimpleMatch -ErrorAction SilentlyContinue).Count
+          "CASE1: swap helpers started = $helpers"
+          if ($helpers -ne 1) { throw "case 1 ran $helpers swap helpers: the build updated itself mid-case" }
+
           # CASE 2, the owner's real situation: a staged bundle next to a clean install with
           # no recorded handoff. Today the app never looks at it; this prints what actually
           # happens so the gap is measured, not assumed.
