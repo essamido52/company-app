@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '47963407960'
+      SMOKE_RUN_ID: '47971918850'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -415,11 +415,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      SMOKE_RUN_ID: '47963407960'
+      SMOKE_RUN_ID: '47971918850'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-85'
-      TESTVER: 'native-win-85-test'
+      ORIGVER: 'native-win-86'
+      TESTVER: 'native-win-86-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -563,6 +563,14 @@ jobs:
                 }
               }
             } else { "    no swap log yet" }
+            $panel = Join-Path $env:COMPANYAPP_HOME 'data\state.json'
+            if (Test-Path $panel) {
+              $pj = Get-Content $panel -Raw | ConvertFrom-Json
+              "    panel last_apply at this sample: $($pj.last_apply)"
+            } else { "    no state.json for the panel yet" }
+            $natNow = Join-Path $installDir 'zaynox-native.log'
+            if (-not (Test-Path $natNow)) { $natNow = Join-Path $env:TEMP 'zaynox-native.log' }
+            if (Test-Path $natNow) { "    native log tail: $((Get-Content $natNow -Tail 3) -join ' | ')" } else { "    no native log at $natNow" }
           }
 
           $case1 = ""
@@ -575,6 +583,16 @@ jobs:
             "=== update.log ==="
             $upd = Join-Path $env:COMPANYAPP_HOME 'data\logs\update.log'
             if (Test-Path $upd) { Get-Content $upd } else { "no update log at $upd" }
+            $nat = Join-Path $installDir 'zaynox-native.log'
+            if (-not (Test-Path $nat)) { $nat = Join-Path $env:TEMP 'zaynox-native.log' }
+            "=== zaynox-native.log ($nat) ==="
+            if (Test-Path $nat) {
+              Get-Content $nat
+              Copy-Item -Force $nat (Join-Path $install 'Zaynox-native.log')
+              $exitLine = @(Select-String -Path $nat -Pattern 'exiting for the swap, window pid (\d+)')
+              "=== native exit-for-swap lines: $($exitLine.Count) ==="
+              $exitLine | ForEach-Object { "    $($_.Line.Trim())" }
+            } else { "no native log at $nat" }
             "=== staging still there: $(Test-Path $staging), prev: $(Test-Path $prevDir) ==="
             # the helper's location moved: older builds wrote it beside the folder,
             # the current one writes it inside the install folder
@@ -660,6 +678,10 @@ jobs:
           if (Test-Path $stateFile) { Get-Content $stateFile } else { "no state file at $stateFile" }
           "=== CASE2 update.log ==="
           if (Test-Path $upd) { Get-Content $upd; Copy-Item -Force $upd (Join-Path $install 'Zaynox-update2.log') } else { "no update log at $upd" }
+          $nat2 = Join-Path $installDir 'zaynox-native.log'
+          if (-not (Test-Path $nat2)) { $nat2 = Join-Path $env:TEMP 'zaynox-native.log' }
+          "=== CASE2 zaynox-native.log ($nat2) ==="
+          if (Test-Path $nat2) { Get-Content $nat2; Copy-Item -Force $nat2 (Join-Path $install 'Zaynox-native2.log') } else { "no native log at $nat2" }
           if ($case1) { throw "case 1 did not pass: $case1" }
           StopAll
 
@@ -675,4 +697,6 @@ jobs:
             C:\zay test\Zaynox-swap-10.log
             C:\zay test\Zaynox-swap-30.log
             C:\zay test\Zaynox-swap-60.log
+            C:\zay test\Zaynox-native.log
+            C:\zay test\Zaynox-native2.log
           if-no-files-found: warn
