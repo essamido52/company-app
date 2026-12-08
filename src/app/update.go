@@ -2041,6 +2041,47 @@ func arabicSwapStep(line string) string {
 	return "المساعد بدأ بس مكملش"
 }
 
+// swapHelperGrace is the helper's own window (60 seconds) plus a margin. Before it, a log
+// with no outcome line means "still working", not "failed": the app once told the owner the
+// swap failed while the helper was still legitimately waiting.
+var swapHelperGrace = 90 * time.Second
+
+// afterFn schedules the later verdict checks; replaceable in tests.
+var afterFn = time.AfterFunc
+
+type swapVerdict int
+
+const (
+	swapStillWorking swapVerdict = iota
+	swapFinished
+	swapFailed
+)
+
+// swapLogVerdict reads the helper's own outcome from the last line of its log instead of
+// guessing it from the clock. A log with no outcome line yet is not a failure.
+func swapLogVerdict(last string) swapVerdict {
+	switch {
+	case strings.Contains(last, swapDoneMarker):
+		return swapFinished
+	case strings.Contains(last, swapNeedsManualMarker):
+		return swapFailed
+	case strings.Contains(last, "swap failed"), strings.Contains(last, "swap gave up"):
+		return swapFailed
+	}
+	return swapStillWorking
+}
+
+// recheckSwapVerdict asks again in a little while, so a helper that is still working gets
+// its own verdict shown when it lands. It stops by itself: six checks, then whatever the
+// log says is the answer.
+func (g *Gateway) recheckSwapVerdict() {
+	if g.swapRechecks >= 6 {
+		return
+	}
+	g.swapRechecks++
+	afterFn(15*time.Second, func() { g.surfaceSwapFailure() })
+}
+
 // surfaceSwapFailure reports a swap that failed on a previous run. This is the case the
 // owner actually hit: the app came back on the old version, the screen said a new version
 // exists, nothing installed, and the only trace was a log file next to the install folder.
@@ -2070,6 +2111,22 @@ func (g *Gateway) surfaceSwapFailure() {
 	if mb, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(mb)) == last {
 		return
 	}
+	// no outcome line yet: the helper is still at work, or it died before writing one.
+	// Only the second case is a failure, and only after its own window has passed.
+	if swapLogVerdict(last) == swapStillWorking {
+		dir := nativeInstallDir(exe)
+		if swapHelperRunning(dir, g.now()) {
+			g.updateLog("swap helper is still at work; no verdict yet (last step: " + last + ")")
+			g.recheckSwapVerdict()
+			return
+		}
+		if fi, err := os.Stat(p); err == nil && g.now().Sub(fi.ModTime()) < swapHelperGrace {
+			g.updateLog("the swap log is " + g.now().Sub(fi.ModTime()).Round(time.Second).String() +
+				" old and has no verdict yet")
+			g.recheckSwapVerdict()
+			return
+		}
+	}
 	// The running build was confirmed installed on this start (reconcileInstall). An old
 	// failure line in this log must not put the panel back to "the update failed".
 	g.mu.Lock()
@@ -2086,7 +2143,7 @@ func (g *Gateway) surfaceSwapFailure() {
 	// A helper that finished leaves the success line as its last entry and then deletes
 	// itself, which makes cmd exit non-zero. That ending is success: archive it and say
 	// nothing, so a completed swap is never reported to the owner as a failed install.
-	if strings.Contains(last, swapDoneMarker) {
+	if swapLogVerdict(last) == swapFinished {
 		if err := os.Rename(p, p+".1"); err != nil {
 			g.updateLog("could not archive the swap log: " + err.Error())
 		}

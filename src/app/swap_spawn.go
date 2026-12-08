@@ -21,15 +21,16 @@ type swapStartAttempt struct {
 	name  string
 }
 
-// swapStartAttempts is the order the helper is started in: the strongest first (out of the
-// job object, so a job kill cannot reach it), then the same without breakaway for a job
-// that forbids it, then the same once more because a transient refusal (an antivirus
+// swapStartAttempts is the order the helper is started in: the plain form first, because a
+// job object that forbids breakaway refuses the call outright and writes an error line on
+// every single start on those machines. Breakaway is still tried second, for the machines
+// that allow it, and the plain form once more because a transient refusal (an antivirus
 // holding the image for a moment) usually clears on the next call.
 func swapStartAttempts() []swapStartAttempt {
 	base := uint32(swapFlagDetachedProcess | swapFlagNewProcessGroup)
 	return []swapStartAttempt{
-		{base | swapFlagBreakawayFromJob, "detached+new group+breakaway"},
 		{base, "detached+new group"},
+		{base | swapFlagBreakawayFromJob, "detached+new group+breakaway"},
 		{base, "detached+new group, second try"},
 	}
 }

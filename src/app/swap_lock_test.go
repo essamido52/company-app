@@ -259,11 +259,13 @@ func TestSwapSpawnChainTriesEveryFlagSetAndRecordsEachRefusal(t *testing.T) {
 	if len(tried) != 3 {
 		t.Fatalf("the helper must be started three ways before giving up, tried %d", len(tried))
 	}
-	if tried[0]&swapFlagBreakawayFromJob == 0 {
-		t.Fatalf("the first try must be the one that leaves the job object")
+	// a job that forbids breakaway refuses the call, so the plain form goes first: with
+	// breakaway first, every single start wrote an error line before the one that worked
+	if tried[0]&swapFlagBreakawayFromJob != 0 {
+		t.Fatalf("the plain start must come first, got 0x%x", tried[0])
 	}
-	if tried[1]&swapFlagBreakawayFromJob != 0 || tried[2]&swapFlagBreakawayFromJob != 0 {
-		t.Fatalf("a job that forbids breakaway needs a try without it: %v", tried)
+	if tried[1]&swapFlagBreakawayFromJob == 0 {
+		t.Fatalf("breakaway must still be tried on the machines that allow it: %v", tried)
 	}
 	for _, f := range tried {
 		if f&swapFlagDetachedProcess == 0 || f&swapFlagNewProcessGroup == 0 {
@@ -409,5 +411,77 @@ func TestHelperWaitsOnlyForTheWindowThenStopsTheEngine(t *testing.T) {
 	rest := strings.Join(lines[gone:], "\n")
 	if !strings.Contains(rest, "engine still running") || !strings.Contains(rest, "taskkill /PID") {
 		t.Fatalf("a live engine must be stopped after the window:\n%s", rest)
+	}
+}
+
+// The app once told the owner the swap failed while the helper was still legitimately
+// waiting for the window. The verdict now comes from the helper's own log, and only after
+// its window (60s) plus a margin.
+func TestSwapVerdictWaitsForTheHelperAndReadsItsLog(t *testing.T) {
+	install, _, g, _, _ := swapRig(t)
+	exe := filepath.Join(install, "Zaynox.exe")
+	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldExe := exePathFn
+	exePathFn = func() (string, error) { return exe, nil }
+	t.Cleanup(func() { exePathFn = oldExe })
+
+	rechecks := 0
+	oldAfter := afterFn
+	afterFn = func(d time.Duration, f func()) *time.Timer {
+		rechecks++
+		return time.NewTimer(time.Hour)
+	}
+	t.Cleanup(func() { afterFn = oldAfter })
+
+	logPath := swapLogPath(install)
+	waiting := "Mon 12/08/2026 04:00:00.00 swap helper started\r\n" +
+		"Mon 12/08/2026 04:00:00.10 waiting for the window to exit (window pid 1, engine pid 2)\r\n"
+	if err := os.WriteFile(logPath, []byte(waiting), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// a helper at work holds a fresh lock: no verdict, nothing said on screen
+	os.WriteFile(swapLockPath(install), []byte("2 Mon 12/08/2026 04:00:10"), 0o644)
+	g.surfaceSwapFailure()
+	g.mu.Lock()
+	st := g.updState
+	g.mu.Unlock()
+	if st != "" {
+		t.Fatalf("a helper that is still waiting must not be reported as a failure: %q", st)
+	}
+	if rechecks == 0 {
+		t.Fatalf("the verdict must be asked for again instead of guessed now")
+	}
+	log, _ := os.ReadFile(filepath.Join(g.P.Logs(), "update.log"))
+	if !strings.Contains(string(log), "still at work") {
+		t.Fatalf("the log must say the helper is still at work: %s", log)
+	}
+
+	// the helper is gone and its log is older than its own window: now it is a failure
+	os.Remove(swapLockPath(install))
+	old := time.Now().Add(-5 * time.Minute)
+	os.Chtimes(logPath, old, old)
+	g.surfaceSwapFailure()
+	g.mu.Lock()
+	st = g.updState
+	g.mu.Unlock()
+	if !strings.Contains(st, "التحديث اللي فات مكملش") {
+		t.Fatalf("a helper that died without a verdict must be reported: %q", st)
+	}
+
+	// a log whose last line is the helper's own verdict is read, not guessed
+	g.setUpdateState("")
+	os.WriteFile(logPath, []byte(waiting+swapDoneMarker+" 66\r\n"), 0o644)
+	os.Chtimes(logPath, old, old)
+	g.surfaceSwapFailure()
+	g.mu.Lock()
+	st = g.updState
+	g.mu.Unlock()
+	if st != "" {
+		t.Fatalf("a finished swap must never be reported as a failure: %q", st)
+	}
+	if _, err := os.Stat(logPath + ".1"); err != nil {
+		t.Fatalf("a finished swap archives its log: %v", err)
 	}
 }

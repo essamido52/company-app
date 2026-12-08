@@ -162,6 +162,10 @@ func TestFailureModeSwapHelperFailureIsPlain(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte("moving the install to .prev\r\nmove failed: access denied\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// a log from a previous run: the helper's own window (60s) plus the margin has passed,
+	// so its silence is a verdict and not "still working"
+	aged := time.Now().Add(-5 * time.Minute)
+	os.Chtimes(logPath, aged, aged)
 	g.surfaceSwapFailure()
 	g.mu.Lock()
 	st := g.updState

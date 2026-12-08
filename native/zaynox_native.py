@@ -619,6 +619,84 @@ def shutdown_backend():
         logline("kill install backends on exit failed: " + str(e))
 
 
+HARD_EXIT = os._exit
+
+
+def install_dir():
+    """مجلد التثبيت اللي فيه Zaynox.exe (أو مجلد الملف ده وقت التطوير)."""
+    try:
+        return (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+                else os.path.dirname(os.path.abspath(__file__)))
+    except Exception:
+        return ""
+
+
+def swap_lock_path():
+    d = install_dir()
+    return (d + "-swap.lock") if d else ""
+
+
+def swap_handed_off(max_age=120.0):
+    """مساعد التبديل بيشتغل دلوقتي: قفل التبديل موجود وحديث.
+
+    القفل بيتجدّد كل 10 ثواني طول ما المساعد مستني أو بينسخ، فقفل حديث = شغل حقيقي.
+    """
+    p = swap_lock_path()
+    if not p:
+        return False
+    try:
+        return (time.time() - os.path.getmtime(p)) < max_age
+    except OSError:
+        return False
+
+
+def swap_helper_alive():
+    """المساعد عايش فعلًا: cmd.exe شغال على Zaynox-swap.bat.
+
+    قفل حديث لوحده مش دليل: مساعد فشل إنه يتشغّل بيسيب قفل وراه، ولو النافذة
+    خرجت على القفل ده تختفي من غير تحديث ومن غير أي رسالة — أسوأ من أي فشل.
+    فبنسأل ويندوز عن العملية نفسها.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        ps = ("$ErrorActionPreference='SilentlyContinue'; $n=0; "
+              "foreach ($x in @(Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\")) "
+              "{ if ($x.CommandLine -like '*Zaynox-swap.bat*') { $n++ } }; $n")
+        out = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
+                              "-Command", ps], capture_output=True, text=True, timeout=20)
+        return int((out.stdout or "0").strip() or "0") > 0
+    except Exception as e:
+        logline("helper liveness check failed: " + str(e))
+        return False
+
+
+def swap_stalled_text():
+    """قفل تبديل موجود ومفيش مساعد حي: التبديل واقف، والبرنامج لازم يفضل شغال."""
+    return ("المحرك قفل بس مساعد التبديل مش شغال — التبديل وقف، والنسخة الحالية شغالة زي ما هي. "
+            "دوس «تحقق من التحديث» وجرّب تاني.")
+
+
+def exit_for_swap():
+    """خروج فعلي للعملية عند تسليم التبديل، مش إخفاء للنافذة.
+
+    المساعد بيستنى pid النافذة ده يقفل قبل ما يلمس أي ملف. النافذة كانت بتقفل
+    نفسها بالعرض وتفضل العملية عايشة (thread خلفي مش daemon)، فالمساعد يستنى
+    60 ثانية ويخرج من غير ما يلمس حاجة والتبديل ما يحصلش أبدًا. هنا بنسجّل السطر
+    وبعدين بنخرج خروج صريح للعملية كلها.
+    """
+    logline("exiting for the swap, window pid " + str(os.getpid()))
+    # logline بتفتح الملف وتقفله، فالسطر مكتوب على القرص خلاص. الباقي مخرجات
+    # الكونسول بس، وبنفلشها عشان مفيش حاجة تضيع.
+    for f in (sys.stdout, sys.stderr):
+        try:
+            if f is not None:
+                f.flush()
+        except Exception:
+            pass
+    HARD_EXIT(0)
+
+
 def install_version():
     """النسخة المكتوبة في مجلد التثبيت.
 
@@ -7295,6 +7373,20 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
         r = api("/api/update/apply", {}, timeout=15)
         if r is None or r.get("error"):
+            # مفيش رد مش معناه فشل: المحرك بيسلّم التبديل للمساعد وبعدين يقفل نفسه،
+            # فالرد بيقطع. لو المساعد شغال، دي تسليمة والدور على النافذة تقفل.
+            if swap_handed_off() and swap_helper_alive():
+                self.sett.updState.setText("بيتم التبديل — البرنامج هيقفل ويرجع يفتح")
+                QApplication.processEvents()
+                exit_for_swap()
+                return
+            if swap_handed_off():
+                # قفل وراه ومفيش مساعد: الخروج هنا كان هيخفي البرنامج من غير
+                # تحديث ومن غير رسالة. بنقول الحقيقة ونفضل شغالين.
+                logline("swap lock is fresh but no swap helper is running")
+                self.sett.updState.setText(swap_stalled_text())
+                self.sett._sticky = swap_stalled_text()
+                return
             self.sett.updState.setText("خطأ: " + str((r or {}).get("error", "مفيش رد")))
         else:
             self.sett.updState.setText(str(r.get("ok", "بدأ")))
@@ -7510,6 +7602,21 @@ class MainWindow(QMainWindow):
         online = v is not None
         version = (v or {}).get("version", "")
         self.backend_state = "online" if online else "offline"
+        # المحرك بيموت لما يسلّم التبديل (وكمان في التحديث التلقائي اللي مش النافذة
+        # اللي طلبته). المساعد مستني النافذة تقفل، فلو فيه قفل تبديل حديث النافذة
+        # بتخرج خروج حقيقي بدل ما تفضل عايشة والتبديل يفشل بعد 60 ثانية.
+        if not online and swap_handed_off():
+            if swap_helper_alive():
+                exit_for_swap()
+                return
+            # القفل موجود والمساعد مش عايش: مفيش خروج. مرة واحدة بس على الشاشة.
+            if not getattr(self, "_swapStalledSaid", False):
+                self._swapStalledSaid = True
+                logline("swap lock is fresh but no swap helper is running")
+                try:
+                    self.sett.updMsg.setText(swap_stalled_text())
+                except Exception:
+                    pass
         self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
         self.home.render(projects, online, version)
         # 37: مستخدم جديد على حساب فاضي لازم يشوف «الموديلات» من غير ما يعرف إن
