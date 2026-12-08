@@ -68,7 +68,24 @@ func (g *Gateway) runPreflight(project string) (steps []preflightStep, ready boo
 		Page: "plan",
 	})
 
-	// 5) the project folder can actually be written (an antivirus or a read-only folder
+	// 5) the verification tool the gates need is installed. Without it the build and the
+	// tests never run, and a run that accepts code it never built is the worst failure
+	// this program can make. The program installs Go itself; this step shows the truth.
+	srcs := dirSourceFiles(dir)
+	miss := MissingTools(dir, srcs)
+	toolWhy := ""
+	switch {
+	case len(miss) > 0:
+		toolWhy = "أداة التحقق مش منصبة: " + strings.Join(miss, "، ") + "، فمفيش كود هيتحسب متحقق منه"
+	}
+	steps = append(steps, preflightStep{
+		Key: "tool", OK: len(miss) == 0, What: "أداة التحقق منصبة (Go)",
+		Why:  toolWhy,
+		Fix:  "البرنامج بينزّل نسخة Go الرسمية لوحده في مجلده أول تشغيل؛ لو التنزيل فشل نزّلها من go.dev وبعدين شغّل تاني",
+		Page: "dash",
+	})
+
+	// 6) the project folder can actually be written (an antivirus or a read-only folder
 	// stops the first run halfway, and the reason looked like a model failure)
 	folderOK := false
 	if err := os.MkdirAll(dir, 0o755); err == nil {

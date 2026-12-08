@@ -1034,6 +1034,25 @@ class MiniWindow(QWidget):
             self.ask.setFocus()
 
 
+def keep_status(page, attr, text=None):
+    """سطر حالة بيفضل ظاهر بعد أي إعادة رسم.
+
+    النص بيتخزن على كائن الصفحة نفسها (مش على اللابل)، وrender بيرجّعه، فأي
+    إعادة بناء للكارت بعد الرد مابتشيلش الرسالة. الكتابة على اللابل لوحده كانت
+    بتضيع لما الصفحة تترسم تاني (زي skLbl قبل كده).
+    """
+    store = getattr(page, "_statusBy", None)
+    if store is None:
+        store = {}
+        page._statusBy = store
+    if text is not None:
+        store[attr] = text
+    txt = store.get(attr, "")
+    lbl = getattr(page, attr, None)
+    if lbl is not None and txt:
+        lbl.setText(txt)
+
+
 class UiCall(QObject):
     """بينفّذ دالة على خيط الواجهة من خيط عامل.
 
@@ -6781,10 +6800,11 @@ class MainWindow(QMainWindow):
                 m = "اتوافق عليها ✓"
             self._last_refresh_sig = None
             self.refresh()
-            self.spec.actMsg.setText(m)
+            keep_status(self.spec, "actMsg", self._stamp(m))
 
         self._bg_run(work, done, btns=(getattr(self.spec, "approveBtn", None),),
-                     busy="بوافق على المواصفات…", say=self.spec.actMsg.setText)
+                     busy="بوافق على المواصفات…",
+                     say=lambda t: keep_status(self.spec, "actMsg", t))
 
     def spec_plan(self):
         if not self.current_project:
@@ -6793,7 +6813,7 @@ class MainWindow(QMainWindow):
         proj = self.current_project
         self._bg_run(lambda: api("/api/plan/generate", {"Project": proj}, timeout=280),
                      self._spec_plan_done, busy="بولّد الخطة… النافذة شغالة",
-                     say=self.spec.actMsg.setText)
+                     say=lambda t: keep_status(self.spec, "actMsg", t))
 
     def _spec_plan_done(self, r):
         if not r or r.get("error"):
@@ -6828,9 +6848,10 @@ class MainWindow(QMainWindow):
                 m = "فشل: " + str((r or {}).get("error", "مفيش رد"))
             self._last_refresh_sig = None
             self.refresh()
-            self.models.addMsg.setText(m)
+            keep_status(self.models, "addMsg", self._stamp(m))
 
-        self._bg_run(work, done, busy="بربط الحساب…", say=self.models.addMsg.setText)
+        self._bg_run(work, done, busy="بربط الحساب…",
+                     say=lambda t: keep_status(self.models, "addMsg", t))
 
     def discover_free(self):
         self.models.addMsg.setText("بيكتشف الموديلات المجانية من OpenRouter…")
@@ -7027,12 +7048,13 @@ class MainWindow(QMainWindow):
 
         def done(r):
             if r and (r.get("ok") or r.get("commit")):
-                self.ops.ghLbl.setText("اتصدّر ✓ " + str(r.get("commit") or "")[:40])
+                keep_status(self.ops, "ghLbl", self._stamp("اتصدّر ✓ " + str(r.get("commit") or "")[:40]))
             else:
-                self.ops.ghLbl.setText("التصدير فشل: " + str((r or {}).get("error", ""))[:120])
+                keep_status(self.ops, "ghLbl", self._stamp("التصدير فشل: " + str((r or {}).get("error", ""))[:120]))
 
         self._bg_run(work, done, btns=(getattr(self.ops, "ghExportBtn", None),),
-                     busy="بصدّر لـ GitHub…", say=self.ops.ghLbl.setText)
+                     busy="بصدّر لـ GitHub…",
+                     say=lambda t: keep_status(self.ops, "ghLbl", t))
 
     def _sk_say(self, msg):
         """رسالة الاستيراد في المكان اللي المستخدم (والفحص) بيشوفه: جانب الزرار.
@@ -7041,9 +7063,9 @@ class MainWindow(QMainWindow):
         على الشاشة تحت بعض."""
         wdg = getattr(self.ops, "skMsg", None)
         if wdg is not None:
-            wdg.setText(msg)
             wdg.show()
         self.ops._skMsg = msg
+        keep_status(self.ops, "skMsg", msg)
 
     def skills_import(self, repo):
         if not repo:
@@ -7064,6 +7086,15 @@ class MainWindow(QMainWindow):
         """جسر لخيط الواجهة: أي نتيجة بترجع من خيط عامل بتتكتب من هنا بس."""
         if not hasattr(self, "_uicall"):
             self._uicall = UiCall()
+
+    def _stamp(self, msg):
+        """وقت المحاولة في آخر سطر الحالة.
+
+        الدوسة التانية بتطلع نفس النص بالظبط، فالشاشة مابتتغيّرش والزرار بيبان
+        كأنه ماعملش حاجة. الوقت بيخلي كل دوسة تبان، وبيقول الحقيقة: امتى حصلت.
+        """
+        # الميلي ثانية مقصودة: نفس العملية مرتين في نفس الثانية لازم تبان برضه
+        return str(msg) + " · " + time.strftime("%H:%M:%S") + ".%03d" % int(time.time() * 1000 % 1000)
 
     def _bg_run(self, work, done, btns=(), busy=None, say=None):
         """شغل ممكن ياخد وقت من غير ما يجمّد النافذة.
@@ -7140,7 +7171,7 @@ class MainWindow(QMainWindow):
             self.refresh_skills()
         finally:
             self._sk_busy(False)
-        self._sk_say(msg)
+        self._sk_say(self._stamp(msg))
 
     def save_gateway_key(self, key):
         if not key:
@@ -7323,9 +7354,10 @@ class MainWindow(QMainWindow):
                     why = api_fail_text("/api/rules/set") if r is None else "البرنامج رفض الحفظ من غير نص سبب في الرد"
                 m = why if why.startswith("فشل") else "فشل الحفظ: " + why
             self.refresh()
-            self.rules.msg.setText(m)
+            keep_status(self.rules, "msg", self._stamp(m))
 
-        self._bg_run(work, done, busy="بحفظ القواعد…", say=self.rules.msg.setText)
+        self._bg_run(work, done, busy="بحفظ القواعد…",
+                     say=lambda t: keep_status(self.rules, "msg", t))
 
     def gen_plan(self):
         """توليد الخطة من صفحة الخطة نفسها، في خيط، والحالة بتظهر على طول."""
@@ -7459,7 +7491,7 @@ class MainWindow(QMainWindow):
         # الأثر الأول فورًا: الزرار بيتقفل والسطر بيقول «بضغط…» قبل أي شغل،
         # والشغل نفسه على خيط تاني فالنافذة مابتعلّقش لثواني.
         self.res._stickyMsg = busy
-        self.res.msg.setText(busy)
+        keep_status(self.res, "msg", busy)
         btn = getattr(self.res, "packBtn", None)
         if btn is not None:
             btn.setEnabled(False)
@@ -7499,8 +7531,7 @@ class MainWindow(QMainWindow):
             btn.setEnabled(True)
         self.res._stickyMsg = msg
         self.refresh()
-        self.res.msg.setText(msg)
-        self.res._stickyMsg = msg
+        keep_status(self.res, "msg", msg)
 
     def store_export(self):
         r = api("/api/store/export", {}, timeout=60)
@@ -7538,8 +7569,7 @@ class MainWindow(QMainWindow):
 
     def upd_save(self, repo, auto):
         # الأثر الأول فورًا: سطر الحالة بيقول «بفحص…» قبل أي نداء، والفحص على خيط
-        self.sett.updMsg.setText("بحفظ وبفحص التحديث… النافذة شغالة")
-        self.sett._sticky = self.sett.updMsg.text()
+        keep_status(self.sett, "updMsg", "بحفظ وبفحص التحديث… النافذة شغالة")
 
         def work():
             return api("/api/update/check", {"repo": repo, "auto": auto}, timeout=60)
@@ -7558,11 +7588,11 @@ class MainWindow(QMainWindow):
                 m = "إنت على آخر نسخة (" + str(info.get("current", "")) + ")"
             # النص بعد إعادة الرسم: الكتابة قبله بتمسحها الصفحة الجديدة
             self.refresh()
-            self.sett.updMsg.setText(m)
-            self.sett._sticky = m
+            keep_status(self.sett, "updMsg", self._stamp(m))
 
         self._bg_run(work, done, btns=(getattr(self.sett, "saveBtn", None),),
-                     busy="بحفظ وبفحص التحديث… النافذة شغالة", say=self.sett.updMsg.setText)
+                     busy="بحفظ وبفحص التحديث… النافذة شغالة",
+                     say=lambda t: keep_status(self.sett, "updMsg", t))
 
     def upd_apply(self):
         if swap_probe_active():
@@ -7644,12 +7674,12 @@ class MainWindow(QMainWindow):
 
         def done(r):
             self.refresh()
-            if msg is not None:
-                msg.setText("الفحص خلص" if not (r or {}).get("error") else "الفحص فشل: " + str(r.get("error"))[:80])
+            keep_status(self.models, "addMsg", self._stamp(
+                "الفحص خلص" if not (r or {}).get("error") else "الفحص فشل: " + str(r.get("error"))[:80]))
 
         self._bg_run(lambda: api("/api/models/probe", {}, timeout=30), done, btns=(btn,),
                      busy="بفحص الموديلات… النافذة شغالة",
-                     say=(msg.setText if msg is not None else None))
+                     say=lambda t: keep_status(self.models, "addMsg", t))
 
     def run_action(self, action):
         # 70: الأمر كان بيسكت لما ينجح، فالزرار يبان كأنه مابيعملش حاجة
@@ -7920,6 +7950,11 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self.owner.render(api("/api/owner/status") or {})
+        # سطر الحالة بيرجع بعد أي إعادة رسم: النص مخزّن على الصفحة مش على اللابل
+        for _pg, _attr in ((self.rules, "msg"), (self.spec, "actMsg"), (self.models, "addMsg"),
+                           (self.sett, "updMsg"), (self.ops, "ghLbl"), (self.ops, "skMsg"),
+                           (self.res, "msg")):
+            keep_status(_pg, _attr)
 
 
 def main():

@@ -49,6 +49,8 @@ func randomToken() string {
 }
 
 func newGateway(root string) (*Gateway, error) {
+	// the program keeps the verification tools it installs itself in its own folder
+	ToolDir = filepath.Join(root, "tools")
 	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}, dropped: map[string]bool{}}
 	g.ownerToken = randomToken()
 	// The update source is pinned in a real build. Only a test harness that starts

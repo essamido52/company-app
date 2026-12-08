@@ -179,12 +179,13 @@ func gateEmptyFuncs(files []srcFile) GateResult {
 }
 
 func run(dir string, timeout time.Duration, name string, args ...string) (string, error, bool) {
-	if _, err := exec.LookPath(name); err != nil {
+	bin, ok := toolPath(name) // the program's own copy first, then PATH
+	if !ok {
 		return "", nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	hideWindow(cmd)
 	cmd.Dir = dir
 	var buf bytes.Buffer
@@ -213,9 +214,13 @@ func countExt(files []srcFile, exts ...string) int {
 func gateBuild(dir string, files []srcFile) GateResult {
 	g := GateResult{ID: "build", Name: "بناء الكود وفحص الصياغة", Applicable: false}
 	var notes []string
-	check := func(label string, out string, err error, ran bool) {
+	check := func(label, tool string, out string, err error, ran bool) {
 		if !ran {
-			notes = append(notes, label+": الأداة مش منصبة")
+			// a tool that is not installed is not "not applicable": the code was never
+			// built, so the gate fails and names the missing tool. A missing tool can
+			// never be counted as a pass.
+			g.Applicable = true
+			g.Findings = append(g.Findings, Finding{"", 0, label + ": أداة التحقق «" + tool + "» مش منصبة — الكود ماتبناش، ومفيش قبول من غير بناء"})
 			return
 		}
 		g.Applicable = true
@@ -225,17 +230,17 @@ func gateBuild(dir string, files []srcFile) GateResult {
 	}
 	if hasFile(dir, "go.mod") {
 		out, err, ran := run(dir, 3*time.Minute, "go", "build", "./...")
-		check("go build", out, err, ran)
+		check("go build", "go", out, err, ran)
 	}
 	if countExt(files, ".py") > 0 {
 		py := "python3"
-		if _, e := exec.LookPath(py); e != nil {
-			py = "python"
+		if p, ok := toolAny("python3", "python"); ok {
+			py = p
 		}
 		for _, f := range files {
 			if f.Ext == ".py" {
 				out, err, ran := run(dir, time.Minute, py, "-m", "py_compile", f.Rel)
-				check("python "+f.Rel, out, err, ran)
+				check("python "+f.Rel, "python3", out, err, ran)
 				if !ran {
 					break
 				}
@@ -245,7 +250,7 @@ func gateBuild(dir string, files []srcFile) GateResult {
 	for _, f := range files {
 		if f.Ext == ".js" {
 			out, err, ran := run(dir, time.Minute, "node", "--check", f.Rel)
-			check("node "+f.Rel, out, err, ran)
+			check("node "+f.Rel, "node", out, err, ran)
 			if !ran {
 				break
 			}
@@ -254,7 +259,7 @@ func gateBuild(dir string, files []srcFile) GateResult {
 	if hasFile(dir, "tsconfig.json") {
 		if hasFile(dir, "node_modules/.bin/tsc") || hasFile(dir, "node_modules/.bin/tsc.cmd") {
 			out, err, ran := run(dir, 3*time.Minute, "npx", "--no-install", "tsc", "--noEmit")
-			check("tsc", out, err, ran)
+			check("tsc", "npx", out, err, ran)
 		} else {
 			notes = append(notes, "tsc: مفيش node_modules، شغّل التثبيت الأول")
 		}
@@ -282,6 +287,9 @@ func gateTests(dir string, files []srcFile) GateResult {
 				if err != nil {
 					g.Findings = append(g.Findings, Finding{"", 0, "go test فشل: " + strings.TrimSpace(out)})
 				}
+			} else {
+				g.Applicable = true
+				g.Findings = append(g.Findings, Finding{"", 0, "أداة التحقق «go» مش منصبة — الاختبارات ماتشغلتش، ومفيش قبول من غير تشغيلها"})
 			}
 		} else {
 			g.Applicable = true
@@ -306,7 +314,8 @@ func gateTests(dir string, files []srcFile) GateResult {
 					g.Findings = append(g.Findings, Finding{"", 0, "pytest فشل: " + strings.TrimSpace(out)})
 				}
 			} else {
-				notes = append(notes, "pytest/python مش منصب")
+				g.Applicable = true
+				g.Findings = append(g.Findings, Finding{"", 0, "أداة التحقق «python3» (pytest) مش منصبة — الاختبارات ماتشغلتش، ومفيش قبول من غير تشغيلها"})
 			}
 		} else if countExt(files, ".py") > 0 {
 			g.Applicable = true

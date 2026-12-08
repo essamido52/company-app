@@ -103,6 +103,49 @@ for key in CONVERTED:
     if "busy=" not in seg and "…" not in seg:
         fails.append("%s من غير سطر حالة فوري" % key)
 
+
+# ---------------------------------------------------------------------------
+# شرط عقد «الأثر الظاهر»: سطر الحالة لازم يكون QLabel ظاهر، ومخزّن على الصفحة
+# بحيث render يرجّعه، مش كتابة على لابل ممكن يتشال مع إعادة الرسم.
+if "def keep_status(" not in src:
+    fails.append("مفيش keep_status: سطر الحالة لازم يتخزن على الصفحة مش على اللابل")
+
+apply_fn = methods.get("MainWindow._apply_refresh")
+apply_src = (ast.get_source_segment(src, apply_fn) or "") if apply_fn else ""
+if "keep_status(" not in apply_src:
+    fails.append("_apply_refresh مابيرجّعش سطر الحالة بعد إعادة الرسم")
+for page_attr in ('self.rules', 'self.spec', 'self.models', 'self.sett', 'self.ops', 'self.res'):
+    if page_attr not in apply_src:
+        fails.append("_apply_refresh مابيرجّعش حالة %s" % page_attr)
+
+# سطر الحالة لازم يبقى في QLabel (اللقطة بتقيس QLabel/QTextEdit بس)
+labels = set()
+for node in ast.walk(tree):
+    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+        fn = getattr(node.value.func, "id", "")
+        if fn in ("QLabel", "QTextEdit", "QPlainTextEdit"):
+            for t in node.targets:
+                if isinstance(t, ast.Attribute):
+                    labels.add(t.attr)
+for need in ("msg", "actMsg", "addMsg", "updMsg", "ghLbl", "skMsg"):
+    if need not in labels:
+        fails.append("سطر الحالة %s مش QLabel/QTextEdit" % need)
+
+# ممنوع الالتفاف على الخاصية: say=self.page.label.setText
+import re as _re
+if _re.search(r"say=self\.\w+\.\w+\.setText", src):
+    fails.append("فيه say=self.<page>.<label>.setText — لازم يمر على keep_status")
+
+# كل _bg_run فيه busy لازم يكون معاه say، وإلا سطر الحالة مش هيتكتب
+for node in ast.walk(tree):
+    if isinstance(node, ast.Call):
+        fn = getattr(node.func, "attr", "")
+        if fn != "_bg_run":
+            continue
+        kws = {k.arg for k in node.keywords}
+        if "busy" in kws and "say" not in kws:
+            fails.append("_bg_run بسطر حالة من غير say (سطر %d)" % node.lineno)
+
 if fails:
     for f in fails:
         print("FAIL:", f)

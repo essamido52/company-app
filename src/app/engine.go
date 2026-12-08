@@ -997,6 +997,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			feedback = bad
 			continue
 		}
+		e.ensureTools(project, dir, it.Num) // Go and friends: install what is missing first
 		rs, err := e.Gates(dir)
 		if err != nil {
 			e.emit(project, "error", "الفحوصات", "", it.Num, err.Error())
@@ -1005,6 +1006,17 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		failed, ftxt := summarize(rs)
 		passed := PassedIDs(rs)
 		e.emit(project, "gate", "الفحوصات", "", it.Num, fmt.Sprintf("عدّى %d فحص، فشل %d", len(passed), len(failed)))
+		if verr := VerifyRequiredGates(dir, rs); verr != nil {
+			// one central rule: no acceptance for code that was never built and tested.
+			// MinPass is a counter, not a guarantee, and a missing tool is never a pass.
+			if firstFail == nil {
+				firstFail = rs
+			}
+			feedback = verr.Error()
+			e.emit(project, "error", "الفحوصات", "", it.Num, feedback)
+			e.g.fireCheckFail(project, it.Num, feedback)
+			continue
+		}
 		if len(failed) > 0 || len(passed) < e.MinPass {
 			if firstFail == nil {
 				firstFail = rs

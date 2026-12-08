@@ -31,11 +31,14 @@ func TestThePreflightListsTheWholeChainInOrder(t *testing.T) {
 	if ready {
 		t.Fatal("an empty project cannot be ready to run")
 	}
-	want := []string{"key", "spec", "approve", "plan", "folder"}
+	want := []string{"key", "spec", "approve", "plan", "tool", "folder"}
 	if len(steps) != len(want) {
 		t.Fatalf("the chain has %d steps, want %d: %+v", len(steps), len(want), steps)
 	}
 	for i, k := range want {
+		if k == "tool" {
+			continue // the tool step is about the machine, not about the project being empty
+		}
 		if steps[i].Key != k {
 			t.Fatalf("step %d is %q, want %q (the order is the order you have to do them)", i, steps[i].Key, k)
 		}
@@ -138,7 +141,7 @@ func TestThePreflightRouteServesTheChain(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatalf("the route must return JSON: %v (%s)", err, w.Body.String())
 	}
-	if out.Ready || len(out.Steps) != 5 || out.Summary == "" {
+	if out.Ready || len(out.Steps) != 6 || out.Summary == "" {
 		t.Fatalf("unexpected preflight payload: %+v", out)
 	}
 }
