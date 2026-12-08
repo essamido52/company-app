@@ -389,9 +389,37 @@ def runtime_checks(W, api):
     # at least 5 times. The old condition measured the page-wide text length (which also
     # shrinks when the project-context panel updates) and needed 2 increases in 12 s, so it
     # measured something other than the bubble and missed real streaming.
-    seq = []; first_at = None; fake = None; fake_base = ''
+    seq = []; first_at = None; fake = None; fake_base = ''; before_ids = set(); added_ids = []
+    from PySide6.QtWidgets import QPushButton
+    # (a) first, with no account configured: one send has to raise the Arabic "no provider"
+    # bubble. R01 and DUP/chat read that bubble, and with no account the app answers at once.
+    W.goto('chat'); W.pump(200)
+    boxes = W.line_edits('chat')
+    if boxes:
+        box = [b for b in boxes if 'رسالتك' in b.placeholderText()] or [boxes[-1]]
+        box = box[0]; default_ph = box.placeholderText()
+        box.setText('اكتب رد قصير'); W.pump(200)
+        _sb = [b for b in W.page('chat').findChildren(QPushButton)
+               if b.isVisible() and (b.objectName() == 'sendBtn' or 'ابعت' in b.text())]
+        if _sb:
+            _sb[0].click()
+            _t = time.time()
+            from PySide6.QtWidgets import QLabel as _QL0
+            while time.time() - _t < 10:
+                W.pump(100)
+                if any(l.isVisible() and l.text().strip().startswith('مفيش')
+                       for l in W.page('chat').findChildren(_QL0)):
+                    bubble = True
+                    break
+    # (b) then a deterministic local provider. The condition is about the streaming bubble
+    # itself: 8 parts 150 ms apart, the accumulated bubble text has to grow at least 5 times.
     try:
         fake, fake_base = _d03_fake_provider()
+        try:
+            _st0 = api('GET', '/api/state') or {}
+            before_ids = {str(a.get('id') or '') for a in (_st0.get('accounts') or [])}
+        except Exception:
+            before_ids = set()
         api('POST', '/api/account/add', {'Provider': 'custom', 'Key': 'd03-fake',
                                          'Extra': {'base_url': fake_base}})
         # the refresh that picks up the new account also drops the selected project
@@ -403,9 +431,8 @@ def runtime_checks(W, api):
         print('D03: the deterministic fake provider did not start: %r' % (_e,))
     boxes = W.line_edits('chat')   # after the refresh above, so the widgets are the live ones
     if boxes:
-        from PySide6.QtWidgets import QPushButton
         box = [b for b in boxes if 'رسالتك' in b.placeholderText()] or [boxes[-1]]
-        box = box[0]; default_ph = box.placeholderText()
+        box = box[0]
         box.setText('اكتب رد قصير'); W.pump(200)
         sendb = [b for b in W.page('chat').findChildren(QPushButton)
                  if b.isVisible() and (b.objectName() == 'sendBtn' or 'ابعت' in b.text())]
@@ -423,11 +450,6 @@ def runtime_checks(W, api):
                 if L > 0:
                     first_at = round(time.time() - t0, 2)
                     seq.append(L)
-                    break
-                from PySide6.QtWidgets import QLabel as _QL2
-                if any(l.isVisible() and l.text().strip().startswith('مفيش حساب')
-                       for l in W.page('chat').findChildren(_QL2)):
-                    bubble = True
                     break
             if first_at is not None:       # phase 2: growth while the parts keep arriving
                 t1 = time.time()
@@ -448,6 +470,19 @@ def runtime_checks(W, api):
             fake.shutdown()
         except Exception:
             pass
+    # (c) leave the machine the way the sweep found it: the account this row added goes, so
+    # the later chat checks see the "no provider" state again instead of a fake reply.
+    try:
+        _st1 = api('GET', '/api/state') or {}
+        added_ids = [str(a.get('id') or '') for a in (_st1.get('accounts') or [])
+                     if str(a.get('id') or '') not in before_ids]
+    except Exception:
+        added_ids = []
+    for _aid in added_ids:
+        api('POST', '/api/account/delete?id=' + _aid)
+    if added_ids:
+        W.w.refresh(sync=True); W.pump(300)
+
     add(DEFECT, 'D11', 'رسالة الخطأ مش متكررة في placeholder مع الفقاعة', not dup, 'placeholder=%r' % ph[:70])
     grew = sum(1 for i in range(1, len(seq)) if seq[i] > seq[i - 1]) >= 5
     # no provider configured means no reply to watch: that is "not measurable", not a defect
