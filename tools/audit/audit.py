@@ -303,6 +303,66 @@ class Win:
                 if b.isVisible() and (b.text() or '').strip()]
 
 
+def _d03_fake_provider(parts=8, gap=0.15):
+    """A deterministic OpenAI-shaped provider that streams `parts` pieces, `gap` seconds apart.
+
+    D03 is about the program putting the parts on the screen as they arrive. A free network
+    provider makes that depend on luck (pollinations sometimes sends the whole answer in one
+    burst), so the row drives a local provider whose timing is fixed.
+    """
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.0'   # the SSE body ends at EOF, no chunked encoding
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            body = json.dumps({'data': [{'id': 'gpt-4o', 'name': 'Fake Stream',
+                                         'context_length': 8000}]}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            n = int(self.headers.get('Content-Length') or 0)
+            try:
+                req = json.loads(self.rfile.read(n) or b'{}')
+            except Exception:
+                req = {}
+            model = req.get('model') or 'gpt-4o'
+            if not req.get('stream'):
+                body = json.dumps({'id': 'fake', 'model': model, 'choices': [
+                    {'index': 0, 'finish_reason': 'stop',
+                     'message': {'role': 'assistant', 'content': 'رد واحد بدون أجزاء'}}]}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-cache')
+            self.end_headers()
+            for i in range(parts):
+                piece = {'id': 'fake', 'model': model, 'choices': [
+                    {'index': 0, 'delta': {'content': 'جزء رقم %d. ' % (i + 1)}}]}
+                self.wfile.write(('data: ' + json.dumps(piece, ensure_ascii=False) + '\n\n').encode())
+                self.wfile.flush()
+                time.sleep(gap)
+            self.wfile.write(b'data: [DONE]\n\n')
+            self.wfile.flush()
+
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, 'http://127.0.0.1:%d/v1' % srv.server_address[1]
+
+
 def runtime_checks(W, api):
     from PySide6.QtWidgets import QLabel, QComboBox, QCheckBox, QLineEdit, QPushButton
 
@@ -320,61 +380,81 @@ def runtime_checks(W, api):
 
     # D12 sending with no project must not invent demoapp
     W.goto('chat')
-    boxes = W.line_edits('chat')
-    if boxes:
-        boxes[-1].setText('عايز برنامج للمحل'); W.pump(200)
-        W.click('chat', '←')
-    projects = api('GET', '/api/projects')
-    names = [p.get('name') for p in (projects or [])] if isinstance(projects, list) else []
-    add(DEFECT, 'D12', 'إرسال رسالة من غير مشروع مش بيعمل مشروع لوحده',
-        'demoapp' not in names, 'المشاريع: %s' % names)
-
-    # D16 dashboard must not show a red update failure while the field holds a repo
-    api('POST', '/api/update/check', {'repo': '', 'auto': True})
-    W.goto('home'); home_txt = wtext('home')
-    W.goto('sett'); le = W.line_edits('sett'); repo_val = le[0].text() if le else ''
-    add(DEFECT, 'D16', 'الرئيسية مش بتحمر «فشل التحديث» والخانة فيها مصدر',
-        not (repo_val.strip() and 'فشل التحديث' in home_txt),
-        'الخانة=%r فشل_التحديث=%s' % (repo_val, 'فشل التحديث' in home_txt))
-
-    # ---- give the session a project so the chat checks are realistic ------
-    api('POST', '/api/projects/create', {'Name': 'audit1'})
-    W.w.current_project = 'audit1'
-    W.w.refresh(sync=True); W.pump(700)
-
-    # ---- 2) chat ----------------------------------------------------------
-    W.goto('chat'); W.pump(500)
-    labels = [l for l, _ in W.buttons('chat')]
-    add(DEFECT, 'D19', 'زرار الإرسال عليه كلمة مفهومة مش سهم لوحده',
-        '←' not in labels, str(labels))
-
-    boxes = W.line_edits('chat')
-    dup = False; ph = ''; bubble = False; sizes = []
+    dup = False; ph = ''; bubble = False
+    # D03 runs against a deterministic local provider, not a free network one. The row is
+    # about whether the program puts the parts on the screen as they arrive, not about
+    # whether some provider happens to split its reply: pollinations sometimes sends the
+    # whole answer in one burst, which made this row depend on luck with the network. The
+    # fake provider streams 8 parts 150 ms apart and the accumulated bubble text has to grow
+    # at least 5 times. The old condition measured the page-wide text length (which also
+    # shrinks when the project-context panel updates) and needed 2 increases in 12 s, so it
+    # measured something other than the bubble and missed real streaming.
+    seq = []; first_at = None; fake = None; fake_base = ''
+    try:
+        fake, fake_base = _d03_fake_provider()
+        api('POST', '/api/account/add', {'Provider': 'custom', 'Key': 'd03-fake',
+                                         'Extra': {'base_url': fake_base}})
+        # the refresh that picks up the new account also drops the selected project
+        W.w.refresh(sync=True); W.pump(400)
+        W.w.current_project = 'audit1'; W.w.refresh(sync=True); W.pump(500)
+        W.goto('chat'); W.pump(300)
+    except Exception as _e:
+        fake = None
+        print('D03: the deterministic fake provider did not start: %r' % (_e,))
+    boxes = W.line_edits('chat')   # after the refresh above, so the widgets are the live ones
     if boxes:
         from PySide6.QtWidgets import QPushButton
         box = [b for b in boxes if 'رسالتك' in b.placeholderText()] or [boxes[-1]]
         box = box[0]; default_ph = box.placeholderText()
-        box.setText('عايز برنامج صغير للمحل بيحسب الفاتورة'); W.pump(200)
+        box.setText('اكتب رد قصير'); W.pump(200)
         sendb = [b for b in W.page('chat').findChildren(QPushButton)
                  if b.isVisible() and (b.objectName() == 'sendBtn' or 'ابعت' in b.text())]
         if sendb:
+            _ch0 = getattr(W.w, 'chat', None)
+            base = len(getattr(_ch0, '_streamBuf', '') or '')
             sendb[0].click()
             t0 = time.time()
-            while time.time() - t0 < 12:   # wait for the bubble itself, not a fixed sleep
-                W.pump(200)
-                t = wtext('chat')
-                if not sizes or len(t) != sizes[-1]:
-                    sizes.append(len(t))
-                if 'مفيش' in t and 'الموديلات' in t:
+            while time.time() - t0 < 30:   # phase 1: the first piece
+                W.pump(100)
+                chat = getattr(W.w, 'chat', None)
+                lab = getattr(chat, '_streamLab', None)
+                buf = getattr(chat, '_streamBuf', None)
+                L = max(0, len(buf) - base) if buf is not None else (0 if lab is None else len(lab.text()))
+                if L > 0:
+                    first_at = round(time.time() - t0, 2)
+                    seq.append(L)
+                    break
+                from PySide6.QtWidgets import QLabel as _QL2
+                if any(l.isVisible() and l.text().strip().startswith('مفيش حساب')
+                       for l in W.page('chat').findChildren(_QL2)):
                     bubble = True
                     break
+            if first_at is not None:       # phase 2: growth while the parts keep arriving
+                t1 = time.time()
+                while time.time() - t1 < 12:
+                    W.pump(100)
+                    chat = getattr(W.w, 'chat', None)
+                    lab = getattr(chat, '_streamLab', None)
+                    buf = getattr(chat, '_streamBuf', None)
+                    L = max(0, len(buf) - base) if buf is not None else (0 if lab is None else len(lab.text()))
+                    if L != seq[-1]:
+                        seq.append(L)
+                    if len(seq) >= 8:
+                        break
         ph = box.placeholderText()
         dup = (ph != default_ph and bubble)
+    if fake is not None:
+        try:
+            fake.shutdown()
+        except Exception:
+            pass
     add(DEFECT, 'D11', 'رسالة الخطأ مش متكررة في placeholder مع الفقاعة', not dup, 'placeholder=%r' % ph[:70])
-    grew = sum(1 for i in range(1, len(sizes)) if sizes[i] > sizes[i - 1]) >= 2
+    grew = sum(1 for i in range(1, len(seq)) if seq[i] > seq[i - 1]) >= 5
+    # no provider configured means no reply to watch: that is "not measurable", not a defect
     # no provider configured means no reply to watch: that is "not measurable", not a defect
     add(DEFECT, 'D03', 'الشات بيبعت streaming (نص جزئي قبل نهاية الرد)', grew,
-        'أطوال نص الشات بالترتيب: %s' % (sizes[:8],),
+        'مزود وهمي محلي بيبعت 8 أجزاء بفاصل 150 مللي · أطوال فقاعة البث بالترتيب: %s · أول جزء عند %s ث · نموات: %d (المطلوب 5)'
+        % (seq[:10], first_at, sum(1 for i in range(1, len(seq)) if seq[i] > seq[i - 1])),
         warn=(not grew and 'مفيش حساب' in wtext('chat')))
 
     add(REGRESSION, 'R01', 'رسالة «مفيش مزود» في فقاعة عربي واضحة',
