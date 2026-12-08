@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func z123Project(t *testing.T) (string, []srcFile) {
@@ -52,6 +53,7 @@ func z123NoPath(t *testing.T) {
 func fakeArchive(t *testing.T) []byte {
 	t.Helper()
 	body := []byte("#!/bin/sh\nexit 0\n")
+	pad := make([]byte, fakePad)
 	if strings.HasSuffix(goArchiveName(), ".zip") {
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
@@ -62,6 +64,8 @@ func fakeArchive(t *testing.T) []byte {
 			t.Fatal(err)
 		}
 		w.Write(body)
+		pf, _ := zw.Create("go/PADDING")
+		pf.Write(pad)
 		if err := zw.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -74,6 +78,10 @@ func fakeArchive(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	tw.Write(body)
+	if fakePad > 0 {
+		tw.WriteHeader(&tar.Header{Name: "go/PADDING", Mode: 0o644, Size: int64(len(pad)), Typeflag: tar.TypeReg})
+		tw.Write(pad)
+	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +103,15 @@ func fakeGoToolchain(t *testing.T) *httptest.Server {
 			fmt.Fprintf(w, `[{"version":"go%s","stable":true,"files":[{"filename":%q,"os":%q,"arch":%q,"kind":"archive","sha256":%q}]}]`,
 				goToolVersion, name, runtime.GOOS, runtime.GOARCH, hex.EncodeToString(sum[:]))
 		case r.URL.Path == "/dl/"+name:
+			w.Header().Set("Content-Length", fmt.Sprint(len(arch)))
+			if fakePause > 0 {
+				half := len(arch) / 2
+				w.Write(arch[:half])
+				w.(http.Flusher).Flush()
+				time.Sleep(fakePause)
+				w.Write(arch[half:])
+				return
+			}
 			w.Write(arch)
 		default:
 			http.NotFound(w, r)

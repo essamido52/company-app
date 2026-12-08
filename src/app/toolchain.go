@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,6 +35,61 @@ var toolchainBase = "https://go.dev"
 
 // goToolVersion is the pinned official Go release the program installs.
 var goToolVersion = "1.23.5"
+
+// goProgressEvery is how many bytes pass between two progress lines, and goStallAfter is
+// how long the transfer may go quiet before the program says it is waiting. Both are
+// variables so a test can drive them without waiting 20 seconds.
+var goProgressEvery = int64(16 << 20)
+var goStallAfter = 20 * time.Second
+
+// goProgressWriter reports the transfer while it happens, from the real Content-Length,
+// so the owner sees movement instead of a still screen on a 100 MB download.
+type goProgressWriter struct {
+	w        io.Writer
+	total    int64
+	done     int64
+	next     int64
+	lastNano atomic.Int64
+	logf     func(string)
+}
+
+func (p *goProgressWriter) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	if n > 0 {
+		p.done += int64(n)
+		p.lastNano.Store(time.Now().UnixNano())
+		if p.done >= p.next {
+			p.next = p.done + goProgressEvery
+			if p.total > 0 {
+				p.logf(fmt.Sprintf("نزّل %d من %d ميجا", p.done>>20, p.total>>20))
+			} else {
+				p.logf(fmt.Sprintf("نزّل %d ميجا", p.done>>20))
+			}
+		}
+	}
+	return n, err
+}
+
+// watch says out loud when the transfer goes quiet, so a stalled network never looks like
+// a frozen program.
+func (p *goProgressWriter) watch(stop <-chan struct{}) {
+	every := goStallAfter / 4
+	if every < 20*time.Millisecond {
+		every = 20 * time.Millisecond
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			if time.Since(time.Unix(0, p.lastNano.Load())) >= goStallAfter {
+				p.logf("التنزيل واقف — مستني…")
+			}
+		}
+	}
+}
 
 func toolExe(name string) string {
 	if runtime.GOOS == "windows" {
@@ -310,7 +366,13 @@ func InstallGo(logf func(string)) (string, error) {
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), resp.Body)
+	// the progress lines come from the real Content-Length, never a fixed guess
+	pw := &goProgressWriter{w: io.MultiWriter(tmp, h), total: resp.ContentLength, next: 0, logf: logf}
+	pw.lastNano.Store(time.Now().UnixNano())
+	stopWatch := make(chan struct{})
+	go pw.watch(stopWatch)
+	n, err := io.Copy(pw, resp.Body)
+	close(stopWatch)
 	tmp.Close()
 	if err != nil {
 		return "", fmt.Errorf("تنزيل Go انقطع: %v", err)
