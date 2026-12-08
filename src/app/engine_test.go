@@ -209,13 +209,17 @@ func TestBlocksAfterMaxTriesAndStopWorks(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".spec-approved"), []byte(specHash([]byte("s"))), 0o644)
 	g.Mem.ImportPlan("b", "# p\n1. حاجة\n")
 	e.Start("b")
-	s := waitStatus(t, e, "b", "blocked")
+	// z131: العقد الجديد — التشغيل مابيقفش على نقطة فاشلة، بيخلص والتقرير بيقولها
+	s := waitStatus(t, e, "b", "done")
 	if s.Item != 1 {
 		t.Fatalf("%+v", s)
 	}
 	items, _ := g.Mem.Ledger("b")
 	if items[0].Status == "accepted" {
 		t.Fatal("failing work must never be accepted")
+	}
+	if items[0].Status != "failed" {
+		t.Fatalf("النقطة الفاشلة لازم تتسجل failed، طلعت %q", items[0].Status)
 	}
 	// stop on a long wait
 	g2, e2 := engGW(t, func(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {

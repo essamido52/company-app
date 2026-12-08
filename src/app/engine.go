@@ -255,6 +255,8 @@ type Run struct {
 type Engine struct {
 	callMu    sync.Mutex
 	callCount map[string]int // per-project model call counter, for the visible progress line
+	baseMu    sync.Mutex
+	runBase   map[string]map[string]string // run-level conflict baseline: an owner edit between items is caught
 	g         *Gateway
 	llm       LLM
 	realLLM   bool // true when llm is the gateway's own chat path: only then is a missing provider key a blocker
@@ -506,6 +508,9 @@ func skeleton(name, src string) string {
 }
 
 func (e *Engine) Start(project string) error {
+	e.baseMu.Lock()
+	delete(e.runBase, project) // a new run takes a fresh baseline
+	e.baseMu.Unlock()
 	if e.g.Mem == nil {
 		return errors.New("الذاكرة مش شغالة")
 	}
@@ -872,7 +877,18 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	var hist []stuckStep
 	// Baseline for the conflict check: what the project looked like when this item
 	// started. A file changed on disk after this point is not overwritten blindly.
-	base := conflictSnapshot(dir)
+	// One baseline for the whole run, not per item: an edit the owner makes while the
+	// run is between items must still be caught, not adopted as the new truth.
+	e.baseMu.Lock()
+	if e.runBase == nil {
+		e.runBase = map[string]map[string]string{}
+	}
+	base := e.runBase[project]
+	if base == nil {
+		base = conflictSnapshot(dir)
+		e.runBase[project] = base
+	}
+	e.baseMu.Unlock()
 	// The company ladder decides who works on each attempt: the rung is picked by
 	// what went wrong last time (a build error stays with the builder, a repeated
 	// failure climbs one rung), not by the attempt number alone.
