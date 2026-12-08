@@ -101,6 +101,28 @@ jobs:
           Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           "real run passed"
 
+      - name: 8787 busy - the probe has to find the app on the next port
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path 'C:\zay test3' | Out-Null
+          Copy-Item -Path 'C:\zay test\Zaynox' -Destination 'C:\zay test3\Zaynox' -Recurse -Force
+          $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8787)
+          $l.Start()
+          try {
+            $env:ZAYNOX_FIX_INSTALL = 'C:\zay test3\Zaynox'
+            $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\fake-release.zip"
+            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { "$_" }
+            if ($code -ne 0) { throw "the run with 8787 busy exited $code" }
+            $text = ($out | Out-String)
+            if ($text -notmatch 'بورت (8788|8789|8790)') { throw "with 8787 busy the probe did not fall back to another port" }
+            "8787 busy: the probe found the app on the next port"
+          } finally {
+            $l.Stop()
+            Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Wait until raw.githubusercontent.com serves this pushed script
         shell: pwsh
         run: |
