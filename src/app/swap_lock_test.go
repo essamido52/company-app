@@ -372,9 +372,9 @@ func TestHelperWaitsOnlyForTheWindowThenStopsTheEngine(t *testing.T) {
 		t.Fatalf("the script has no %s label", label)
 		return -1
 	}
-	wait, stuck, gone := idx(":waitpid"), idx(":windowstuck"), idx(":pidgone")
-	if !(wait < stuck && stuck < gone) {
-		t.Fatalf("the wait, the give-up and the continue steps are out of order: %d %d %d", wait, stuck, gone)
+	wait, stuck, failed, gone := idx(":waitpid"), idx(":windowstuck"), idx(":windowstuckfailed"), idx(":pidgone")
+	if !(wait < stuck && stuck < failed && failed < gone) {
+		t.Fatalf("the wait, the stop, the give-up and the continue steps are out of order: %d %d %d %d", wait, stuck, failed, gone)
 	}
 	loop := strings.Join(lines[wait:stuck], "\n")
 	// one process question in the loop, and it is the window
@@ -391,9 +391,25 @@ func TestHelperWaitsOnlyForTheWindowThenStopsTheEngine(t *testing.T) {
 	if !strings.Contains(loop, swapLockPath(install)) {
 		t.Fatalf("the lock must be refreshed inside the wait loop:\n%s", loop)
 	}
-	// a window that never closes: say it, touch nothing, get out
-	block := strings.Join(lines[stuck:gone], "\n")
-	for _, want := range []string{"did not close", "exit /b", swapLockPath(install)} {
+	// a window that never closes is stopped by the helper, then the swap carries on:
+	// the program asked for it itself and its engine is already gone
+	stop := strings.Join(lines[stuck:failed], "\n")
+	for _, want := range []string{
+		"the window did not exit after",
+		"taskkill /PID %WINPID% /F",
+		"window stop result",
+		"goto pidgone",
+	} {
+		if !strings.Contains(stop, want) {
+			t.Fatalf("the stop block must hold %q:\n%s", want, stop)
+		}
+	}
+	if strings.Contains(stop, "exit /b") {
+		t.Fatalf("the helper must carry on after stopping the window, not give up:\n%s", stop)
+	}
+	// only a kill that itself failed leaves the files alone
+	block := strings.Join(lines[failed:gone], "\n")
+	for _, want := range []string{"could not be stopped", "exit /b", swapLockPath(install)} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("the give-up block must hold %q:\n%s", want, block)
 		}
@@ -404,7 +420,7 @@ func TestHelperWaitsOnlyForTheWindowThenStopsTheEngine(t *testing.T) {
 		}
 	}
 	// and before any file is touched, the give-up step sits above the backup
-	if stuck > strings.Index(s, "backing up the current bundle") {
+	if failed > strings.Index(s, "backing up the current bundle") {
 		t.Fatalf("the give-up step must come before the backup")
 	}
 	// once the window is gone, a live engine is stopped here, not waited for
@@ -483,5 +499,81 @@ func TestSwapVerdictWaitsForTheHelperAndReadsItsLog(t *testing.T) {
 	}
 	if _, err := os.Stat(logPath + ".1"); err != nil {
 		t.Fatalf("a finished swap archives its log: %v", err)
+	}
+}
+
+// The helper starts the new build to check it. That check is a plain boot, and the new
+// build reads a fresh lock plus a live helper as a handoff: it would exit at its first
+// line, the check would fail, and the helper would put the old build back for nothing.
+// So the lock is cleared before the check, the probe marker says "you are being checked",
+// and a lock is written again only in the rollback, cleared before the old build starts.
+func TestHelperClearsTheLockBeforeCheckingTheNewBuild(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	bat, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	lock := swapLockPath(install)
+	shell := filepath.Join(install, "Zaynox.exe")
+	write := "> \"" + lock + "\""
+	del := "del \"" + lock + "\""
+	start := "start \"\" \"" + shell + "\""
+
+	// 1) after the copy and before the check: no lock left, and the probe marker set
+	copyIdx := strings.Index(s, "copying the exe last")
+	startIdx := strings.Index(s, start)
+	if copyIdx < 0 || startIdx < 0 || copyIdx > startIdx {
+		t.Fatalf("the copy and the check are out of order (%d, %d):\n%s", copyIdx, startIdx, s)
+	}
+	check := s[copyIdx:startIdx]
+	if !strings.Contains(check, del) {
+		t.Fatalf("the swap lock must be cleared before the new build is checked:\n%s", check)
+	}
+	if strings.Contains(check, write) {
+		t.Fatalf("no lock may be written between the copy and the check:\n%s", check)
+	}
+	if !strings.Contains(check, "set "+swapProbeEnv+"=1") {
+		t.Fatalf("the new build must be told it is being checked, not handed the swap:\n%s", check)
+	}
+	// the delete really is after the last lock write of the copy phase
+	if last := strings.LastIndex(s[:startIdx], write); last < 0 || last > strings.LastIndex(s[:startIdx], del) {
+		t.Fatalf("the lock is written after it was cleared:\n%s", s)
+	}
+
+	// 2) the rollback writes a lock again, restores, clears it, then starts the old build
+	rb := strings.Index(s, ":rollback")
+	gu := strings.Index(s, ":giveup")
+	if rb < 0 || gu < 0 || rb > gu {
+		t.Fatalf("the rollback block is missing:\n%s", s)
+	}
+	block := s[rb:gu]
+	rw, rc, rd, rs := strings.Index(block, write), strings.Index(block, "robocopy"),
+		strings.Index(block, del), strings.Index(block, start)
+	if rw < 0 || rc < 0 || rd < 0 || rs < 0 {
+		t.Fatalf("the rollback must write a lock, restore, clear the lock and start the old build:\n%s", block)
+	}
+	if !(rw < rc && rc < rd && rd < rs) {
+		t.Fatalf("the rollback order must be lock, restore, clear, start (%d %d %d %d):\n%s", rw, rc, rd, rs, block)
+	}
+	if !strings.Contains(block, "set "+swapProbeEnv+"=\r\n") {
+		t.Fatalf("the probe marker must be cleared before the old build starts, or it runs in probe mode:\n%s", block)
+	}
+
+	// 3) the copy that gave up also comes back without a fresh lock and without the marker
+	fb := strings.Index(s, ":failed")
+	if fb < 0 || fb > gu {
+		t.Fatalf("the give-up block is missing:\n%s", s)
+	}
+	failed := s[fb:gu]
+	if fd, fs := strings.Index(failed, del), strings.Index(failed, start); fd < 0 || fs < 0 || fd > fs {
+		t.Fatalf("the old build must not come back to a fresh lock:\n%s", failed)
+	}
+	if !strings.Contains(failed, "set "+swapProbeEnv+"=\r\n") {
+		t.Fatalf("the probe marker must be cleared on the failed copy too:\n%s", failed)
 	}
 }

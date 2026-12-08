@@ -1465,6 +1465,10 @@ func stageNativeZip(r io.ReaderAt, size int64, exePath, latest string) (string, 
 // seconds later. If it is not, the backup goes back and the old build starts again. Every
 // step is one line in <install>-swap.log, and a failure ends with one clear line for the
 // owner plus the release link.
+// swapProbeEnv is how the new build knows the helper started it to check it, not to hand
+// the swap over: with this set it skips the handoff exit at boot.
+const swapProbeEnv = "ZAYNOX_SWAP_PROBE"
+
 func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	prev := installDir + ".prev"
 	shell := filepath.Join(installDir, "Zaynox.exe")
@@ -1522,7 +1526,19 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// the window never closed: copying over files a running program holds is worse
 		// than a failed attempt, so nothing is touched and the next try starts clean
 		":windowstuck",
-		"echo %DATE% %TIME% the window did not close after %WAITN% seconds, nothing was touched >> " + logq,
+		// the program asked for this swap itself and its engine is already gone, so a
+		// window that will not close is stopped by the helper instead of waited for. Only
+		// a kill that fails is a reason to leave the files alone.
+		"echo %DATE% %TIME% the window did not exit after %WAITN% seconds; stopping it (pid %WINPID%) >> " + logq,
+		"taskkill /PID %WINPID% /F >> " + logq + " 2>&1",
+		"echo %DATE% %TIME% window stop result: errorlevel %ERRORLEVEL% >> " + logq,
+		"ping -n 6 127.0.0.1 >nul",
+		"powershell -NoProfile -Command \"if (Get-Process -Id %WINPID% -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
+		"if errorlevel 1 goto pidgone",
+		// the kill itself failed: copying over files a running program holds is worse
+		// than a failed attempt, so nothing is touched and the next try starts clean
+		":windowstuckfailed",
+		"echo %DATE% %TIME% the window did not exit and could not be stopped, nothing was touched >> " + logq,
 		"echo %DATE% %TIME% " + swapNeedsManualMarker + " " + manual + " >> " + logq,
 		"del \"" + lock + "\" >> " + logq + " 2>&1",
 		"del \"%~f0\" & exit /b 1",
@@ -1576,6 +1592,13 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		":bestuck",
 		"echo %DATE% %TIME% an engine from this folder is still running after %KBE% tries (the port may still be held) — starting the new build anyway >> " + logq,
 		":startnew",
+		// the helper's check of the new build is a plain boot, and the new build reads a
+		// fresh lock plus a live helper as a handoff: it would exit at its first line and
+		// the helper would put the old build back for no reason. So the lock goes first,
+		// and the probe marker tells the new build it is the one being checked.
+		"echo %DATE% %TIME% the copy is done, clearing the swap lock before the check >> " + logq,
+		"del \"" + lock + "\" >> " + logq + " 2>&1",
+		"set " + swapProbeEnv + "=1",
 		"echo %DATE% %TIME% starting the new build >> " + logq,
 		"start \"\" \"" + shell + "\"",
 		"echo %DATE% %TIME% checking the new build is still running after 20 seconds >> " + logq,
@@ -1593,14 +1616,23 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"ping -n 3 127.0.0.1 >nul",
 		"goto copynew",
 		":rollback",
+		// the lock is written here and only here: the restore must never look like a free
+		// moment, and it is cleared again before the old build starts, or the old build
+		// would read a fresh lock as a handoff and exit too
+		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
+		"set " + swapProbeEnv + "=",
 		"echo %DATE% %TIME% the new build did not stay up, putting the backup back >> " + logq,
 		"robocopy \"" + prev + "\" \"" + installDir + "\" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >> " + logq + " 2>&1",
+		"del \"" + lock + "\" >> " + logq + " 2>&1",
 		"start \"\" \"" + shell + "\"",
 		"echo %DATE% %TIME% rolled back, the old build is running >> " + logq,
 		"goto giveup",
 		":failed",
+		// same rule as the rollback: the build that comes back must not find a fresh lock
+		"set " + swapProbeEnv + "=",
 		"echo %DATE% %TIME% swap failed after %TRIES% tries >> " + logq,
 		"robocopy \"" + prev + "\" \"" + installDir + "\" /E /R:3 /W:1 /NFL /NDL /NJH /NJS >> " + logq + " 2>&1",
+		"del \"" + lock + "\" >> " + logq + " 2>&1",
 		"if exist \"" + shell + "\" start \"\" \"" + shell + "\"",
 		"echo %DATE% %TIME% swap gave up, the old build is running again >> " + logq,
 		":giveup",
@@ -2017,7 +2049,8 @@ func arabicSwapStep(line string) string {
 	for _, m := range []struct{ needle, arabic string }{
 		{"swap helper started", "المساعد بدأ بس مكملش"},
 		{"waiting for the window", "كان مستني البرنامج يقفل"},
-		{"the window did not close", "استنى البرنامج يقفل 60 ثانية والبرنامج لسه مفتوح، فملمسش أي ملف"},
+		{"could not be stopped", "البرنامج ماقفلش ومقدرناش نوقفه، فملمسش أي ملف"},
+		{"the window did not exit", "البرنامج ماقفلش بعد 60 ثانية، فالمساعد وقفه بنفسه وكمل"},
 		{"engine still running", "البرنامج قفل والمحرك فضل شغال، فوقفه المساعد وكمل"},
 		{"the app exited", "البرنامج قفل، والمساعد كمّل"},
 		{"stopping anything still running", "بيوقف أي حاجة لسه شغالة من مجلد التثبيت"},

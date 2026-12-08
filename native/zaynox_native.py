@@ -671,6 +671,20 @@ def swap_helper_alive():
         return False
 
 
+def swap_probe_mode():
+    """النسخة الجديدة اللي المساعد شغّلها عشان يتأكد إنها بتقوم.
+
+    المساعد بيمسح القفل قبل ما يشغّلها، لكن أي قفل فاضل من محاولة قديمة كان كفاية
+    إن النافذة تخرج من أول سطر، والمساعد يحسبها فاشلة ويرجع النسخة القديمة من غير
+    أي عطل حقيقي. المتغير ده بيتقري مرة واحدة وبيتشال من البيئة، فالنسخة اللي بتفضل
+    شغالة بعد الفحص بتتصرف عادي زي أي نسخة.
+    """
+    try:
+        return bool(os.environ.pop("ZAYNOX_SWAP_PROBE", ""))
+    except Exception:
+        return False
+
+
 def swap_stalled_text():
     """قفل تبديل موجود ومفيش مساعد حي: التبديل واقف، والبرنامج لازم يفضل شغال."""
     return ("المحرك قفل بس مساعد التبديل مش شغال — التبديل وقف، والنسخة الحالية شغالة زي ما هي. "
@@ -754,6 +768,17 @@ def kill_install_backends():
 def backend_start_sync(bp, preferred):
     """Attach to a running engine or launch the bundled one. Returns result dict."""
     global PORT, BASE, BACKEND_PROC
+    # التسليم قبل أي حاجة على الإقلاع: محرك بيقفل نفسه rc=0 بعد ما يسلّم التبديل مش عطل.
+    # من غير الفحص ده النافذة كانت تفتح محرك جديد على بورت تاني وتكمّل عادي، والمساعد
+    # يستنى نافذة مش ناوية تقفل.
+    if swap_probe_mode():
+        # المساعد شغّلها بنفسه عشان يفحصها: فحصه مش تسليم، والقفل اللي ممكن يكون
+        # فاضل مش سبب إن النسخة تخرج في إيد الفحص
+        logline("swap probe launch: skipping the handoff exit for the helper's check")
+    elif swap_handed_off() and swap_helper_alive():
+        logline("swap handoff at boot: exiting before starting any engine")
+        exit_for_swap()
+        return {"ok": False, "error": "swap handoff"}
     logline("backend start: bp=%s preferred=%s" % (bp, preferred))
     expected = install_version()
     v = api("/api/version", timeout=2)
@@ -808,6 +833,11 @@ def backend_start_sync(bp, preferred):
                 break
             if proc.poll() is not None:
                 logline("engine exited early on " + p + " rc=" + str(proc.returncode))
+                # نفس القاعدة جوه الحلقة: خروج المحرك وسط تبديل = تسليم، مش سبب لبورت تاني
+                if swap_handed_off() and swap_helper_alive():
+                    logline("engine exit was a swap handoff: exiting instead of another port")
+                    exit_for_swap()
+                    return {"ok": False, "error": "swap handoff"}
                 break
             time.sleep(0.2)
         if started:
