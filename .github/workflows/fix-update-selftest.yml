@@ -116,7 +116,9 @@ jobs:
             $out | ForEach-Object { "$_" }
             if ($code -ne 0) { throw "the run with 8787 busy exited $code" }
             $text = ($out | Out-String)
-            if ($text -notmatch 'بورت (8788|8789|8790)') { throw "with 8787 busy the probe did not fall back to another port" }
+            # ASCII only in this assertion: Windows PowerShell 5.1 reads a script without a
+            # BOM as ANSI, so an Arabic literal here would not match its own output
+            if ($text -notmatch '8788|8789|8790') { throw "with 8787 busy the probe did not fall back to another port" }
             "8787 busy: the probe found the app on the next port"
           } finally {
             $l.Stop()
