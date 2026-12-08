@@ -678,6 +678,22 @@ def swap_helper_alive():
 SWAP_PROBE = False
 
 
+def swap_probe_active():
+    """هل النسخة دي هي نسخة الفحص؟ القراءة من مكان واحد بس."""
+    return bool(SWAP_PROBE)
+
+
+def set_swap_probe(on):
+    """تشغيل/إطفاء وضع الفحص. التعديل من هنا بس.
+
+    أي دالة تانية بتقرا أو بتكتب SWAP_PROBE مباشرة بتخلي بايثون يعتبره متغير محلي
+    لحظة ما تكتب فيه، وأول قراءة قبله بترمي UnboundLocalError. عشان كده الاسم
+    مقفول على الدالتين دول، وفيه اختبار بيتأكد من ده.
+    """
+    global SWAP_PROBE
+    SWAP_PROBE = bool(on)
+
+
 def swap_probe_mode():
     """النسخة الجديدة اللي المساعد شغّلها عشان يتأكد إنها بتقوم.
 
@@ -774,14 +790,14 @@ def kill_install_backends():
 
 def backend_start_sync(bp, preferred):
     """Attach to a running engine or launch the bundled one. Returns result dict."""
-    global PORT, BASE, BACKEND_PROC, SWAP_PROBE
+    global PORT, BASE, BACKEND_PROC
     # التسليم قبل أي حاجة على الإقلاع: محرك بيقفل نفسه rc=0 بعد ما يسلّم التبديل مش عطل.
     # من غير الفحص ده النافذة كانت تفتح محرك جديد على بورت تاني وتكمّل عادي، والمساعد
     # يستنى نافذة مش ناوية تقفل.
     if swap_probe_mode():
         # المساعد شغّلها بنفسه عشان يفحصها: فحصه مش تسليم، والقفل اللي ممكن يكون
         # فاضل مش سبب إن النسخة تخرج في إيد الفحص
-        SWAP_PROBE = True
+        set_swap_probe(True)
         logline("swap probe launch: skipping the handoff exit for the helper's check")
     elif swap_handed_off() and swap_helper_alive():
         logline("swap handoff at boot: exiting before starting any engine")
@@ -827,7 +843,7 @@ def backend_start_sync(bp, preferred):
             except OSError:
                 pass
             env = dict(os.environ, COMPANYAPP_NOBROWSER="1", COMPANYAPP_PORT=p, COMPANYAPP_HOME=home)
-            if SWAP_PROBE:
+            if swap_probe_active():
                 # a probe build checks and shows, it never installs
                 env["COMPANYAPP_NO_AUTOUPDATE"] = "1"
             if expected:
@@ -845,7 +861,7 @@ def backend_start_sync(bp, preferred):
             if proc.poll() is not None:
                 logline("engine exited early on " + p + " rc=" + str(proc.returncode))
                 # نفس القاعدة جوه الحلقة: خروج المحرك وسط تبديل = تسليم، مش سبب لبورت تاني
-                if not SWAP_PROBE and swap_handed_off() and swap_helper_alive():
+                if not swap_probe_active() and swap_handed_off() and swap_helper_alive():
                     logline("engine exit was a swap handoff: exiting instead of another port")
                     exit_for_swap()
                     return {"ok": False, "error": "swap handoff"}
@@ -7410,7 +7426,7 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def upd_apply(self):
-        if SWAP_PROBE:
+        if swap_probe_active():
             # the helper is checking this very build: a second swap here would fight it
             logline("update apply refused: this build is a swap probe")
             self.sett.updState.setText("النسخة دي شغالة تحت فحص التبديل — مش هتحدّث نفسها. استنى الفحص يخلص.")
@@ -7580,7 +7596,6 @@ class MainWindow(QMainWindow):
         box.blockSignals(False)
 
     def refresh(self, sync=False):
-        global SWAP_PROBE
         for pg in getattr(self, "pages", {}).values():
             auto_tooltips(pg)
         if not sync and time.monotonic() - getattr(self, "_last_winevent", 0) < 0.4:  # a modal drag just happened: repaint nothing, retry shortly
@@ -7653,11 +7668,11 @@ class MainWindow(QMainWindow):
         # المحرك بيموت لما يسلّم التبديل (وكمان في التحديث التلقائي اللي مش النافذة
         # اللي طلبته). المساعد مستني النافذة تقفل، فلو فيه قفل تبديل حديث النافذة
         # بتخرج خروج حقيقي بدل ما تفضل عايشة والتبديل يفشل بعد 60 ثانية.
-        if SWAP_PROBE and not swap_handed_off():
+        if swap_probe_active() and not swap_handed_off():
             # the helper cleared the lock: the check is over and this build is the live one
-            SWAP_PROBE = False
+            set_swap_probe(False)
             logline("swap probe finished: this build is live now")
-        if not SWAP_PROBE and not online and swap_handed_off():
+        if not swap_probe_active() and not online and swap_handed_off():
             if swap_helper_alive():
                 exit_for_swap()
                 return
