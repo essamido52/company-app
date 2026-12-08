@@ -6965,11 +6965,12 @@ class MainWindow(QMainWindow):
     def rules_import(self):
         r = api("/api/rules/import", {}, timeout=15)
         if r and not r.get("error"):
-            self.rules.msg.setText("اتستوردت " + str(r.get("imported", 0)) + " قاعدة ✓")
+            msg = "اتستوردت " + str(r.get("imported", 0)) + " قاعدة ✓"
         else:
-            self.rules.msg.setText("الاستيراد فشل: " + str((r or {}).get("error", ""))[:120])
+            msg = "الاستيراد فشل: " + str((r or {}).get("error", ""))[:120]
         self._last_refresh_sig = None
-        self.refresh()
+        self.refresh()  # الصفحة بتتبني من جديد، فالرسالة بتتكتب بعدها
+        keep_status(self.rules, "msg", msg)
 
     def project_review(self):
         p = self.current_project or ""
@@ -7559,9 +7560,9 @@ class MainWindow(QMainWindow):
             msg = "فشل التصدير: " + str(r.get("error"))
         else:
             msg = "اتطلع " + str(r.get("exported", 0)) + " ملف مقروء في " + str(r.get("folder", ""))
-        self.res.msg.setText(msg)
         self.res._stickyMsg = msg
-        self.refresh()
+        self.refresh()  # الصفحة بتتبني من جديد، فالرسالة بتتكتب بعدها
+        keep_status(self.res, "msg", msg)
 
     def settings_save(self):
         cur = api("/api/settings") or {}

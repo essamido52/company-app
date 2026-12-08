@@ -83,6 +83,19 @@ await page.addInitScript(() => {
 
 const ready = () => page.waitForFunction(() => typeof go === 'function' && document.getElementById('nav') && document.getElementById('nav').children.length > 3 && typeof S !== 'undefined').then(() => page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {}));
 const goto_ = async (k) => { await page.evaluate((k) => go(k), k); await page.waitForTimeout(500); };
+// waitCfg: انتظر الشرط نفسه في حالة السيرفر بدل نوم ثابت. الفحص لازم يقيس القدرة،
+// مش سرعة الرانر: الرانر البطيء مش عيب في البرنامج.
+async function waitCfg(page, url, pred, timeout = 8000) {
+  const end = Date.now() + timeout;
+  let last = null;
+  while (Date.now() < end) {
+    last = await page.evaluate((u) => fetch(u).then((r) => r.json()), url);
+    if (pred(last)) return last;
+    await page.waitForTimeout(100);
+  }
+  return last;
+}
+
 phase = 'load'; await page.goto(base, { waitUntil: 'domcontentloaded' });
 await ready();
 const txt = (sel) => page.locator(sel).first().innerText();
@@ -120,8 +133,7 @@ try {
   const before = await page.isChecked('#idle_on');
   await page.check('#idle_on'); await page.fill('#idle_pr', 'demo');
   await page.click('button:has-text("احفظ")'.replace('احفظ', 'احفظ') + ':near(#idle_bud)').catch(async () => { await page.locator('#idlem button', { hasText: 'احفظ' }).first().click(); });
-  await page.waitForTimeout(800);
-  const cfg = await page.evaluate(() => fetch('/api/idle/config').then((r) => r.json()));
+  const cfg = await waitCfg(page, '/api/idle/config', (c) => !!(c && c.config && c.config.enabled === true && (c.config.projects || []).includes('demo')));
   check('F-A105-idle-card-saves', before === false && cfg.config && cfg.config.enabled === true && (cfg.config.projects || []).includes('demo'), `default off=${before === false}; saved enabled=${cfg.config && cfg.config.enabled} projects=${cfg.config && cfg.config.projects}; no idle batch was proposed (that spends a request)`);
   await page.uncheck('#idle_on'); await page.locator('#idlem button', { hasText: 'احفظ' }).first().click(); await page.waitForTimeout(500);
 
@@ -328,7 +340,9 @@ try {
   await page.screenshot({ path: path.join(out, 'prov.png') });
 
   phase = 'A112 forgotten'; await page.evaluate(() => { PRJ = 'demo'; }); await goto_('plan');
-  await page.waitForSelector('#phl'); await page.evaluate(() => phlShow()); await page.waitForTimeout(800);
+  await page.waitForSelector('#phl'); await page.evaluate(() => phlShow());
+  // الكارت بيتحسب من السيرفر: نستنى النص نفسه بدل نوم ثابت
+  await page.waitForFunction(() => { const el = document.getElementById('phl'); return el && /README|TODO|نسيته/.test(el.innerText); }, { timeout: 8000 }).catch(() => {});
   const ph = await txt('#phl');
   check('F-A112-forgotten-card', ph.includes('ممكن تكون نسيته') && /README/.test(ph) && /TODO/.test(ph), 'health card lists: ' + ph.replace(/\s+/g, ' ').slice(0, 160));
 
