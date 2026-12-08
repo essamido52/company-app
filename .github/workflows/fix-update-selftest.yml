@@ -9,6 +9,7 @@ on:
   push:
     paths:
       - 'tools/fix-update.ps1'
+      - 'tools/fix-update-pinned.ps1'
       - '.github/workflows/fix-update-selftest.yml'
   workflow_dispatch:
 
@@ -177,3 +178,173 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/essamido52/company-app/main/tools/fix-update.ps1 | iex"
           if errorlevel 1 exit /b 1
           echo cmd one-liner passed
+
+  # The pinned script installs one named build, not "the latest release". These steps
+  # prove it on a real Windows machine: the zip it pins is the zip on GitHub, a zip that
+  # does not match the pin is refused without touching a file, the right files with the
+  # wrong version answering is reported as a failure, an unpublished tag is refused by
+  # name, and the exact one-liner at this commit runs through raw.githubusercontent.com.
+  pinned:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      SMOKE_RUN_ID: '48037560494'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: The script pins exactly the zip that GitHub holds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Join-Path $env:RUNNER_TEMP 'pin'
+          New-Item -ItemType Directory -Force -Path $pin | Out-Null
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $arts = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SMOKE_RUN_ID/artifacts"
+          $a = @($arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }) | Select-Object -First 1
+          if (-not $a) { throw "run $env:SMOKE_RUN_ID has no Zaynox-windows-amd64-native artifact" }
+          & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o "$pin\native.zip" $a.archive_download_url
+          # an actions artifact is a container zip: the release zip sits inside it
+          Expand-Archive -LiteralPath "$pin\native.zip" -DestinationPath "$pin\art" -Force
+          $inner = @(Get-ChildItem "$pin\art" -Filter '*.zip' -File) | Select-Object -First 1
+          if (-not $inner) { throw "no release zip inside the artifact container" }
+          Copy-Item -LiteralPath $inner.FullName -Destination "$pin\Zaynox-windows-amd64-native.zip" -Force
+          $zip = "$pin\Zaynox-windows-amd64-native.zip"
+          $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+          "pinned zip: $((Get-Item $zip).Length) bytes sha256 $sha"
+          $script = Get-Content -Raw 'tools\fix-update-pinned.ps1'
+          if ($script -notmatch [regex]::Escape($sha)) { throw "the script does not pin this zip: it pins something else, the artifact is $sha" }
+          "the script pins exactly this zip"
+
+      - name: 'An install to update: the same bundle with an older Version'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path 'C:\pinned test' | Out-Null
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\pin\Zaynox-windows-amd64-native.zip" -DestinationPath 'C:\pinned test' -Force
+          $hit = @(Get-ChildItem 'C:\pinned test' -Filter 'Zaynox.exe' -File -Recurse) | Select-Object -First 1
+          if (-not $hit) { throw 'no Zaynox.exe in the pinned zip' }
+          if ($hit.DirectoryName -ne 'C:\pinned test\Zaynox') {
+            if (Test-Path 'C:\pinned test\Zaynox') { Remove-Item -Recurse -Force 'C:\pinned test\Zaynox' }
+            Move-Item -LiteralPath $hit.DirectoryName -Destination 'C:\pinned test\Zaynox'
+          }
+          Push-Location src
+          $ld = '-s -w -H windowsgui -X companyapp/app.DefaultRepo=essamido52/company-app -X companyapp/app.NativeUI=1 -X companyapp/app.Version=native-win-93-old'
+          go build -trimpath -ldflags $ld -o "$env:RUNNER_TEMP\old-backend.exe" ./cmd/zaynox
+          if ($LASTEXITCODE -ne 0) { throw "the old build failed with exit code $LASTEXITCODE" }
+          Pop-Location
+          Copy-Item -Force "$env:RUNNER_TEMP\old-backend.exe" 'C:\pinned test\Zaynox\_internal\zaynox-backend.exe'
+          Remove-Item -Force 'C:\pinned test\Zaynox\.zaynox-version' -ErrorAction SilentlyContinue
+          "install ready at C:\pinned test\Zaynox with Version=native-win-93-old and no version marker"
+
+      - name: The pinned script installs exactly that build and says so
+        shell: powershell
+        run: |
+          $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test\Zaynox'
+          $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\pin\Zaynox-windows-amd64-native.zip"
+          $env:COMPANYAPP_HOME = "$env:RUNNER_TEMP\pinhome"
+          New-Item -ItemType Directory -Force -Path $env:COMPANYAPP_HOME | Out-Null
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update-pinned.ps1 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { "$_" }
+          $text = ($out | Out-String)
+          if ($code -ne 0) { throw "the pinned script exited $code" }
+          if ($text -notmatch 'sha256 ok') { throw 'the script did not report the hash check' }
+          if ($text -notmatch 'VERSION OK native-win-93') { throw 'the script did not confirm the pinned version' }
+          $bk = @(Get-ChildItem 'C:\pinned test' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue)
+          "backups: $($bk.Count)"
+          if ($bk.Count -lt 1) { throw 'no backup next to the install' }
+          $marker = ''
+          if (Test-Path 'C:\pinned test\Zaynox\.zaynox-version') { $marker = (Get-Content 'C:\pinned test\Zaynox\.zaynox-version' -Raw).Trim() }
+          "version marker after the run: $marker"
+          if ($marker -ne 'native-win-93') { throw "the version marker is '$marker' after installing native-win-93" }
+          Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          'pinned install passed'
+
+      - name: A zip that does not match the pin is refused, and nothing is touched
+        shell: powershell
+        run: |
+          $bad = "$env:RUNNER_TEMP\pin\bad.zip"
+          Copy-Item -Force "$env:RUNNER_TEMP\pin\Zaynox-windows-amd64-native.zip" $bad
+          $bytes = [System.IO.File]::ReadAllBytes($bad)
+          $bytes[1000] = [byte](($bytes[1000] + 1) % 256)
+          [System.IO.File]::WriteAllBytes($bad, $bytes)
+          $exeBefore = (Get-FileHash 'C:\pinned test\Zaynox\Zaynox.exe' -Algorithm SHA256).Hash
+          $backupsBefore = @(Get-ChildItem 'C:\pinned test' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue).Count
+          $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test\Zaynox'
+          $env:ZAYNOX_FIX_ASSET_URL = $bad
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update-pinned.ps1 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { "$_" }
+          $text = ($out | Out-String)
+          if ($code -eq 0) { throw 'the script accepted a zip that does not match the pin' }
+          if ($text -match 'sha256 ok') { throw 'the script called a corrupted zip ok' }
+          if ($text -notmatch 'sha256') { throw 'the refusal did not name the hash' }
+          $exeAfter = (Get-FileHash 'C:\pinned test\Zaynox\Zaynox.exe' -Algorithm SHA256).Hash
+          if ($exeAfter -ne $exeBefore) { throw 'the exe changed during a refused run' }
+          $backupsAfter = @(Get-ChildItem 'C:\pinned test' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue).Count
+          if ($backupsAfter -ne $backupsBefore) { throw 'a refused run made a backup' }
+          'refused cleanly, nothing touched'
+
+      - name: The right files with the wrong version answering is a failure
+        shell: powershell
+        run: |
+          $src = Get-Content -Raw 'tools\fix-update-pinned.ps1'
+          $bad = [regex]::Replace($src, '(?m)^\$PinVersion\s+=.*$', "`$PinVersion = 'native-win-999'")
+          if ($bad -eq $src) { throw 'could not retarget the pinned version for this test' }
+          Set-Content -Path "$env:RUNNER_TEMP\wrong-version.ps1" -Value $bad -Encoding UTF8
+          New-Item -ItemType Directory -Force -Path 'C:\pinned test2' | Out-Null
+          Copy-Item -Path 'C:\pinned test\Zaynox' -Destination 'C:\pinned test2\Zaynox' -Recurse -Force
+          $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test2\Zaynox'
+          $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\pin\Zaynox-windows-amd64-native.zip"
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\wrong-version.ps1" 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { "$_" }
+          $text = ($out | Out-String)
+          if ($code -eq 0) { throw 'the script reported success while the answering version was not the pinned one' }
+          if ($text -notmatch 'VERSION MISMATCH') { throw 'the script did not say plainly that the version did not match' }
+          Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          'a wrong answering version is reported as a failure'
+
+      - name: A tag that is not published is refused by name
+        shell: powershell
+        run: |
+          $src = Get-Content -Raw 'tools\fix-update-pinned.ps1'
+          $bad = [regex]::Replace($src, '(?m)^\$PinTag\s+=.*$', "`$PinTag     = 'native-win-999999'")
+          if ($bad -eq $src) { throw 'could not retarget the tag for this test' }
+          Set-Content -Path "$env:RUNNER_TEMP\missing-tag.ps1" -Value $bad -Encoding UTF8
+          $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test2\Zaynox'
+          Remove-Item Env:\ZAYNOX_FIX_ASSET_URL -ErrorAction SilentlyContinue
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\missing-tag.ps1" 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { "$_" }
+          $text = ($out | Out-String)
+          if ($code -eq 0) { throw 'the script did not refuse a release that does not exist' }
+          if ($text -notmatch 'native-win-999999') { throw 'the refusal did not name the tag' }
+          'an unpublished tag is refused by name'
+
+      - name: The exact one-liner at this commit, through raw.githubusercontent.com
+        shell: pwsh
+        run: |
+          $u = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_SHA/tools/fix-update-pinned.ps1"
+          $got = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            try {
+              $t = (Invoke-WebRequest -Uri $u -UseBasicParsing -Headers @{ 'Cache-Control' = 'no-cache' }).Content
+              if ($t -match 'fix-update-pinned') { $got = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 3
+          }
+          if (-not $got) { throw "raw.githubusercontent.com does not serve $u" }
+          "raw serves the pushed script at $env:GITHUB_SHA"
+          $env:ZAYNOX_FIX_DRYRUN = '1'
+          $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test\Zaynox'
+          $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\pin\Zaynox-windows-amd64-native.zip"
+          cmd /c ('powershell -NoProfile -ExecutionPolicy Bypass -Command "irm ' + $u + ' | iex"')
+          if ($LASTEXITCODE -ne 0) { throw "the one-liner at $env:GITHUB_SHA exited $LASTEXITCODE" }
+          'the one-liner at this commit works'
