@@ -29,9 +29,10 @@ jobs:
           $arts = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SMOKE_RUN_ID/artifacts"
           $a = @($arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }) | Select-Object -First 1
           if (-not $a) { throw "run $env:SMOKE_RUN_ID has no Zaynox-windows-amd64-native artifact" }
-          New-Item -ItemType Directory -Force -Path 'C:\zay test\Zaynox' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'C:\zay test' | Out-Null
           Invoke-WebRequest -Headers $h -Uri $a.archive_download_url -OutFile "$env:RUNNER_TEMP\native.zip"
-          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\native.zip" -DestinationPath 'C:\zay test\Zaynox' -Force
+          # the artifact zip carries a Zaynox folder at its root, so it extracts into C:\zay test
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\native.zip" -DestinationPath 'C:\zay test' -Force
           if (-not (Test-Path 'C:\zay test\Zaynox\Zaynox.exe')) { throw "no Zaynox.exe in the artifact" }
           if (-not (Test-Path 'C:\zay test\Zaynox\_internal\zaynox-backend.exe')) { throw "no backend next to Zaynox.exe in the artifact" }
           "install ready at C:\zay test\Zaynox"
