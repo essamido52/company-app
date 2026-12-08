@@ -578,6 +578,16 @@ jobs:
             $swapped = WaitVersion $env:TESTVER 430
             "=== $swapLog ==="
             if (Test-Path $swapLog) { Get-Content $swapLog } else { "no swap log at $swapLog" }
+            # the copy check writes its verdict to files in TEMP; the swap log only carries
+            # the helper's summary, so a mismatch line says nothing without these
+            foreach ($chk in @('Zaynox-swap-check.ps1.out', 'Zaynox-swap-check.ps1.err')) {
+              $chkPath = Join-Path $env:TEMP $chk
+              if (Test-Path $chkPath) {
+                "=== CASE1 $chk ==="
+                Get-Content $chkPath
+                Copy-Item -Force $chkPath (Join-Path $install ('Zaynox-check-1-' + $chk))
+              } else { "=== CASE1 $chk missing ===" }
+            }
             "=== state.json after the attempt ==="
             if (Test-Path $stateFile) { Get-Content $stateFile } else { "no state file at $stateFile" }
             "=== update.log ==="
@@ -727,6 +737,16 @@ jobs:
             $fs.Dispose()
             "=== CASE3 $swapLog (after the locked attempt) ==="
             if (Test-Path $swapLog) { Get-Content $swapLog; Copy-Item -Force $swapLog (Join-Path $install 'Zaynox-swap3.log') }
+            # the copy check writes its verdict to files in TEMP; the swap log only carries
+            # the helper's summary, so a mismatch line says nothing without these
+            foreach ($chk in @('Zaynox-swap-check.ps1.out', 'Zaynox-swap-check.ps1.err')) {
+              $chkPath = Join-Path $env:TEMP $chk
+              if (Test-Path $chkPath) {
+                "=== CASE3 $chk ==="
+                Get-Content $chkPath
+                Copy-Item -Force $chkPath (Join-Path $install ('Zaynox-check-3-' + $chk))
+              } else { "=== CASE3 $chk missing ===" }
+            }
             # the reason matters as much as the verdict: did the copy skip the locked file,
             # or did it get through anyway? Print what the locked file looks like now and
             # what the staged copy carried, so a red run says which of the two happened.
@@ -783,4 +803,8 @@ jobs:
             C:\zay test\Zaynox-native-prev.log
             C:\zay test\Zaynox-native-prev2.log
             C:\zay test\Zaynox-swap3.log
+            C:\zay test\Zaynox-check-1-Zaynox-swap-check.ps1.out
+            C:\zay test\Zaynox-check-1-Zaynox-swap-check.ps1.err
+            C:\zay test\Zaynox-check-3-Zaynox-swap-check.ps1.out
+            C:\zay test\Zaynox-check-3-Zaynox-swap-check.ps1.err
           if-no-files-found: warn
