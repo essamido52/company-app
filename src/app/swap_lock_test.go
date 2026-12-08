@@ -620,3 +620,68 @@ func TestHelperKeepsTheLiveLogBeforeCopyingTheNewFiles(t *testing.T) {
 		t.Fatalf("the log is kept before the copy loop, once:\n%s", s)
 	}
 }
+
+// A locked file in the install folder makes xcopy carry on (/C) and report nothing, so the
+// helper used to write "swap done" over a half-replaced install. The copy is judged by the
+// staged bundle instead: the installed exe hash, then every staged file against what landed.
+// Any difference goes back into the retry loop, which ends in the restore, never in "done".
+func TestHelperJudgesTheCopyByTheStagedBundleNotByXcopy(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	staging := install + ".new"
+	bat, err := writeSwapScript(install, staging, filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	lines := strings.Split(s, "\n")
+	// xcopy keeps /C but is no longer the judge: no goto right after it
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "xcopy ") {
+			if !strings.Contains(l, "/C") {
+				t.Fatalf("xcopy must keep /C so one locked file does not stop the whole copy:\n%s", l)
+			}
+			if i+1 < len(lines) && strings.Contains(lines[i+1], "goto again") {
+				t.Fatalf("xcopy's own errorlevel must not decide the copy:\n%s", lines[i+1])
+			}
+		}
+	}
+	// the two checks run after the last file is written, and before anything is started
+	exeHash := strings.Index(s, "Get-FileHash -LiteralPath '"+filepath.Join(install, "Zaynox.exe")+"'")
+	tree := strings.Index(s, "staged files ")
+	lastCopy := strings.Index(s, "copying the exe last")
+	startNew := strings.Index(s, "starting the new build")
+	done := strings.Index(s, swapDoneMarker)
+	if exeHash < 0 || tree < 0 || lastCopy < 0 || startNew < 0 || done < 0 {
+		t.Fatalf("the copy check is missing (%d %d %d %d %d):\n%s", exeHash, tree, lastCopy, startNew, done, s)
+	}
+	if !(lastCopy < exeHash && exeHash < tree && tree < startNew && startNew < done) {
+		t.Fatalf("the order must be copy, exe hash, staged files, start, done (%d %d %d %d %d):\n%s",
+			lastCopy, exeHash, tree, startNew, done, s)
+	}
+	// both are inside the retry loop, and both send a mismatch back into it
+	loop, end := strings.Index(s, ":copynew"), strings.Index(s, ":killbe")
+	if loop < 0 || end < 0 || !(loop < exeHash && tree < end) {
+		t.Fatalf("the copy check must sit inside the copy loop (%d %d %d):\n%s", loop, end, tree, s)
+	}
+	if n := strings.Count(s, "if errorlevel 1 goto again"); n != 2 {
+		t.Fatalf("each check sends a mismatch back to the retry loop, got %d:\n%s", n, s)
+	}
+	// the staged-file check compares every file and counts them, and refuses an empty bundle
+	for _, want := range []string{"Get-ChildItem", "Get-FileHash", "Test-Path", "wrong in the install", "if ($n -lt 1) { exit 1 }"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("the staged-file check must hold %q:\n%s", want, s)
+		}
+	}
+	// a copy that never matches ends in the restore, so "swap done" is unreachable
+	failed := s[strings.Index(s, ":failed"):strings.Index(s, ":giveup")]
+	if !strings.Contains(failed, "robocopy \""+install+".prev\"") || !strings.Contains(failed, "swap failed after") {
+		t.Fatalf("a copy that never matches must restore the backup and say it failed:\n%s", failed)
+	}
+	if strings.Index(s, "swap gave up, the old build is running again") < 0 {
+		t.Fatalf("the give-up line must exist")
+	}
+}

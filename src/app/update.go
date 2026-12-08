@@ -1509,6 +1509,23 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 			"if exist \""+live+"\" ren \""+live+"\" \""+prevName+"\" >> "+logq+" 2>&1",
 		)
 	}
+	// the copy is judged by the staged bundle, not by xcopy's exit code: /C keeps xcopy
+	// going past a locked file and still reports success, which is how the helper said
+	// "swap done" over a half-replaced install
+	stageP := strings.TrimRight(staging, `\/`)
+	instP := strings.TrimRight(installDir, `\/`)
+	exeCheck := `powershell -NoProfile -Command "$a=(Get-FileHash -LiteralPath '` + shell + `' -Algorithm SHA256).Hash; ` +
+		`$b=(Get-FileHash -LiteralPath '` + filepath.Join(staging, "Zaynox.exe") + `' -Algorithm SHA256).Hash; ` +
+		`Write-Output ('installed exe '+$a+' staged exe '+$b); if ($a -ne $b) { exit 1 } else { exit 0 }" >> ` + logq + ` 2>&1`
+	treeCheck := `powershell -NoProfile -Command "$s='` + stageP + `'; $i='` + instP + `'; ` +
+		`$f=@(Get-ChildItem -LiteralPath $s -Recurse -File); $n=$f.Count; $bad=0; ` +
+		`for($x=0;$x -lt $n;$x++){ $rel=$f[$x].FullName.Substring($s.Length+1); $t=Join-Path $i $rel; ` +
+		`if(-not (Test-Path -LiteralPath $t)){ $bad++; continue }; ` +
+		`$h1=(Get-FileHash -LiteralPath $f[$x].FullName -Algorithm SHA256).Hash; ` +
+		`$h2=(Get-FileHash -LiteralPath $t -Algorithm SHA256).Hash; if ($h1 -ne $h2) { $bad++ } }; ` +
+		`$k=@(Get-ChildItem -LiteralPath $i -Recurse -File).Count; ` +
+		`Write-Output ('staged files '+$n+', wrong in the install '+$bad+', files in the install '+$k); ` +
+		`if ($n -lt 1) { exit 1 }; if ($bad -gt 0) { exit 1 } else { exit 0 }" >> ` + logq + ` 2>&1`
 	lines := []string{
 		"@echo off",
 		"setlocal",
@@ -1592,10 +1609,18 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% copying the new files over the old ones >> " + logq,
 		"set TRIES=0",
 		":copynew",
+		// /C keeps xcopy going past a single locked file, which a retry loop wants, but it
+		// also makes xcopy's errorlevel useless: what landed is compared with what was staged
 		"xcopy \"" + staging + "\\*\" \"" + installDir + "\\\" /E /Y /R /C /I >> " + logq + " 2>&1",
-		"if errorlevel 1 goto again",
 		"echo %DATE% %TIME% copying the exe last >> " + logq,
 		"copy /Y \"" + filepath.Join(staging, exeRel) + "\" \"" + filepath.Join(installDir, exeRel) + "\" >> " + logq + " 2>&1",
+		// the proof, not the exit code: the installed exe and every staged file must match
+		"echo %DATE% %TIME% checking the copy against the staged bundle >> " + logq,
+		exeCheck,
+		"if errorlevel 1 goto again",
+		treeCheck,
+		"if errorlevel 1 goto again",
+		"echo %DATE% %TIME% the copy matches the staged bundle >> " + logq,
 		// A stale engine from this folder keeps the port and answers with the old
 		// version: the new window then looks up to date forever. Kill it by path
 		// (never every backend on the machine), wait for the port to come free, and
@@ -1634,7 +1659,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"del \"%~f0\" & exit /b 0",
 		":again",
 		"set /a TRIES+=1",
-		"echo %DATE% %TIME% copy attempt %TRIES% failed, errorlevel %ERRORLEVEL% >> " + logq,
+		"echo %DATE% %TIME% copy attempt %TRIES% did not match the staged bundle, errorlevel %ERRORLEVEL% >> " + logq,
 		"if %TRIES% GEQ 6 goto failed",
 		"ping -n 3 127.0.0.1 >nul",
 		"goto copynew",
