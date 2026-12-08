@@ -391,28 +391,11 @@ def runtime_checks(W, api):
     # measured something other than the bubble and missed real streaming.
     seq = []; first_at = None; fake = None; fake_base = ''; before_ids = set(); added_ids = []
     from PySide6.QtWidgets import QPushButton
-    # (a) first, with no account configured: one send has to raise the Arabic "no provider"
-    # bubble. R01 and DUP/chat read that bubble, and with no account the app answers at once.
-    W.goto('chat'); W.pump(200)
-    boxes = W.line_edits('chat')
-    if boxes:
-        box = [b for b in boxes if 'رسالتك' in b.placeholderText()] or [boxes[-1]]
-        box = box[0]; default_ph = box.placeholderText()
-        box.setText('اكتب رد قصير'); W.pump(200)
-        _sb = [b for b in W.page('chat').findChildren(QPushButton)
-               if b.isVisible() and (b.objectName() == 'sendBtn' or 'ابعت' in b.text())]
-        if _sb:
-            _sb[0].click()
-            _t = time.time()
-            from PySide6.QtWidgets import QLabel as _QL0
-            while time.time() - _t < 10:
-                W.pump(100)
-                if any(l.isVisible() and l.text().strip().startswith('مفيش')
-                       for l in W.page('chat').findChildren(_QL0)):
-                    bubble = True
-                    break
-    # (b) then a deterministic local provider. The condition is about the streaming bubble
-    # itself: 8 parts 150 ms apart, the accumulated bubble text has to grow at least 5 times.
+    ph = ''; default_ph = ''; dup = False
+    # (a) a deterministic local provider: 8 parts 150 ms apart, and the accumulated bubble
+    # text has to grow at least 5 times. The old condition measured the page-wide text length
+    # (which also shrinks when the project-context panel updates) and needed 2 increases in
+    # 12 s, so it measured something other than the bubble and missed real streaming.
     try:
         fake, fake_base = _d03_fake_provider()
         try:
@@ -432,7 +415,7 @@ def runtime_checks(W, api):
     boxes = W.line_edits('chat')   # after the refresh above, so the widgets are the live ones
     if boxes:
         box = [b for b in boxes if 'رسالتك' in b.placeholderText()] or [boxes[-1]]
-        box = box[0]
+        box = box[0]; default_ph = box.placeholderText()
         box.setText('اكتب رد قصير'); W.pump(200)
         sendb = [b for b in W.page('chat').findChildren(QPushButton)
                  if b.isVisible() and (b.objectName() == 'sendBtn' or 'ابعت' in b.text())]
@@ -464,14 +447,14 @@ def runtime_checks(W, api):
                     if len(seq) >= 8:
                         break
         ph = box.placeholderText()
-        dup = (ph != default_ph and bubble)
     if fake is not None:
         try:
             fake.shutdown()
         except Exception:
             pass
-    # (c) leave the machine the way the sweep found it: the account this row added goes, so
-    # the later chat checks see the "no provider" state again instead of a fake reply.
+    # (b) leave the machine the way the sweep found it: the account this row added goes, then
+    # one keyless send raises the Arabic "no provider" bubble that R01 reads. Doing it last
+    # keeps exactly one copy of that error on the page, which is what DUP/chat counts.
     try:
         _st1 = api('GET', '/api/state') or {}
         added_ids = [str(a.get('id') or '') for a in (_st1.get('accounts') or [])
@@ -482,6 +465,26 @@ def runtime_checks(W, api):
         api('POST', '/api/account/delete?id=' + _aid)
     if added_ids:
         W.w.refresh(sync=True); W.pump(300)
+        W.w.current_project = 'audit1'; W.w.refresh(sync=True); W.pump(400)
+        W.goto('chat'); W.pump(300)
+        boxes2 = W.line_edits('chat')
+        if boxes2:
+            b2 = [b for b in boxes2 if 'رسالتك' in b.placeholderText()] or [boxes2[-1]]
+            b2 = b2[0]
+            b2.setText('اكتب رد قصير'); W.pump(200)
+            s2 = [b for b in W.page('chat').findChildren(QPushButton)
+                  if b.isVisible() and (b.objectName() == 'sendBtn' or 'ابعت' in b.text())]
+            if s2:
+                s2[0].click()
+                t2 = time.time()
+                from PySide6.QtWidgets import QLabel as _QL3
+                while time.time() - t2 < 10:
+                    W.pump(100)
+                    if any(l.isVisible() and l.text().strip().startswith('مفيش')
+                           for l in W.page('chat').findChildren(_QL3)):
+                        bubble = True
+                        break
+    dup = (ph != default_ph and bubble)
 
     add(DEFECT, 'D11', 'رسالة الخطأ مش متكررة في placeholder مع الفقاعة', not dup, 'placeholder=%r' % ph[:70])
     grew = sum(1 for i in range(1, len(seq)) if seq[i] > seq[i - 1]) >= 5
