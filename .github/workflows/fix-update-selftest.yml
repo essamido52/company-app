@@ -32,8 +32,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path 'C:\zay test' | Out-Null
           & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o "$env:RUNNER_TEMP\native.zip" $a.archive_download_url
           "downloaded $((Get-Item "$env:RUNNER_TEMP\native.zip").Length) bytes"
-          # the artifact zip carries a Zaynox folder at its root, so it extracts into C:\zay test
-          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\native.zip" -DestinationPath 'C:\zay test' -Force
+          # the actions artifact is a container zip: inside it sits the release zip and its sha256
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\art" | Out-Null
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\native.zip" -DestinationPath "$env:RUNNER_TEMP\art" -Force
+          $inner = @(Get-ChildItem "$env:RUNNER_TEMP\art" -Filter '*.zip' -File) | Select-Object -First 1
+          if (-not $inner) { throw "no release zip inside the artifact container" }
+          "release zip inside: $($inner.Name) $($inner.Length) bytes"
+          # the release zip carries a Zaynox folder at its root, so it extracts into C:\zay test
+          Expand-Archive -LiteralPath $inner.FullName -DestinationPath 'C:\zay test' -Force
           "top level after extract: $((Get-ChildItem -LiteralPath 'C:\zay test' | Select-Object -ExpandProperty Name) -join ', ')"
           $exeHit = @(Get-ChildItem -LiteralPath 'C:\zay test' -Filter 'Zaynox.exe' -File -Recurse -ErrorAction SilentlyContinue) | Select-Object -First 1
           if (-not $exeHit) { throw "no Zaynox.exe anywhere in the extracted artifact" }
