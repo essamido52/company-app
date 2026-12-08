@@ -19,6 +19,7 @@ type Provider struct {
 	RotateAccounts bool     `json:"rotate_accounts"` // false = only the first account is used (opt-in, e.g. Groq)
 	FreeFilter     string   `json:"free_filter"`     // "openrouter_free", "pricing", "all"
 	StaticModels   []string `json:"static_models,omitempty"`
+	Keyless        bool     `json:"keyless,omitempty"` // works with no account and no key at all
 	ExtraFields    []string `json:"extra_fields,omitempty"`
 	Terms          string   `json:"terms,omitempty"`      // owner-recorded terms status: allowed/limited/unknown
 	TermsURL       string   `json:"terms_url,omitempty"`  // where the owner read it

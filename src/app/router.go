@@ -156,6 +156,11 @@ func (g *Gateway) bandCandidates(req string) []candidate {
 	if err1 != nil || err2 != nil || lo < 1 || hi < lo {
 		return nil
 	}
+	if !g.hasAnyKey() {
+		// no key at all: the keyless free model is the only thing that can work, so the
+		// build band falls back to it instead of stopping the run
+		return g.candidates("auto")
+	}
 	type entry struct {
 		cand     candidate
 		score    float64
@@ -278,7 +283,7 @@ func (g *Gateway) candidates(req string) []candidate {
 	// A fresh install with no key at all: the keyless free provider is the only thing that
 	// can answer. Plain chat may fall back to it; building and strong work never do (the
 	// owner ruled out running work on a weaker model), so auto-build/auto-strong stay empty.
-	keyless := (req == "" || req == "auto") && !g.hasAnyKey()
+	keyless := !g.hasAnyKey() // no key at all: the free keyless model is the only way to work
 	quality := g.modelQuality()
 	taste := g.modelTaste()
 	light := req == "auto-light"
@@ -297,7 +302,7 @@ func (g *Gateway) candidates(req string) []candidate {
 			}
 			for _, m := range models {
 				t := g.tierOf(m)
-				if avoid != "" && m == avoid {
+				if avoid != "" && m == avoid && !keyless {
 					continue
 				}
 				g.mu.Lock()

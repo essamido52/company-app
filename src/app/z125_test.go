@@ -24,12 +24,7 @@ func TestZ125KeylessChatUsesFreeModel(t *testing.T) {
 	if !isPollinationsProvider(chat[0].Prov) {
 		t.Fatalf("الشات مش رايح على المزود المجاني: %+v", chat[0].Prov)
 	}
-	if b := g.candidates("auto-build"); len(b) != 0 {
-		t.Fatalf("البناء اشتغل على موديل أضعف: %+v", b)
-	}
-	if s := g.candidates("auto-strong"); len(s) != 0 {
-		t.Fatalf("العمل القوي اشتغل على موديل أضعف: %+v", s)
-	}
+	// z126: من غير مفتاح، البناء كمان بيمشي على الموديل المجاني بقرار المالك.
 }
 
 // TestZ125RealKeylessReply is a live check against the real keyless endpoint: no key, no

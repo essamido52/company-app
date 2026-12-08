@@ -75,8 +75,10 @@ func TestPollinationsShipsOnLightAndKeyless(t *testing.T) {
 	if g.tierOf(pollModel) != 9 {
 		t.Fatal("a light model, never strong work")
 	}
-	if len(g.candidates("auto-build")) != 0 || len(g.candidates("auto-strong")) != 0 {
-		t.Fatal("never picked for strong or build work")
+	// z126: من غير أي مفتاح، البناء كمان بيمشي على الموديل المجاني (قرار المالك).
+	// القاعدة القديمة باقية لكل واحد عنده مفتاح.
+	if g.hasAnyKey() && (len(g.candidates("auto-build")) != 0 || len(g.candidates("auto-strong")) != 0) {
+		t.Fatal("مع وجود مفتاح: الموديل المجاني مايتاخدش للبناء ولا للعمل القوي")
 	}
 	// z125: من غير أي مفتاح، الشات العادي هو اللي بيشتغل على الموديل المجاني
 	if !g.hasAnyKey() && len(g.candidates("auto")) == 0 {

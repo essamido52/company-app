@@ -2635,7 +2635,8 @@ class ModelsPage(QWidget):
             return a.get("Enabled", True) and not a.get("Invalid") and not a.get("CooldownUntil")
 
         live = [p for p in provs if any(_live(a) for a in _accs_of(p.get("id", "")))]
-        need_key = [p for p in provs if not _accs_of(p.get("id", ""))]
+        ready = [p for p in provs if p.get("keyless")]  # works with no account and no key
+        need_key = [p for p in provs if not _accs_of(p.get("id", "")) and not p.get("keyless")]
         stopped = [p for p in provs if p not in live and p not in need_key]
 
         strip = QFrame()
@@ -2643,7 +2644,7 @@ class ModelsPage(QWidget):
         sl = QHBoxLayout(strip)
         sl.setContentsMargins(18, 12, 18, 12)
         sl.setSpacing(26)
-        for num, cap in (("%d / %d" % (len(live), len(provs)), "مزودين متصلين"),
+        for num, cap in (("%d / %d" % (len(live) + len(ready), len(provs)), "مزودين متصلين"),
                          (str(len(accs)), "حسابات محفوظة"),
                          (str(len(need_key)), "محتاجين مفتاح")):
             col = QVBoxLayout()
@@ -2703,7 +2704,9 @@ class ModelsPage(QWidget):
             name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
             nm.addWidget(name, 1)
             rl.addLayout(nm, 1)
-            if p in live:
+            if p.get("keyless"):
+                st = Pill("جاهز", "ok")
+            elif p in live:
                 st = Pill("متصل", "ok")
             elif mine:
                 st = Pill("متوقف", "err")
@@ -2716,7 +2719,7 @@ class ModelsPage(QWidget):
             cnt.setFixedWidth(78)
             cnt.setAlignment(Qt.AlignCenter)
             rl.addWidget(cnt)
-            mc = QLabel(str(p.get("model_count", p.get("ModelCount", 0))))
+            mc = QLabel(str(p.get("model_count", p.get("ModelCount", 0)) or len(p.get("static_models") or [])))
             mc.setObjectName("projMeta")
             mc.setFixedWidth(78)
             mc.setAlignment(Qt.AlignCenter)

@@ -52,6 +52,7 @@ var pollSleep = func(ctx context.Context, d time.Duration) error {
 var (
 	errPollDaily = errors.New("pollinations: الحد اليومي (100 رد) خلص")
 	errPollBusy  = errors.New("pollinations: الطابور طويل")
+	errPollLimit = errors.New("الموديل المجاني وصل حده — استنى شوية أو ضيف مفتاح")
 )
 
 type pollState struct {
@@ -70,7 +71,7 @@ func pollAnon() Account {
 }
 
 func pollinationsDefault() Provider {
-	return Provider{ID: pollProviderID, Name: "Pollinations (من غير حساب)", BaseURL: "https://text.pollinations.ai", Enabled: true,
+	return Provider{ID: pollProviderID, Name: "Pollinations (من غير حساب)", BaseURL: "https://text.pollinations.ai", Enabled: true, Keyless: true,
 		LimitScope: "account", RotateAccounts: false, FreeFilter: "all", CooldownSec: 46, StaticModels: []string{pollModel},
 		Terms: "limited", TermsURL: "https://github.com/pollinations/pollinations/blob/master/APIDOCS.md", TermsDate: "2026-12",
 		Note:   "من غير مفتاح ولا حساب. حدوده الرسمية: 100 رد نص في اليوم (بيتصفّر 00:00 UTC)، وطلب واحد في المرة بفاصل 45 ثانية على الأقل، والـprompt لحد 16000 حرف والرد لحد 1500 token. البرنامج بيستنى في الطابور ومابيتخطاش الحدود. موديل خفيف بس (مش للكود)، وبدون ضمان تشغيل. بيبعت الـprompt لخدمتهم، فاستخدامه للطلبات الخفيفة بس (مش للكود ولا للبناء). تقدر تقفله من قايمة المزودين.",
@@ -172,7 +173,34 @@ func (b *pollBody) Close() error {
 }
 
 // pollPost sends one OpenAI-style chat request, no Authorization header, through the limiter.
+// pollPost sends the request, and retries the three answers that mean "not now" (402,
+// 429, 503) with growing waits. After that it says the limit was reached in plain words
+// instead of failing the run.
 func (g *Gateway) pollPost(ctx context.Context, p Provider, req map[string]any) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		resp, err := g.pollPostOnce(ctx, p, req)
+		if err != nil {
+			return nil, err
+		}
+		switch resp.StatusCode {
+		case 429, 503:
+			io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
+			resp.Body.Close() // frees the slot before waiting
+			if attempt >= 2 {
+				return nil, errPollLimit
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Duration(3*(attempt+1)) * time.Second):
+			}
+		default:
+			return resp, nil
+		}
+	}
+}
+
+func (g *Gateway) pollPostOnce(ctx context.Context, p Provider, req map[string]any) (*http.Response, error) {
 	rel, err := g.pollAcquire(ctx)
 	if err != nil {
 		return nil, err

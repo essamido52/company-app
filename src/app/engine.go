@@ -253,14 +253,16 @@ type Run struct {
 }
 
 type Engine struct {
-	g       *Gateway
-	llm     LLM
-	realLLM bool // true when llm is the gateway's own chat path: only then is a missing provider key a blocker
-	mu      sync.Mutex
-	runs    map[string]*Run
-	Retry   time.Duration // wait when no model is available
-	MaxTry  int
-	Gates   func(dir string) ([]GateResult, error)
+	callMu    sync.Mutex
+	callCount map[string]int // per-project model call counter, for the visible progress line
+	g         *Gateway
+	llm       LLM
+	realLLM   bool // true when llm is the gateway's own chat path: only then is a missing provider key a blocker
+	mu        sync.Mutex
+	runs      map[string]*Run
+	Retry     time.Duration // wait when no model is available
+	MaxTry    int
+	Gates     func(dir string) ([]GateResult, error)
 	// SelfReview is the self-review pass that runs after an item is accepted.
 	// Nil means the real one (g.selfReviewRun); tests replace it to watch the call.
 	SelfReview func(target, dir string) ([]selfProposal, int, error)
@@ -717,6 +719,17 @@ func (e *Engine) resumeRun(project string, was RunState) error {
 }
 
 // call asks a model; when no model is available the run waits (never drops to weak ones: the gateway decides).
+// nextCall counts the model calls of one project, for the visible progress line.
+func (e *Engine) nextCall(project string) int {
+	e.callMu.Lock()
+	defer e.callMu.Unlock()
+	if e.callCount == nil {
+		e.callCount = map[string]int{}
+	}
+	e.callCount[project]++
+	return e.callCount[project]
+}
+
 func (e *Engine) call(ctx context.Context, r *Run, project, role, hint string, item int, msgs []Msg) (string, error) {
 	for {
 		if !r.waitIfPaused(ctx) {
@@ -728,6 +741,15 @@ func (e *Engine) call(ctx context.Context, r *Run, project, role, hint string, i
 			}
 			s.Role = role
 		})
+		if !e.g.hasAnyKey() {
+			// the free model waits 45 s between calls: say so, so a waiting screen never
+			// looks like a frozen program
+			n := e.nextCall(project)
+			e.emit(project, "info", role, "", item, fmt.Sprintf("نداء %d للموديل المجاني — طلب كل 45 ثانية، 100 طلب في اليوم", n))
+			if n == 1 {
+				e.emit(project, "info", role, "", item, "الموديل المجاني: طلب كل 45 ثانية، 100 طلب في اليوم — البناء ممكن ياخد وقت.")
+			}
+		}
 		txt, model, err := e.llm(ctx, hint, project, msgs)
 		if err == nil {
 			r.set(func(s *RunState) { s.Model = model })
