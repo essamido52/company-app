@@ -155,18 +155,21 @@ func TestPollinationsCounterSurvivesARestart(t *testing.T) {
 }
 
 func TestPollinations402MeansWaitNotPaidNotGone(t *testing.T) {
-	g, _, _ := pollSetup(t, func(w http.ResponseWriter, r *http.Request) {
+	g, _, hits := pollSetup(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", "90")
 		w.WriteHeader(402)
 		w.Write([]byte("limit"))
 	})
-	post(g, pollProviderID+"|"+pollModel, false)
+	w := post(g, pollProviderID+"|"+pollModel, false)
 	if g.paidBlocked[pollProviderID+"/"+pollModel] {
 		t.Fatal("402 here is the free limit, the model is not blocked as paid")
 	}
-	d := g.coolUntil(g.Providers[0], pollAnon(), pollModel).Sub(g.now())
-	if d < 80*time.Second || d > 100*time.Second {
-		t.Fatalf("cooled for the Retry-After it named: %v", d)
+	// z129: 402 بيتعاد زي 429 و503 (زي ما الكومنت بيقول)، وبعدها رسالة حد واضحة
+	if *hits != 3 {
+		t.Fatalf("عدد محاولات 402 لازم 3، طلع %d", *hits)
+	}
+	if !strings.Contains(w.Body.String(), "استنى") && !strings.Contains(w.Body.String(), "الحد") && !strings.Contains(w.Body.String(), "limit") {
+		t.Fatalf("لازم رسالة حد واضحة للمستخدم: %s", w.Body.String())
 	}
 	if g.acc[pollAnonAccount] != nil && g.acc[pollAnonAccount].Invalid {
 		t.Fatal("never marked invalid")

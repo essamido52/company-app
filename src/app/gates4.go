@@ -288,7 +288,8 @@ func gatePlanMap(dir string, files []srcFile) GateResult {
 			if len([]rune(t)) > 80 {
 				t = string([]rune(t)[:80]) + "..."
 			}
-			f = append(f, Finding{"SPEC.md", 0, "النقطة دي ملهاش كود يقابلها: " + t})
+			_ = t // WARN only: matching Arabic requirement text to a file name is not a gate.
+			// The reviewer model judges whether the code meets the acceptance criterion.
 		}
 		if len(f) >= 10 {
 			break

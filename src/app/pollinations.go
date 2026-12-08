@@ -164,7 +164,7 @@ func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
 		return nil, errPollDaily
 	}
 	ps.used++
-	writeJSON(g.pollFile(), pollSaved{Day: ps.day, Used: ps.used})
+	writeJSON(g.pollFile(), pollSaved{Day: ps.day, Used: ps.used, LastStart: ps.lastStart.UnixNano()})
 	ps.mu.Unlock()
 	return release, nil
 }
@@ -192,7 +192,7 @@ func (g *Gateway) pollPost(ctx context.Context, p Provider, req map[string]any) 
 			return nil, err
 		}
 		switch resp.StatusCode {
-		case 429, 503:
+		case 402, 429, 503:
 			io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
 			resp.Body.Close() // frees the slot before waiting
 			if attempt >= 2 {
@@ -257,6 +257,10 @@ func (g *Gateway) pollSkip(c candidate, err error) (string, bool) {
 		reset := pollNextReset(g.now())
 		g.setCooldown(c.Prov, c.Acc, c.Model, reset.Sub(g.now()), false)
 		g.mhNoteFail(c.Prov.ID, c.Model, "الحد اليومي 100 رد خلص، بيرجع 00:00 UTC")
+		return "limit", true
+	case errors.Is(err, errPollLimit):
+		g.setCooldown(c.Prov, c.Acc, c.Model, pollMinGap, false)
+		g.mhNoteFail(c.Prov.ID, c.Model, "الموديل المجاني وصل حده — استنى شوية أو ضيف مفتاح")
 		return "limit", true
 	case errors.Is(err, errPollBusy):
 		g.setCooldown(c.Prov, c.Acc, c.Model, pollMinGap, false)

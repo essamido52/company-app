@@ -226,7 +226,7 @@ func (m *Memory) NextItems(project string, n int) ([]PlanItem, error) {
 	}
 	var out []PlanItem
 	for _, p := range all {
-		if p.Status != "accepted" {
+		if p.Status != "accepted" && p.Status != "failed" { // a failed item never blocks the rest
 			out = append(out, p)
 			if len(out) == n {
 				break

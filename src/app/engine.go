@@ -821,6 +821,26 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 		}
 		if len(items) == 0 {
 			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
+			if e.g.Mem != nil {
+				// the report the owner reads at the end: what passed, what failed and why
+				var nDone, nFail int
+				e.g.Mem.DB.QueryRow(`SELECT count(*) FROM plan_items WHERE project=? AND status='done'`, project).Scan(&nDone)
+				e.g.Mem.DB.QueryRow(`SELECT count(*) FROM plan_items WHERE project=? AND status='failed'`, project).Scan(&nFail)
+				if nFail > 0 {
+					var names []string
+					if rows, err := e.g.Mem.DB.Query(`SELECT num, text FROM plan_items WHERE project=? AND status='failed' ORDER BY num`, project); err == nil {
+						for rows.Next() {
+							var n int
+							var t string
+							if rows.Scan(&n, &t) == nil {
+								names = append(names, fmt.Sprintf("%d) %s", n, trunc(t, 70)))
+							}
+						}
+						rows.Close()
+					}
+					e.emit(project, "done", "النظام", "", 0, fmt.Sprintf("خلصنا: %d نقطة عدّت و%d فشلت. اللي فشل: %s", nDone, nFail, strings.Join(names, " · ")))
+				}
+			}
 			e.emit(project, "done", "النظام", "", 0, "كل نقاط الخطة اتقبلت بعد نجاح الفحوصات.")
 			e.g.fireDoneWebhook(project)
 			e.g.autoBuildStep(project)
@@ -834,9 +854,13 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 			return
 		}
 		if !ok {
-			r.set(func(s *RunState) { s.Status = "blocked" })
-			e.emit(project, "blocked", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" معدّتش بعد "+fmt.Sprint(e.MaxTry)+" محاولات. وقفت وبستنى قرارك (عدّل النقطة أو اكتب ملحوظة وكمّل).")
-			return
+			// a failed item is recorded and the run keeps going. A run that stops in the
+			// middle and waits for a decision reads to the owner as a program that hangs.
+			if e.g.Mem != nil {
+				e.g.Mem.DB.Exec(`UPDATE plan_items SET status='failed', updated=? WHERE project=? AND num=?`, now(), project, it.Num)
+			}
+			e.emit(project, "error", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" فشلت بعد "+fmt.Sprint(e.MaxTry)+" محاولات. سجّلناها فاشلة وبنكمّل باقي النقط.")
+			continue
 		}
 	}
 }

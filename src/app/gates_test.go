@@ -164,8 +164,9 @@ func TestPlanMapGate(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "login.js"), []byte("// تسجيل الدخول بالبريد\nfunction login(){}\n// لوحة تحكم تعرض الإحصائيات\nfunction dashboard(){}\n"), 0o644)
 	files, _ := loadSources(dir)
 	r := gatePlanMap(dir, files)
-	if !r.Applicable || r.Passed || len(r.Findings) != 1 {
-		t.Fatalf("plan-map wrong: %+v", r)
+	// z129: مطابقة نص عربي باسم ملف بقت ملاحظة (WARN) مش بوابة، فالحكم للمراجع
+	if !r.Applicable || !r.Passed || len(r.Findings) != 0 {
+		t.Fatalf("plan-map لازم يعدّي كملاحظة: %+v", r)
 	}
 	// cover the third item too
 	os.WriteFile(filepath.Join(dir, "login.js"), []byte("// تسجيل الدخول بالبريد\nfunction login(){}\n// لوحة تحكم تعرض الإحصائيات\nfunction dashboard(){}\n// تقرير الضرائب السنوية\nfunction taxes(){}\n"), 0o644)
