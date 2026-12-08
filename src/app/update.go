@@ -1314,7 +1314,10 @@ var spawnDetachedFn = swapSpawn
 // an untouched .bat and no log. `cmd /c ""<script>""` is the form cmd documents for a
 // quoted script path, and it is passed verbatim (SysProcAttr.CmdLine), never re-escaped.
 func swapCmdLine(script string) string {
-	return `cmd /c ""` + script + `""`
+	// the helper's console output goes to its own file: inheriting this process's handles
+	// means the helper's stderr dies with this process, which is how a stuck step became
+	// invisible. No pipe anywhere on this line.
+	return `cmd /c ""` + script + `"" >> "%TEMP%\zay-swap.out" 2>&1`
 }
 
 var exitFn = os.Exit
@@ -1495,16 +1498,18 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// stayed open. The window pid is used only when it really is Zaynox.exe, so a
 		// backend started from a terminal never makes the helper wait for that terminal.
 		"set WINPID=" + ppid,
-		"tasklist /FI \"PID eq %WINPID%\" /NH 2>nul | find /I \"Zaynox.exe\" >nul",
+		// no pipe: tasklist | find hangs the helper on a real machine. PowerShell answers
+		// the same question without one, and without a temporary file.
+		"powershell -NoProfile -Command \"$p=Get-Process -Id %WINPID% -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -eq 'Zaynox') { exit 0 } else { exit 1 }\" 2>nul",
 		"if errorlevel 1 set WINPID=0",
 		"echo %DATE% %TIME% waiting for the window to exit (window pid %WINPID%, engine pid " + pid + ") >> " + logq,
 		"set WAITN=0",
 		":waitpid",
 		"set BUSY=0",
-		"tasklist /FI \"PID eq " + pid + "\" /NH 2>nul | find \"" + pid + "\" >nul",
+		"powershell -NoProfile -Command \"if (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
 		"if not errorlevel 1 set BUSY=1",
 		"if \"%WINPID%\"==\"0\" goto waitcheck",
-		"tasklist /FI \"PID eq %WINPID%\" /NH 2>nul | find \"%WINPID%\" >nul",
+		"powershell -NoProfile -Command \"if (Get-Process -Id %WINPID% -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
 		"if not errorlevel 1 set BUSY=1",
 		":waitcheck",
 		"if %BUSY%==0 goto pidgone",
@@ -1521,7 +1526,9 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// its first line on the Windows test
 		"taskkill /PID %WINPID% /F >> " + logq + " 2>&1",
 		":nokillwin",
-		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith('` + installDir + `\') } | Stop-Process -Force" >> ` + logq + ` 2>&1`,
+		// no pipe, not even a PowerShell one: the helper hung on a pipe once and a step it
+		// cannot finish is worse than a step written the long way
+		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; foreach ($x in @(Get-Process)) { if ($x.Path -and $x.Path.StartsWith('` + installDir + `\')) { Stop-Process -Id $x.Id -Force } }" >> ` + logq + ` 2>&1`,
 		"ping -n 2 127.0.0.1 >nul",
 		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"echo %DATE% %TIME% backing up the current bundle to .prev >> " + logq,
@@ -1542,7 +1549,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% stopping any engine still running from this folder >> " + logq,
 		"set KBE=0",
 		":killbe",
-		"powershell -NoProfile -Command \"$ErrorActionPreference='SilentlyContinue'; $p=@(Get-Process zaynox-backend | Where-Object { $_.Path -and $_.Path.StartsWith('" + installDir + "\\') }); if ($p.Count -gt 0) { $p | Stop-Process -Force; exit 1 } else { exit 0 }\" >> " + logq + " 2>&1",
+		"powershell -NoProfile -Command \"$ErrorActionPreference='SilentlyContinue'; $n=0; foreach ($x in @(Get-Process zaynox-backend)) { if ($x.Path -and $x.Path.StartsWith('" + installDir + "\\')) { Stop-Process -Id $x.Id -Force; $n++ } }; if ($n -gt 0) { exit 1 } else { exit 0 }\" >> " + logq + " 2>&1",
 		"if not errorlevel 1 goto befree",
 		"set /a KBE+=1",
 		"if %KBE% GEQ 20 goto bestuck",
@@ -1558,7 +1565,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"start \"\" \"" + shell + "\"",
 		"echo %DATE% %TIME% checking the new build is still running after 20 seconds >> " + logq,
 		"ping -n 21 127.0.0.1 >nul",
-		"tasklist /FI \"IMAGENAME eq Zaynox.exe\" /NH 2>nul | find /I \"Zaynox.exe\" >nul",
+		"powershell -NoProfile -Command \"if (Get-Process -Name Zaynox -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
 		"if errorlevel 1 goto rollback",
 		// the outcome line, written before the delete so the app can read it
 		"echo %DATE% %TIME% " + swapDoneMarker + " >> " + logq,
@@ -2039,15 +2046,24 @@ func (g *Gateway) surfaceSwapFailure() {
 	if last == "" {
 		return
 	}
+	// The log is kept, not archived: deleting it on every start destroyed the only record
+	// of where a stuck helper stopped. A small marker remembers the line already reported,
+	// so the same failure is still not repeated on every start.
+	marker := p + ".reported"
+	if mb, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(mb)) == last {
+		return
+	}
 	// The running build was confirmed installed on this start (reconcileInstall). An old
 	// failure line in this log must not put the panel back to "the update failed".
 	g.mu.Lock()
 	applied := g.lastApply
 	g.mu.Unlock()
 	if strings.HasPrefix(applied, "اتثبت "+Version) {
+		// the install landed: this log is history now
 		if err := os.Rename(p, p+".1"); err != nil {
 			g.updateLog("could not archive the swap log: " + err.Error())
 		}
+		os.Remove(marker)
 		return
 	}
 	// A helper that finished leaves the success line as its last entry and then deletes
@@ -2057,6 +2073,7 @@ func (g *Gateway) surfaceSwapFailure() {
 		if err := os.Rename(p, p+".1"); err != nil {
 			g.updateLog("could not archive the swap log: " + err.Error())
 		}
+		os.Remove(marker)
 		return
 	}
 	// the log is English (it is the helper's own step list); the panel is Arabic. A raw
@@ -2070,8 +2087,9 @@ func (g *Gateway) surfaceSwapFailure() {
 		g.updateLog("swap helper did not finish; last step: " + last)
 		g.setUpdateState("التحديث اللي فات مكملش: " + arabicSwapStep(last) + " — النسخة الحالية شغالة، والبرنامج هيعيد المحاولة لوحده")
 	}
-	// keep the evidence as .1, but stop reporting the same old failure on every start
-	if err := os.Rename(p, p+".1"); err != nil {
-		g.updateLog("could not archive the swap log: " + err.Error())
+	// the log stays where it is (the evidence of the last step is the whole point); only
+	// the "already told the owner" note is written
+	if err := os.WriteFile(marker, []byte(last), 0o644); err != nil {
+		g.updateLog("could not record the reported swap step: " + err.Error())
 	}
 }

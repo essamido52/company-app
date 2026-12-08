@@ -129,3 +129,115 @@ func TestSwapHelperHoldsALockAndNeverKillsItsOwnTree(t *testing.T) {
 		t.Fatalf("a tree kill reaches the helper itself:\n%s", s)
 	}
 }
+
+// The helper hangs on a pipe on a real machine: the script must not contain one at all.
+func TestSwapScriptHasNoPipes(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	bat, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.Contains(line, "|") {
+			t.Fatalf("the swap helper must not use a pipe, this line would hang:\n%s", line)
+		}
+	}
+	// and the process questions are asked through PowerShell, which needs no pipe
+	if !strings.Contains(string(b), "Get-Process -Id") {
+		t.Fatalf("the helper must check processes without tasklist|find")
+	}
+}
+
+// A helper that goes silent for more than 90 seconds is dead: its lock is cleared and the
+// step it stopped at is written down, or the lock would block every later attempt.
+func TestSilentHelperLockIsClearedAndTheStepRecorded(t *testing.T) {
+	install, _, g, spawned, _ := swapRig(t)
+	lock := swapLockPath(install)
+	os.WriteFile(lock, []byte("1234 Mon 12/07/2026"), 0o644)
+	old := time.Now().Add(-3 * time.Minute)
+	os.Chtimes(lock, old, old)
+	os.WriteFile(swapLogPath(install), []byte("swap helper started\r\ncopying the new files over the old ones\r\n"), 0o644)
+
+	g.appliedVersion = ""
+	g.reconcileInstall()
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatalf("a silent helper's lock must be cleared, stat err=%v", err)
+	}
+	log, _ := os.ReadFile(filepath.Join(g.P.Logs(), "update.log"))
+	if !strings.Contains(string(log), "swap helper went silent") ||
+		!strings.Contains(string(log), "copying the new files over the old ones") {
+		t.Fatalf("the step it stopped at must be in the log: %s", log)
+	}
+	if *spawned != 1 {
+		t.Fatalf("after clearing the dead lock an attempt must run, spawns=%d", *spawned)
+	}
+}
+
+// lineWith reports whether any line of s holds every needle: a struct literal's fields are
+// spread over lines, so the check is per line, not on the whole file.
+func lineWith(s string, needles ...string) bool {
+	for _, line := range strings.Split(s, "\n") {
+		ok := true
+		for _, n := range needles {
+			if !strings.Contains(line, n) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// The helper must outlive the app that starts it. That is a Windows-only path, so it is
+// checked at the level of the run code: the three flags that take it out of this process's
+// console, process group and job object, and a file for its output instead of a pipe that
+// dies with the app.
+func TestSwapHelperIsStartedDetachedAndWritesToAFile(t *testing.T) {
+	b, err := os.ReadFile("proc_windows_swap.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []struct{ why, needle string }{
+		{"its own process group", "0x00000200"},
+		{"no console window", "0x00000008"},
+		{"out of the job object that kills the app's tree", "0x01000000"},
+		{"a window-less start", "HideWindow:"},
+	} {
+		if !strings.Contains(s, want.needle) {
+			t.Fatalf("%s: %q is missing from the way the helper is started", want.why, want.needle)
+		}
+	}
+	if !lineWith(s, "HideWindow:", "true") {
+		t.Fatalf("the helper must start without a console window")
+	}
+	if !lineWith(s, "detachedProcess", "newProcessGroup", "breakawayFromJob") {
+		t.Fatalf("the three flags must be used together, not one of them")
+	}
+	if !strings.Contains(s, `.out.log`) || !strings.Contains(s, "os.OpenFile(") {
+		t.Fatalf("the helper's console output must go to a file of its own")
+	}
+	if !lineWith(s, "c.Stdout", "c.Stderr", "out") {
+		t.Fatalf("both streams must be the file handle, or stderr is lost with the app")
+	}
+	if strings.Contains(s, "StdoutPipe") || strings.Contains(s, "StderrPipe") {
+		t.Fatalf("a pipe dies with this process and takes the helper's stderr with it")
+	}
+	line := swapCmdLine(`C:\Program Files\Zaynox\Zaynox-swap.bat`)
+	if !strings.HasPrefix(line, "cmd /c ") {
+		t.Fatalf("the helper is a cmd script: %q", line)
+	}
+	if strings.Contains(line, "|") {
+		t.Fatalf("the run line must have no pipe, it is what hung the helper: %q", line)
+	}
+	if !strings.Contains(line, ">>") || !strings.Contains(line, "2>&1") {
+		t.Fatalf("its stderr must be captured too: %q", line)
+	}
+}

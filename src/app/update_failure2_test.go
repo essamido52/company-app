@@ -169,8 +169,13 @@ func TestFailureModeSwapHelperFailureIsPlain(t *testing.T) {
 	if !strings.Contains(st, "التحديث اللي فات مكملش") || !strings.Contains(st, "هيعيد المحاولة لوحده") {
 		t.Fatalf("a failed swap must say what happened and what happens next: %q", st)
 	}
-	if _, err := os.Stat(logPath + ".1"); err != nil {
-		t.Fatal("the log must be archived so the same failure is not reported on every start")
+	// the log stays: it is the only record of where the helper stopped. A marker file
+	// remembers the line already reported, so nothing is repeated on every start.
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatal("the swap log must be kept:", err)
+	}
+	if _, err := os.Stat(logPath + ".reported"); err != nil {
+		t.Fatal("the reported step must be remembered:", err)
 	}
 	g.setUpdateState("")
 	g.surfaceSwapFailure()

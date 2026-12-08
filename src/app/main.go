@@ -382,6 +382,13 @@ func (g *Gateway) retryStagedSwap() (bool, string) {
 		g.updateLog("retry skipped: a swap helper is still at work (" + swapLockPath(dir) + ")")
 		return false, ""
 	}
+	if fi, err := os.Stat(swapLockPath(dir)); err == nil {
+		// the lock is older than 90 seconds: the helper is gone. Clear the lock (or it
+		// would block every later attempt) and say the step it stopped at.
+		g.updateLog("swap helper went silent for " + g.now().Sub(fi.ModTime()).Round(time.Second).String() +
+			"; last step: " + lastSwapStep(swapLogPath(dir)))
+		os.Remove(swapLockPath(dir))
+	}
 	// and two attempts never sit closer than 30 seconds: the window comes back within a
 	// couple of seconds of closing, which used to use up all three in six
 	if !g.lastApplyAt.IsZero() && g.now().Sub(g.lastApplyAt) < 30*time.Second {
@@ -436,7 +443,20 @@ func swapHelperRunning(installDir string, now time.Time) bool {
 	if err != nil {
 		return false
 	}
-	return now.Sub(fi.ModTime()) < 5*time.Minute
+	return now.Sub(fi.ModTime()) < 90*time.Second
+}
+
+// lastSwapStep is the helper's final line, the only trace of where it stopped.
+func lastSwapStep(logPath string) string {
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		return "مفيش لوج"
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\r\n"), "\n")
+	if len(lines) == 0 {
+		return "اللوج فاضي"
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // dropStaged removes a staged bundle that cannot be swapped in, so every later start

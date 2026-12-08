@@ -315,11 +315,24 @@ func TestSurfaceSwapFailureReportsIt(t *testing.T) {
 	if lg, _ := os.ReadFile(filepath.Join(g.P.Logs(), "update.log")); !strings.Contains(string(lg), "swap failed after 20 tries") {
 		t.Fatalf("the last step the helper reached must be in the log: %s", lg)
 	}
-	if _, err := os.Stat(logp + ".1"); err != nil {
-		t.Fatal("the evidence must be kept as .1:", err)
+	// the log stays on disk: deleting it on every start destroyed the record of where the
+	// helper stopped, which is exactly what made the Windows failure unreadable
+	if _, err := os.Stat(logp); err != nil {
+		t.Fatal("the swap log must be kept:", err)
 	}
-	if _, err := os.Stat(logp); err == nil {
-		t.Fatal("the same failure must not be reported again on every start")
+	if _, err := os.Stat(logp + ".reported"); err != nil {
+		t.Fatal("the reported step must be remembered:", err)
+	}
+	// and the same failure is still not repeated on every start
+	g.mu.Lock()
+	g.updState = ""
+	g.mu.Unlock()
+	g.surfaceSwapFailure()
+	g.mu.Lock()
+	again := g.updState
+	g.mu.Unlock()
+	if again != "" {
+		t.Fatalf("the same failure was reported twice: %q", again)
 	}
 }
 
@@ -358,7 +371,8 @@ func TestSurfaceSwapFailureTreatsAFinishedSwapAsSuccess(t *testing.T) {
 func TestSwapCmdLineIsWhatCmdExpects(t *testing.T) {
 	script := `C:\Program Files\Zaynox\Zaynox-swap.bat`
 	got := swapCmdLine(script)
-	want := `cmd /c ""C:\Program Files\Zaynox\Zaynox-swap.bat""`
+	// the helper's console output goes to its own file, never to an inherited handle
+	want := `cmd /c ""C:\Program Files\Zaynox\Zaynox-swap.bat"" >> "%TEMP%\zay-swap.out" 2>&1`
 	if got != want {
 		t.Fatalf("swap command line = %q, want %q", got, want)
 	}
