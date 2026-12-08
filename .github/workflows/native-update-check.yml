@@ -29,6 +29,7 @@ jobs:
           $fs.Close()
           $sha = ($h | ForEach-Object { $_.ToString('x2') }) -join ''
           "published zip: $((Get-Item $zip).Length) bytes sha256 $sha"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
           New-Item -ItemType Directory -Force -Path 'C:\zay test' | Out-Null
           [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, 'C:\zay test')
           "installed files: $((Get-ChildItem 'C:\zay test\Zaynox' -Recurse -File).Count)"
