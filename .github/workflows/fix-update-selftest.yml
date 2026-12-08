@@ -66,7 +66,7 @@ jobs:
         run: |
           $env:ZAYNOX_FIX_DRYRUN = '1'
           $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\fake-release.zip"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update.ps1'), [System.Text.Encoding]::UTF8) | iex"
           if ($LASTEXITCODE -ne 0) { throw "dry run exited $LASTEXITCODE" }
           "dry run passed"
 
@@ -76,7 +76,7 @@ jobs:
           # no ZAYNOX_FIX_ASSET_URL here: the script has to find a real published
           # release by itself and pick Zaynox-windows-amd64-native.zip + its .sha256
           $env:ZAYNOX_FIX_DRYRUN = '1'
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1 2>&1
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update.ps1'), [System.Text.Encoding]::UTF8) | iex" 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { "$_" }
           if ($code -ne 0) { throw "real-lookup dry run exited $code" }
@@ -92,7 +92,7 @@ jobs:
           Copy-Item -Path 'C:\zay test\Zaynox' -Destination 'C:\zay test2\Zaynox' -Recurse -Force
           $env:ZAYNOX_FIX_INSTALL = 'C:\zay test2\Zaynox'
           $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\fake-release.zip"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update.ps1'), [System.Text.Encoding]::UTF8) | iex"
           if ($LASTEXITCODE -ne 0) { throw "real run exited $LASTEXITCODE" }
           $bk = @(Get-ChildItem 'C:\zay test2' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue)
           "backups made: $($bk.Count) -> $($bk.FullName -join ', ')"
@@ -112,7 +112,7 @@ jobs:
           try {
             $env:ZAYNOX_FIX_INSTALL = 'C:\zay test3\Zaynox'
             $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\fake-release.zip"
-            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update.ps1 2>&1
+            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update.ps1'), [System.Text.Encoding]::UTF8) | iex" 2>&1
             $code = $LASTEXITCODE
             $out | ForEach-Object { "$_" }
             if ($code -ne 0) { throw "the run with 8787 busy exited $code" }
@@ -249,7 +249,7 @@ jobs:
           $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\pin\Zaynox-windows-amd64-native.zip"
           $env:COMPANYAPP_HOME = "$env:RUNNER_TEMP\pinhome"
           New-Item -ItemType Directory -Force -Path $env:COMPANYAPP_HOME | Out-Null
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update-pinned.ps1 2>&1
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update-pinned.ps1'), [System.Text.Encoding]::UTF8) | iex" 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { "$_" }
           $text = ($out | Out-String)
@@ -279,7 +279,7 @@ jobs:
           $backupsBefore = @(Get-ChildItem 'C:\pinned test' -Filter 'Zaynox.old-*' -Directory -ErrorAction SilentlyContinue).Count
           $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test\Zaynox'
           $env:ZAYNOX_FIX_ASSET_URL = $bad
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\fix-update-pinned.ps1 2>&1
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update-pinned.ps1'), [System.Text.Encoding]::UTF8) | iex" 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { "$_" }
           $text = ($out | Out-String)
@@ -297,15 +297,15 @@ jobs:
       - name: The right files with the wrong version answering is a failure
         shell: powershell
         run: |
-          $src = Get-Content -Raw 'tools\fix-update-pinned.ps1'
+          $src = [System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update-pinned.ps1'), [System.Text.Encoding]::UTF8)
           $bad = [regex]::Replace($src, '(?m)^\$PinVersion\s+=.*$', "`$PinVersion = 'native-win-999'")
           if ($bad -eq $src) { throw 'could not retarget the pinned version for this test' }
-          Set-Content -Path "$env:RUNNER_TEMP\wrong-version.ps1" -Value $bad -Encoding UTF8
+          [System.IO.File]::WriteAllText("$env:RUNNER_TEMP\wrong-version.ps1", $bad, (New-Object System.Text.UTF8Encoding($false)))
           New-Item -ItemType Directory -Force -Path 'C:\pinned test2' | Out-Null
           Copy-Item -Path 'C:\pinned test\Zaynox' -Destination 'C:\pinned test2\Zaynox' -Recurse -Force
           $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test2\Zaynox'
           $env:ZAYNOX_FIX_ASSET_URL = "$env:RUNNER_TEMP\pin\Zaynox-windows-amd64-native.zip"
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\wrong-version.ps1" 2>&1
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $env:RUNNER_TEMP 'wrong-version.ps1'), [System.Text.Encoding]::UTF8) | iex" 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { "$_" }
           $text = ($out | Out-String)
@@ -318,13 +318,13 @@ jobs:
       - name: A tag that is not published is refused by name
         shell: powershell
         run: |
-          $src = Get-Content -Raw 'tools\fix-update-pinned.ps1'
+          $src = [System.IO.File]::ReadAllText((Join-Path $PWD 'tools\fix-update-pinned.ps1'), [System.Text.Encoding]::UTF8)
           $bad = [regex]::Replace($src, '(?m)^\$PinTag\s+=.*$', "`$PinTag     = 'native-win-999999'")
           if ($bad -eq $src) { throw 'could not retarget the tag for this test' }
-          Set-Content -Path "$env:RUNNER_TEMP\missing-tag.ps1" -Value $bad -Encoding UTF8
+          [System.IO.File]::WriteAllText("$env:RUNNER_TEMP\missing-tag.ps1", $bad, (New-Object System.Text.UTF8Encoding($false)))
           $env:ZAYNOX_FIX_INSTALL = 'C:\pinned test2\Zaynox'
           Remove-Item Env:\ZAYNOX_FIX_ASSET_URL -ErrorAction SilentlyContinue
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\missing-tag.ps1" 2>&1
+          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[System.IO.File]::ReadAllText((Join-Path $env:RUNNER_TEMP 'missing-tag.ps1'), [System.Text.Encoding]::UTF8) | iex" 2>&1
           $code = $LASTEXITCODE
           $out | ForEach-Object { "$_" }
           $text = ($out | Out-String)
