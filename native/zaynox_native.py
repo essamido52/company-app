@@ -597,6 +597,28 @@ def api_text(path, timeout=10):
 BACKEND_PROC = None
 
 
+def shutdown_backend():
+    """يقفل المحرك مع النافذة.
+
+    BACKEND_PROC.terminate() لوحدها بتقفل المحرك اللي النافذة شغّلته بنفسها بس.
+    لو النافذة اتعلّقت بمحرك كان شغال قبلها (أو المحرك فضل من تشغيل سابق) محدش
+    بيقفله، والمساعد بيفضل مستني pid حي والتبديل ما بيبدأش. فبنقتل أي
+    zaynox-backend.exe شغال من مجلد التثبيت كمان.
+    """
+    global BACKEND_PROC
+    try:
+        if BACKEND_PROC is not None:
+            BACKEND_PROC.terminate()
+    except Exception as e:
+        logline("backend terminate failed: " + str(e))
+    BACKEND_PROC = None
+    try:
+        killed = kill_install_backends()
+        logline("install backends stopped on exit: " + str(killed))
+    except Exception as e:
+        logline("kill install backends on exit failed: " + str(e))
+
+
 def install_version():
     """النسخة المكتوبة في مجلد التثبيت.
 
@@ -7627,8 +7649,7 @@ def main():
     w.show()
     w.start_backend_async(bp)
     code = app.exec()
-    if BACKEND_PROC is not None:
-        BACKEND_PROC.terminate()
+    shutdown_backend()
     sys.exit(code)
 
 

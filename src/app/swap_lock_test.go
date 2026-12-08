@@ -345,3 +345,69 @@ func readSource(t *testing.T, name string) string {
 	}
 	return string(b)
 }
+
+// The helper waited for the window AND the engine. On a real machine the engine outlived
+// the window, so the swap never started: the window is the only thing worth waiting for,
+// and a process that outlives it is stopped instead of waited for.
+func TestHelperWaitsOnlyForTheWindowThenStopsTheEngine(t *testing.T) {
+	install, _, _, _, _ := swapRig(t)
+	bat, err := writeSwapScript(install, install+".new", filepath.Join(install, "_internal", "zaynox-backend.exe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	lines := strings.Split(s, "\n")
+	idx := func(label string) int {
+		for i, l := range lines {
+			if strings.TrimSpace(l) == label {
+				return i
+			}
+		}
+		t.Fatalf("the script has no %s label", label)
+		return -1
+	}
+	wait, stuck, gone := idx(":waitpid"), idx(":windowstuck"), idx(":pidgone")
+	if !(wait < stuck && stuck < gone) {
+		t.Fatalf("the wait, the give-up and the continue steps are out of order: %d %d %d", wait, stuck, gone)
+	}
+	loop := strings.Join(lines[wait:stuck], "\n")
+	// one process question in the loop, and it is the window
+	if n := strings.Count(loop, "Get-Process -Id"); n != 1 || !strings.Contains(loop, "%WINPID%") {
+		t.Fatalf("the wait loop must ask about the window only:\n%s", loop)
+	}
+	if !strings.Contains(loop, "GEQ 60") {
+		t.Fatalf("the window gets 60 seconds, not minutes:\n%s", loop)
+	}
+	if strings.Contains(s, "GEQ 240") {
+		t.Fatalf("the old four-minute wait is still there")
+	}
+	// the lock is refreshed while waiting, or a slow close looks like a dead helper
+	if !strings.Contains(loop, swapLockPath(install)) {
+		t.Fatalf("the lock must be refreshed inside the wait loop:\n%s", loop)
+	}
+	// a window that never closes: say it, touch nothing, get out
+	block := strings.Join(lines[stuck:gone], "\n")
+	for _, want := range []string{"did not close", "exit /b", swapLockPath(install)} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("the give-up block must hold %q:\n%s", want, block)
+		}
+	}
+	for _, forbidden := range []string{"robocopy", "xcopy", "copy /Y", "backing up"} {
+		if strings.Contains(block, forbidden) {
+			t.Fatalf("the give-up block must touch no files, it has %q:\n%s", forbidden, block)
+		}
+	}
+	// and before any file is touched, the give-up step sits above the backup
+	if stuck > strings.Index(s, "backing up the current bundle") {
+		t.Fatalf("the give-up step must come before the backup")
+	}
+	// once the window is gone, a live engine is stopped here, not waited for
+	rest := strings.Join(lines[gone:], "\n")
+	if !strings.Contains(rest, "engine still running") || !strings.Contains(rest, "taskkill /PID") {
+		t.Fatalf("a live engine must be stopped after the window:\n%s", rest)
+	}
+}

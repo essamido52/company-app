@@ -269,7 +269,9 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 	if strings.Contains(s, `move "`+filepath.Join(dir, "Zaynox")+`"`) {
 		t.Fatalf("the helper must not move the install folder:\n%s", s)
 	}
-	if strings.Index(s, swapDoneMarker) > strings.Index(s, `del "%~f0"`) {
+	// the last self-delete is the one after the outcome line: the helper now has an
+	// earlier exit path too (the window never closed), which writes its own line first
+	if strings.Index(s, swapDoneMarker) > strings.LastIndex(s, `del "%~f0"`) {
 		t.Fatalf("the success line comes after the self-delete:\n%s", s)
 	}
 }

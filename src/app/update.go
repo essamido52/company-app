@@ -1506,22 +1506,36 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% waiting for the window to exit (window pid %WINPID%, engine pid " + pid + ") >> " + logq,
 		"set WAITN=0",
 		":waitpid",
-		"set BUSY=0",
-		"powershell -NoProfile -Command \"if (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
-		"if not errorlevel 1 set BUSY=1",
-		"if \"%WINPID%\"==\"0\" goto waitcheck",
+		// the window is the only thing worth waiting for. Waiting for the engine as well
+		// hung the helper forever on a real machine: the engine stayed alive after the
+		// window closed, so the swap never started.
+		"if \"%WINPID%\"==\"0\" goto pidgone",
 		"powershell -NoProfile -Command \"if (Get-Process -Id %WINPID% -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
-		"if not errorlevel 1 set BUSY=1",
-		":waitcheck",
-		"if %BUSY%==0 goto pidgone",
+		"if errorlevel 1 goto pidgone",
 		"set /a WAITN+=1",
-		"if %WAITN% GEQ 240 goto pidgone",
+		"if %WAITN% GEQ 60 goto windowstuck",
+		// the lock is refreshed while waiting, or a slow close looks like a dead helper
+		"set /a LOCKN=%WAITN% %% 10",
+		"if %LOCKN%==0 echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"ping -n 2 127.0.0.1 >nul",
 		"goto waitpid",
+		// the window never closed: copying over files a running program holds is worse
+		// than a failed attempt, so nothing is touched and the next try starts clean
+		":windowstuck",
+		"echo %DATE% %TIME% the window did not close after %WAITN% seconds, nothing was touched >> " + logq,
+		"echo %DATE% %TIME% " + swapNeedsManualMarker + " " + manual + " >> " + logq,
+		"del \"" + lock + "\" >> " + logq + " 2>&1",
+		"del \"%~f0\" & exit /b 1",
 		":pidgone",
-		"echo %DATE% %TIME% the app exited, waits used %WAITN% >> " + logq,
-		"echo %DATE% %TIME% stopping anything still running from the install folder >> " + logq,
+		"echo %DATE% %TIME% the window is gone, waits used %WAITN% >> " + logq,
+		// a process that outlives the window still holds the files: stop it here instead
+		// of waiting for it, which is what never finished
+		"powershell -NoProfile -Command \"if (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
+		"if errorlevel 1 goto enginegone",
+		"echo %DATE% %TIME% engine still running after the window closed; stopping it >> " + logq,
 		"taskkill /PID " + pid + " /F >> " + logq + " 2>&1",
+		":enginegone",
+		"echo %DATE% %TIME% stopping anything still running from the install folder >> " + logq,
 		"if \"%WINPID%\"==\"0\" goto nokillwin",
 		// no /T: a tree kill here reaches the helper itself, which is how it died after
 		// its first line on the Windows test
@@ -2003,6 +2017,8 @@ func arabicSwapStep(line string) string {
 	for _, m := range []struct{ needle, arabic string }{
 		{"swap helper started", "المساعد بدأ بس مكملش"},
 		{"waiting for the window", "كان مستني البرنامج يقفل"},
+		{"the window did not close", "استنى البرنامج يقفل 60 ثانية والبرنامج لسه مفتوح، فملمسش أي ملف"},
+		{"engine still running", "البرنامج قفل والمحرك فضل شغال، فوقفه المساعد وكمل"},
 		{"the app exited", "البرنامج قفل، والمساعد كمّل"},
 		{"stopping anything still running", "بيوقف أي حاجة لسه شغالة من مجلد التثبيت"},
 		{"the port is free", "البورت بقى حر"},

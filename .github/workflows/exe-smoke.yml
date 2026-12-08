@@ -418,8 +418,8 @@ jobs:
       SMOKE_RUN_ID: '47957937869'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-84'
-      TESTVER: 'native-win-84-test'
+      ORIGVER: 'native-win-85'
+      TESTVER: 'native-win-85-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
