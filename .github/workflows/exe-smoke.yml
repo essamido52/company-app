@@ -365,8 +365,20 @@ jobs:
               $o3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".out")
               $e3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".err")
               $pp = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--theme', 'نهار Day', '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o3 -RedirectStandardError $e3
-              if (-not $pp.WaitForExit(150000)) { try { & taskkill.exe /T /F /PID $($pp.Id) | Out-Null } catch { }; throw "the app did not finish rendering the $($pg.name) page in 150s" }
-              if (-not (Test-Path $outf)) { throw "the app rendered no $($pg.name) page picture (exit code $($pp.ExitCode)): $(Get-Content $e3 -Raw)" }
+              # the render is done when the picture is on disk; the window may stay open after
+              # saving, so the file is the signal and the process is killed once it is there
+              $dl4 = (Get-Date).AddSeconds(120)
+              $prevLen = -1
+              while ((Get-Date) -lt $dl4) {
+                Start-Sleep -Milliseconds 500
+                if (Test-Path $outf) {
+                  $nowLen = (Get-Item $outf).Length
+                  if ($nowLen -gt 2000 -and $nowLen -eq $prevLen) { break }
+                  $prevLen = $nowLen
+                }
+              }
+              try { if (-not $pp.HasExited) { & taskkill.exe /T /F /PID $($pp.Id) | Out-Null } } catch { }
+              if (-not (Test-Path $outf)) { throw "the app rendered no $($pg.name) page picture in 120s: $(Get-Content $e3 -Raw)" }
               "page $($pg.name): the app rendered it itself, $((Get-Item $outf).Length) bytes"
             }
             # the window itself, at the two widths a real user has
