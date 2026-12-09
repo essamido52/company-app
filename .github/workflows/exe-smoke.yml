@@ -277,13 +277,22 @@ jobs:
               if ($top -lt 0 -or (($bot - $top) -lt 14)) { return $null }
               return [int](($top + $bot) / 2)
             }
+            # The Qt window exposes no selection state to UI Automation and writes no highlight
+            # band, so "the row got selected" is not observable on this runner. What is
+            # observable is the page: ContentHash covers the content area on the left, and a
+            # hover only paints the sidebar on the right, so a changed hash after the cursor has
+            # left the sidebar means the click really opened a different page.
             function NavLabel([string]$label) {
               $y = RowY $label
               if ($null -eq $y) { "nav '$label': no row in the dump"; return $false }
               $before = ContentHash
               $cands = @()
               if ($null -ne $navOffset) { $cands += $navOffset }
-              $cands += @(12, 24, 36, 0, 48, 60, 41, 29, -12)
+              # the dump's y is the row's own coordinate and the click is a screen pixel, so a
+              # scaled desktop shifts the offset: cover 100/125/150/200% and the plain pixels
+              foreach ($s in @(1.0, 1.25, 1.5, 2.0)) { $cands += [int][Math]::Round(31 * $s) }
+              $cands += @(12, 24, 36, 0, 48, 60, 41, 29, 76, 92, 108, 124, -12)
+              $cands = @($cands | Select-Object -Unique)
               foreach ($d in $cands) {
                 $rr = New-Object W+RECT
                 [void][W]::GetWindowRect($h, [ref]$rr)
@@ -292,17 +301,13 @@ jobs:
                 Start-Sleep -Milliseconds 250
                 [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
                 Start-Sleep -Milliseconds 1100
-                # hovering a row paints it too, so take the cursor off the sidebar before
-                # reading the selection: otherwise a hover looks exactly like a selection
-                $after = ContentHash
+                # off the sidebar before reading, so a hover can never look like a page change
                 [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($rr.Left + 40)), ([int]($rr.Top + 40))
                 Start-Sleep -Milliseconds 600
-                $cy = HighlightCenterY
-                $moved = ($null -ne $cy) -and ([Math]::Abs($cy - ($y + $d)) -le 6)
-                if ($moved -and ($after -ne $before)) { Write-Host ("nav '$label': clicked at y=$($y + $d) (offset $d), row selected at $cy and the page changed"); return $true }
-                if ($moved) { Write-Host ("nav '$label': row selected at $cy but the page did not change") }
+                $after = ContentHash
+                if ($after -ne $before) { Write-Host ("nav '$label': clicked at y=$($y + $d) (offset $d) and the page changed"); return $true }
               }
-              Write-Host ("nav '$label': the row never got selected")
+              Write-Host ("nav '$label': no offset changed the page")
               return $false
             }
             function ResizeW([int]$width, [int]$height) {
@@ -346,7 +351,7 @@ jobs:
               if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND"; $missing += $n }
             }
             if ($missing.Count -gt 0) { throw "the window wrote no $($missing -join ' and '): it is not drawing its real UI with ZAYNOX_LAYOUT_DEBUG=1" }
-            if ($navFail.Count -gt 0) { "PAGES_NOT_PROVEN: the sidebar rows did not open these pages: $($navFail -join ', ')" }
+            if ($navFail.Count -gt 0) { throw "PAGES_NOT_PROVEN: the sidebar rows did not open these pages: $($navFail -join ', ')" }
             # a crash dialog resized to each width gives three identical pictures: real pages differ
             Add-Type -AssemblyName System.Drawing
             foreach ($sz in @('w1044','w900')) {
@@ -374,7 +379,7 @@ jobs:
                 } finally { $img.Dispose() }
                 $hashes += (Get-FileHash $f -Algorithm SHA256).Hash
               }
-              if (($hashes | Select-Object -Unique).Count -ne 3) { "PAGES_NOT_PROVEN: the three $sz screenshots are the same image, so no page change was captured" }
+              if (($hashes | Select-Object -Unique).Count -ne 3) { throw "PAGES_NOT_PROVEN: the three $sz screenshots are the same image, so no page change was captured" }
             }
             "SHOTS_DISTINCT_OK"
             # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
