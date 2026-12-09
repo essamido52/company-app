@@ -49,13 +49,13 @@ SKILLS = {"skills": [{"ID": "soc", "Title": "تحليل SOC"}], "packs": 5, "ent
 TOOLS = {"tools": [{"ID": "subnet", "Name": "حاسبة الشبكات", "Online": False,
                     "Placeholder": "192.168.1.0/24", "ExtraLabel": ""}]}
 
-# 1) القايمة
+# 1) القايمة: 7 صفحات مسطحة، و«العدة والقدرات» قسم جوه «الإعدادات»
 labels = dict(zn.NAV_LABELS)
-if labels.get("kit") != "العدة والقدرات":
-    fails.append("«العدة والقدرات» مش في أسماء القايمة: %r" % (labels.get("kit"),))
-admin = dict(zn.NAV_GROUPS).get("الإدارة") or ()
-if "kit" not in admin:
-    fails.append("زرار الصفحة مش جوه مجموعة «الإدارة»: %r" % (admin,))
+if labels.get("settings") != "الإعدادات":
+    fails.append("صفحة «الإعدادات» مش في أسماء القايمة: %r" % (labels.get("settings"),))
+sections = {k: [s[1] for s in ss] for k, _t, ss in zn.NAV_SECTIONS}
+if "العدة والقدرات" not in sections.get("settings", []):
+    fails.append("«العدة والقدرات» مش قسم جوه «الإعدادات»: %r" % (sections.get("settings"),))
 
 # 2) الصفحة نفسها
 page = zn.KitPage()
@@ -116,10 +116,10 @@ try:
     pump()
     if "kit" not in win.pages:
         fails.append("الصفحة مش مسجلة في صفحات النافذة")
-    win.sidebar.nav["kit"].click()
+    win.goto("kit")
     pump()
-    if win.stack.currentWidget() is not win.kit:
-        fails.append("الدوسة على «العدة والقدرات» مفتحتش الصفحة")
+    if win.current_key != "kit" or not win.kit.isVisible():
+        fails.append("فتح «العدة والقدرات» جوه «الإعدادات» مش شغال")
     win.close()
 except Exception as e:
     fails.append("بناء النافذة فشل: %s" % e)

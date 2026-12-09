@@ -34,8 +34,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout,
-    QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox, QDialogButtonBox,
+    QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout,
+    QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox, QDialogButtonBox, QDialog,
 )
 
 try:  # 144: QtMultimedia هو اللي بيخلي النافذة الأصلية تسمع. لازم يبقى في الباندل.
@@ -112,6 +112,16 @@ THEMES = {
 FONT = "Noto Sans Arabic UI"
 
 
+def _pad(w, l=30, t=0, r=30, b=0):
+    """يحط الودجت جوه صندوق بحشو، فيفضل المحتوى في مكانه وشريط التمرير يطلع على حرف النافذة."""
+    box = QWidget()
+    v = QVBoxLayout(box)
+    v.setContentsMargins(l, t, r, b)
+    v.setSpacing(0)
+    v.addWidget(w)
+    return box
+
+
 def _load_app_font():
     """Load the bundled Noto Sans Arabic so Arabic renders with correct metrics
     on every Windows machine (system fonts clip Arabic descenders at some DPIs).
@@ -169,22 +179,41 @@ def qss(p):
     /* صفوف القايمة بتتميز بالخاصية navRole، مش بالـobjectName: الـobjectName بقى
        nav-<slug> للقراءة الآلية، والـQSS مش بيتعلق بيه فكان بيرجع الإطار الافتراضي */
     QPushButton[navRole="page-tab"] {{
-        text-align: right; padding: 9px 10px 13px; border: none; border-radius: 10px;
+        text-align: right; padding: 7px 12px; border: none; border-radius: 10px;
         min-height: 22px;
         color: {p['muted']}; font-size: 14px; font-weight: 600; background: transparent;
     }}
     QPushButton[navRole="page-tab"]:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
-    QPushButton[navRole="page-tab"]:checked {{ background: {p['accentSoft']}; color: {p['accent']}; }}
+    QPushButton[navRole="page-tab"]:checked {{ background: {p['accentSoft']}; color: {p['accent']}; font-weight: 700; }}
     #navGroup {{
-        text-align: right; padding: 5px 10px 7px; border: none; border-radius: 8px;
+        text-align: right; padding: 6px 12px; border: none; border-radius: 8px;
         color: {p['muted']}; font-size: 12.5px; font-weight: 700; background: transparent;
     }}
     #navGroup:hover {{ background: {p['chipBg']}; color: {p['text']}; }}
     #navGroup:checked {{ color: {p['accent']}; }}
     #sideCaption {{ color: {p['muted']}; font-size: 12.5px; padding: 4px 6px; }}
 
+    QScrollBar:vertical {{ width: 10px; background: transparent; margin: 0; border: none; }}
+    QScrollBar::handle:vertical {{ background: {p['cardBorder']}; border-radius: 5px; min-height: 36px; }}
+    QScrollBar::handle:vertical:hover {{ background: {p['muted']}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; width: 0; border: none; background: none; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+    QScrollBar:horizontal {{ height: 10px; background: transparent; margin: 0; border: none; }}
+    QScrollBar::handle:horizontal {{ background: {p['cardBorder']}; border-radius: 5px; min-width: 36px; }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ height: 0; width: 0; border: none; background: none; }}
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
     #pageTitle {{ font-size: 22px; font-weight: 700; color: {p['text']}; }}
     #pageSub {{ font-size: 13px; color: {p['muted']}; }}
+    QTabWidget::pane {{ border: none; background: transparent; }}
+    QTabBar::tab {{ background: transparent; color: {p['muted']}; padding: 8px 18px; font-size: 13.5px;
+        border: none; border-bottom: 2px solid transparent; }}
+    QTabBar::tab:selected {{ color: {p['text']}; font-weight: 700; border-bottom: 2px solid {p['accent']}; }}
+    QTabBar::tab:hover {{ color: {p['text']}; }}
+    #emptyCard {{ background: {p['chipBg']}; border: 1px solid {p['cardBorder']}; border-radius: 14px; }}
+    #rowBtn {{ background: transparent; border: 1px solid {p['cardBorder']}; border-radius: 8px;
+        padding: 4px 6px; font-size: 12.5px; color: {p['muted']}; }}
+    #rowBtn:hover {{ color: {p['text']}; border-color: {p['inputBorder']}; }}
+    #statCard {{ background: {p['chipBg']}; border: 1px solid {p['cardBorder']}; border-radius: 12px; }}
     #section {{ font-size: 15px; font-weight: 700; color: {p['text']}; }}
     #sectionSub {{ font-size: 12px; color: {p['muted']}; }}
 
@@ -1182,39 +1211,55 @@ class Pill(QLabel):
 
 # 28: القايمة في 5 مجموعات، كل مجموعة بتتفتح وتتقفل لوحدها (مفيش إقصاء).
 # العدد الحقيقي 20 قسم — «16» كان رقم قديم قبل ما نضيف التوثيق/النتيجة/كل الميزات/قنوات التسويق/العدة.
-NAV_GROUPS = (
-    ("الشغل اليومي", ("home", "chat", "status")),
-    ("المشروع", ("spec", "plan", "feat", "docs")),
-    ("الجودة", ("gates", "rules", "err", "score")),
-    ("الإدارة", ("models", "mkt", "mktch", "res", "ops", "kit")),
-    ("الحساب", ("friends", "owner", "sett")),
+# التقسيمة اللي مو وافق عليها: 7 صفحات، وكل صفحة جواها أقسام بعناوين.
+# القايمة بقت 7 صفوف مسطحة، مفيش مجموعات بتتفتح وتتقفل.
+NAV_GROUPS = ()
+NAV_FLAT = (
+    ("home", "الرئيسية"),
+    ("project", "المشروع"),
+    ("chat", "الشات"),
+    ("run", "التشغيل"),
+    ("quality", "الجودة"),
+    ("marketing", "التسويق"),
+    ("settings", "الإعدادات"),
 )
-NAV_LABELS = (("home", "الرئيسية"), ("chat", "الشات"),
-              ("spec", "المواصفات"), ("plan", "الخطة"),
-              ("models", "الموديلات"), ("gates", "الفحوصات"),
-              ("rules", "القواعد"), ("mkt", "التسويق"), ("mktch", "قنوات التسويق"), ("kit", "العدة والقدرات"),
-              ("err", "الأخطاء والدروس"), ("res", "النتائج والنسخ"),
-              ("ops", "التشغيل"), ("friends", "الأصدقاء"),
-              ("owner", "المالك"), ("status", "الحالة"),
-              ("feat", "دليل الميزات"), ("docs", "التوثيق"),
-              ("score", "النتيجة"), ("sett", "الإعدادات"))
+# أقسام كل صفحة: (مفتاح الصفحة القديمة، عنوان القسم، سطر توضيحي)
+NAV_SECTIONS = (
+    ("home", "الرئيسية", (("home", "المشاريع", "المشاريع اللي شغالة وملخص سريع"),)),
+    ("project", "المشروع", (("spec", "المواصفات", "راجع ووافق على مواصفات المشروع"),
+                            ("plan", "الخطة", "خطوات الشغل اللي الشركة ماشية عليها"),
+                            ("feat", "دليل الميزات", "كل ميزة في البرنامج وبتعمل إيه"),
+                            ("docs", "التوثيق", "شرح التشغيل والصيانة"))),
+    ("chat", "الشات", ()),
+    ("run", "التشغيل", (("status", "الحالة", "فحص شامل لكل ميزة على الجهاز"),
+                       ("ops", "اللوج", "سجل التشغيل والأحداث"),
+                       ("res", "النتائج والنسخ", "ملفات المشروع والنسخ المضغوطة"))),
+    ("quality", "الجودة", (("gates", "الفحوصات", "فحوصات المشروع بند بند"),
+                          ("score", "النتيجة", "درجة المشروع من الفحوصات"),
+                          ("rules", "القواعد", "قواعد الشركة والقواعد الخاصة بالمشروع"),
+                          ("err", "الأخطاء والدروس", "كل خطأ حقيقي والدرس اللي طلع منه"))),
+    ("marketing", "التسويق", (("mkt", "التسويق", "تحليلات حقيقية وفحص SEO"),
+                             ("mktch", "قنوات التسويق", "القنوات والمفاتيح بتاعتها"))),
+    ("settings", "الإعدادات", (("models", "الموديلات", "المزودين والحسابات والمفاتيح"),
+                              ("kit", "العدة والقدرات", "المهارات والأدوات وحزم المعرفة"),
+                              ("owner", "المالك", "تسجيل ملكيتك للبرنامج"),
+                              ("friends", "الأصدقاء", "أجهزة أصحابك الموافق عليها"),
+                              ("sett", "الإعدادات", "إعدادات البرنامج والتحديث"))),
+)
+NAV_LABELS = NAV_FLAT
 
 
 # اسم لاتيني ثابت لكل قسم في القايمة: الأتمتة (وقارئ الشاشة) بيلاقوا العنصر بالـid
 # من غير ما يعتمدوا على النص العربي اللي ممكن يتغير أو يتقص.
-NAV_SLUGS = {"home": "home", "chat": "chat", "status": "status", "spec": "spec",
-             "plan": "plan", "feat": "features-guide", "docs": "docs", "gates": "gates",
-             "rules": "rules", "err": "lessons", "score": "score", "models": "models",
-             "mkt": "marketing", "mktch": "marketing-channels", "res": "results",
-             "ops": "run", "kit": "kit", "friends": "friends", "owner": "owner",
-             "sett": "settings"}
+NAV_SLUGS = {"home": "home", "project": "project", "chat": "chat", "run": "run",
+             "quality": "quality", "marketing": "marketing", "settings": "settings"}
 
 
 class Sidebar(QWidget):
     def __init__(self, on_nav, on_theme):
         super().__init__()
         self.setObjectName("sidebar")
-        self.setFixedWidth(252)
+        self.setFixedWidth(288)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 22, 12, 16)
         lay.setSpacing(8)
@@ -1250,6 +1295,21 @@ class Sidebar(QWidget):
         self.nav = {}
         self.groups = {}
         labels = dict(NAV_LABELS)
+        if not NAV_GROUPS:
+            # قايمة مسطحة: صفحة واحدة في كل صف، من غير مجموعات
+            for _key, _label in NAV_FLAT:
+                b = QPushButton(_label)
+                b.setObjectName("nav-" + NAV_SLUGS.get(_key, _key))
+                b.setCheckable(True)
+                b.setMinimumHeight(26)
+                b.setToolTip(_label)
+                b.setAccessibleName(_label)
+                b.setAccessibleDescription("صفحة " + _label)
+                b.setProperty("navRole", "page-tab")
+                b.setProperty("navKey", _key)
+                b.clicked.connect(lambda _=False, k=_key: on_nav(k))
+                navLay.addWidget(b)
+                self.nav[_key] = b
         for gtitle, gkeys in NAV_GROUPS:
             head = QPushButton("\u25b8 " + gtitle)
             head.setObjectName("navGroup")
@@ -1306,7 +1366,7 @@ class Sidebar(QWidget):
         # من غير الحد الصريح ده، QScrollArea بتفرض حد أدنى بارتفاع المحتوى كله
         # فالسايدبار تطلب 688 بكسل، والفوتر (الثيم) يتعصر تحت الأزرار ويتركبوا.
         scroll.setMinimumSize(1, 1)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         scroll.verticalScrollBar().setFixedWidth(12)  # 12 بكسل: أقل من كده محدش بيشوفه
         scroll.setWidget(navw)
         lay.addWidget(scroll, 1)  # nav scrolls if the window is short; the header never gets squeezed
@@ -1333,7 +1393,10 @@ class Sidebar(QWidget):
         self.verLbl.setContentsMargins(10, 0, 10, 0)
         navLay.addWidget(self.verLbl)
         # 37: أول ما البرنامج يفتح لازم يبان اسم صفحة واحد على الأقل
-        self.toggle_group(NAV_GROUPS[0][0], force=True)
+        if NAV_GROUPS:
+            self.toggle_group(NAV_GROUPS[0][0], force=True)
+        else:
+            self.nav.get("home") and self.nav["home"].setChecked(True)
         self.sync_nav()
 
     def dump_nav_rows(self):
@@ -1346,16 +1409,20 @@ class Sidebar(QWidget):
             return ""
         win = self.window()
         lines = []
-        for gtitle, g in self.groups.items():
-            for b in g["items"]:
-                try:
-                    pt = b.mapTo(win, QPoint(0, 0))
-                except Exception:
-                    continue
-                fm = b.fontMetrics()
-                need = fm.horizontalAdvance(b.text()) + 24
-                clipped = (b.width() < need) or (b.sizeHint().width() > b.width())
-                lines.append("%s y=%d %s" % (b.text(), pt.y(), "CLIPPED" if clipped else "ok"))
+        # 7 صفحات مسطحة: مفيش مجموعات، فالصفوف هي أزرار الصفحات نفسها بترتيبها
+        if self.groups:
+            rows = [b for g in self.groups.values() for b in g["items"]]
+        else:
+            rows = [self.nav[k] for k, _lbl in NAV_FLAT if k in self.nav]
+        for b in rows:
+            try:
+                pt = b.mapTo(win, QPoint(0, 0))
+            except Exception:
+                continue
+            fm = b.fontMetrics()
+            need = fm.horizontalAdvance(b.text()) + 24
+            clipped = (b.width() < need) or (b.sizeHint().width() > b.width())
+            lines.append("%s y=%d %s" % (b.text(), pt.y(), "CLIPPED" if clipped else "ok"))
         out = "\n".join(lines) + "\n"
         try:
             fn = os.path.join(os.environ.get("COMPANYAPP_HOME") or tempfile.gettempdir(), "layout-debug-nav.txt")
@@ -1434,7 +1501,9 @@ class Sidebar(QWidget):
             if b.toolTip() != b.text():  # والاسم الكامل في tooltip كمان
                 b.setToolTip(b.text())
         # 44 = شريط التمرير (12) + هوامش السايدبار (24) + هامش أمان
-        want = max(252, min(need + 44, 380))
+        # 288 حد أدنى: الأسماء العربية الطويلة («قنوات التسويق»، «العدة والقدرات») كانت
+        # بتتقص من آخر حرف على خطوط ويندوز الأعرض، والعرض الزيادة أرخص من اسم مقطوع
+        want = max(288, min(need + 44, 400))
         if self.minimumWidth() != want or self.maximumWidth() != want:
             self.setFixedWidth(want)
 
@@ -1498,6 +1567,325 @@ class Sidebar(QWidget):
                 self.toggle_group(title, force=(title == target))
 
 
+def unscroll(page):
+    """بيشيل سكرول الصفحة القديمة: المحتوى بيتحط مكانه مباشرة.
+
+    السكرول جوه سكرول بيعمل شريطين وبيقطع المحتوى، فكل صفحة قديمة بقت محتوى
+    عادي جوه سكرول الصفحة الجديدة.
+    """
+    for sc in list(page.findChildren(QScrollArea)):
+        try:
+            body = sc.widget()
+            parent = sc.parentWidget()
+            lay = parent.layout() if parent is not None else None
+            if body is None or lay is None:
+                continue
+            idx = lay.indexOf(sc)
+            if idx < 0:
+                continue
+            body.setParent(parent)
+            # جسم السكرول كان متظبط على إن السكرول هو اللي بيمدّه، فبعد ما السكرول
+            # بيتشال لازم يقول ارتفاعه الحقيقي بدل ما يفضل صفر
+            body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+            body.setMinimumHeight(0)
+            lay.removeWidget(sc)
+            lay.insertWidget(idx, body)
+            sc.setParent(None)
+            sc.deleteLater()
+        except RuntimeError:
+            continue
+
+
+def _fit_sections(win):
+    """بعد كل رندر: كل قسم بياخد ارتفاعه الحقيقي جوه السكرول.
+
+    جسم السكرول القديم كان بياخد ارتفاعه من السكرول نفسه؛ بعد ما اتشال، ارتفاعه
+    بيفضل صفر والمحتوى بيركب على القسم اللي بعده. هنا بنفعّل layout كل قسم
+    وبنحسب ارتفاعه من عناصره، فالتراكب بيختفي.
+    """
+    for wrap in list(getattr(win, "nav_pages", {}).values()):
+        body = getattr(wrap, "body", None)
+        if body is None:
+            continue
+        try:
+            lay = body.layout()
+            if lay is None:
+                continue
+            # قاعدة واحدة لكل الأقسام: أي سكرول جوه القسم بيتفتح على قد محتواه
+            # بالكامل وباره بيتقفل، فسكرول الصفحة يبقى السكرول الوحيد. قبل كده
+            # كان فيه سقف 620 بيسيب محتوى أطول منه مقفول بلا بار.
+            for _sc in body.findChildren(QScrollArea):
+                try:
+                    _b = _sc.widget()
+                    if _b is None:
+                        continue
+                    _bl = _b.layout()
+                    if _bl is not None:
+                        _bl.activate()
+                    _h = _b.sizeHint().height()
+                    if _bl is not None:
+                        _h = max(_h, _bl.sizeHint().height(), _bl.minimumSize().height())
+                    if _h > 0:
+                        _sc.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                        _sc.setFixedHeight(int(_h) + 8)
+                except Exception:
+                    continue
+            for i in range(lay.count()):
+                w = lay.itemAt(i).widget()
+                if w is None:
+                    continue
+                wl = w.layout()
+                if wl is None:
+                    continue
+                # السكرولات اللي جوه القسم بتتفتح على قد محتواها الحالي: الجدول
+                # بيمتد مع سكرول الصفحة بدل ما يبقى صندوق بسكرول داخلي
+                for _sc in w.findChildren(QScrollArea):
+                    try:
+                        _b = _sc.widget()
+                        if _b is None:
+                            continue
+                        _bl = _b.layout()
+                        _h = _b.sizeHint().height()
+                        if _bl is not None:
+                            _h = max(_h, _bl.sizeHint().height(), _bl.minimumSize().height())
+                        if _h > 0:
+                            _sc.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                            _sc.setFixedHeight(int(_h) + 8)
+                    except Exception:
+                        continue
+                wl.activate()
+                inner = w.widget() if isinstance(w, QScrollArea) else None
+                if inner is not None:
+                    # الصفحة القديمة نفسها سكرول: ارتفاعها من محتواها مش من
+                    # حجم السكرول، وإلا آخر صف بيتقطع
+                    il = inner.layout()
+                    h = max(inner.sizeHint().height(), inner.minimumSizeHint().height())
+                    if il is not None:
+                        h = max(h, il.sizeHint().height(), il.minimumSize().height())
+                    # هامش صغير: آخر صف في الجدول كان بيتقطع بكام بكسل
+                    h += 28
+                else:
+                    # +8 هامش صغير: زيادة كانت بتعمل فراغ ميت تحت كل قسم
+                    h = max(wl.sizeHint().height(), wl.minimumSize().height()) + 8
+                if h > 0:
+                    # ارتفاع ثابت على قد المحتوى: العناصر اللي بتاخد مساحة أكبر من
+                    # المتاح كانت بتتراكب فوق بعضها جوه القسم
+                    w.setFixedHeight(h)
+            lay.activate()
+            body.adjustSize()
+        except Exception:
+            pass
+
+
+def dedupe_project_pickers(wrap):
+    """قايمة «اختار مشروع» مرة واحدة بس في الصفحة: أول واحدة تفضل والباقي بيتشال."""
+    first = None
+    for cb in wrap.findChildren(QComboBox):
+        try:
+            ph = cb.placeholderText()
+        except Exception:
+            continue
+        if ph != "اختار مشروع":
+            continue
+        if first is None:
+            first = cb
+            continue
+        cb.hide()
+
+
+def make_section(page, sec_title=""):
+    """الصفحة القديمة بتبقى قسم: عنوانها بيتشال، وارتفاعها على قد محتواها.
+
+    السكرول الداخلي بيفضل مكانه بارتفاع محدود (قايمة اللوج مثلًا)، فاللي بيتحرك
+    هو سكرول الصفحة بس، ومفيش سكرول جوه سكرول بيقطع المحتوى.
+    """
+    for lbl in page.findChildren(QLabel):
+        if lbl.objectName() in ("pageTitle", "pageSub"):
+            lbl.hide()
+        elif sec_title and lbl.objectName() == "section" and lbl.text().strip() == sec_title.strip():
+            # عنوان القسم موجود فوق أصلاً: مفيش داعي يتكتب مرتين
+            lbl.hide()
+    for sc in page.findChildren(QScrollArea):
+        try:
+            body = sc.widget()
+            hint = body.sizeHint().height() if body is not None else 0
+            if body is not None and body.layout() is not None:
+                hint = max(int(hint), body.layout().minimumSize().height())
+            # +8 هامش: آخر صف في الجدول كان بيتقطع
+            sc.setFixedHeight(min(max(int(hint) + 8, 300), 620))
+            sc.setFrameShape(QFrame.NoFrame)
+        except Exception:
+            continue
+    if isinstance(page, QScrollArea):
+        page.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        page.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        page.setFrameShape(QFrame.NoFrame)
+    page.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+    lay = page.layout()
+    if lay is not None:
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+    return page
+
+
+class SectionPage(QWidget):
+    """صفحة من السبع: عنوان ثابت فوق، وتحته سكرول واحد فيه الأقسام.
+
+    العنوان مايتحركش مع السكرول ومايتقصّش من فوق، والقفز على قسم بيحصل جوه
+    مساحة الأقسام بس.
+    """
+
+    def __init__(self, title, sub=""):
+        super().__init__()
+        self.setLayoutDirection(Qt.RightToLeft)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        head = QWidget()
+        head.setObjectName("pageHead")
+        try:
+            head.setStyleSheet("background: transparent;")
+        except Exception:
+            pass
+        hl = QVBoxLayout(head)
+        hl.setContentsMargins(30, 24, 30, 6)
+        hl.setSpacing(2)
+        self.titleLbl = QLabel(title)
+        self.titleLbl.setObjectName("pageTitle")
+        hl.addWidget(self.titleLbl)
+        self.subLbl = None
+        if sub:
+            self.subLbl = QLabel(sub)
+            self.subLbl.setObjectName("pageSub")
+            self.subLbl.setWordWrap(True)
+            hl.addWidget(self.subLbl)
+        outer.addWidget(head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll.setLayoutDirection(Qt.RightToLeft)
+        body = QWidget()
+        body.setObjectName("specInner")
+        body.setLayoutDirection(Qt.RightToLeft)
+        self.bodyLay = QVBoxLayout(body)
+        self.bodyLay.setContentsMargins(30, 8, 30, 24)
+        self.bodyLay.setSpacing(14)
+        self.scroll.setWidget(body)
+        outer.addWidget(self.scroll, 1)
+        self.body = body
+        self.sections = {}
+
+    def add_section(self, title, sub, widget):
+        head = QWidget()
+        head.setStyleSheet("background: transparent;")
+        hl = QVBoxLayout(head)
+        hl.setContentsMargins(0, 10, 0, 2)
+        hl.setSpacing(2)
+        t = QLabel(title)
+        t.setObjectName("section")
+        hl.addWidget(t)
+        if sub:
+            d = QLabel(sub)
+            d.setObjectName("projMeta")
+            d.setWordWrap(True)
+            hl.addWidget(d)
+        self.bodyLay.addWidget(head)
+        self.bodyLay.addWidget(widget)
+        self.sections[title] = widget
+
+    def finish(self):
+        self.bodyLay.addStretch(1)
+
+
+class EmptyState(QFrame):
+    """حالة فاضية مصممة: عنوان + سطر واحد يقول تعمل إيه + زرار أساسي واحد.
+
+    مكان واحد لكل الصفحات بدل سطر رمادي في الكورنر، وشكل واحد بيتكرر فيبقى
+    مفهوم من أول مرة.
+    """
+
+    def __init__(self, title, line, btn_text=None, on_click=None):
+        super().__init__()
+        self.setObjectName("emptyCard")
+        # عرض واحد لكل الحالات الفاضية في كل الصفحات، عشان الشكل يبقى متسق
+        self.setMaximumWidth(560)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(26, 24, 26, 24)
+        lay.setSpacing(10)
+        t = QLabel(title)
+        t.setObjectName("emptyTitle")
+        t.setAlignment(Qt.AlignCenter)
+        t.setWordWrap(True)
+        lay.addWidget(t)
+        if line:
+            l = QLabel(line)
+            l.setObjectName("emptySub")
+            l.setAlignment(Qt.AlignCenter)
+            l.setWordWrap(True)
+            lay.addWidget(l)
+        self.btn = None
+        if btn_text:
+            self.btn = QPushButton(btn_text)
+            # الزرار اللي جوه كارت الحالة الفاضية بإطار مش أساسي: الأساسي واحد
+            # بس في شريط القسم، وده بيخلي الشكل أهدى وأوضح
+            self.btn.setObjectName("ghostBtn")
+            self.btn.setAccessibleName(" ".join(btn_text.split()))
+            if on_click is not None:
+                self.btn.clicked.connect(lambda: on_click())
+            lay.addWidget(self.btn, 0, Qt.AlignHCenter)
+        self._wrapLbls = [w for w in (t, l if line else None) if w is not None]
+
+    def resizeEvent(self, e):
+        """النص الملتف لازم يقول ارتفاعه الحقيقي، وإلا آخر سطر بيتقطع."""
+        super().resizeEvent(e)
+        for w in getattr(self, "_wrapLbls", []):
+            try:
+                h = w.heightForWidth(max(1, w.width()))
+                if h > w.minimumHeight():
+                    w.setMinimumHeight(h)
+            except Exception:
+                continue
+
+
+def empty_state(lay, title, line="", btn_text=None, on_click=None):
+    """حالة فاضية في نص المساحة: بيتحط فوق وفوقه فراغ، فاللي تحته فراغ تاني."""
+    card = EmptyState(title, line, btn_text, on_click)
+    lay.insertWidget(0, card, 0, Qt.AlignHCenter)
+    return card
+
+
+def empty_block(lay, title, line="", btn_text=None, on_click=None):
+    """نفس الحالة الفاضية من غير كارت، جوه كارت موجود أصلاً.
+
+    من غير stretch: الفراغ الكبير فوق النص كان بيعمل مسافة ميتة في كل صفحة.
+    """
+
+    t = QLabel(title)
+    t.setObjectName("emptyTitle")
+    t.setAlignment(Qt.AlignCenter)
+    t.setWordWrap(True)
+    lay.insertWidget(1, t)
+    n = 2
+    if line:
+        l = QLabel(line)
+        l.setObjectName("emptySub")
+        l.setAlignment(Qt.AlignCenter)
+        l.setWordWrap(True)
+        lay.insertWidget(n, l)
+        n += 1
+    if btn_text:
+        b = QPushButton(btn_text)
+        # بإطار مش أساسي: الأساسي واحد بس في شريط القسم
+        b.setObjectName("ghostBtn")
+        b.setAccessibleName(" ".join(btn_text.split()))
+        if on_click is not None:
+            b.clicked.connect(lambda: on_click())
+        lay.insertWidget(n, b, 0, Qt.AlignHCenter)
+    return t
+
+
 class HomePage(QWidget):
     def __init__(self):
         super().__init__()
@@ -1529,7 +1917,7 @@ class HomePage(QWidget):
             l.setObjectName("chipLbl")
             cl.addWidget(v)
             cl.addWidget(l)
-            row.addWidget(chip)
+            row.addWidget(chip, 1)
             self.chips[key] = v
         lay.addLayout(row)
         lay.addSpacing(8)
@@ -1538,10 +1926,11 @@ class HomePage(QWidget):
         sec = QLabel("المشاريع")
         sec.setObjectName("section")
         head.addWidget(sec)
-        head.addStretch(1)
         self.newBtn = QPushButton("مشروع جديد +")
         self.newBtn.setObjectName("primaryBtn")
+        # الزرار الأساسي على اليمين زي باقي الصفحات، والفراغ بعده
         head.addWidget(self.newBtn)
+        head.addStretch(1)
         lay.addLayout(head)
 
         self.scroll = QScrollArea()
@@ -1579,27 +1968,10 @@ class HomePage(QWidget):
                 it.widget().deleteLater()
 
         if not projects:
-            box = QVBoxLayout()
-            box.setSpacing(6)
-            a = QLabel("لسه مفيش مشاريع")
-            a.setObjectName("emptyTitle")
-            a.setAlignment(Qt.AlignCenter)
-            b = QLabel("دوس «مشروع جديد» أو ابعت رسالة في الشات، وأول مشروع هيظهر هنا")
-            b.setObjectName("emptySub")
-            b.setAlignment(Qt.AlignCenter)
             # D17: المستخدم الجديد لازم يعرف إن الشركة محتاجة مفتاح API قبل أي حاجة
-            k = QLabel("ولو لسه ماعندكش مفتاح API: ضيفه من صفحة الموديلات — من غيره الشركة مش هتقدر ترد على رسايلك.")
-            k.setObjectName("emptySub")
-            k.setAlignment(Qt.AlignCenter)
-            k.setWordWrap(True)
-            box.addStretch(1)
-            box.addWidget(a)
-            box.addWidget(b)
-            box.addWidget(k)
-            box.addStretch(1)
-            holder = QWidget()
-            holder.setLayout(box)
-            self.listLay.insertWidget(0, holder)
+            empty_state(self.listLay, "لسه مفيش مشاريع",
+                        "دوس «مشروع جديد» أو ابعت رسالة في الشات، وأول مشروع هيظهر هنا. "
+                        "ولو لسه ماعندكش مفتاح API ضيفه من صفحة الموديلات، من غيره الشركة مش هتقدر ترد.")
             return
 
         for i, p in enumerate(projects):
@@ -1660,8 +2032,9 @@ class ChatPage(QWidget):
         head = QHBoxLayout()
         t = QLabel("الشات")
         t.setObjectName("pageTitle")
-        head.addWidget(t)
+        # العنوان على الشمال زي الست صفحات التانية: الفراغ الأول وبعده العنوان
         head.addStretch(1)
+        head.addWidget(t)
         sub = QLabel("كلم الشركة مباشرة")
         sub.setObjectName("pageSub")
         sub.setWordWrap(True)
@@ -1688,6 +2061,7 @@ class ChatPage(QWidget):
         self.projBox.setToolTip("اختار المشروع اللي بتشتغل عليه")
         ctl.addWidget(self.projBox)
         lay.addLayout(head)
+        sub.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         lay.addWidget(sub)   # العنوان الفرعي تحت العنوان، زي باقي الصفحات
         lay.addLayout(ctl)
 
@@ -1776,7 +2150,14 @@ class ChatPage(QWidget):
         lay.addWidget(comp)
 
         self._build_context()
-        outer.addWidget(self.ctx)
+        # لوحة السياق كانت لازقة في حد الشاشة من الشمال ومن فوق
+        ctxWrap = QWidget()
+        ctxWrap.setStyleSheet("background: transparent;")
+        cwl = QVBoxLayout(ctxWrap)
+        cwl.setContentsMargins(24, 22, 0, 22)
+        cwl.setSpacing(0)
+        cwl.addWidget(self.ctx)
+        outer.addWidget(ctxWrap)
 
         self.on_send = None
         self.on_rate = None
@@ -2281,7 +2662,10 @@ class SpecsPage(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         if not project:
-            self._fill_lines(["لسه مفيش مشاريع — اعمل مشروع من الرئيسية الأول"])
+            self._fill_lines([])
+            empty_block(self.linesLay, "لسه مفيش مشروع",
+                        "اعمل مشروع من الرئيسية الأول، وبعدها «توليد SPEC» هيكتب المواصفات من كلامكم في الشات.",
+                        "روح للرئيسية", lambda: self.on_goto and self.on_goto("home"))
             self.approveBtn.setEnabled(False)
             self.planBtn.setEnabled(False)
             return
@@ -2430,10 +2814,9 @@ class PlanPage(QWidget):
         self.estLbl.setText(est_note)
         self.estLbl.setVisible(bool(est_note))
         if not items:
-            a = QLabel("لسه مفيش خطة. لو المواصفات جاهزة دوس «ولّد الخطة» فوق، ولو مش جاهزة دوس «روح للمواصفات».")
-            a.setObjectName("emptyTitle")
-            a.setAlignment(Qt.AlignCenter)
-            self.listLay.insertWidget(0, a)
+            empty_state(self.listLay, "لسه مفيش خطة",
+                        "الخطة بتتولّد من المواصفات المتوافق عليها. لو المواصفات جاهزة دوس «ولّد الخطة»، ولو مش جاهزة ابدأ من المواصفات.",
+                        "ولّد الخطة", self.genBtn.click)
             return
         kind = {"accepted": "ok", "done": "ok", "pending": "warn", "skipped": "err", "failed": "err", "running": "ok"}
         ar = {"accepted": "متقبلة", "done": "خلصت", "pending": "مستنية", "skipped": "اتخطّت", "failed": "فشلت", "running": "شغالة"}
@@ -2472,28 +2855,44 @@ class ModelsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        # الحشو بقى جوه المحتوى نفسه، فشريط التمرير بيطلع على حرف النافذة مش جوه هامش
+        lay.setContentsMargins(0, 26, 0, 0)
         lay.setSpacing(12)
 
         t = QLabel("الموديلات والحسابات")
         t.setObjectName("pageTitle")
         s = QLabel("المزود (provider) هو مصدر الموديلات — زي OpenCode على جهازك. ضيف مفتاح API تحت والبرنامج هيفحص الموديلات ويظهر الشغال منها هنا.")
         s.setObjectName("pageSub")
-        lay.addWidget(t)
-        lay.addWidget(s)
+        head = QWidget()
+        hl = QVBoxLayout(head)
+        hl.setContentsMargins(30, 0, 30, 0)
+        hl.setSpacing(4)
+        hl.addWidget(t)
+        hl.addWidget(s)
+        lay.addWidget(head)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         # 39: مفيش سكرول أفقي في صفحة الموديلات؛ أي نص طويل يلتف جوه الكارت
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # الشريط الرأسي ظاهر دايماً: من غيره الصف اللي بيتقطع عند حد الكارت بيبان كأنه عيب
-        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.verticalScrollBar().setFixedWidth(12)
         body = QWidget()
         body.setObjectName("specInner")
         self.bodyLay = QVBoxLayout(body)
-        self.bodyLay.setContentsMargins(0, 0, 0, 0)
-        self.bodyLay.setSpacing(12)
+        self.bodyLay.setContentsMargins(30, 0, 30, 0)
+        self.bodyLay.setSpacing(14)
+        # 38: الصفحة مايصحّش تبقى مساحة فاضية قبل أول رد من المحرك
+        load = QFrame()
+        load.setObjectName("card")
+        ll = QVBoxLayout(load)
+        ll.setContentsMargins(18, 16, 18, 16)
+        self.loadLbl = QLabel("بيتحمّل… بنجيب المزودين والحسابات من المحرك.")
+        self.loadLbl.setObjectName("projMeta")
+        self.loadLbl.setWordWrap(True)
+        ll.addWidget(self.loadLbl)
+        self.bodyLay.addWidget(load)
         self.scroll.setWidget(body)
         lay.addWidget(self.scroll, 1)
 
@@ -2511,7 +2910,7 @@ class ModelsPage(QWidget):
         titleRow.setSpacing(8)
         titleRow.addWidget(at)
         titleRow.addStretch(1)
-        self.addToggle = QPushButton("اقفل")
+        self.addToggle = QPushButton("افتح")
         self.addToggle.setObjectName("ghostBtn")
         self.addToggle.setToolTip("افتح/اقفل خانة إضافة الحساب — الفورم مش بيتمسح، بيتخبى بس")
         self.addToggle.clicked.connect(self._toggle_add)
@@ -2519,6 +2918,7 @@ class ModelsPage(QWidget):
         al.addLayout(titleRow)
         # جسم الفورم في ودجت لوحده عشان يتخبى من غير ما يتمسح (مفتاح نص مكتوب ما يضيعش)
         self.addBody = QWidget()
+        self.addBody.setVisible(False)  # مقفول لحد ما المستخدم يطلبه
         bl = QVBoxLayout(self.addBody)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(8)
@@ -2544,7 +2944,7 @@ class ModelsPage(QWidget):
         bl.addWidget(self.extraIn)
         abrow = QHBoxLayout()
         abrow.setSpacing(10)
-        addBtn = QPushButton("ضيف الحساب +")
+        addBtn = QPushButton("ضيف حساب +")
         addBtn.setObjectName("primaryBtn")
         addBtn.clicked.connect(self._add)
         abrow.addWidget(addBtn)
@@ -2558,7 +2958,18 @@ class ModelsPage(QWidget):
         self.addMsg.setObjectName("projMeta")
         self.addMsg.setWordWrap(True)
         bl.addWidget(self.addMsg)
-        lay.addWidget(addCard)
+        self.addCard = addCard
+        self.addTitle = at
+        # كارت الإضافة مش ثابت تحت الصفحة: كان بيغطي آخر صف في الجدول ويبقى زرارين
+        # لنفس الحاجة. بقى بيفتح من شريط الأدوات لوحده.
+        self.addWrap = _pad(addCard, 0, 0, 0, 0)
+        self.addWrap.hide()
+        self.addDlg = None
+        # تقسيمة الصفحة: 0 = الحالية (كل حاجة تحت بعض). 1 = عمودين، 2 = شريط أدوات
+        # فوق والجدول على العرض كله، 3 = تبويبات جوه الصفحة. نفس المحتوى ونفس
+        # الوظايف في التلاتة، الفرق في التقسيمة بس.
+        # الشكل اللي مو اختاره: شريط أدوات فوق وجدول على عرض الصفحة
+        self.variant = int(os.environ.get("ZAYNOX_MODELS_LAYOUT", "2") or 0)
         # D18: القايمة بتعرض اسم المزود، والـid بيتخزن جوه العنصر نفسه
         self.provBox.currentIndexChanged.connect(lambda _i: self._prov_changed(self.provBox.currentData() or ""))
 
@@ -2589,6 +3000,227 @@ class ModelsPage(QWidget):
         self.suggest_data = []
         self.keyIn.textChanged.connect(self._guess_provider)
 
+    def _take_add_card(self):
+        w = getattr(self, "addWrap", None)
+        if w is None:
+            return QWidget()
+        lay = self.layout()
+        if lay is not None and lay.indexOf(w) >= 0:
+            lay.removeWidget(w)
+        w.setVisible(True)
+        return w
+
+    @staticmethod
+    def _clear_bg(w):
+        """QWidget العادي بياخد خلفية النافذة من الـQSS، فبيبان كمستطيل بلون الصفحة
+        جوه كارت أبيض. الغلاف لازم يبقى شفاف."""
+        try:
+            w.setStyleSheet("background: transparent;")
+            w.setAttribute(Qt.WA_TranslucentBackground, True)
+        except Exception:
+            pass
+        return w
+
+    def _sec_head(self, title, sub=""):
+        """رأس قسم: عنوان بوزن تقيل وسطر توضيحي أفتح، عشان الصفحة يبقى لها هرمية."""
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(2, 4, 2, 2)
+        lay.setSpacing(2)
+        self._clear_bg(w)
+        t = QLabel(title)
+        t.setObjectName("section")
+        lay.addWidget(t)
+        if sub:
+            d = QLabel(sub)
+            d.setObjectName("projMeta")
+            d.setWordWrap(True)
+            lay.addWidget(d)
+        return w
+
+    def _vline(self):
+        f = QFrame()
+        f.setFrameShape(QFrame.VLine)
+        f.setFixedWidth(1)
+        try:
+            f.setStyleSheet("QFrame{background:%s;}" % zn_card_border())
+        except Exception:
+            pass
+        return f
+
+    def _variant_containers(self):
+        """يبني حاويات التقسيمة قبل أي بلوك، فالترتيب بيتحسب مرة واحدة صح.
+
+        مفيش إعادة ترتيب بعد الرندر: البلوكات بتتضاف على مكانها من الأول، فمفيش
+        جغرافيا قديمة ولا تراكب.
+        """
+        v = int(getattr(self, "variant", 0) or 0)
+        self._vz = {}
+        self._vbar = None
+        self._vlate = []
+        if v == 1:
+            self.bodyLay.setContentsMargins(16, 0, 16, 0)
+        if v == 1:
+            wrap = QWidget()
+            wrap.setProperty("modelsVariant", 1)
+            hl = QHBoxLayout(wrap)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(16)
+            main = QWidget()
+            main.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            ml = QVBoxLayout(main)
+            ml.setContentsMargins(0, 0, 0, 0)
+            ml.setSpacing(12)
+            ml.addWidget(self._sec_head("المزودين", "كل مزود وحالته وعدد الحسابات والموديلات بتاعته"))
+            side = QWidget()
+            side.setFixedWidth(200)
+            sl = QVBoxLayout(side)
+            sl.setContentsMargins(0, 0, 0, 0)
+            sl.setSpacing(10)
+            sl.addWidget(self._sec_head("نظرة سريعة", "الأرقام اللي بتفرق"))
+            hl.addWidget(main, 1)
+            hl.addWidget(side, 0)
+            self.bodyLay.addWidget(wrap)
+            self._vz = {"providers": ml, "accounts": ml, "overview": sl}
+            self._vside = sl
+        elif v == 2:
+            # عنوان القسم والزرارين على سطر واحد، والأرقام سطر رفيع تحته:
+            # مفيش كارت فوق الجدول بياخد مساحة ولا بيغطي أول صف
+            bar = QWidget()
+            # شفاف ومقيّد بالغلاف: قاعدة شفافة على الأب بتتسرّب للأزرار جواه
+            # فتمسح لون الزرار الأساسي
+            bar.setObjectName("modelsBar")
+            bar.setAttribute(Qt.WA_TranslucentBackground, True)
+            bar.setStyleSheet("QWidget#modelsBar{background: transparent;}")
+            bl = QHBoxLayout(bar)
+            bl.setContentsMargins(0, 6, 0, 0)
+            bl.setSpacing(10)
+            bl.addWidget(self._sec_head("المزودين", "الحالة والحسابات والموديلات لكل مزود"), 1)
+            btnbox = QWidget()
+            # ستايل شفاف مقيّد بالغلاف: «background: transparent» على الأب كان
+            # بيسرّب للزرار الأساسي فيمسح لونه الأزرق
+            btnbox.setObjectName("btnBox")
+            btnbox.setAttribute(Qt.WA_TranslucentBackground, True)
+            btnbox.setStyleSheet("QWidget#btnBox{background: transparent;}")
+            bt = QHBoxLayout(btnbox)
+            bt.setContentsMargins(0, 0, 0, 0)
+            bt.setSpacing(8)
+            bt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            bl.addWidget(btnbox, 0)
+            self.bodyLay.addWidget(bar)
+            self._vbar = bt
+            self._vnums = QLabel("")
+            self._vnums.setObjectName("projMeta")
+            self.bodyLay.addWidget(self._vnums)
+            self._vz = {}
+        elif v == 3:
+            tabs = QTabWidget()
+            tabs.setProperty("modelsVariant", 3)
+            tabs.setObjectName("modelsTabs")
+            tabs.setDocumentMode(True)
+            vz = {}
+            for title, zone, sub in (("نظرة عامة", "overview", "الأرقام والفحص الذاتي والاستخدام"),
+                                     ("المزودين", "providers", "كل مزود وحالته والموديلات المتاحة منه"),
+                                     ("الحسابات", "accounts", "المفاتيح المحفوظة وإضافة حساب جديد")):
+                page = QWidget()
+                outer = QVBoxLayout(page)
+                outer.setContentsMargins(4, 14, 4, 4)
+                outer.setSpacing(0)
+                inner = QWidget()
+                # الارتفاع على قد المحتوى: من غير كده الكارت الأول بيتمدد ويبقى
+                # فراغ جواه بدل ما الصفحة تبان مصممة
+                inner.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+                pl = QVBoxLayout(inner)
+                pl.setContentsMargins(0, 0, 0, 0)
+                pl.setSpacing(12)
+                pl.addWidget(self._sec_head(title, sub))
+                outer.addWidget(inner)
+                vz[zone] = pl
+                tabs.addTab(page, title)
+            self.bodyLay.addWidget(tabs)
+            self._vz = vz
+        # الفورم بتاع الإضافة بيتحط في العمود الجانبي أو تبويب الحسابات
+        if v == 1 and getattr(self, "_vside", None) is not None:
+            # الفورم بيفضل تحت الصفحة بعرضه الكامل: عمود 200 بكسل بيقصّ خانه المفتاح
+            self._vside.addStretch(1)
+        elif v == 3 and self._vz.get("accounts") is not None:
+            self._vz["accounts"].addWidget(self._take_add_card())
+
+    def _fill_bar(self, strip):
+        """الأرقام سطر رفيع جنب عنوان القسم، والزرارين في نفس السطر.
+
+        قبل كده كان كارت أرقام فوق الجدول بياخد مساحة وبيدفع الجدول لتحت؛
+        دلوقتي الأرقام سطر واحد ملوّن بالباهت والجدول بيبدأ فوراً تحته.
+        """
+        nums = list(getattr(self, "_nums", []) or [])
+        try:
+            self._vnums.setText(" · ".join("%s %s" % (n, c) for n, c in nums))
+        except Exception:
+            pass
+        bl = self._vbar
+        if bl is not None:
+            # الزرارين بيتعادوا كل رندر: القديم بيتشال عشان مايتكررش
+            while bl.count():
+                it = bl.takeAt(0)
+                if it.widget() is not None:
+                    it.widget().setParent(None)
+        chk = getattr(self, "_chkBtn", None)
+        if chk is not None and bl is not None:
+            chk.setParent(None)
+            chk.setMinimumHeight(32)
+            chk.setObjectName("ghostBtn")
+            bl.addWidget(chk)
+        addb = QPushButton("ضيف حساب +")
+        addb.setObjectName("primaryBtn")
+        addb.setMinimumHeight(32)
+        addb.clicked.connect(lambda _=False: self._focus_add())
+        if bl is not None:
+            bl.addWidget(addb)
+        # الكارت الأصلية بتتشال خالص: لو فضلت مخفية في مكانها القديم بتبان خلف السطر
+        strip.setVisible(False)
+        strip.setParent(None)
+        strip.deleteLater()
+        self._strip = None
+        self._statCards = []
+
+    def _add_block(self, w, zone):
+        """يضيف بلوك للصفحة وهو عارف منطقه: overview / providers / accounts.
+
+        المناطق دي هي اللي التقسيمات التانية بتعيد ترتيبها، فمفيش نسخة تانية من
+        نفس الكود لكل تقسيمة.
+        """
+        try:
+            w.setProperty("modelsZone", zone)
+        except Exception:
+            pass
+        v = int(getattr(self, "variant", 0) or 0)
+        if v == 2 and zone == "overview":
+            if w is getattr(self, "_strip", None):
+                self._fill_bar(w)
+            else:
+                # شريط الأدوات لازم يبقى فوق الجدول على طول: البلوكات دي بتتأجل
+                # لبعد الجدول بدل ما تقف بينه وبين الشريط
+                self._vlate.append(w)
+            return w
+        if v == 1 and zone == "overview" and w is getattr(self, "_strip", None):
+            sl = getattr(self, "_vside", None)
+            if sl is not None:
+                for c in list(getattr(self, "_statCards", [])):
+                    c.setParent(None)
+                    sl.addWidget(c)
+                chk = getattr(self, "_chkBtn", None)
+                if chk is not None:
+                    chk.setParent(None)
+                    chk.setMinimumHeight(44)
+                    sl.addWidget(chk)
+                w.hide()
+                return w
+        lay = (getattr(self, "_vz", {}) or {}).get(zone)
+        if lay is None:
+            lay = self.bodyLay
+        lay.addWidget(w)
+        return w
+
     def _toggle_add(self):
         self._add_touched = True
         show = not self.addBody.isVisible()
@@ -2597,27 +3229,43 @@ class ModelsPage(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        # على شاشة قصيرة الفورم بياكل الصفحة، فبيتقفل لوحده لحد ما المستخدم يفتحه بنفسه
-        if not getattr(self, "_add_touched", False):
-            show = self.height() >= 700
-            self.addBody.setVisible(show)
-            self.addToggle.setText("اقفل" if show else "افتح")
+        # الفورم بيفضل مقفول لحد ما المستخدم يطلبه بنفسه. قبل كده كان بيفتح لوحده على
+        # أي شاشة 700 بكسل أو أطول، فيغطي الجدول من أول ما الصفحة تفتح.
+        if not getattr(self, "_add_touched", False) and self.addBody.isVisible():
+            self.addBody.setVisible(False)
+            self.addToggle.setText("افتح")
 
     def _focus_add(self, pid=None):
-        if not self.addBody.isVisible():
-            self.addBody.setVisible(True)
-            self.addToggle.setText("اقفل")
-            self._add_touched = True
-        """«اربط حساب» بيفتح خانة الإضافة على المزود ده ويحط المؤشر في المفتاح."""
+        """«ضيف حساب» و«اربط حساب» بيفتحوا نفس الفورم في ديالوج، من شريط الأدوات بس."""
+        dlg = getattr(self, "addDlg", None)
+        if dlg is None:
+            dlg = QDialog(self)
+            dlg.setObjectName("addDlg")
+            dlg.setWindowTitle("ضيف حساب جديد")
+            dlg.setMinimumWidth(460)
+            dl = QVBoxLayout(dlg)
+            dl.setContentsMargins(0, 0, 0, 0)
+            dl.addWidget(self.addWrap)
+            self.addDlg = dlg
+            if getattr(self, "addTitle", None) is not None:
+                self.addTitle.hide()
+            self.addToggle.hide()
+        self.addWrap.show()
+        self.addBody.setVisible(True)
+        self._add_touched = True
         try:
             if pid:
                 for i, pd in enumerate(getattr(self, "_prov_data", []) or []):
                     if pd.get("id") == pid:
                         self.provBox.setCurrentIndex(i)
                         break
-            self.keyIn.setFocus()
         except Exception:
             pass
+        dlg.adjustSize()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        self.keyIn.setFocus()
 
     def render(self, data, probe=None, suggest=None):
         if suggest is not None:
@@ -2639,8 +3287,24 @@ class ModelsPage(QWidget):
                         sw.setParent(None)
                         sw.deleteLater()
 
+        self._variant_containers()
         provs = data.get("providers", [])
         accs = data.get("accounts", [])
+        if not accs:
+            invite = QFrame()
+            invite.setObjectName("card")
+            il = QVBoxLayout(invite)
+            il.setContentsMargins(18, 14, 18, 14)
+            il.setSpacing(6)
+            it1 = QLabel("مفيش حسابات لسه")
+            it1.setObjectName("emptyTitle")
+            it2 = QLabel("اضغط «افتح» في خانة «ضيف حساب جديد» تحت، وحط مفتاح أول مزود. البرنامج هيفحص الموديلات لوحده بعد كده.")
+            it2.setObjectName("emptySub")
+            it2.setWordWrap(True)
+            it2.setMinimumWidth(1)
+            il.addWidget(it1)
+            il.addWidget(it2)
+            self._add_block(invite, "overview")
 
         # تصميم (ب): شريط ملخص + جدول واحد للمزودين، بدل كروت متفرقة
         def _accs_of(pid):
@@ -2659,25 +3323,40 @@ class ModelsPage(QWidget):
         sl = QHBoxLayout(strip)
         sl.setContentsMargins(18, 12, 18, 12)
         sl.setSpacing(26)
+        # تلات كروت بنفس العرض بالظبط: كل واحد بياخد نفس الـstretch، والمحتوى في نصّه
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
+        self._nums = []
+        self._statCards = []
         for num, cap in (("%d / %d" % (len(live) + len(ready), len(provs)), "مزودين متصلين"),
                          (str(len(accs)), "حسابات محفوظة"),
                          (str(len(need_key)), "محتاجين مفتاح")):
-            col = QVBoxLayout()
-            col.setSpacing(2)
+            card = QFrame()
+            card.setObjectName("statCard")
+            cv = QVBoxLayout(card)
+            cv.setContentsMargins(14, 12, 14, 12)
+            cv.setSpacing(4)
             n = QLabel(num)
             n.setObjectName("bigStat")
-            col.addWidget(n)
+            n.setAlignment(Qt.AlignCenter)
             c = QLabel(cap)
             c.setObjectName("projMeta")
-            col.addWidget(c)
-            sl.addLayout(col)
-        sl.addStretch(1)
+            c.setAlignment(Qt.AlignCenter)
+            cv.addWidget(n)
+            cv.addWidget(c)
+            cards.addWidget(card, 1)
+            self._nums.append((num, cap))
+            self._statCards.append(card)
+        sl.addLayout(cards, 1)
         chk = QPushButton("افحص المفاتيح")
         chk.setObjectName("ghostBtn")
         chk.setToolTip("بيجرب كل حساب ويوريك مين شغال ومين واقع")
         chk.clicked.connect(lambda _=False: self._check_all and self._check_all())
-        sl.addWidget(chk)
-        self.bodyLay.addWidget(strip)
+        chk.setMinimumHeight(72)  # نفس ارتفاع الكروت، مش طاير فوقهم
+        sl.addWidget(chk, 0)
+        self._strip = strip
+        self._chkBtn = chk
+        self._add_block(strip, "overview")
 
         table = QFrame()
         table.setObjectName("card")
@@ -2686,7 +3365,13 @@ class ModelsPage(QWidget):
         tl.setSpacing(0)
         head = QHBoxLayout()
         head.setSpacing(8)
-        for txt, wd in (("المزود", 0), ("الحالة", 118), ("الحسابات", 78), ("موديلات", 78), ("", 132)):
+        # في تقسيمة العمودين الجدول بياخد عمود أضيق، فالأرقام بتتحول لسطر تحت اسم
+        # المزود بدل عمودين كاملين: نفس المعلومة على عرض أقل
+        compact = int(getattr(self, "variant", 0) or 0) == 1
+        self._colw = (96, 104) if compact else (118, 78, 78, 132)
+        heads = (("المزود", 0), ("الحالة", 96), ("", 104)) if compact else \
+                (("المزود", 0), ("الحالة", 118), ("الحسابات", 78), ("موديلات", 78), ("", 132))
+        for txt, wd in heads:
             h = QLabel(txt)
             h.setObjectName("tableHead")
             if wd:
@@ -2706,8 +3391,10 @@ class ModelsPage(QWidget):
             mine = _accs_of(pid)
             row = QFrame()
             row.setStyleSheet("QFrame{border-bottom:1px solid %s;}" % zn_card_border())
+            # كل الصفوف بنفس الارتفاع: اسم طويل بسطرين مايطلّعش صف أطول من اللي جنبه
+            row.setFixedHeight(56)
             rl = QHBoxLayout(row)
-            rl.setContentsMargins(0, 8, 0, 8)
+            rl.setContentsMargins(0, 6, 0, 6)
             rl.setSpacing(8)
             nm = QHBoxLayout()
             nm.setSpacing(8)
@@ -2717,7 +3404,17 @@ class ModelsPage(QWidget):
             name.setWordWrap(True)
             name.setMinimumWidth(1)
             name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-            nm.addWidget(name, 1)
+            if compact:
+                ncol = QVBoxLayout()
+                ncol.setSpacing(1)
+                ncol.addWidget(name)
+                sub = QLabel("%d حسابات · %d موديل" % (len(mine), int(p.get("model_count", p.get("ModelCount", 0)) or len(p.get("static_models") or []))))
+                sub.setObjectName("projMeta")
+                sub.setWordWrap(True)
+                ncol.addWidget(sub)
+                nm.addLayout(ncol, 1)
+            else:
+                nm.addWidget(name, 1)
             rl.addLayout(nm, 1)
             if p.get("keyless"):
                 st = Pill("جاهز", "ok")
@@ -2727,18 +3424,21 @@ class ModelsPage(QWidget):
                 st = Pill("متوقف", "err")
             else:
                 st = Pill("محتاج مفتاح", "warn")
-            st.setFixedWidth(104)
+            st.setFixedWidth(96 if compact else 104)
             rl.addWidget(st, 0, Qt.AlignRight)
-            cnt = QLabel(str(len(mine)))
-            cnt.setObjectName("projMeta")
-            cnt.setFixedWidth(78)
-            cnt.setAlignment(Qt.AlignCenter)
-            rl.addWidget(cnt)
-            mc = QLabel(str(p.get("model_count", p.get("ModelCount", 0)) or len(p.get("static_models") or [])))
-            mc.setObjectName("projMeta")
-            mc.setFixedWidth(78)
-            mc.setAlignment(Qt.AlignCenter)
-            rl.addWidget(mc)
+            if compact:
+                cnt = mc = None
+            else:
+                cnt = QLabel(str(len(mine)))
+                cnt.setObjectName("projMeta")
+                cnt.setFixedWidth(78)
+                cnt.setAlignment(Qt.AlignCenter)
+                rl.addWidget(cnt)
+                mc = QLabel(str(p.get("model_count", p.get("ModelCount", 0)) or len(p.get("static_models") or [])))
+                mc.setObjectName("projMeta")
+                mc.setFixedWidth(78)
+                mc.setAlignment(Qt.AlignCenter)
+                rl.addWidget(mc)
             if mine:
                 rot = QPushButton("التبديل مقفول" if not p.get("rotate_accounts") else "بيبدّل بين الحسابات")
                 rot.setObjectName("ghostBtn")
@@ -2762,20 +3462,23 @@ class ModelsPage(QWidget):
                 b.setObjectName("ghostBtn")
                 first = mine[0].get("ID", mine[0].get("id", ""))
                 b.clicked.connect(lambda _=False, i=first: self.on_toggle and self.on_toggle(i))
-            b.setMinimumWidth(112)
+            b.setObjectName("rowBtn")
+            b.setFixedWidth(132)
+            b.setMinimumHeight(30)
+            b.setMaximumHeight(30)
             al2.addWidget(b)
             rl.addWidget(act)
             tl.addWidget(row)
-        self.bodyLay.addWidget(table)
+        self._add_block(table, "providers")
 
         sec2 = QLabel("الحسابات")
         sec2.setObjectName("section")
-        self.bodyLay.addWidget(sec2)
+        self._add_block(sec2, "accounts")
         if not accs:
             a = QLabel("لسه مفيش حسابات — ضيف مفتاح API تحت")
             a.setObjectName("emptyTitle")
             a.setAlignment(Qt.AlignCenter)
-            self.bodyLay.addWidget(a)
+            self._add_block(a, "accounts")
         for a in accs:
             card = QFrame()
             card.setObjectName("card")
@@ -2818,7 +3521,7 @@ class ModelsPage(QWidget):
 
         sec3 = QLabel("نتيجة فحص الموديلات")
         sec3.setObjectName("section")
-        self.bodyLay.addWidget(sec3)
+        self._add_block(sec3, "providers")
         pcard = QFrame()
         pcard.setObjectName("card")
         pl = QVBoxLayout(pcard)
@@ -2867,7 +3570,7 @@ class ModelsPage(QWidget):
         pbtn.setObjectName("ghostBtn")
         pbtn.clicked.connect(lambda: self.on_probe and self.on_probe())
         pl.addWidget(pbtn)
-        self.bodyLay.addWidget(pcard)
+        self._add_block(pcard, "overview")
 
         # today's request counter (parsed from today's real gateway log)
         ut = data.get("_usage_today") or {}
@@ -2884,7 +3587,7 @@ class ModelsPage(QWidget):
                 pl2 = QLabel(prov + ": " + str(n))
                 pl2.setObjectName("projMeta")
                 ul.addWidget(pl2)
-            self.bodyLay.addWidget(ucard)
+            self._add_block(ucard, "overview")
 
         # active cooldowns with return times
         cds = (data.get("_cooldowns") or {}).get("items") or []
@@ -2902,7 +3605,7 @@ class ModelsPage(QWidget):
                 lb = QLabel(nm + " — يرجع " + str(it.get("until", "")))
                 lb.setObjectName("projMeta")
                 cl2.addWidget(lb)
-            self.bodyLay.addWidget(ccard)
+            self._add_block(ccard, "providers")
 
         # batch account check results
         if self._check_all:
@@ -2918,7 +3621,7 @@ class ModelsPage(QWidget):
                     hl.addWidget(Pill("شغال ✓ " + str(r0.get("models", 0)) + " موديل", "ok"))
                 else:
                     hl.addWidget(Pill("فشل: " + str(r0.get("error", ""))[:60], "err"))
-                self.bodyLay.addWidget(card0)
+                self._add_block(card0, "providers")
 
         # discovered free models (live from OpenRouter's public catalog)
         if self._discover is not None:
@@ -2939,7 +3642,7 @@ class ModelsPage(QWidget):
                     lb = QLabel(str(m.get("id", "")) + " — " + str(m.get("context", 0) // 1000) + "k سياق")
                     lb.setObjectName("projMeta")
                     dv.addWidget(lb)
-            self.bodyLay.addWidget(dcard2)
+            self._add_block(dcard2, "overview")
 
         dcard = QFrame()
         dcard.setObjectName("card")
@@ -2992,7 +3695,7 @@ class ModelsPage(QWidget):
         dbtn.clicked.connect(run_selfcheck)
         dsbtn.clicked.connect(send_diag)
         dauto.clicked.connect(toggle_auto)
-        self.bodyLay.addWidget(dcard)
+        self._add_block(dcard, "overview")
 
         usage = data.get("usage") or {}
         if any(v > 0 for v in usage.values()):
@@ -3068,6 +3771,8 @@ class ModelsPage(QWidget):
             self.provBox.setCurrentIndex(ids.index(cur))
         self.provBox.blockSignals(False)
         self._prov_changed(self.provBox.currentData() or "")
+        for w in getattr(self, "_vlate", []):
+            self.bodyLay.addWidget(w)
         self.bodyLay.addStretch(1)
 
     # key shapes are hints only: the user can always override the dropdown
@@ -3184,16 +3889,13 @@ class GatesPage(QWidget):
             self.listLay.insertWidget(0, a)
             return
         if not ran:
-            a = QLabel("دوس «شغّل الفحوصات» عشان يبدأ الفحص الحقيقي")
-            a.setObjectName("emptyTitle")
-            a.setAlignment(Qt.AlignCenter)
-            self.listLay.insertWidget(0, a)
+            empty_state(self.listLay, "الفحوصات لسه ماتشغلتش",
+                        "شغّل الفحوصات الحقيقية على المشروع، وكل بند بيعدّي أو بيفشل هيتكتب هنا بالدليل.")
             return
         if not gates:
-            a = QLabel("مفيش نتايج رجعت")
-            a.setObjectName("emptyTitle")
-            a.setAlignment(Qt.AlignCenter)
-            self.listLay.insertWidget(0, a)
+            empty_state(self.listLay, "الفحص خلص من غير نتايج",
+                        "مفيش بند رجع من الفحص. لو المشروع لسه فاضي، شغّله تاني بعد ما يبقى فيه شغل.",
+                        "شغّل الفحوصات", self.runBtn.click)
             return
         for i, g in enumerate(gates):
             card = QFrame()
@@ -3381,10 +4083,10 @@ class MarketingPage(QWidget):
                 it.widget().hide()
                 it.widget().deleteLater()
         if stats is None and seo is None:
-            a = QLabel("اعمل مشروع الأول وبعدين ارجع هنا")
-            a.setObjectName("emptyTitle")
-            a.setAlignment(Qt.AlignCenter)
-            self.listLay.insertWidget(0, a)
+            empty_state(self.listLay, "مفيش مشروع مختار",
+                        "اختار مشروع من فوق، والتحليلات الحقيقية وفحص SEO بتوعه هيظهروا هنا. "
+                        "ولو لسه مفيش مشاريع، ابدأ واحد من الرئيسية.",
+                        "روح للرئيسية", lambda: self.on_goto and self.on_goto("home"))
             return
 
         ac = QFrame()
@@ -3562,18 +4264,23 @@ class ChannelsPage(QWidget):
         self._last_check = ""
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(0, 26, 0, 0)  # الحشو جوه المحتوى: الشريط على حرف النافذة
         lay.setSpacing(12)
 
         t = QLabel("قنوات التسويق")
         t.setObjectName("pageTitle")
-        lay.addWidget(t)
         sub = QLabel("اربط قناتك مرة واحدة، وبعدها الشركة تنشر لوحدها. المفاتيح بتتفحص هنا ومش بتظهر تاني.")
         sub.setObjectName("pageSub")
         sub.setWordWrap(True)
         sub.setMinimumWidth(1)
         sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
-        lay.addWidget(sub)
+        head = QWidget()
+        hl = QVBoxLayout(head)
+        hl.setContentsMargins(30, 0, 30, 0)
+        hl.setSpacing(4)
+        hl.addWidget(t)
+        hl.addWidget(sub)
+        lay.addWidget(head)
 
         # شريط ملخص
         strip = QFrame()
@@ -3587,22 +4294,30 @@ class ChannelsPage(QWidget):
         self.sumReady.setObjectName("bigStat")
         self.sumLast = QLabel("—")
         self.sumLast.setObjectName("bigStat")
+        cards = QHBoxLayout()
+        cards.setSpacing(12)
         for num, cap in ((self.sumConnected, "قنوات متصلة"),
                          (self.sumReady, "قنوات جاهزة للربط"),
                          (self.sumLast, "آخر فحص")):
-            col = QVBoxLayout()
-            col.setSpacing(2)
+            card = QFrame()
+            card.setObjectName("statCard")
+            cv = QVBoxLayout(card)
+            cv.setContentsMargins(14, 12, 14, 12)
+            cv.setSpacing(4)
+            num.setAlignment(Qt.AlignCenter)
             c = QLabel(cap)
             c.setObjectName("projMeta")
-            col.addWidget(num)
-            col.addWidget(c)
-            sl.addLayout(col)
-        sl.addStretch(1)
+            c.setAlignment(Qt.AlignCenter)
+            cv.addWidget(num)
+            cv.addWidget(c)
+            cards.addWidget(card, 1)
+        sl.addLayout(cards, 1)
         chk = QPushButton("افحص الكل")
         chk.setObjectName("ghostBtn")
         chk.clicked.connect(self._test_all)
-        sl.addWidget(chk)
-        lay.addWidget(strip)
+        chk.setMinimumHeight(72)  # نفس ارتفاع الكروت، مش طاير فوقهم
+        sl.addWidget(chk, 0)
+        lay.addWidget(_pad(strip, 30, 0, 30, 0))
 
         # نص البوست اللي هينشر — النشر بياخد منه بالظبط، ومفيش نص مخفي
         pc = QFrame()
@@ -3620,7 +4335,7 @@ class ChannelsPage(QWidget):
         self.postIn.setAlignment(Qt.AlignRight | Qt.AlignTop)
         self.postIn.document().setDocumentMargin(6)
         pl.addWidget(self.postIn)
-        lay.addWidget(pc)
+        lay.addWidget(_pad(pc, 30, 0, 30, 0))
 
         # الكروت: حشو 16 من ناحية السكرول عشان ما يتغطاش حد الكارت
         self.scroll = QScrollArea()
@@ -3630,7 +4345,7 @@ class ChannelsPage(QWidget):
         body = QWidget()
         self.bodyLay = QVBoxLayout(body)
         # في RTL شريط السكرول على الشمال، فالحشو من الشمال هو اللي بيمنع تغطيته لحد الكارت
-        self.bodyLay.setContentsMargins(16, 0, 0, 0)
+        self.bodyLay.setContentsMargins(30, 0, 30, 22)
         self.bodyLay.setSpacing(12)
         self.scroll.setWidget(body)
         lay.addWidget(self.scroll, 1)
@@ -4552,9 +5267,9 @@ class ErrorsPage(QWidget):
             rows.append((x, old, lim))
         summ_text = (str(fresh) + " خطأ حديث (آخر يوم)") if fresh else "مفيش أخطاء حديثة ✓ (اللي تحت قديم أو حدود استخدام عادية)"
         if not rows:
-            e = QLabel("مفيش أخطاء مسجلة")
-            e.setObjectName("emptyTitle")
-            el.addWidget(e)
+            empty_block(el, "مفيش أخطاء مسجلة",
+                        "أي خطأ حقيقي بيتسجل هنا بسببه ووقته، وأول ما يحصل هتشوفه في السطر ده.",
+                        "اعمل فحص شامل", lambda: self.on_goto and self.on_goto("status"))
         else:
             summ = QLabel(summ_text)
             summ.setObjectName("errText" if fresh else "okText")
@@ -4578,10 +5293,8 @@ class ErrorsPage(QWidget):
         ll.addWidget(lt)
         lessons = lessons or []
         if not lessons:
-            e = QLabel("لسه مفيش دروس — أول غلطة حقيقية بتتحول لقاعدة تمنع تكرارها")
-            e.setObjectName("emptyTitle")
-            e.setWordWrap(True)
-            ll.addWidget(e)
+            empty_block(ll, "لسه مفيش دروس",
+                        "أول غلطة حقيقية بتتحول لقاعدة تمنع تكرارها، والقواعد دي بتظهر هنا.")
         for x in lessons:
             head = QLabel(str(x.get("category", "")) + ": " + str(x.get("cause", "")))
             head.setObjectName("projName")
@@ -4739,10 +5452,9 @@ class ResultsPage(QWidget):
         # D25: لوجات البرنامج الداخلية مش شغل المستخدم، فمش بتتعرض في صفحة النتائج
         files = [f for f in files if "data/logs" not in str(f.get("path", "")).replace("\\", "/")]
         if not files:
-            e = QLabel("لسه مفيش ملفات — أول ما الشركة تشتغل هتلاقي كل حاجة هنا")
-            e.setObjectName("emptyTitle")
-            e.setAlignment(Qt.AlignCenter)
-            self.listLay.insertWidget(0, e)
+            empty_state(self.listLay, "لسه مفيش ملفات",
+                        "أول ما الشركة تشتغل على مشروع، كل ملف بطلع منه بيتسجل هنا بالحجم والحالة.",
+                        "روح للبداية", lambda: self.on_goto and self.on_goto("home"))
             return
         for i, f in enumerate(files[:60]):
             r = QFrame()
@@ -5643,15 +6355,9 @@ class FriendsPage(QWidget):
                 it.widget().deleteLater()
         if not (owner or {}).get("registered"):
             self.form.hide()
-            e = QLabel("لازم تسجل ملكيتك الأول من صفحة المالك عشان تقدر توافق على أجهزة أصحابك")
-            e.setObjectName("emptyTitle")
-            e.setWordWrap(True)
-            c = QFrame()
-            c.setObjectName("card")
-            cl = QVBoxLayout(c)
-            cl.setContentsMargins(18, 14, 18, 14)
-            cl.addWidget(e)
-            self.listLay.insertWidget(0, c)
+            empty_state(self.listLay, "لسه مسجلتش ملكيتك",
+                        "تسجيل الملكية من صفحة المالك هو اللي بيخليك توافق على أجهزة أصحابك وتوقّع بعبارة الملكية.",
+                        "روح لصفحة المالك", lambda: self.on_goto and self.on_goto("owner"))
             return
         self.form.show()
         friends = friends or []
@@ -5911,7 +6617,15 @@ class StatusPage(QWidget):
             self.summary.setText("الفحص شغال… بيختبر كل ميزة فعلا، ممكن ياخد دقيقة.")
             return
         if not rep or not rep.get("items"):
-            self.summary.setText("مفيش تقرير لسه — دوس «اعمل فحص شامل دلوقتي» عشان البرنامج يختبر كل ميزة فعلا.")
+            self.summary.setText("")
+            while self.rows.count():
+                it = self.rows.takeAt(0)
+                w = it.widget()
+                if w is not None:
+                    w.hide()
+                    w.deleteLater()
+            empty_state(self.rows, "لسه مفيش فحص",
+                        "الفحص الشامل بيختبر كل ميزة فعلاً على الجهاز ده، والنتيجة بتتكتب هنا سطر لكل ميزة.")
             return
         self.summary.setText(
             "آخر فحص: " + str(rep.get("generated_at", ""))[:19].replace("T", " ") +
@@ -6275,7 +6989,6 @@ class MainWindow(QMainWindow):
         for key, pg in self.pages.items():
             if not pg.objectName():
                 pg.setObjectName(key + "Page")
-            self.stack.addWidget(pg)
             # D22: عنوان الصفحة الفرعي كان بيتقص في «الفحوصات» و«النتائج والنسخ» على
             # بعض المقاسات. سطر مرن بيلتف أحسن من نص بيتقطع.
             try:
@@ -6294,10 +7007,34 @@ class MainWindow(QMainWindow):
                             _b.setAccessibleName(_b.toolTip())
             except Exception:
                 pass
+        # التقسيمة الجديدة: 7 صفحات، كل واحدة جواها أقسام بعناوين. الصفحات القديمة
+        # كلها موجودة جوه الأقسام بنفس الأسماء ونفس الوظايف، والـAPI زي ما هو.
+        self.nav_pages = {}
+        self.page_alias = {}
+        for _key, _title, _sections in NAV_SECTIONS:
+            if not _sections:
+                self.nav_pages[_key] = self.pages.get(_key)
+                self.page_alias[_key] = _key
+                continue
+            wrap = SectionPage(_title)
+            wrap.setObjectName(_key + "Page")
+            for _old, _st, _ss in _sections:
+                _pg = self.pages.get(_old)
+                if _pg is None:
+                    continue
+                wrap.add_section(_st, _ss, make_section(_pg, _st))
+                self.page_alias[_old] = _key
+            wrap.finish()
+            dedupe_project_pickers(wrap)
+            self.nav_pages[_key] = wrap
+        for _key, _pg in self.nav_pages.items():
+            if _pg is not None:
+                self.stack.addWidget(_pg)
         # 66: النافذة كانت بتفتح على أول صفحة اتحطت في الـstack (من غير اسم)
         # بدل الرئيسية.
         self.current_key = "home"
-        self.stack.setCurrentWidget(self.home)
+        self.current_page = "home"
+        self.stack.setCurrentWidget(self.nav_pages.get("home", self.home))
         # أي نداء للسيرفر بيفشل بيوصل هنا: رسالة السيرفر زي ما هي مش «جرّب تاني».
         # بنمررها بإشارة لأن api() بتتنادى من خيوط تانية، وQt بتمنع لمس
         # الودجتس من غير خيط الواجهة (كانت بتطبع «different thread» وتقفل).
@@ -6414,6 +7151,13 @@ class MainWindow(QMainWindow):
         self.owner.on_register = self.owner_register
         self.owner.on_unlock = self.owner_unlock
 
+        # كل صفحة تعرف تودّي لصفحة تانية، عشان الحالة الفاضية يبقى فيها زرار حقيقي
+        for pg in self.pages.values():
+            try:
+                pg.on_goto = self.goto
+            except Exception:
+                pass
+        self.fit_page_edges()
         self.goto("home")
         # 173: سؤال سريع من أي صفحة. الاختصار ده شغال جوه البرنامج كله (ApplicationShortcut)
         # وبيرفع النافذة ويفتح المحادثة ويركّز على صندوق الكتابة. النظام العام
@@ -6435,7 +7179,7 @@ class MainWindow(QMainWindow):
         self._last_winevent = 0.0
         self.backend_state = "starting"
         self._refresh_busy = False
-        self._refresh_done.connect(self._apply_refresh)
+        self._refresh_done.connect(self._on_refresh_data)
         self.sidebar.verLbl.setText("Zaynox — بيجهز المحرك…")
         self.home.render([], False, "", note="بيجهز المحرك…")
         self.starter = BackendStarter()
@@ -6496,11 +7240,35 @@ class MainWindow(QMainWindow):
                 pass
             self._zxStatusCur = None
         self.current_key = key
-        self.sidebar.set_active(key)
+        target = self.page_alias.get(key, key)
+        self.current_page = target
+        self.sidebar.set_active(target)
         pg = self.pages.get(key)
         if pg is not None:
             auto_tooltips(pg)  # الصفحات اللي عناصرها بتتبني وقت العرض
-        self.stack.setCurrentWidget(self.pages.get(key, self.home))
+        wrap = self.nav_pages.get(target) or self.nav_pages.get("home") or self.home
+        self.stack.setCurrentWidget(wrap)
+        # الارتفاعات بتتحسب تاني عند كل تنقل: القسم اللي كان فاضي وقت الرندر
+        # بيكبر لما بياناته توصل، فبيبقى ارتفاعه القديم ويتراكب
+        try:
+            _fit_sections(self)
+        except Exception:
+            pass
+        sc = getattr(wrap, "scroll", None)
+        try:
+            if key == target and sc is not None:
+                sc.verticalScrollBar().setValue(0)
+        except Exception:
+            pass
+        # الصفحة القديمة بقت قسم جوه صفحة: بننزل عليه عشان مايتوهش
+        try:
+            if pg is not None and sc is not None and getattr(wrap, "sections", None):
+                for _t, _w in wrap.sections.items():
+                    if _w is pg:
+                        sc.ensureWidgetVisible(_w, 0, 12)
+                        break
+        except Exception:
+            pass
 
     def quick_ask(self):
         """173: Ctrl+J من أي صفحة — رفع النافذة وفتح المحادثة على صندوق الكتابة."""
@@ -6578,6 +7346,10 @@ class MainWindow(QMainWindow):
         pg = self.stack.currentWidget()
         if pg is None:
             return
+        # أي دوسة ممكن تفتح لوحة أو تضيف صفوف جوه القسم: الارتفاعات بتتحسب تاني
+        # بعدها، وإلا القسم يفضل على ارتفاعه القديم والزرار الجديد يتقص ومش بيوصل
+        for _d in (120, 420):
+            QTimer.singleShot(_d, lambda: _fit_sections(self))
         if btn.property("zxSelfStatus"):
             return  # الزرار بيكتب نتيجته بنفسه
         name = (btn.text() or "").strip() or btn.objectName() or "زرار"
@@ -6743,6 +7515,70 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self.sidebar.logoLabel.setPixmap(logo_pixmap(40, THEMES[name]))
+        self.fit_page_text()
+
+    def fit_page_edges(self):
+        """شريط التمرير على حرف النافذة بدل ما يبقى جوه هامش 30 بكسل.
+
+        الحشو اللي كان على layout الصفحة بيتنقل للمحتوى: العناصر التانية بتتلف
+        في غلاف بحشو، والسكرول بيفضل على الحرف. بيتنفذ مرة واحدة.
+        """
+        if getattr(self, "_edges_done", False):
+            return
+        self._edges_done = True
+        for pg in list(getattr(self, "nav_pages", {}).values()):
+            lay = pg.layout()
+            if lay is None:
+                continue
+            m = lay.contentsMargins()
+            if m.left() < 8 or m.right() < 8:
+                continue
+            scroll = getattr(pg, "scroll", None)
+            if not isinstance(scroll, QScrollArea):
+                continue
+            if not any(lay.itemAt(i).widget() is scroll for i in range(lay.count())):
+                continue
+            L, R = m.left(), m.right()
+            lay.setContentsMargins(0, m.top(), 0, m.bottom())
+            i = 0
+            while i < lay.count():
+                it = lay.itemAt(i)
+                w = it.widget()
+                if w is scroll:
+                    i += 1
+                    continue
+                if w is not None:
+                    holder = QWidget()
+                    hl = QVBoxLayout(holder)
+                    hl.setContentsMargins(L, 0, R, 0)
+                    hl.setSpacing(0)
+                    lay.takeAt(i)
+                    hl.addWidget(w)
+                    lay.insertWidget(i, holder)
+                else:
+                    l2 = it.layout()
+                    if l2 is not None:
+                        lm = l2.contentsMargins()
+                        l2.setContentsMargins(lm.left() + L, lm.top(), lm.right() + R, lm.bottom())
+                i += 1
+            body = scroll.widget()
+            if body is not None and body.layout() is not None:
+                bm = body.layout().contentsMargins()
+                body.layout().setContentsMargins(bm.left() + L, bm.top(), bm.right() + R, bm.bottom())
+
+    def fit_page_text(self):
+        """عنوان الصفحة ووصفها بيلفّوا بدل ما يتقصّوا ويتراكبوا على اللي تحتهم.
+
+        كان الوصف الطويل بيترسم سطرين جوه ارتفاع سطر واحد، فبيدخل في وش أول زرار
+        في الصفحة. الكلام هنا واحد لكل الصفحات، مش ترقيع صفحة صفحة.
+        """
+        for lbl in self.findChildren(QLabel):
+            if lbl.objectName() in ("pageTitle", "pageSub"):
+                # العنوان والوصف على حرف المحتوى نفسه، مش في النص
+                lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                lbl.setWordWrap(True)
+                lbl.setMinimumWidth(1)
+                lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
 
     def open_project(self, name):
         self.current_project = name
@@ -7314,7 +8150,7 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
         r = api("/api/account/check", {"Provider": provider, "Key": key, "Extra": extra or {}}, timeout=30)
         if r and r.get("ok"):
-            self.models.addMsg.setText("الاتصال تمام ✓ — " + str(r.get("models", 0)) + " موديل (" + str(r.get("useful", 0)) + " نافع). دوس «ضيف الحساب +» عشان يتحفظ.")
+            self.models.addMsg.setText("الاتصال تمام ✓ — " + str(r.get("models", 0)) + " موديل (" + str(r.get("useful", 0)) + " نافع). دوس «ضيف حساب +» عشان يتحفظ.")
         else:
             self.models.addMsg.setText("الفحص فشل: " + str((r or {}).get("error", "مفيش رد")))
 
@@ -7804,6 +8640,7 @@ class MainWindow(QMainWindow):
         proj = self.current_project
         if sync:
             self._apply_refresh(self._fetch(proj))
+            _fit_sections(self)
             self._refresh_busy = False
         else:
             def work():
@@ -7845,6 +8682,14 @@ class MainWindow(QMainWindow):
         data["decisions"] = api("/api/decisions") or {}
         data["project"] = proj
         return data
+
+    def _on_refresh_data(self, data):
+        """الرندر وبعده ضبط ارتفاعات الأقسام."""
+        self._apply_refresh(data)
+        try:
+            QTimer.singleShot(0, lambda: _fit_sections(self))
+        except Exception:
+            pass
 
     def _apply_refresh(self, data):
         try:

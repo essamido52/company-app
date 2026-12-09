@@ -16,7 +16,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QPushButton
 
 # سقف عرض السايدبار في fit_width. العنوان الأطول من كده بيتحرك أفقي بدل ما يتقص.
-CAP = 380
+CAP = 400  # نفس سقف fit_width بعد ما القايمة بقت 7 صفحات
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 spec = importlib.util.spec_from_file_location("zaynox_native", SRC)
@@ -61,28 +61,28 @@ def check(size):
     # 1ب) خط أعرض (زي خط ويندوز العربي): السايدبار لازم يوسّع نفسه بدل ما يقص.
     # المهم هو عرض الـviewport: لو أي زرار أوسع منه، الحافة اليسرى بتتقص في RTL.
     sb = w.sidebar
-    fm = sb.nav["err"].fontMetrics()
-    long_label = "الأخطاء والدروس"
+    fm = sb.nav["quality"].fontMetrics()
+    long_label = "الجودة والأخطاء والدروس"
     while fm.horizontalAdvance(long_label) < 205:  # نص أوسع من السايدبار القديم (216)
         long_label += " و"
-    sb.nav["err"].setText(long_label)
+    sb.nav["quality"].setText(long_label)
     sb.sync_nav()
     app.processEvents()
-    need = sb.nav["err"].fontMetrics().horizontalAdvance(long_label)
+    need = sb.nav["quality"].fontMetrics().horizontalAdvance(long_label)
     vp = sb.scroll.viewport().width()
     if vp < need + 20 and sb.scroll.horizontalScrollBarPolicy() != Qt.ScrollBarAsNeeded:
         fails.append("%dx%d: خط أعرض — الـviewport %d والنص محتاج %d (السايدبار %d)" % (size[0], size[1], vp, need, sb.width()))
     if sb.width() > CAP:
         fails.append("%dx%d: السايدبار %d أوسع من السقف %d" % (size[0], size[1], sb.width(), CAP))
     # عنوان أطول من السقف: العرض يوقف عند السقف، الاسم الكامل في tooltip، والقايمة بتتحرك أفقي
-    sb.nav["err"].setText("الأخطاء والدروس والحلول المقترحة لكل مشكلة")
+    sb.nav["quality"].setText("الجودة والأخطاء والدروس والحلول المقترحة لكل مشكلة")
     sb.sync_nav()
     app.processEvents()
     if sb.width() > CAP:
         fails.append("%dx%d: السقف اتعدّى — السايدبار %d" % (size[0], size[1], sb.width()))
-    if sb.nav["err"].toolTip() != "الأخطاء والدروس والحلول المقترحة لكل مشكلة":
+    if sb.nav["quality"].toolTip() != "الجودة والأخطاء والدروس والحلول المقترحة لكل مشكلة":
         fails.append("%dx%d: الاسم الكامل مش في tooltip" % (size[0], size[1]))
-    sb.nav["err"].setText("الأخطاء والدروس")
+    sb.nav["quality"].setText("الجودة")
     sb.sync_nav()
     app.processEvents()
 

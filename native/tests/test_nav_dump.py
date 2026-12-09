@@ -27,7 +27,7 @@ else:
             fails.append("سطر مش بالصيغة: %r" % line)
             continue
         seen[m.group(1).strip()] = int(m.group(2))
-    for key in ("chat", "mktch"):
+    for key in ("chat", "marketing"):
         label = dict(zn.NAV_LABELS)[key]
         if label not in seen:
             fails.append("الصف %r مش في الملف" % label)

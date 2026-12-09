@@ -357,9 +357,12 @@ jobs:
             try { if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $($p.Id) | Out-Null } } catch { }
             Start-Sleep -Milliseconds 900
             foreach ($pg in @(@{ key = 'home'; name = 'home' },
+                              @{ key = 'project'; name = 'project' },
                               @{ key = 'chat'; name = 'chat' },
-                              @{ key = 'mktch'; name = 'marketing-channels' },
-                              @{ key = 'models'; name = 'models' })) {
+                              @{ key = 'run'; name = 'run' },
+                              @{ key = 'quality'; name = 'quality' },
+                              @{ key = 'marketing'; name = 'marketing' },
+                              @{ key = 'settings'; name = 'settings' })) {
               $outf = Join-Path $shots ("page-" + $pg.name + ".png")
               if (Test-Path $outf) { Remove-Item $outf -Force }
               $o3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".out")
@@ -442,14 +445,14 @@ jobs:
               return (Get-FileHash $f -Algorithm SHA256).Hash
             }
             $pageHashes = @{}
-            foreach ($n in @('home','chat','marketing-channels','models')) {
+            foreach ($n in @('home','project','chat','run','quality','marketing','settings')) {
               $f = Join-Path $shots ("page-" + $n + ".png")
               if (-not (Test-Path $f)) { throw "missing page picture page-$n.png" }
               $pageHashes[$n] = ShotFacts $f
             }
             $uniqPages = @($pageHashes.Values | Select-Object -Unique)
-            if ($uniqPages.Count -ne 4) { throw "PAGES_NOT_PROVEN: only $($uniqPages.Count) of the 4 rendered pages differ, so a page did not render" }
-            "PAGES_DISTINCT_OK: 4 rendered pages, 4 different pictures"
+            if ($uniqPages.Count -ne 7) { throw "PAGES_NOT_PROVEN: only $($uniqPages.Count) of the 7 rendered pages differ, so a page did not render" }
+            "PAGES_DISTINCT_OK: 7 rendered pages, 7 different pictures"
             $wHashes = @()
             foreach ($n in @('w1044-home','w900-home')) {
               $f = Join-Path $shots ("$n.png")
@@ -516,8 +519,8 @@ jobs:
       SMOKE_RUN_ID: '48203751401'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-134'
-      TESTVER: 'native-win-134-test'
+      ORIGVER: 'native-win-137'
+      TESTVER: 'native-win-137-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

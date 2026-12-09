@@ -1,16 +1,17 @@
-"""الضغط على عنوان المجموعة بيفتحها ويقفلها.
+"""القايمة 7 صفحات مسطحة: كل صف بيفتح صفحته، وكلهم ظاهرين على 900×620.
 
-كان العيب: الزرار checkable فبيقلب isChecked قبل ما إشارة clicked توصل، وكود
-التبديل كان بيقلبها تاني، فالنتيجة إن المجموعة تفضل مقفولة على طول — يعني
-«الموديلات» و«التشغيل» مش موجودين لمستخدم جديد أصلاً.
+كانت القايمة 5 مجموعات بتتفتح وتتقفل، والعيب اللي مسكه الاختبار ده قبل كده إن
+الزرار checkable فالمجموعة تفضل مقفولة على طول («الموديلات» و«التشغيل» مش
+موجودين لمستخدم جديد). بعد التقسيمة مفيش مجموعات خالص: 7 صفوف ظاهرة من أول لحظة.
 
 الاختبار بيمسك:
-1) دوسة على عنوان المجموعة بتفتحها وبتوري أقسامها.
-2) دوسة تانية بتقفلها.
-3) فتح مجموعة مش بيقفل التانية.
-4) على حساب فاضي «الإدارة» مفتوحة لوحدها عشان «الموديلات» تبان.
+1) الدوسة على أي صف بتنادي on_nav بمفتاح الصفحة الصح.
+2) السبع صفوف ظاهرين كلهم على 900×620، ومفيش تراكب.
+3) صف واحد بس متحدد في الأول، وهو «الرئيسية».
+4) مفيش صف نصه مقصوص.
 """
 import importlib.util
+import itertools
 import os
 import sys
 import time
@@ -19,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "zaynox_native.py")
 
-from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QAbstractButton
 
 app = QApplication.instance() or QApplication(sys.argv[:1])
 spec = importlib.util.spec_from_file_location("zaynox_native", SRC)
@@ -36,55 +37,63 @@ def pump(n=6):
         time.sleep(0.02)
 
 
+clicked = []
 host = QWidget()
 host.resize(900, 620)
 lay = QVBoxLayout(host)
 lay.setContentsMargins(0, 0, 0, 0)
-sb = zn.Sidebar(lambda k: None, lambda n: None)
+sb = zn.Sidebar(lambda k: clicked.append(k), lambda n: None)
 lay.addWidget(sb)
 host.show()
 pump()
+sb.sync_nav()
+pump()
 
-# 1) دوسة بتفتح
-sb.groups["الإدارة"]["head"].click()
-pump()
-if "الإدارة" not in sb.open_groups():
-    fails.append("دوسة على «الإدارة» مفتحتهاش")
-if not sb.nav["models"].isVisible():
-    fails.append("«الموديلات» مش ظاهرة بعد فتح «الإدارة»")
+keys = [k for k, _lbl in zn.NAV_FLAT]
+if len(keys) != 7:
+    fails.append("عدد الصفحات في القايمة %d مش 7" % len(keys))
 
-# 2) دوسة تانية بتقفل
-sb.groups["الإدارة"]["head"].click()
-pump()
-if "الإدارة" in sb.open_groups():
-    fails.append("دوسة تانية مقفلتش «الإدارة»")
-if sb.nav["models"].isVisible():
-    fails.append("«الموديلات» لسه ظاهرة بعد قفل «الإدارة»")
+# 3) صف واحد متحدد في الأول (قبل أي دوسة)
+checked = [k for k in keys if sb.nav[k].isChecked()]
+if checked != ["home"]:
+    fails.append("المتحدد في الأول مش «الرئيسية» لوحده: %r" % (checked,))
 
-# 3) فتح مجموعة مش بيقفل التانية
-sb.groups["الإدارة"]["head"].click()
-pump()
-sb.groups["المشروع"]["head"].click()
-pump()
-opened = sb.open_groups()
-for want in ("الإدارة", "المشروع"):
-    if want not in opened:
-        fails.append("فتح «المشروع» قفل «%s» (المفتوح: %r)" % (want, opened))
-if not (sb.nav["models"].isVisible() and sb.nav["spec"].isVisible()):
-    fails.append("أقسام المجموعتين مش ظاهرة مع بعض")
+# 1) كل صف بيفتح صفحته
+for key in keys:
+    b = sb.nav.get(key)
+    if b is None:
+        fails.append("%s: مفيش صف" % key)
+        continue
+    b.click()
+    pump(2)
+if clicked != keys:
+    fails.append("الصفوف مش بتفتح صفحاتها بترتيبها: %r" % (clicked,))
 
-# 4) حساب فاضي: «الإدارة» مفتوحة لوحدها
-sb2 = zn.Sidebar(lambda k: None, lambda n: None)
-sb2.show()
-pump()
-sb2.open_admin_if_empty(True)
-pump()
-if "الإدارة" not in sb2.open_groups():
-    fails.append("حساب فاضي: «الإدارة» مش مفتوحة")
-if not sb2.nav["models"].isVisible():
-    fails.append("حساب فاضي: «الموديلات» مش ظاهرة")
+# 2) السبع ظاهرين وجوه النافذة، من غير تراكب
+vis = []
+for key in keys:
+    b = sb.nav[key]
+    if not b.isVisible():
+        fails.append("%s: الصف مش ظاهر" % key)
+        continue
+    tl = b.mapTo(sb, b.rect().topLeft())
+    if tl.y() < 0 or tl.y() + b.height() > sb.height():
+        fails.append("%s: الصف بره حدود السايدبار (y=%d)" % (key, tl.y()))
+    vis.append((key, (tl.x(), tl.y(), b.width(), b.height())))
+for (n1, a1), (n2, a2) in itertools.combinations(vis, 2):
+    ox = min(a1[0] + a1[2], a2[0] + a2[2]) - max(a1[0], a2[0])
+    oy = min(a1[1] + a1[3], a2[1] + a2[3]) - max(a1[1], a2[1])
+    if ox > 0 and oy > 0:
+        fails.append("تراكب بين %s و%s (%dx%d)" % (n1, n2, ox, oy))
+
+# 4) مفيش نص مقصوص
+for key in keys:
+    b = sb.nav[key]
+    need = b.fontMetrics().horizontalAdvance(b.text()) + 24
+    if b.width() < need:
+        fails.append("%s: النص محتاج %d والزرار عرضه %d" % (key, need, b.width()))
 
 if fails:
     print("FAIL: " + " | ".join(fails))
     sys.exit(1)
-print("ok: عنوان المجموعة بيفتح ويقفل، والمجموعات مستقلة، والإدارة مفتوحة على حساب فاضي")
+print("ok: %d صفحة مسطحة، كل صف بيفتح صفحته، كله ظاهر جوه 900×620، مفيش تراكب ولا قص" % len(keys))

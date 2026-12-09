@@ -3,6 +3,8 @@
 الأداة اللي بتشغّل الـexe على ويندوز كانت بتشوف زرار واحد بس في القايمة، فمش قادرة
 تدوس على أي قسم. الحل: كل صف عنده accessibleName = نصه العربي، وobjectName لاتيني
 ثابت (nav-...)، وكل زرار في الصفحات عنده اسم مقروء.
+
+بعد التقسيمة: القايمة 7 صفوف مسطحة، صف لكل صفحة، والـid بيتطابق مع الـslug.
 """
 import os
 import re
@@ -30,29 +32,37 @@ sb = w.sidebar
 labels = dict(zn.NAV_LABELS)
 seen_ids = set()
 rows = 0
-for gname, g in sb.groups.items():
-    head = g["head"]
-    if not head.accessibleName().strip():
-        fails.append("عنوان المجموعة %r مالوش accessible name" % gname)
-    elif gname not in head.accessibleName():
-        fails.append("accessible name بتاع المجموعة مش اسمه: %r" % head.accessibleName())
-    for b, key in zip(g["items"], g["keys"]):
-        rows += 1
-        oid = b.objectName()
-        if not oid or not LATIN_ID.match(oid):
-            fails.append("%s: objectName مش لاتيني ثابت: %r" % (key, oid))
-        if oid in seen_ids:
-            fails.append("objectName مكرر: %r" % oid)
-        seen_ids.add(oid)
-        if b.accessibleName().strip() != labels[key]:
-            fails.append("%s: accessible name %r مش النص الظاهر %r" % (key, b.accessibleName(), labels[key]))
-        if b.text().strip() != labels[key]:
-            fails.append("%s: النص الظاهر اتغير: %r" % (key, b.text()))
+for key, _label in zn.NAV_FLAT:
+    b = sb.nav.get(key)
+    if b is None:
+        fails.append("%s: مفيش صف في القايمة" % key)
+        continue
+    rows += 1
+    oid = b.objectName()
+    if not oid or not LATIN_ID.match(oid):
+        fails.append("%s: objectName مش لاتيني ثابت: %r" % (key, oid))
+    if oid != "nav-" + zn.NAV_SLUGS.get(key, key):
+        fails.append("%s: objectName %r مش nav-%s" % (key, oid, zn.NAV_SLUGS.get(key, key)))
+    if oid in seen_ids:
+        fails.append("objectName مكرر: %r" % oid)
+    seen_ids.add(oid)
+    if b.accessibleName().strip() != labels[key]:
+        fails.append("%s: accessible name %r مش النص الظاهر %r" % (key, b.accessibleName(), labels[key]))
+    if b.text().strip() != labels[key]:
+        fails.append("%s: النص الظاهر اتغير: %r" % (key, b.text()))
+    if not b.isVisible():
+        fails.append("%s: الصف مش ظاهر" % key)
 
 if rows != len(labels):
     fails.append("عدد صفوف القايمة %d مش %d" % (rows, len(labels)))
 if len(seen_ids) != rows:
     fails.append("فيه ids مكررة في القايمة")
+
+# كل قسم جوه الصفحات ليه عنوان مكتوب (قارئ الشاشة يقرأ اسم القسم)
+for pkey, _title, sections in zn.NAV_SECTIONS:
+    for _old, stitle, _sub in sections:
+        if not stitle.strip():
+            fails.append("%s: قسم من غير عنوان" % pkey)
 
 nameless = []
 for key, pg in w.pages.items():
@@ -62,14 +72,16 @@ for key, pg in w.pages.items():
 if nameless:
     fails.append("زرار ظاهر بلا accessible name: %r" % (nameless[:5],))
 
-btn = sb.nav["mktch"]
-if btn.objectName() != "nav-marketing-channels":
-    fails.append("id بتاع قنوات التسويق مش nav-marketing-channels: %r" % btn.objectName())
+btn = sb.nav["marketing"]
+if btn.objectName() != "nav-marketing":
+    fails.append("id بتاع صفحة التسويق مش nav-marketing: %r" % btn.objectName())
 btn.click()
 for _ in range(3):
     app.processEvents()
-if w.stack.currentWidget() is not w.pages["mktch"]:
-    fails.append("الدوس على صف قنوات التسويق مفتحش الصفحة")
+if w.stack.currentWidget() is not w.nav_pages["marketing"]:
+    fails.append("الدوس على صف التسويق مفتحش صفحة التسويق")
+if "mktch" not in w.page_alias or w.page_alias["mktch"] != "marketing":
+    fails.append("قسم قنوات التسويق مش مربوط بصفحة التسويق")
 
 w.close()
 if fails:

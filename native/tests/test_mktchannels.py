@@ -16,8 +16,8 @@ pg = getattr(w, "mktch", None)
 if pg is None:
     fails.append("مفيش صفحة قنوات التسويق في النافذة")
 else:
-    if "mktch" not in w.sidebar.nav:
-        fails.append("مفيش زرار للصفحة في السايدبار")
+    if w.page_alias.get("mktch") != "marketing":
+        fails.append("قسم قنوات التسويق مش جوه صفحة التسويق: %r" % (w.page_alias.get("mktch"),))
     ids = [c[0] for c in pg.CH]
     for cid in ("telegram", "facebook"):
         if cid not in ids:
