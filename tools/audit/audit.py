@@ -672,6 +672,14 @@ def runtime_checks(W, api):
             def _alltext():
                 # read every visible label on the window, so a status line outside the card counts too
                 return ' | '.join(l.text().strip() for l in W.w.findChildren(_QLb) if l.isVisible() and l.text().strip())
+            try:
+                # start from a clean status line: the same result shown twice must still read as
+                # "this click produced it", otherwise a working button that repeats its line
+                # looks like a dead one
+                W.w.clear_error()
+                W.pump(80)
+            except Exception:
+                pass
             before = _alltext()
             page_obj = W.page(pg)
             err = None
@@ -679,7 +687,14 @@ def runtime_checks(W, api):
             cname = card_name(_btn)
             W.last = {'found': False, 'changed': False, 'ms': 0, 'dlgs': []}
             try:
-                W.click(pg, lbl, widget=_btn)
+                # Wait on what this row judges (any visible label on the window changes) instead
+                # of a fixed sleep, so a slow API call on a busy runner still counts once its line
+                # appears. The widget captured before the sections were revealed can be stale, so
+                # if it produces nothing the row clicks the button the user actually sees.
+                W.click(pg, lbl, widget=_btn,
+                        cond=lambda: _alltext() != before, timeout=6.0)
+                if not (W.last.get('changed') or W.last.get('dlgs')):
+                    W.click(pg, lbl, cond=lambda: _alltext() != before, timeout=9.0)
             except Exception as e:
                 err = str(e)[:70]
             if err:
