@@ -364,7 +364,9 @@ jobs:
               if (Test-Path $outf) { Remove-Item $outf -Force }
               $o3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".out")
               $e3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".err")
-              $pp = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--theme', 'نهار Day', '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o3 -RedirectStandardError $e3
+              # no --theme: the app applies «نهار Day» itself, and a value with a space in it
+              # gets split by ArgumentList into a name that is not a theme
+              $pp = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o3 -RedirectStandardError $e3
               # the render is done when the picture is on disk; the window may stay open after
               # saving, so the file is the signal and the process is killed once it is there
               $dl4 = (Get-Date).AddSeconds(120)
