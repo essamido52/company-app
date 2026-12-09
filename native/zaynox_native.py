@@ -193,13 +193,13 @@ def qss(p):
     #navGroup:checked {{ color: {p['accent']}; }}
     #sideCaption {{ color: {p['muted']}; font-size: 12.5px; padding: 4px 6px; }}
 
-    QScrollBar:vertical {{ width: 10px; background: transparent; margin: 0; border: none; }}
-    QScrollBar::handle:vertical {{ background: {p['cardBorder']}; border-radius: 5px; min-height: 36px; }}
+    QScrollBar:vertical {{ width: 14px; background: transparent; margin: 0; border: none; }}
+    QScrollBar::handle:vertical {{ background: {p['cardBorder']}; border-radius: 7px; min-height: 36px; }}
     QScrollBar::handle:vertical:hover {{ background: {p['muted']}; }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; width: 0; border: none; background: none; }}
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-    QScrollBar:horizontal {{ height: 10px; background: transparent; margin: 0; border: none; }}
-    QScrollBar::handle:horizontal {{ background: {p['cardBorder']}; border-radius: 5px; min-width: 36px; }}
+    QScrollBar:horizontal {{ height: 14px; background: transparent; margin: 0; border: none; }}
+    QScrollBar::handle:horizontal {{ background: {p['cardBorder']}; border-radius: 7px; min-width: 36px; }}
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ height: 0; width: 0; border: none; background: none; }}
     QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
     #pageTitle {{ font-size: 22px; font-weight: 700; color: {p['text']}; }}
@@ -1627,7 +1627,17 @@ def _fit_sections(win):
                         _h = max(_h, _bl.sizeHint().height(), _bl.minimumSize().height())
                     if _h > 0:
                         _sc.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-                        _sc.setFixedHeight(int(_h) + 8)
+                        _sc.setFixedHeight(int(_h) + 16)
+                        # سكرول مقفول وباره مخفي معناه آخر صف مش بيتوصل: بنكبر
+                        # الارتفاع بنفس فرق المحتوى لحد ما الفرق يبقى صفر
+                        for _ in range(4):
+                            _vb = _sc.verticalScrollBar()
+                            _gap = int(_vb.maximum()) - int(_vb.minimum())
+                            if _gap <= 0:
+                                break
+                            _sc.setFixedHeight(_sc.height() + _gap + 6)
+                            if _bl is not None:
+                                _bl.activate()
                 except Exception:
                     continue
             for i in range(lay.count()):
@@ -1673,6 +1683,15 @@ def _fit_sections(win):
                     w.setFixedHeight(h)
             lay.activate()
             body.adjustSize()
+            # الحارس الأخير: أي سكرول جوه الصفحة لسه عنده محتوى أطول من ارتفاعه
+            # بياخد بار ظاهر (مسموح للسكرول إنه يتحرك) بدل ما يبقى مقفول
+            for _sc2 in body.findChildren(QScrollArea):
+                try:
+                    _v2 = _sc2.verticalScrollBar()
+                    if int(_v2.maximum()) > int(_v2.minimum()) and _sc2.verticalScrollBarPolicy() == Qt.ScrollBarAlwaysOff:
+                        _sc2.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+                except Exception:
+                    continue
         except Exception:
             pass
 
@@ -3236,20 +3255,19 @@ class ModelsPage(QWidget):
             self.addToggle.setText("افتح")
 
     def _focus_add(self, pid=None):
-        """«ضيف حساب» و«اربط حساب» بيفتحوا نفس الفورم في ديالوج، من شريط الأدوات بس."""
-        dlg = getattr(self, "addDlg", None)
-        if dlg is None:
-            dlg = QDialog(self)
-            dlg.setObjectName("addDlg")
-            dlg.setWindowTitle("ضيف حساب جديد")
-            dlg.setMinimumWidth(460)
-            dl = QVBoxLayout(dlg)
-            dl.setContentsMargins(0, 0, 0, 0)
-            dl.addWidget(self.addWrap)
-            self.addDlg = dlg
-            if getattr(self, "addTitle", None) is not None:
-                self.addTitle.hide()
-            self.addToggle.hide()
+        """لوحة «ضيف حساب» بتفتح جوه الصفحة نفسها، فوق الجدول، وسكرول الصفحة بيوديك لها.
+
+        قبل كده كانت QDialog في نافذة تانية، فالزرار اللي المستخدم بيدوس عليه
+        بيفتح أزرار مكانها مش مكان الدوس. دلوقتي هي جزء من الصفحة: بتظهر أول
+        حاجة تحت شريط الأدوات، وسكرول الصفحة (الظاهر) هو اللي بيوصّلها.
+        """
+        self._addTrigger = self.window().focusWidget() if self.window() is not None else None
+        lay = self.layout()
+        if lay is not None and lay.indexOf(self.addWrap) < 0:
+            try:
+                lay.insertWidget(0, self.addWrap)
+            except Exception:
+                pass
         self.addWrap.show()
         self.addBody.setVisible(True)
         self._add_touched = True
@@ -3261,11 +3279,43 @@ class ModelsPage(QWidget):
                         break
         except Exception:
             pass
-        dlg.adjustSize()
-        dlg.show()
-        dlg.raise_()
-        dlg.activateWindow()
+        # الصفحة تتظبط ارتفاعها، والسكرول ينزل على اللوحة
+        try:
+            win = self.window()
+            if win is not None:
+                _fit_sections(win)
+                wrap = getattr(win, "nav_pages", {}).get("settings")
+                if wrap is not None:
+                    wrap.scroll.ensureWidgetVisible(self.addWrap, 8, 8)
+        except Exception:
+            pass
         self.keyIn.setFocus()
+
+    def _close_add(self):
+        """إغلاق لوحة الإضافة: تختفي، والتركيز يرجع للزرار اللي فتحها."""
+        w = getattr(self, "addWrap", None)
+        if w is not None:
+            w.hide()
+        t = getattr(self, "_addTrigger", None)
+        if t is not None:
+            try:
+                t.setFocus()
+            except Exception:
+                pass
+        self._addTrigger = None
+
+    def _close_add(self):
+        """إغلاق لوحة الإضافة: تختفي، والتركيز يرجع للزرار اللي فتحها."""
+        ovl = getattr(self, "_ovl", None)
+        if ovl is not None:
+            ovl.hide()
+        t = getattr(self, "_addTrigger", None)
+        if t is not None:
+            try:
+                t.setFocus()
+            except Exception:
+                pass
+        self._addTrigger = None
 
     def render(self, data, probe=None, suggest=None):
         if suggest is not None:
@@ -7227,6 +7277,11 @@ class MainWindow(QMainWindow):
                 pass
 
     def goto(self, key):
+        # لوحة «ضيف حساب» طبقة فوق المحتوى: أي تنقل بيقفلها، وإلا تغطي الصفحة
+        try:
+            self.models._close_add()
+        except Exception:
+            pass
         pgx = self.pages.get(key)
         if pgx is not None:
             self._wire_page_buttons(pgx)

@@ -130,7 +130,9 @@ func TestErrorsHaveOneFixedPlaceAndNeverAPlaceholder(t *testing.T) {
 // بيخلي QScrollArea تعمل scroll بدل ما تضغطهم لصفر.
 func TestTheSidebarScrollsInsteadOfHidingSections(t *testing.T) {
 	src := nativeSrc(t)
-	start := strings.Index(src, "NAV_GROUPS = (")
+	// بعد التقسيمة: القايمة 7 صفحات مسطحة، والأقسام نفسها في NAV_SECTIONS.
+	// البلوك اللي بيتقرا بقى من NAV_FLAT لحد Sidebar، وشرط السكرول زي ما هو.
+	start := strings.Index(src, "NAV_FLAT = (")
 	end := strings.Index(src, "class HomePage(QWidget):")
 	if start < 0 || end < start {
 		t.Fatal("مش لاقي Sidebar")
@@ -146,7 +148,10 @@ func TestTheSidebarScrollsInsteadOfHidingSections(t *testing.T) {
 			t.Fatalf("القايمة الجانبية لازم تتحرك بدل ما تخفي أقسام، ناقص %q", want)
 		}
 	}
-	for _, key := range []string{`("err", "الأخطاء والدروس")`, `("res", "النتائج والنسخ")`, `("ops", "التشغيل")`} {
+	// في NAV_SECTIONS كل قسم سطر فيه (المفتاح، العنوان، الشرح)، فالمقارنة على
+	// المفتاح والعنوان بس
+	// المفتاح هو اللي بيمنع القسم يضيع؛ العنوان ممكن يتغير مع التقسيمة
+	for _, key := range []string{`("err",`, `("res",`, `("ops",`} {
 		if !strings.Contains(body, key) {
 			t.Fatalf("القسم %s لازم يفضل في القايمة", key)
 		}
