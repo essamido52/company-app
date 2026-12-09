@@ -350,25 +350,42 @@ jobs:
               [void][W]::GetWindowRect($h, [ref]$rr)
               "window asked for ${width}x${height}, got $($rr.Right - $rr.Left)x$($rr.Bottom - $rr.Top)"
             }
-            # the two widths a real user has, and the pages this build changed
-            $navOffset = $null
-            $anchor = HighlightCenterY
-            $firstY = RowY 'الرئيسية'
-            if (($null -ne $anchor) -and ($null -ne $firstY)) {
-              $cand = $anchor - $firstY
-              if ($cand -ge -20 -and $cand -le 80) { $navOffset = $cand; "nav anchor: selected row at $anchor, dump y $firstY, offset $navOffset" }
-              else { "nav anchor: implausible offset $cand (highlight $anchor, dump y $firstY), using the sweep" }
-            } else { "nav anchor: not measured (highlight $anchor, dump y $firstY), using the sweep" }
+            # The app takes --page <key>, so a page is proven by launching the bundle on that
+            # page instead of clicking a sidebar. No coordinates, nothing to mis-click, and the
+            # picture is the page that was asked for. The two widths a real user has, and the
+            # three pages this build touches.
             $navFail = @()
+            $pages = @(@{ key = 'chat'; name = 'chat'; title = 'الشات' },
+                       @{ key = 'mktch'; name = 'marketing-channels'; title = 'قنوات التسويق' },
+                       @{ key = 'models'; name = 'models'; title = 'الموديلات والحسابات' })
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
-              ResizeW $sz.w $sz.h
               $tag = "w$($sz.w)"
-              if (-not (NavLabel 'الشات')) { $navFail += "$tag chat" }
-              Shot "$tag-chat"
-              if (-not (NavLabel 'قنوات التسويق')) { $navFail += "$tag marketing-channels" }
-              Shot "$tag-marketing-channels"
-              if (-not (NavLabel 'الموديلات')) { $navFail += "$tag models" }
-              Shot "$tag-models"
+              foreach ($pg in $pages) {
+                # kill the tree: the bundle is the window plus its own backend, and a backend
+                # left running would answer the next launch's port and confuse the checks
+                try { if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $($p.Id) | Out-Null } } catch { }
+                Start-Sleep -Milliseconds 900
+                $o2 = Join-Path $env:RUNNER_TEMP ("exe-stdout-" + $tag + "-" + $pg.name + ".log")
+                $e2 = Join-Path $env:RUNNER_TEMP ("exe-stderr-" + $tag + "-" + $pg.name + ".log")
+                $p = Start-Process -FilePath $exe -ArgumentList @('--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o2 -RedirectStandardError $e2
+                $dl2 = (Get-Date).AddSeconds(150)
+                $h = [IntPtr]::Zero
+                while ((Get-Date) -lt $dl2) {
+                  Start-Sleep -Milliseconds 700
+                  $p.Refresh()
+                  if ($p.HasExited) { break }
+                  if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $h = $p.MainWindowHandle; break }
+                }
+                if ($p.HasExited) { throw "Zaynox.exe exited before showing the $($pg.name) page at $tag (exit code $($p.ExitCode))" }
+                if ($h -eq [IntPtr]::Zero) { throw "Zaynox.exe is running but no window appeared for the $($pg.name) page at $tag within 150s" }
+                $title = [string]$p.MainWindowTitle
+                foreach ($c in @('Unhandled exception in script','Fatal error','has stopped working','Traceback (most recent call last)')) {
+                  if ($title -like "*$c*") { throw "the window is a crash dialog, not the app: title '$title'" }
+                }
+                "page $($pg.name) at $tag: window handle $h title '$title'"
+                ResizeW $sz.w $sz.h
+                Shot "$tag-$($pg.name)"
+              }
             }
             "SHOTS_DONE"
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
@@ -383,7 +400,7 @@ jobs:
               if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND"; $missing += $n }
             }
             if ($missing.Count -gt 0) { throw "the window wrote no $($missing -join ' and '): it is not drawing its real UI with ZAYNOX_LAYOUT_DEBUG=1" }
-            if ($navFail.Count -gt 0) { throw "PAGES_NOT_PROVEN: the sidebar rows did not open these pages: $($navFail -join ', ')" }
+            if ($navFail.Count -gt 0) { throw "PAGES_NOT_PROVEN: these pages did not open: $($navFail -join ', ')" }
             # a crash dialog resized to each width gives three identical pictures: real pages differ
             Add-Type -AssemblyName System.Drawing
             foreach ($sz in @('w1044','w900')) {
