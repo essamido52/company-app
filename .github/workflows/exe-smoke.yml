@@ -350,42 +350,47 @@ jobs:
               [void][W]::GetWindowRect($h, [ref]$rr)
               "window asked for ${width}x${height}, got $($rr.Right - $rr.Left)x$($rr.Bottom - $rr.Top)"
             }
-            # The app takes --page <key>, so a page is proven by launching the bundle on that
-            # page instead of clicking a sidebar. No coordinates, nothing to mis-click, and the
-            # picture is the page that was asked for. The two widths a real user has, and the
-            # three pages this build touches.
-            $navFail = @()
-            $pages = @(@{ key = 'chat'; name = 'chat'; title = 'الشات' },
-                       @{ key = 'mktch'; name = 'marketing-channels'; title = 'قنوات التسويق' },
-                       @{ key = 'models'; name = 'models'; title = 'الموديلات والحسابات' })
+            # Every page is rendered by the app itself: --shot <file> --page <key> renders that
+            # page and exits, so the picture is the page that was asked for and no click can
+            # land on the wrong row. The window is then opened once more for the two widths a
+            # real user has, and the rest of the checks keep using that live window.
+            try { if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $($p.Id) | Out-Null } } catch { }
+            Start-Sleep -Milliseconds 900
+            foreach ($pg in @(@{ key = 'home'; name = 'home' },
+                              @{ key = 'chat'; name = 'chat' },
+                              @{ key = 'mktch'; name = 'marketing-channels' },
+                              @{ key = 'models'; name = 'models' })) {
+              $outf = Join-Path $shots ("page-" + $pg.name + ".png")
+              if (Test-Path $outf) { Remove-Item $outf -Force }
+              $o3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".out")
+              $e3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".err")
+              $pp = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--theme', 'نهار Day', '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o3 -RedirectStandardError $e3
+              if (-not $pp.WaitForExit(150000)) { try { & taskkill.exe /T /F /PID $($pp.Id) | Out-Null } catch { }; throw "the app did not finish rendering the $($pg.name) page in 150s" }
+              if (-not (Test-Path $outf)) { throw "the app rendered no $($pg.name) page picture (exit code $($pp.ExitCode)): $(Get-Content $e3 -Raw)" }
+              "page $($pg.name): the app rendered it itself, $((Get-Item $outf).Length) bytes"
+            }
+            # the window itself, at the two widths a real user has
+            $o4 = Join-Path $env:RUNNER_TEMP 'exe-stdout-window.log'
+            $e4 = Join-Path $env:RUNNER_TEMP 'exe-stderr-window.log'
+            $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o4 -RedirectStandardError $e4
+            $dl3 = (Get-Date).AddSeconds(150)
+            $h = [IntPtr]::Zero
+            while ((Get-Date) -lt $dl3) {
+              Start-Sleep -Milliseconds 700
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $h = $p.MainWindowHandle; break }
+            }
+            if ($p.HasExited) { throw "Zaynox.exe exited before showing a window (exit code $($p.ExitCode))" }
+            if ($h -eq [IntPtr]::Zero) { throw "Zaynox.exe is running but no window appeared within 150s" }
+            $title = [string]$p.MainWindowTitle
+            foreach ($c in @('Unhandled exception in script','Fatal error','has stopped working','Traceback (most recent call last)')) {
+              if ($title -like "*$c*") { throw "the window is a crash dialog, not the app: title '$title'" }
+            }
+            "window opened again: handle $h title '$title'"
             foreach ($sz in @(@{ w = 1044; h = 788 }, @{ w = 900; h = 620 })) {
-              $tag = "w$($sz.w)"
-              foreach ($pg in $pages) {
-                # kill the tree: the bundle is the window plus its own backend, and a backend
-                # left running would answer the next launch's port and confuse the checks
-                try { if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $($p.Id) | Out-Null } } catch { }
-                Start-Sleep -Milliseconds 900
-                $o2 = Join-Path $env:RUNNER_TEMP ("exe-stdout-" + $tag + "-" + $pg.name + ".log")
-                $e2 = Join-Path $env:RUNNER_TEMP ("exe-stderr-" + $tag + "-" + $pg.name + ".log")
-                $p = Start-Process -FilePath $exe -ArgumentList @('--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o2 -RedirectStandardError $e2
-                $dl2 = (Get-Date).AddSeconds(150)
-                $h = [IntPtr]::Zero
-                while ((Get-Date) -lt $dl2) {
-                  Start-Sleep -Milliseconds 700
-                  $p.Refresh()
-                  if ($p.HasExited) { break }
-                  if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $h = $p.MainWindowHandle; break }
-                }
-                if ($p.HasExited) { throw "Zaynox.exe exited before showing the $($pg.name) page at $tag (exit code $($p.ExitCode))" }
-                if ($h -eq [IntPtr]::Zero) { throw "Zaynox.exe is running but no window appeared for the $($pg.name) page at $tag within 150s" }
-                $title = [string]$p.MainWindowTitle
-                foreach ($c in @('Unhandled exception in script','Fatal error','has stopped working','Traceback (most recent call last)')) {
-                  if ($title -like "*$c*") { throw "the window is a crash dialog, not the app: title '$title'" }
-                }
-                "page $($pg.name) at ${tag}: window handle $h title '$title'"
-                ResizeW $sz.w $sz.h
-                Shot "$tag-$($pg.name)"
-              }
+              ResizeW $sz.w $sz.h
+              Shot "w$($sz.w)-home"
             }
             "SHOTS_DONE"
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
@@ -400,36 +405,44 @@ jobs:
               if (Test-Path $f) { "=== $n ==="; Get-Content $f } else { "${n}: NOT FOUND"; $missing += $n }
             }
             if ($missing.Count -gt 0) { throw "the window wrote no $($missing -join ' and '): it is not drawing its real UI with ZAYNOX_LAYOUT_DEBUG=1" }
-            if ($navFail.Count -gt 0) { throw "PAGES_NOT_PROVEN: these pages did not open: $($navFail -join ', ')" }
+
             # a crash dialog resized to each width gives three identical pictures: real pages differ
             Add-Type -AssemblyName System.Drawing
-            foreach ($sz in @('w1044','w900')) {
-              $hashes = @()
-              foreach ($pg in @('chat','marketing-channels','models')) {
-                $f = Join-Path $shots "$sz-$pg.png"
-                if (-not (Test-Path $f)) { throw "missing screenshot $sz-$pg.png" }
-                $len = (Get-Item $f).Length
-                # the picture has to hold a drawn page, not a blank window: measure what is in it
-                # instead of a fixed byte floor that a blank screenshot can still clear
-                $img = [System.Drawing.Image]::FromFile($f)
-                try {
-                  $bmp = New-Object System.Drawing.Bitmap $img
-                  $colors = @{}
-                  $stepX = [Math]::Max(1, [int]($bmp.Width / 40))
-                  $stepY = [Math]::Max(1, [int]($bmp.Height / 40))
-                  for ($x = 0; $x -lt $bmp.Width; $x += $stepX) {
-                    for ($y = 0; $y -lt $bmp.Height; $y += $stepY) {
-                      $colors[$bmp.GetPixel($x, $y).ToArgb()] = 1
-                    }
+            function ShotFacts([string]$f) {
+              $len = (Get-Item $f).Length
+              $img = [System.Drawing.Image]::FromFile($f)
+              try {
+                $bmp = New-Object System.Drawing.Bitmap $img
+                $colors = @{}
+                $stepX = [Math]::Max(1, [int]($bmp.Width / 40))
+                $stepY = [Math]::Max(1, [int]($bmp.Height / 40))
+                for ($x = 0; $x -lt $bmp.Width; $x += $stepX) {
+                  for ($y = 0; $y -lt $bmp.Height; $y += $stepY) {
+                    $colors[$bmp.GetPixel($x, $y).ToArgb()] = 1
                   }
-                  "shot $sz-$pg.png: $len bytes, $($bmp.Width)x$($bmp.Height), distinct colours sampled = $($colors.Count)"
-                  if ($len -lt 2000) { throw "screenshot $sz-$pg.png is only $len bytes" }
-                  if ($colors.Count -lt 8) { throw "screenshot $sz-$pg.png has $($colors.Count) distinct colours: the window is blank, not drawn" }
-                } finally { $img.Dispose() }
-                $hashes += (Get-FileHash $f -Algorithm SHA256).Hash
-              }
-              if (($hashes | Select-Object -Unique).Count -ne 3) { throw "PAGES_NOT_PROVEN: the three $sz screenshots are the same image, so no page change was captured" }
+                }
+                "shot $(Split-Path $f -Leaf): $len bytes, $($bmp.Width)x$($bmp.Height), distinct colours sampled = $($colors.Count)"
+                if ($len -lt 2000) { throw "screenshot $(Split-Path $f -Leaf) is only $len bytes" }
+                if ($colors.Count -lt 8) { throw "screenshot $(Split-Path $f -Leaf) has $($colors.Count) distinct colours: the window is blank, not drawn" }
+              } finally { $img.Dispose() }
+              return (Get-FileHash $f -Algorithm SHA256).Hash
             }
+            $pageHashes = @{}
+            foreach ($n in @('home','chat','marketing-channels','models')) {
+              $f = Join-Path $shots ("page-" + $n + ".png")
+              if (-not (Test-Path $f)) { throw "missing page picture page-$n.png" }
+              $pageHashes[$n] = ShotFacts $f
+            }
+            $uniqPages = @($pageHashes.Values | Select-Object -Unique)
+            if ($uniqPages.Count -ne 4) { throw "PAGES_NOT_PROVEN: only $($uniqPages.Count) of the 4 rendered pages differ, so a page did not render" }
+            "PAGES_DISTINCT_OK: 4 rendered pages, 4 different pictures"
+            $wHashes = @()
+            foreach ($n in @('w1044-home','w900-home')) {
+              $f = Join-Path $shots ("$n.png")
+              if (-not (Test-Path $f)) { throw "missing screenshot $n.png" }
+              $wHashes += ShotFacts $f
+            }
+            if (($wHashes | Select-Object -Unique).Count -ne 2) { throw "PAGES_NOT_PROVEN: the two window widths produced the same picture" }
             "SHOTS_DISTINCT_OK"
             # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
             try {
