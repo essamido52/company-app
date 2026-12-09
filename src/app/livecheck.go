@@ -137,7 +137,7 @@ func (g *Gateway) liveCheckOnce(providerID, model string) (liveRun, error) {
 	var resp *http.Response
 	var err error
 	if isPollinationsProvider(*p) {
-		resp, err = g.pollPost(context.Background(), *p, body)
+		resp, _, err = g.pollPost(context.Background(), *p, body)
 	} else if isPuterProvider(*p) {
 		resp, err = g.puterChat(context.Background(), acc.Key, body)
 	} else {

@@ -114,7 +114,7 @@ func pollNextReset(now time.Time) time.Time {
 // pollAcquire waits for the single slot and the 46 s gap, then spends one of the 100
 // daily replies. The returned func frees the slot and must be called once the response
 // has been read.
-func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
+func (g *Gateway) pollAcquire(ctx context.Context) (rel func(), waited time.Duration, err error) {
 	ps := &g.poll
 	ps.mu.Lock()
 	if ps.slot == nil {
@@ -123,7 +123,7 @@ func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
 	g.pollRolloverLocked(g.now())
 	if ps.used >= pollDailyCap {
 		ps.mu.Unlock()
-		return nil, errPollDaily
+		return nil, 0, errPollDaily
 	}
 	slot := ps.slot
 	ps.mu.Unlock()
@@ -131,9 +131,9 @@ func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
 	select {
 	case slot <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, 0, ctx.Err()
 	case <-time.After(maxWait):
-		return nil, errPollBusy
+		return nil, 0, errPollBusy
 	}
 	release := func() {
 		ps.mu.Lock()
@@ -149,24 +149,25 @@ func (g *Gateway) pollAcquire(ctx context.Context) (func(), error) {
 	if wait > 0 {
 		if wait > maxWait {
 			release()
-			return nil, errPollBusy
+			return nil, 0, errPollBusy
 		}
 		if err := pollSleep(ctx, wait); err != nil {
 			release()
-			return nil, err
+			return nil, 0, err
 		}
+		waited = wait // reported to the trace, so the 45 s gap is never counted as call time
 	}
 	ps.mu.Lock()
 	g.pollRolloverLocked(g.now())
 	if ps.used >= pollDailyCap {
 		ps.mu.Unlock()
 		release()
-		return nil, errPollDaily
+		return nil, 0, errPollDaily
 	}
 	ps.used++
 	writeJSON(g.pollFile(), pollSaved{Day: ps.day, Used: ps.used, LastStart: ps.lastStart.UnixNano()})
 	ps.mu.Unlock()
-	return release, nil
+	return release, waited, nil
 }
 
 type pollBody struct {
@@ -185,34 +186,34 @@ func (b *pollBody) Close() error {
 // pollPost sends the request, and retries the three answers that mean "not now" (402,
 // 429, 503) with growing waits. After that it says the limit was reached in plain words
 // instead of failing the run.
-func (g *Gateway) pollPost(ctx context.Context, p Provider, req map[string]any) (*http.Response, error) {
+func (g *Gateway) pollPost(ctx context.Context, p Provider, req map[string]any) (*http.Response, time.Duration, error) {
 	for attempt := 0; ; attempt++ {
-		resp, err := g.pollPostOnce(ctx, p, req)
+		resp, waited, err := g.pollPostOnce(ctx, p, req)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		switch resp.StatusCode {
 		case 402, 429, 503:
 			io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
 			resp.Body.Close() // frees the slot before waiting
 			if attempt >= 2 {
-				return nil, errPollLimit
+				return nil, 0, errPollLimit
 			}
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, 0, ctx.Err()
 			case <-time.After(time.Duration(3*(attempt+1)) * time.Second):
 			}
 		default:
-			return resp, nil
+			return resp, waited, nil
 		}
 	}
 }
 
-func (g *Gateway) pollPostOnce(ctx context.Context, p Provider, req map[string]any) (*http.Response, error) {
-	rel, err := g.pollAcquire(ctx)
+func (g *Gateway) pollPostOnce(ctx context.Context, p Provider, req map[string]any) (*http.Response, time.Duration, error) {
+	rel, waited, err := g.pollAcquire(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	nb, _ := json.Marshal(req)
 	rq, _ := http.NewRequestWithContext(ctx, "POST", baseURL(p, pollAnon())+"/openai", bytes.NewReader(nb))
@@ -220,10 +221,10 @@ func (g *Gateway) pollPostOnce(ctx context.Context, p Provider, req map[string]a
 	resp, err := g.client.Do(rq)
 	if err != nil {
 		rel()
-		return nil, err
+		return nil, 0, err
 	}
 	resp.Body = &pollBody{ReadCloser: resp.Body, rel: rel}
-	return resp, nil
+	return resp, waited, nil
 }
 
 // pollPromptChars counts the characters the provider counts: messages and tools.

@@ -659,12 +659,22 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 		}
 		var resp *http.Response
+		var waited time.Duration
 		if isPollinationsProvider(c.Prov) {
 			if pollPromptChars(req) > pollMaxPromptLen { // the provider would answer 413: do not spend a reply
 				tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 413, "too_long"})
 				continue
 			}
-			resp, err = g.pollPost(ctx, c.Prov, req)
+			resp, waited, err = g.pollPost(ctx, c.Prov, req)
+			if waited > 0 {
+				// the free model's queue gap is its own span: a trace that counts it as call
+				// time reads as "no gap and a slow model", which is the opposite of the truth
+				if tr != nil {
+					tr.SpanBetween("poll_wait", attemptBegin, attemptBegin.Add(waited), nil,
+						map[string]string{"sec": strconv.FormatFloat(waited.Seconds(), 'f', 1, 64)})
+				}
+				attemptBegin = attemptBegin.Add(waited)
+			}
 			if reason, ok := g.pollSkip(c, err); ok {
 				tried = append(tried, attemptLog{c.Prov.ID, c.Acc.Label, c.Model, 0, reason})
 				continue

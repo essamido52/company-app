@@ -108,7 +108,7 @@ func TestZ125RealKeylessReply(t *testing.T) {
 		"model":    pollModel,
 		"messages": []any{map[string]any{"role": "user", "content": "Reply with exactly: OK"}},
 	}
-	resp, err := g.pollPost(context.Background(), p, req)
+	resp, _, err := g.pollPost(context.Background(), p, req)
 	if err != nil {
 		t.Fatalf("الطلب فشل: %v", err)
 	}

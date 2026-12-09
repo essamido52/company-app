@@ -423,10 +423,50 @@ const builderSystem = `أنت مهندس بناء في شركة برمجيات. 
 === FILE: مسار/الملف.ext ===
 المحتوى الكامل
 === END ===
-اكتب اختبارات حقيقية للميزة لو النقطة ليها منطق. المسارات نسبية جوه المشروع.`
+اكتب اختبارات حقيقية للميزة لو النقطة ليها منطق. المسارات نسبية جوه المشروع.
+البرنامج هو اللي بيشغّل البناء والاختبارات بعد ردك. متكتبش ملف نتايج أو سجل تشغيل من عندك، ومتقولش إنك مش قادر تشغّل حاجة.`
 
 const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكود فعلا بينفذ النقطة ومعيار القبول من المواصفات، من غير TODO ولا محاكاة ولا قيم وهمية، والمنطق صح.
 أول سطر في ردك لازم يكون VERDICT: PASS أو VERDICT: FAIL. لو FAIL اكتب بعده الأخطاء بالتحديد (ملف وسبب).`
+
+// finalReport is the single line the owner reads at the end of a run, built from what the
+// database recorded: accepted = passed the gates, failed = gave up after MaxTry.
+func (e *Engine) finalReport(project string) string {
+	if e.g.Mem == nil {
+		return "خلصنا."
+	}
+	var nPass, nFail int
+	e.g.Mem.DB.QueryRow(`SELECT count(*) FROM plan_items WHERE project=? AND status IN ('accepted','done')`, project).Scan(&nPass)
+	e.g.Mem.DB.QueryRow(`SELECT count(*) FROM plan_items WHERE project=? AND status='failed'`, project).Scan(&nFail)
+	switch {
+	case nFail > 0:
+		var names []string
+		if rows, err := e.g.Mem.DB.Query(`SELECT num, text FROM plan_items WHERE project=? AND status='failed' ORDER BY num`, project); err == nil {
+			for rows.Next() {
+				var n int
+				var t string
+				if rows.Scan(&n, &t) == nil {
+					names = append(names, fmt.Sprintf("%d) %s", n, trunc(t, 70)))
+				}
+			}
+			rows.Close()
+		}
+		return fmt.Sprintf("خلصنا: %d نقطة عدّت و%d فشلت. اللي فشل: %s", nPass, nFail, strings.Join(names, " · "))
+	case nPass > 0:
+		return fmt.Sprintf("خلصنا: كل النقط (%d) عدّت بعد نجاح الفحوصات.", nPass)
+	default:
+		return "خلصنا: الخطة مفيهاش نقط."
+	}
+}
+
+// contextBudget is how many characters of project files go into a prompt. The free model
+// documents a 16,000 character prompt, so with no key the budget stays well under it.
+func (e *Engine) contextBudget() int {
+	if e.g.hasAnyKey() {
+		return 60000
+	}
+	return 8000
+}
 
 func (e *Engine) readProjectContext(dir string, max int) string {
 	var files []string
@@ -826,27 +866,9 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 		}
 		if len(items) == 0 {
 			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
-			if e.g.Mem != nil {
-				// the report the owner reads at the end: what passed, what failed and why
-				var nDone, nFail int
-				e.g.Mem.DB.QueryRow(`SELECT count(*) FROM plan_items WHERE project=? AND status='done'`, project).Scan(&nDone)
-				e.g.Mem.DB.QueryRow(`SELECT count(*) FROM plan_items WHERE project=? AND status='failed'`, project).Scan(&nFail)
-				if nFail > 0 {
-					var names []string
-					if rows, err := e.g.Mem.DB.Query(`SELECT num, text FROM plan_items WHERE project=? AND status='failed' ORDER BY num`, project); err == nil {
-						for rows.Next() {
-							var n int
-							var t string
-							if rows.Scan(&n, &t) == nil {
-								names = append(names, fmt.Sprintf("%d) %s", n, trunc(t, 70)))
-							}
-						}
-						rows.Close()
-					}
-					e.emit(project, "done", "النظام", "", 0, fmt.Sprintf("خلصنا: %d نقطة عدّت و%d فشلت. اللي فشل: %s", nDone, nFail, strings.Join(names, " · ")))
-				}
-			}
-			e.emit(project, "done", "النظام", "", 0, "كل نقاط الخطة اتقبلت بعد نجاح الفحوصات.")
+			// one line, from the recorded state only: a passed item is 'accepted' (only the
+			// gates can set it), a failed one is 'failed'. Never a second, contradicting line.
+			e.emit(project, "done", "النظام", "", 0, e.finalReport(project))
 			e.g.fireDoneWebhook(project)
 			e.g.autoBuildStep(project)
 			return
@@ -920,7 +942,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				role, hint = "المعماري", "auto-strong"
 			}
 		}
-		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, 60000) + e.g.designContext() + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
+		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
 		if tp := e.g.mcpToolsPrompt(); tp != "" {
 			prompt += "\n\n" + tp
 		}
@@ -1097,12 +1119,19 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		if h, err := GitCommit(dir, fmt.Sprintf("مسودة النقطة %d (محاولة %d)", it.Num, attempt)); err == nil && h != "" {
 			e.emit(project, "info", "النظام", "", it.Num, "حفظنا مسودة النقطة (git "+h+")")
 		}
-		// independent review by a separate call
-		changed := ""
+		// independent review by a separate call. It gets the project as it is on disk (every
+		// file name, then contents up to the budget), not only the files this reply touched:
+		// a reviewer that cannot see src/add.js says "the file is missing" about a file that exists.
+		var changed []string
 		for _, f := range files {
-			changed += "=== FILE: " + f.Path + " ===\n" + f.Content + "=== END ===\n"
+			changed = append(changed, filepath.ToSlash(f.Path))
 		}
-		rv, err := e.call(ctx, r, project, "المراجع", "auto-strong!avoid="+builderModel, it.Num, []Msg{{"system", reviewerSystem}, {"user", "المواصفات:\n" + spec + "\n\nالنقطة " + fmt.Sprint(it.Num) + ":\n" + it.Text + "\n\nالكود:\n" + changed}})
+		reviewCtx := "المواصفات:\n" + trunc(spec, 2000) + "\n\nالنقطة " + fmt.Sprint(it.Num) + ":\n" + it.Text +
+			"\n\nالملفات اللي اتكتبت في المحاولة دي: " + strings.Join(changed, ", ") +
+			"\n\n" + e.readProjectContext(dir, e.contextBudget()) +
+			"\n\nالفحوصات اللي البرنامج نفسه شغّلها على الشغل ده وعدّت: " + strings.Join(passed, ", ") +
+			"\nالبرنامج هو اللي بيشغّل البناء والاختبارات بنفسه، مش إنت. الملفات اللي فوق هي المشروع كله دلوقتي: ملف مش في القايمة يبقى مش موجود فعلًا، وملف في القايمة يبقى موجود ولو مكنتش شوفت محتواه كامل."
+		rv, err := e.call(ctx, r, project, "المراجع", "auto-strong!avoid="+builderModel, it.Num, []Msg{{"system", reviewerSystem}, {"user", reviewCtx}})
 		if err != nil {
 			if ctx.Err() == nil {
 				e.emit(project, "error", "المراجع", "", it.Num, err.Error())

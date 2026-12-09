@@ -36,7 +36,7 @@ func TestZ128OutOfScopeSpecLinesAreNotRequirements(t *testing.T) {
 func TestZ128FreeModelGapIsPersisted(t *testing.T) {
 	g, _ := engGW(t, buildLLM(nil))
 	g.Providers = []Provider{pollinationsDefault()}
-	rel, err := g.pollAcquire(context.Background())
+	rel, _, err := g.pollAcquire(context.Background())
 	if err != nil {
 		t.Fatalf("أول نداء اترفض: %v", err)
 	}

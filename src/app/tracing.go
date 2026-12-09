@@ -69,6 +69,22 @@ func (t *Trace) Span(name string, began time.Time, err error, attrs map[string]s
 	t.mu.Unlock()
 }
 
+// SpanBetween records a finished step with an end the caller measured, for work whose
+// wait happened inside another call (the free model's 45 s gap).
+func (t *Trace) SpanBetween(name string, began, ended time.Time, err error, attrs map[string]string) {
+	s := TraceSpan{Name: name, Start: began.UTC().Format(time.RFC3339Nano), Ms: ended.Sub(began).Milliseconds(), Status: "ok", Attrs: attrs}
+	if err != nil {
+		s.Status = "error"
+		if s.Attrs == nil {
+			s.Attrs = map[string]string{}
+		}
+		s.Attrs["error"] = err.Error()
+	}
+	t.mu.Lock()
+	t.Spans = append(t.Spans, s)
+	t.mu.Unlock()
+}
+
 // End finishes the trace and appends it to data/traces.jsonl.
 func (t *Trace) End(model string, err error) {
 	t.mu.Lock()
