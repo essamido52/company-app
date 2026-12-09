@@ -199,9 +199,16 @@ func (g *Gateway) handleChatExport(w http.ResponseWriter, r *http.Request) {
 			n++
 		}
 	}
-	out := filepath.Join(g.P.Root, "projects", proj, "chat-export.md")
+	// a project whose folder is missing is a normal state, not a server error: create the
+	// folder and write, and if that is impossible say why in words the owner can act on
+	dir := filepath.Join(g.P.Root, "projects", proj)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeErr(w, 400, "مجلد المشروع مش موجود ومش قادر أنشئه ("+proj+"): "+err.Error())
+		return
+	}
+	out := filepath.Join(dir, "chat-export.md")
 	if err := os.WriteFile(out, []byte(sb.String()), 0o644); err != nil {
-		writeErr(w, 500, "مقدرتش أكتب الملف")
+		writeErr(w, 400, "مقدرتش أكتب ملف المحادثة في مجلد المشروع: "+err.Error())
 		return
 	}
 	jsonOut(w, map[string]any{"path": out, "messages": n})
