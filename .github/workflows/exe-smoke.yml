@@ -382,7 +382,7 @@ jobs:
                 foreach ($c in @('Unhandled exception in script','Fatal error','has stopped working','Traceback (most recent call last)')) {
                   if ($title -like "*$c*") { throw "the window is a crash dialog, not the app: title '$title'" }
                 }
-                "page $($pg.name) at $tag: window handle $h title '$title'"
+                "page $($pg.name) at ${tag}: window handle $h title '$title'"
                 ResizeW $sz.w $sz.h
                 Shot "$tag-$($pg.name)"
               }
