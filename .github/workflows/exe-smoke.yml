@@ -100,6 +100,9 @@ jobs:
           $env:COMPANYAPP_HOME = $home2
           # the window writes what it measured into %COMPANYAPP_HOME%: the sidebar width and every row
           $env:ZAYNOX_LAYOUT_DEBUG = '1'
+          # the app names every nav row for automation; without this Qt keeps the whole tree
+          # to itself and the runner sees a single button for the entire window
+          $env:QT_ACCESSIBILITY = '1'
           $env:COMPANYAPP_PORT = '8897'
 
           Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -282,35 +285,64 @@ jobs:
             # observable is the page: ContentHash covers the content area on the left, and a
             # hover only paints the sidebar on the right, so a changed hash after the cursor has
             # left the sidebar means the click really opened a different page.
+            function ClientHeight {
+              $cr = New-Object W+RECT
+              [void][W]::GetClientRect($h, [ref]$cr)
+              return [int]($cr.Bottom - $cr.Top)
+            }
+            # One offset per window size opens every row: the dump's y is the row's own
+            # coordinate and the click is a screen pixel, so the frame and any scaled desktop
+            # shift all rows by the same amount. Learn it once, then reuse it.
+            function TryOffset([int]$y, [int]$d, [int]$before, [int]$clientH) {
+              $rr = New-Object W+RECT
+              [void][W]::GetWindowRect($h, [ref]$rr)
+              $py = $y + $d
+              if (($py -lt 4) -or ($py -gt ($clientH - 4))) { return $false }
+              [void][W]::SetForegroundWindow($h)
+              [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($rr.Right - 75), ($rr.Top + $py)
+              Start-Sleep -Milliseconds 250
+              [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
+              Start-Sleep -Milliseconds 1100
+              # off the sidebar before reading, so a hover can never look like a page change
+              [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($rr.Left + 40)), ([int]($rr.Top + 40))
+              Start-Sleep -Milliseconds 600
+              return ((ContentHash) -ne $before)
+            }
             function NavLabel([string]$label) {
+              $before = ContentHash
+              # the app gives every row its own accessible name for exactly this purpose: with
+              # QT_ACCESSIBILITY=1 the row is a real button and the click lands on the row, not
+              # on a coordinate that a resize or a collapsed group can move
+              if (ClickName $label) {
+                [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point 5, 5
+                Start-Sleep -Milliseconds 800
+                if ((ContentHash) -ne $before) { Write-Host ("nav '$label': opened by its accessible name"); return $true }
+                Write-Host ("nav '$label': the accessible name was invoked but the page did not change")
+              }
               $y = RowY $label
               if ($null -eq $y) { "nav '$label': no row in the dump"; return $false }
-              $before = ContentHash
-              $cands = @()
-              if ($null -ne $navOffset) { $cands += $navOffset }
-              # the dump's y is the row's own coordinate and the click is a screen pixel, so a
-              # scaled desktop shifts the offset: cover 100/125/150/200% and the plain pixels
-              foreach ($s in @(1.0, 1.25, 1.5, 2.0)) { $cands += [int][Math]::Round(31 * $s) }
-              $cands += @(12, 24, 36, 0, 48, 60, 41, 29, 76, 92, 108, 124, -12)
-              $cands = @($cands | Select-Object -Unique)
-              foreach ($d in $cands) {
-                $rr = New-Object W+RECT
-                [void][W]::GetWindowRect($h, [ref]$rr)
-                [void][W]::SetForegroundWindow($h)
-                [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($rr.Right - 75), ($rr.Top + $y + $d)
-                Start-Sleep -Milliseconds 250
-                [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
-                Start-Sleep -Milliseconds 1100
-                # off the sidebar before reading, so a hover can never look like a page change
-                [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($rr.Left + 40)), ([int]($rr.Top + 40))
-                Start-Sleep -Milliseconds 600
-                $after = ContentHash
-                if ($after -ne $before) { Write-Host ("nav '$label': clicked at y=$($y + $d) (offset $d) and the page changed"); return $true }
+              $clientH = ClientHeight
+              $tried = @()
+              if ($null -ne $script:navOffset) {
+                $tried += $script:navOffset
+                if (TryOffset $y $script:navOffset $before $clientH) { Write-Host ("nav '$label': offset $($script:navOffset) (learned) opened the page"); return $true }
+              }
+              $sweep = @()
+              foreach ($d in (-40..200)) { if (($d % 4) -eq 0) { $sweep += $d } }
+              foreach ($d in @(12, 24, 31, 36, 41, 48, 60, 76, 92, 108, 124, 29, -12)) { $sweep += $d }
+              foreach ($d in ($sweep | Select-Object -Unique)) {
+                if ($tried -contains $d) { continue }
+                if (TryOffset $y $d $before $clientH) {
+                  $script:navOffset = $d
+                  Write-Host ("nav '$label': offset $d opened the page (learned for this width)")
+                  return $true
+                }
               }
               Write-Host ("nav '$label': no offset changed the page")
               return $false
             }
             function ResizeW([int]$width, [int]$height) {
+              $script:navOffset = $null
               [void][W]::ShowWindow($h, 9)
               [void][W]::SetWindowPos($h, [IntPtr]::Zero, $r.Left, $r.Top, $width, $height, 0x0004)
               Start-Sleep -Seconds 2
