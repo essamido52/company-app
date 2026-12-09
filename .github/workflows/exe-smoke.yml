@@ -435,7 +435,7 @@ jobs:
                     $colors[$bmp.GetPixel($x, $y).ToArgb()] = 1
                   }
                 }
-                "shot $(Split-Path $f -Leaf): $len bytes, $($bmp.Width)x$($bmp.Height), distinct colours sampled = $($colors.Count)"
+                Write-Host ("shot $(Split-Path $f -Leaf): $len bytes, $($bmp.Width)x$($bmp.Height), distinct colours sampled = $($colors.Count)")
                 if ($len -lt 2000) { throw "screenshot $(Split-Path $f -Leaf) is only $len bytes" }
                 if ($colors.Count -lt 8) { throw "screenshot $(Split-Path $f -Leaf) has $($colors.Count) distinct colours: the window is blank, not drawn" }
               } finally { $img.Dispose() }
