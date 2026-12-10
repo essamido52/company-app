@@ -451,7 +451,7 @@ jobs:
               }
               $rc9 = $p9.ExitCode
               if ($rc9 -eq 4) { throw "PAGE_RENDER_TIMEOUT: the $($pg.name) page at 900x620 hit the render deadline: $err9" }
-              if ($rc9 -ne 0) { throw "the $($pg.name) page at 900x620 exited $rc9: stderr $err9; stdout $out9" }
+              if ($rc9 -ne 0) { throw "the $($pg.name) page at 900x620 exited $($rc9): stderr $err9; stdout $out9" }
               if (-not (Test-Path $outf)) { throw "the $($pg.name) page at 900x620 exited 0 but wrote no picture: stdout $out9" }
               "page $($pg.name) at 900x620: exit 0, $((Get-Item $outf).Length) bytes, $out9"
               $p900 += $outf
