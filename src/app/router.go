@@ -538,6 +538,19 @@ func (t *callTap) Flush() {
 	}
 }
 
+// fallbackFrom: اسم المزود الأول اللي اتجرب وفشل، لو مزود تاني هو اللي رد.
+// بترجع فاضي لما يكون أول محاولة هي نفسها اللي نجحت (يعني مفيش failover).
+func fallbackFrom(tried []attemptLog, okProv string) string {
+	if len(tried) < 1 || okProv == "" {
+		return ""
+	}
+	first := tried[0].Provider
+	if first == "" || first == okProv {
+		return ""
+	}
+	return first
+}
+
 func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
 	if err != nil {
@@ -740,6 +753,12 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Gateway-Provider", c.Prov.ID)
 			w.Header().Set("X-Gateway-Account", c.Acc.Label)
 			w.Header().Set("X-Gateway-Model", c.Model)
+			// 154: مزود المستخدم اتجرب وفشل، ومزود تاني هو اللي رد. بنقولها في
+			// هيدر عشان الواجهة تقولها للمستخدم في سطر واحد، وما تتقالش خالص
+			// لما يكون الرد من مزود المستخدم نفسه أو لما يكون مفيش مفتاح من الأصل.
+			if from := fallbackFrom(tried, c.Prov.ID); from != "" {
+				w.Header().Set("X-Zaynox-Fallback-From", from)
+			}
 			if piiRedacted {
 				w.Header().Set("X-PII-Redacted", "1")
 			}

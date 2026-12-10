@@ -109,6 +109,12 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 		tap := &streamTap{ResponseWriter: w}
 		g.Proxy(tap, req)
 		reply := strings.TrimSpace(assembleOpenAIStream(tap.buf.Bytes()))
+		// 154: مزود المستخدم فشل ومزود بديل رد — السطر ده بيقولها مرة واحدة
+		if from := strings.TrimSpace(tap.Header().Get("X-Zaynox-Fallback-From")); from != "" {
+			if via := strings.TrimSpace(tap.Header().Get("X-Gateway-Provider")); via != "" {
+				reply += "\n\nالرد ده جه من مزود بديل (" + via + ")."
+			}
+		}
 		if reply == "" {
 			// الرد مكتملش: السبب بيتقال في المحادثة زي مسار الإرسال العادي
 			msg := strings.TrimSpace(tap.buf.String())

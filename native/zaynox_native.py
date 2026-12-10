@@ -40,6 +40,11 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QSpinBox,
 )
 
+try:  # 155: نسخة البرنامج اللي الحزمة اتبنت بيها، بتتكتب وقت البناء
+    from zaynox_buildver import VERSION as BUILD_VERSION
+except Exception:
+    BUILD_VERSION = ""
+
 try:  # 144: QtMultimedia هو اللي بيخلي النافذة الأصلية تسمع. لازم يبقى في الباندل.
     from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices, QMediaPlayer, QAudioOutput
     HAVE_AUDIO = True
@@ -924,6 +929,19 @@ def install_version():
     return ""
 
 
+def expected_version():
+    """النسخة اللي المفروض تكون شغالة: نسخة البناء لو موجودة، وإلا ملف التثبيت.
+
+    155: ملف .zaynox-version ممكن يكون قديم أو ناقص، وساعتها محرك قديم بيعدي
+    الفحص ويتعرض على إنه بتاعنا. نسخة البناء هي الحقيقة لأنها مطبوعة في الحزمة
+    نفسها وقت ما اتبنت.
+    """
+    v = str(BUILD_VERSION or "").strip()
+    if v:
+        return v
+    return install_version()
+
+
 def backend_is_stale(expected, answered):
     """باكاند بيرد بنسخة غير اللي في مجلد التثبيت = باك-إند قديم معلّق على البورت."""
     expected, answered = str(expected or "").strip(), str(answered or "").strip()
@@ -1005,7 +1023,7 @@ def backend_start_sync(bp, preferred):
         exit_for_swap()
         return {"ok": False, "error": "swap handoff"}
     logline("backend start: bp=%s preferred=%s" % (bp, preferred))
-    expected = install_version()
+    expected = expected_version()
     v = api("/api/version", timeout=2)
     if v is not None:
         answered = str((v or {}).get("version") or "")
@@ -1874,7 +1892,9 @@ def _fit_sections(win):
             # الكروت المتداخلة (مش أبناء مباشرين للـbody): حد أدنى من sizeHint
             # بتاع الـlayout، عشان القسم يكبر مع محتواه بدل ما يكبسه
             for _c in body.findChildren(QWidget):
-                if not isinstance(_c, QFrame) and _c.objectName() != "card":
+                # 154: أي حاوية مسماة، مش الكروت بس. شريط الموديلات مثلاً حاوية
+                # عادية وكان بيتقص 16 بكسل على ويندوز.
+                if not isinstance(_c, QFrame) and not _c.objectName():
                     continue
                 if _c.objectName() == "qt_scrollarea_viewport" or _c.objectName().startswith("spec"):
                     continue
@@ -2436,10 +2456,14 @@ class WrapRow(QWidget):
         return [w for w in self._items if not w.isHidden()]
 
     def _need(self):
+        # 154: اللف بيتقرر بالحد الأدنى للعرض بتاع كل عنصر، مش بالحجم المريح
+        # (sizeHint). الحجم المريح بيسيب الأزرار تتضغط تحت أدنى عرضها وتطلع
+        # بره الصفحة، وده اللي عمل زرار «ضيف حساب +» على x=-16 على ويندوز.
         vis = self._visible()
         if not vis:
             return 0
-        return sum(w.sizeHint().width() for w in vis) + self._spacing * (len(vis) - 1)
+        return sum(max(w.minimumWidth(), w.minimumSizeHint().width())
+                   for w in vis) + self._spacing * (len(vis) - 1)
 
     def _reflow(self):
         vis = self._visible()
@@ -3730,10 +3754,23 @@ class ModelsPage(QWidget):
             bar.setObjectName("modelsBar")
             bar.setAttribute(Qt.WA_TranslucentBackground, True)
             bar.setStyleSheet("QWidget#modelsBar{background: transparent;}")
-            bl = QHBoxLayout(bar)
-            bl.setContentsMargins(0, 6, 0, 0)
-            bl.setSpacing(10)
-            bl.addWidget(self._sec_head("المزودين", "الحالة والحسابات والموديلات لكل مزود"), 1)
+            # 154: على ويندوز الأزرار كانت بتطلع 16 بكسل بره الشمال لأن عنوان
+            # القسم ماكانش يقدر يضيق. الصف بقى WrapRow: يلف تحت بعضه لما المتاح
+            # مايكفيش، والحد الأدنى بقى أوسع عنصر مش مجموع الصف.
+            _barlay = QVBoxLayout(bar)
+            _barlay.setContentsMargins(0, 6, 0, 0)
+            _barlay.setSpacing(0)
+            bl = WrapRow(spacing=10)
+            _barlay.addWidget(bl)
+            _head = self._sec_head("المزودين", "الحالة والحسابات والموديلات لكل مزود")
+            for _lb in _head.findChildren(QLabel):
+                _lb.setWordWrap(True)
+                # 155: الوصف بياخد عرض سطره الواحد كحد أدنى، فمش بيتعصر في عمود
+                # ضيق جنب الزراير؛ لما المساحة ما تكفيش الصف كله بيلف والزراير
+                # تنزل تحت. على 900 بيفضل سطر واحد زي z152.
+                _lb.setMinimumWidth(max(QFontMetrics(_lb.font()).horizontalAdvance(_lb.text()), 1))
+            _head.setMinimumWidth(1)
+            bl.addWidget(_head)
             btnbox = QWidget()
             # ستايل شفاف مقيّد بالغلاف: «background: transparent» على الأب كان
             # بيسرّب للزرار الأساسي فيمسح لونه الأزرق
@@ -10816,7 +10853,15 @@ class MainWindow(QMainWindow):
                     self.sett.updMsg.setText(swap_stalled_text())
                 except Exception:
                     pass
-        self.sidebar.verLbl.setText(("زينوكس " + version) if version else "زينوكس — المحرك مش شغال")
+        # 154: الرقم ده رقم المحرك اللي رد فعلًا، مش رقم النافذة. لما الاتنين
+        # يختلفوا (محرك قديم معلّق على البورت) السطر بيقولها بصراحة بدل ما يعرض
+        # محرك غيرنا على إنه بتاعنا.
+        _inst = expected_version()
+        if version and _inst and str(version) != str(_inst):
+            self.sidebar.verLbl.setText("زينوكس — محرك مختلف (" + str(version) + ")")
+        else:
+            self.sidebar.verLbl.setText(("زينوكس — المحرك " + str(version)) if version
+                                        else "زينوكس — المحرك مش شغال")
         self.home.render(projects, online, version)
         self._projects_cache = projects
         try:

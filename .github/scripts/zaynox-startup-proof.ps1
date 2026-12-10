@@ -21,6 +21,8 @@ try {
       [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Point p);
       [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int v, uint flags);
       [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int mode);
+      [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+      [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, int e);
   }
 "@
   $http = [System.Net.Http.HttpClient]::new()
@@ -62,6 +64,7 @@ try {
     } finally { $g.Dispose(); $bmp.Dispose() }
     Write-Host ("STARTUP {0} t={1}ms client={2}x{3} apiPort={4} version={5}" -f $label, $clock.ElapsedMilliseconds, $cw, $ch, $apiPort, $apiVersion)
   }
+  $sidebarVersion = ''
   $apiPort = 0; $apiVersion = ''; $apiAt = 0; $uiAt = 0
   $did2 = $false; $did10 = $false; $didReady = $false; $didReadyPlus3 = $false
   $lo = $preferred; $hi = [Math]::Min(65535, $preferred + 9)
@@ -149,6 +152,56 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
+  if ($ExpectedVersion -ceq 'native-win-144j') {
+    $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
+    $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
+    $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
+    $sidebarOk = @($names | Where-Object { $_.Trim() -match $wantSidebar }).Count -gt 0
+    $versionCheck = if ($didReady -and $apiVersion -ceq $ExpectedVersion -and $sidebarOk) { 'PASS' } else { 'FAIL' }
+    $rows.Add("| B/sidebar-version | $versionCheck | ZIP=$ExpectedVersion; API=$apiVersion; sidebar='$sidebarVersion'; expected='زينوكس — المحرك $ExpectedVersion' |")
+    if ($versionCheck -ne 'PASS') { throw "Sidebar/API version did not match $ExpectedVersion" }
+    $find = { param($rx) @($root.FindAll($scope, $cond) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match $rx }) }
+    $click = {
+      param($el)
+      foreach ($pat in @($el.GetSupportedPatterns())) {
+        if ($pat -eq [Windows.Automation.SelectionItemPattern]::Pattern) { $el.GetCurrentPattern($pat).Select(); return }
+        if ($pat -eq [Windows.Automation.InvokePattern]::Pattern) { $el.GetCurrentPattern($pat).Invoke(); return }
+      }
+      $r = $el.Current.BoundingRectangle
+      [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
+      [ProofWindow]::mouse_event(2, 0, 0, 0, 0); [ProofWindow]::mouse_event(4, 0, 0, 0, 0)
+    }
+    [void][ProofWindow]::SetForegroundWindow($h)
+    $sett = (& $find '^الإعدادات$') | Select-Object -First 1
+    if (-not $sett) { $sett = (& $find 'الإعدادات') | Select-Object -First 1 }
+    if (-not $sett) { throw 'Settings navigation element not found' }
+    & $click $sett
+    $settClock = [Diagnostics.Stopwatch]::StartNew()
+    $addBtn = $null
+    do {
+      Start-Sleep -Milliseconds 250
+      $addBtn = (& $find 'ضيف حساب') | Select-Object -First 1
+    } until ($addBtn -or $settClock.Elapsed.TotalSeconds -ge 6)
+    if (-not $addBtn) {
+      $modelsNav = (& $find '^الموديلات$') | Select-Object -First 1
+      if ($modelsNav) { & $click $modelsNav }
+      $settClock.Restart()
+      do {
+        Start-Sleep -Milliseconds 250
+        $addBtn = (& $find 'ضيف حساب') | Select-Object -First 1
+      } until ($addBtn -or $settClock.Elapsed.TotalSeconds -ge 8)
+    }
+    $modelsHeader = @(& $find '^الموديلات' | Sort-Object { $_.Current.BoundingRectangle.Left } -Descending) | Select-Object -First 1
+    $headerText = if ($modelsHeader) { $modelsHeader.Current.Name } else { '' }
+    $headerRect = if ($modelsHeader) { $modelsHeader.Current.BoundingRectangle } else { $null }
+    $btnRect = if ($addBtn) { $addBtn.Current.BoundingRectangle } else { $null }
+    $sameLine = ($modelsHeader -and $addBtn) -and ($headerRect.Top -lt $btnRect.Bottom) -and ($btnRect.Top -lt $headerRect.Bottom)
+    $headerVerdict = if (-not ($modelsHeader -and $addBtn)) { 'UNMEASURED' } elseif ($sameLine) { 'PASS' } else { 'FAIL' }
+    $rows.Add("| V/models-header | $headerVerdict | client ${cw}x${ch}; header='$headerText' x=$([int]$headerRect.Left) y=$([int]$headerRect.Top) w=$([int]$headerRect.Width) h=$([int]$headerRect.Height); add-button x=$([int]$btnRect.Left) y=$([int]$btnRect.Top) w=$([int]$btnRect.Width) h=$([int]$btnRect.Height); same-line=$sameLine |")
+    Start-Sleep -Milliseconds 400
+    Snapshot 'startup-settings-models'
+    if (-not $addBtn) { throw 'Could not verify the Models section is shown' }
+  }
 } catch {
   foreach ($id in @('V/home-UIA', 'D17-UIA')) {
     if (-not ($rows | Where-Object { $_.StartsWith("| $id |") })) {
@@ -156,6 +209,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+  if ($ExpectedVersion -ceq 'native-win-144j') { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')

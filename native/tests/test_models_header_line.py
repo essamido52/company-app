@@ -1,0 +1,71 @@
+"""155: وصف هيدر الموديلات ياخد عرض سطره الواحد كحد أدنى، والصف يلف بدل ما يتعصر.
+
+z154 لف الشريط في WrapRow، لكن الوصف كان لسه بيتعصر في عمود بعرض 60 بكسل
+(4 سطور) جنب الزراير. الصح: الوصف سطر واحد، ولما المساحة ما تكفيش الزراير تنزل
+تحته.
+"""
+import os, sys
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import zaynox_native as zn
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+from PySide6.QtGui import QFontMetrics
+
+
+def pump(app, n=25):
+    for _ in range(n):
+        app.processEvents()
+
+
+def main():
+    app = QApplication(sys.argv[:1])
+    zn.set_boot_phase(False)
+    w = zn.MainWindow()
+    w.apply_theme("نهار Day")
+    w.resize(900, 620)
+    w.show()
+    pump(app)
+    w.refresh(sync=True)
+    pump(app, 40)
+    w.goto("models")
+    pump(app, 40)
+    pg = w.pages["models"]
+    bad = []
+    for ww, hh in ((900, 620), (860, 560)):
+        w.resize(ww, hh)
+        pump(app, 40)
+        bar = pg.findChild(QWidget, "modelsBar")
+        if bar is None:
+            print("FAIL: مفيش شريط موديلات")
+            return 1
+        desc = [lb for lb in bar.findChildren(QLabel) if "الحالة" in lb.text()]
+        if not desc:
+            print("FAIL: مفيش وصف الهيدر")
+            return 1
+        d = desc[0]
+        one = QFontMetrics(d.font()).horizontalAdvance(d.text())
+        line_h = d.fontMetrics().height()
+        print("%dx%d: desc w=%d h=%d oneline=%d lineh=%d bar=%d" %
+              (ww, hh, d.width(), d.height(), one, line_h, bar.width()))
+        if d.width() < one:
+            bad.append(("الوصف اتعصر", ww, d.width(), one))
+        if d.height() > line_h * 2:
+            bad.append(("الوصف بقى أكتر من سطرين", ww, d.height(), line_h))
+        if ww >= 900 and d.height() > line_h + 4:
+            bad.append(("الوصف مش سطر واحد على 900", d.height(), line_h))
+        for b in bar.findChildren(QPushButton):
+            tl = b.mapTo(pg, b.rect().topLeft())
+            br = b.mapTo(pg, b.rect().bottomRight())
+            if tl.x() < 0 or br.x() > pg.width():
+                bad.append(("زرار بره الصفحة", b.text(), ww, tl.x(), br.x(), pg.width()))
+    w.close()
+    if bad:
+        print("FAIL:", bad)
+        return 1
+    print("OK: الوصف سطر واحد وعرضه بحد أدنى سطره، ومفيش زرار بره الصفحة")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

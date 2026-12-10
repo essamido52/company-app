@@ -148,6 +148,27 @@ func (g *Gateway) handleEngineMaxTokens(w http.ResponseWriter, r *http.Request) 
 }
 
 func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
+	txt, used, via, err := g.chatLLMFull(ctx, model, project, msgs)
+	// 154: الاسم بيتخزن هنا، والمسار اللي بيريد يقولها للمستخدم. الاختبارات
+	// اللي بتستبدل llm مش بتلمس القيمة دي، فبتفضل فاضية زي ما هي.
+	g.viaMu.Lock()
+	g.lastVia = via
+	g.viaMu.Unlock()
+	return txt, used, err
+}
+
+// takeVia: اسم المزود البديل لآخر نداء، وبيتفضّى بعد القراءة عشان ما يتكررش.
+func (g *Gateway) takeVia() string {
+	g.viaMu.Lock()
+	defer g.viaMu.Unlock()
+	v := g.lastVia
+	g.lastVia = ""
+	return v
+}
+
+// chatLLMFull: نفس chatLLM، وبترجّع كمان اسم المزود البديل لما مزود المستخدم
+// يفشل ومزود تاني يرد (154). باقي المسارات بتستخدم chatLLM وتتجاهل التفصيلة.
+func (g *Gateway) chatLLMFull(ctx context.Context, model, project string, msgs []Msg) (string, string, string, error) {
 	var ms []map[string]string
 	for _, m := range msgs {
 		ms = append(ms, map[string]string{"role": m.Role, "content": m.Content})
@@ -174,11 +195,11 @@ func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg
 		}
 		if json.Unmarshal(rec.Body.Bytes(), &e) == nil {
 			if e.Error.Type == "all_attempts_failed" {
-				return "", "", errors.New(e.Error.Message)
+				return "", "", "", errors.New(e.Error.Message)
 			}
-			return "", "", noModelsFrom(e.Error.Type)
+			return "", "", "", noModelsFrom(e.Error.Type)
 		}
-		return "", "", errNoModels
+		return "", "", "", errNoModels
 	}
 	if rec.Code == 429 {
 		// the per-project budget (not a provider limit): show its own sentence
@@ -189,11 +210,11 @@ func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg
 			} `json:"error"`
 		}
 		if json.Unmarshal(rec.Body.Bytes(), &e) == nil && strings.TrimSpace(e.Error.Message) != "" {
-			return "", "", errors.New(e.Error.Message)
+			return "", "", "", errors.New(e.Error.Message)
 		}
 	}
 	if rec.Code != 200 {
-		return "", "", fmt.Errorf("الموديلات رجّعت خطأ %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
+		return "", "", "", fmt.Errorf("الموديلات رجّعت خطأ %d: %s", rec.Code, strings.TrimSpace(rec.Body.String()))
 	}
 	var out struct {
 		Model   string `json:"model"`
@@ -204,9 +225,14 @@ func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Choices) == 0 {
-		return "", "", errors.New("رد الموديل مش مفهوم")
+		return "", "", "", errors.New("رد الموديل مش مفهوم")
 	}
-	return out.Choices[0].Message.Content, out.Model, nil
+	via := strings.TrimSpace(rec.Header().Get("X-Gateway-Provider"))
+	from := strings.TrimSpace(rec.Header().Get("X-Zaynox-Fallback-From"))
+	if from == "" {
+		via = ""
+	}
+	return out.Choices[0].Message.Content, out.Model, via, nil
 }
 
 type Event struct {

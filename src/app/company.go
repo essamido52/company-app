@@ -185,6 +185,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		defer cancel()
 		modelStart := time.Now()
 		txt, model, err := e().llm(ctx, "auto", in.Project, msgs)
+		via := g.takeVia() // 154: اسم المزود البديل، فاضي لو مفيش فشل لمزود المستخدم
 		modelMs := time.Since(modelStart).Milliseconds()
 		timing := chatTiming{Path: "/api/chat/send", Project: in.Project, Model: model, Msgs: len(msgs),
 			Chars: chars, PreMs: preMs, ModelMs: modelMs, TotalMs: time.Since(startAt).Milliseconds(), Result: "ok"}
@@ -199,6 +200,10 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			return
 		}
 		g.logChat(timing)
+		// 154: جملة واحدة تحت الرد لما يكون جه من مزود بديل بعد فشل مزود المستخدم
+		if via != "" {
+			txt += "\n\nالرد ده جه من مزود بديل (" + via + ")."
+		}
 		g.addChat(in.Project, "company", txt)
 		// 46: the company speaks up while it answers, and every hint it says has a trace
 		hints := chatHints(filepath.Join(g.P.Root, "projects", in.Project), in.Text, txt)

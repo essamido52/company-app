@@ -124,6 +124,10 @@ type Gateway struct {
 	bg sync.WaitGroup
 	// closing stops new background writes once the gateway is being torn down.
 	closing atomic.Bool
+	// 154: اسم المزود البديل اللي رد فعلًا على آخر نداء موديل (فاضي لو مفيش
+	// فشل لمزود المستخدم). بيتقرا بعد النداء عشان الرد يقولها بصراحة.
+	viaMu   sync.Mutex
+	lastVia string
 	// ownMem is the store newGateway opened; Close releases it even if Mem was swapped.
 	ownMem          *Memory
 	Providers       []Provider

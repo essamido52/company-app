@@ -289,7 +289,7 @@ jobs:
             build/dist/Zaynox-windows-amd64-native.zip
             build/dist/Zaynox-windows-amd64-native.zip.sha256
       - name: Run internal audit on the exact Windows zip candidate
-        if: contains(fromJSON('["nativebuild-144g","nativebuild-144h","nativebuild-144i"]'), github.ref_name)
+        if: contains(fromJSON('["nativebuild-144g","nativebuild-144h","nativebuild-144i","nativebuild-144j"]'), github.ref_name)
         id: packaged-audit
         shell: pwsh
         run: |
@@ -308,6 +308,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller archive could not be inspected' }
           $entry = @($list | Select-String -Pattern "(^|[\s,'\x22])zaynox_audit([\s,'\x22]|$)")
           if ($entry.Count -ne 1) { throw "Expected one zaynox_audit entry inside the EXE PYZ; found $($entry.Count)" }
+          if ($env:GITHUB_REF_NAME -eq 'nativebuild-144j') {
+            $stamp = '${{ steps.ver.outputs.ver }}'
+            $buildVersion = @'
+          import sys
+          from PyInstaller.archive.readers import CArchiveReader
+          exe, expected = sys.argv[1:]
+          arc = CArchiveReader(exe).open_embedded_archive('PYZ.pyz')
+          namespace = {}
+          exec(arc.extract('zaynox_buildver'), namespace)
+          actual = namespace.get('VERSION')
+          if actual != expected:
+              raise SystemExit(f'Missing or wrong embedded version: {actual!r}; expected {expected!r}')
+          print(f'embedded_version={actual}')
+          '@
+            $verify = Join-Path $dir 'verify-build-version.py'
+            $buildVersion | Set-Content -Encoding utf8 $verify
+            $versionLine = & python $verify $exe $stamp
+            if ($LASTEXITCODE -ne 0) { throw 'Missing or wrong build version inside Zaynox.exe' }
+            Write-Host $versionLine
+            $versionLine | Set-Content (Join-Path $dir 'embedded-version.txt')
+          }
           "ZIP sha256=$want; loose audit files=0; compiled module inside EXE: $($entry[0].Line.Trim())" | Set-Content (Join-Path $dir 'packaging.txt')
           $env:COMPANYAPP_HOME = Join-Path $dir 'control-home'
           $results = Join-Path $dir 'results.json'
@@ -324,7 +345,7 @@ jobs:
           $report = Get-Content $results -Raw | ConvertFrom-Json
           if (-not $report.frozen -or $report.total -ne @($report.rows).Count) { throw 'Invalid frozen audit results' }
           foreach ($row in $report.rows) { Write-Host ('{0} {1} {2} | {3}' -f $row.status, $row.id, $row.title, $row.note) }
-          if ($env:GITHUB_REF_NAME -in @('nativebuild-144h','nativebuild-144i')) {
+          if ($env:GITHUB_REF_NAME -in @('nativebuild-144h','nativebuild-144i','nativebuild-144j')) {
             $pages = @('home','project','chat','run','quality','marketing','settings')
             $sections = @('home','chat','spec','plan','models','gates','rules','mkt','mktch','kit','err','res','ops','friends','owner','status','sett','feat','docs','score')
             $expectedLayout = @($pages | ForEach-Object { "L/$_" }) + @($sections | ForEach-Object { "L/section/$_" })
@@ -334,17 +355,18 @@ jobs:
           }
           if ($code -ne 0 -or $report.fail -ne 0) { throw "Packaged audit failed (process=$code, rows=$($report.fail))" }
       - uses: actions/upload-artifact@v4
-        if: always() && contains(fromJSON('["nativebuild-144g","nativebuild-144h","nativebuild-144i"]'), github.ref_name)
+        if: always() && contains(fromJSON('["nativebuild-144g","nativebuild-144h","nativebuild-144i","nativebuild-144j"]'), github.ref_name)
         with:
           name: zaynox-packaged-audit
           path: |
             ${{ runner.temp }}/zaynox-artifact-audit/results.json
             ${{ runner.temp }}/zaynox-artifact-audit/exit-code.txt
             ${{ runner.temp }}/zaynox-artifact-audit/packaging.txt
+            ${{ runner.temp }}/zaynox-artifact-audit/embedded-version.txt
           if-no-files-found: warn
 
       - name: Capture clean startup on the exact Windows ZIP
-        if: always() && contains(fromJSON('["nativebuild-144h","nativebuild-144i"]'), github.ref_name)
+        if: always() && contains(fromJSON('["nativebuild-144h","nativebuild-144i","nativebuild-144j"]'), github.ref_name)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -355,7 +377,7 @@ jobs:
           Expand-Archive $zip -DestinationPath $dir
           ./.github/scripts/zaynox-startup-proof.ps1 -Exe (Join-Path $dir 'Zaynox/Zaynox.exe') -ExpectedVersion '${{ steps.ver.outputs.ver }}'
       - uses: actions/upload-artifact@v4
-        if: always() && contains(fromJSON('["nativebuild-144h","nativebuild-144i"]'), github.ref_name)
+        if: always() && contains(fromJSON('["nativebuild-144h","nativebuild-144i","nativebuild-144j"]'), github.ref_name)
         with:
           name: zaynox-startup-windows
           path: ${{ runner.temp }}/shots/*
