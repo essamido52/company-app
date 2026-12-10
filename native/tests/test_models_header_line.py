@@ -1,8 +1,9 @@
-"""155: وصف هيدر الموديلات ياخد عرض سطره الواحد كحد أدنى، والصف يلف بدل ما يتعصر.
+"""159: وصف هيدر الموديلات سطر واحد بالظبط على 900 و860.
 
-z154 لف الشريط في WrapRow، لكن الوصف كان لسه بيتعصر في عمود بعرض 60 بكسل
-(4 سطور) جنب الزراير. الصح: الوصف سطر واحد، ولما المساحة ما تكفيش الزراير تنزل
-تحته.
+الشرط مش بيعتمد على مقارنة خطين ولا على لابل مرجعي: مع wordWrap شغال، معنى إن
+النص على سطر واحد إن عرض النص كله داخل في عرض الليبل. الاتنين بيتقاسوا من نفس
+الليبل (fontMetrics و width)، فمفيش أي خط تاني يقدر يقلب النتيجة. وشرط تاني
+للاحتياط: ارتفاع الليبل ما يبقاش حوالي ضعف سطر واحد.
 """
 import os, sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -10,7 +11,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import zaynox_native as zn
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
-from PySide6.QtGui import QFontMetrics
 
 
 def pump(app, n=25):
@@ -44,32 +44,17 @@ def main():
             print("FAIL: مفيش وصف الهيدر")
             return 1
         d = desc[0]
-        one = QFontMetrics(d.font()).horizontalAdvance(d.text())
-        # 158: ارتفاع السطر الواحد بيتقاس بمرجع بنفس الستايل ونفس النص في نفس
-        # الصفحة (نفس القواعد بتاعة الخط)، مش بفونت تاني ولا بعدد حروف. على خطوط
-        # الرانر الويدجت بيرسم السطر 19 بينما القياس من برّه كان بيرجّع 14، فالشرط
-        # القديم كان بيفشّل سطر واحد سليم.
-        ref = QLabel(d.text())
-        ref.setObjectName(d.objectName())
-        ref.setParent(pg)
-        ref.setWordWrap(False)
-        ref.ensurePolished()   # الستايل بيتطبق، والخط بيبقى هو اللي هيتعرض
-        line_h = ref.sizeHint().height()
-        ref.hide()
-        ref.setParent(None)
-        ref.deleteLater()
-        pump(app, 3)
-        print("%dx%d: desc w=%d h=%d oneline=%d lineh=%d bar=%d win=%d" %
-              (ww, hh, d.width(), d.height(), one, line_h, bar.width(), w.width()))
-        if d.width() < one:
-            bad.append(("الوصف اتعصر", ww, d.width(), one))
-        if d.height() > line_h * 2:
-            bad.append(("الوصف بقى أكتر من سطرين", ww, d.height(), line_h))
-        if d.height() > line_h + 3:
-            bad.append(("الوصف مش سطر واحد", ww, d.height(), line_h))
-        if d.height() >= line_h * 2 - 3:
-            bad.append(("الوصف بقى سطرين", ww, d.height(), line_h))
-        # 156: سطر الزراير تحت الوصف دايمًا، وكل زرار جوه حدود النافذة
+        fm = d.fontMetrics()
+        advance = fm.horizontalAdvance(d.text())
+        print("%dx%d: desc w=%d h=%d advance=%d lineh=%d win=%d" %
+              (ww, hh, d.width(), d.height(), advance, fm.height(), w.width()))
+        # النص كله داخل في عرض الليبل = سطر واحد
+        if advance > d.width() + 2:
+            bad.append(("النص مش داخل في سطر واحد", ww, advance, d.width()))
+        # احتياط: سطرين هيبقوا حوالي الضعف
+        if d.height() > fm.height() * 1.5:
+            bad.append(("الوصف بقى أكتر من سطر", ww, d.height(), fm.height()))
+        # الزراير تحت الوصف وجوه حدود النافذة
         desc_bottom = d.mapTo(w, d.rect().bottomLeft()).y()
         btns = bar.findChildren(QPushButton)
         if not btns:
@@ -85,7 +70,7 @@ def main():
     if bad:
         print("FAIL:", bad)
         return 1
-    print("OK: الوصف سطر واحد وعرضه بحد أدنى سطره، ومفيش زرار بره الصفحة")
+    print("OK: الوصف سطر واحد على 900 و860، والزراير تحته وجوه النافذة")
     return 0
 
 
