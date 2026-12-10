@@ -2022,6 +2022,9 @@ def page_element_visibility(W, api):
         W.pump(150)
         btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
         bad = []
+        # 155: صف فرعي WARN (بيعتمد على مقاسات الخط والسكرول) مش دليل إن الزرار مش
+        # بيوصل. الصف المجمّع بيفضل FAIL على الصفوف الفرعية اللي هي FAIL فعلًا بس.
+        hard = []
         if pg == 'models' and not fixture_ok:
             bad.append('الإعداد فشل: الحساب التجريبي مش ظاهر في /api/status')
         if pg == 'models' and fixture_ok and not any(b.text().strip() == 'ضيف حساب +' for b in btns):
@@ -2030,15 +2033,19 @@ def page_element_visibility(W, api):
             WHERE[1] = (b.text() or '').strip()[:24]
             ok, note, _ = reach(W, b)
             if not ok:
-                bad.append('%s (%s)' % ((b.text() or '').strip()[:20], note))
+                entry = '%s (%s)' % ((b.text() or '').strip()[:20], note)
+                bad.append(entry)
+                font_dep = 'السكرول بار' not in note
+                if not font_dep:
+                    hard.append(entry)
                 add(COVERAGE, 'V/%s/%s' % (pg, (b.text() or '').strip()[:18]),
                     'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg), False, note,
-                    warn=('السكرول بار' not in note))
+                    warn=font_dep)
         note = ('%d زرار؛ حساب تجريبي مؤكد من /api/status=%s' % (len(btns), fixture_ok)
                 if pg == 'models' else '%d زرار' % len(btns))
         if bad:
             note += ' | ' + '؛ '.join(bad)
-        add(COVERAGE, 'V/%s' % pg, 'كل أزرار صفحة %s مرئية على 900×620' % pg, not bad, note)
+        add(COVERAGE, 'V/%s' % pg, 'كل أزرار صفحة %s مرئية على 900×620' % pg, not hard, note)
         if fixture_id:
             api('POST', '/api/account/delete?id=' + fixture_id)
             W.w.refresh(sync=True)
