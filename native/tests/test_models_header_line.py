@@ -32,7 +32,7 @@ def main():
     pump(app, 40)
     pg = w.pages["models"]
     bad = []
-    for ww, hh in ((900, 620), (860, 560)):
+    for ww, hh in ((900, 620), (860, 560), (800, 600)):
         w.resize(ww, hh)
         pump(app, 40)
         bar = pg.findChild(QWidget, "modelsBar")
@@ -64,13 +64,17 @@ def main():
             br = b.mapTo(w, b.rect().bottomRight())
             if tl.y() < desc_bottom:
                 bad.append(("الزرار مش تحت الوصف", b.text(), ww, tl.y(), desc_bottom))
+            # نفس اللي الأوديت بيقيسه على ويندوز: حدود الزرار نفسه جوه النافذة
             if tl.x() < 0 or br.x() > w.width():
                 bad.append(("زرار بره النافذة", b.text(), ww, tl.x(), br.x(), w.width()))
+            if b.width() < b.minimumWidth():
+                bad.append(("الحاوية أدت الزرار أقل من حدّه الأدنى", b.text(), ww,
+                            b.width(), b.minimumWidth()))
     w.close()
     if bad:
         print("FAIL:", bad)
         return 1
-    print("OK: الوصف سطر واحد على 900 و860، والزراير تحته وجوه النافذة")
+    print("OK: الوصف سطر واحد، والزراير تحته وجوه النافذة على 900 و860 و800")
     return 0
 
 

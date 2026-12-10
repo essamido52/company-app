@@ -1123,16 +1123,29 @@ jobs:
             # the helper now judges the copy by hashing the staged bundle every attempt, so
             # six attempts plus the rollback can take minutes: wait long enough for its verdict
             $deadline = (Get-Date).AddSeconds(900)
+            # 160: the app keeps the swap log open while it writes it, so a plain Get-Content
+            # can hit a sharing violation and fail the whole run over a log read. Read it
+            # through a FileShare.ReadWrite handle, with retries, instead.
+            function Get-SwapLogText([string]$p) {
+              for ($i = 0; $i -lt 24; $i++) {
+                try {
+                  $fs = [System.IO.File]::Open($p, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                  try { $sr = New-Object System.IO.StreamReader($fs); return $sr.ReadToEnd() }
+                  finally { $fs.Dispose() }
+                } catch { Start-Sleep -Milliseconds 250 }
+              }
+              return ''
+            }
             $gaveUp = $false
             while ((Get-Date) -lt $deadline) {
-              if ((Test-Path (SwapLogPath)) -and (Select-String -Path (SwapLogPath) -Pattern 'swap gave up|NEEDS-MANUAL' -Quiet)) { $gaveUp = $true; break }
+              if ((Test-Path (SwapLogPath)) -and ((Get-SwapLogText (SwapLogPath)) -match 'swap gave up|NEEDS-MANUAL')) { $gaveUp = $true; break }
               Start-Sleep -Seconds 3
             }
             # the lock stays held on purpose: with it released, the app the helper started
             # would retry the staged bundle and could legitimately swap it in, which is not
             # what this case measures
             "=== CASE3 $((SwapLogPath)) (after the locked attempt) ==="
-            if (Test-Path (SwapLogPath)) { Get-Content (SwapLogPath); Copy-Item -Force (SwapLogPath) (Join-Path $install 'Zaynox-swap3.log') }
+            if (Test-Path (SwapLogPath)) { Get-SwapLogText (SwapLogPath); Copy-Item -Force (SwapLogPath) (Join-Path $install 'Zaynox-swap3.log') -ErrorAction SilentlyContinue }
             # the copy check writes its verdict to files in TEMP; the swap log only carries
             # the helper's summary, so a mismatch line says nothing without these
             foreach ($chk in @('Zaynox-swap-check.ps1.out', 'Zaynox-swap-check.ps1.err')) {
@@ -1169,7 +1182,7 @@ jobs:
             if ($im -ne $pm) { throw "the install's version marker is '$im' but the backup's is '$pm'" }
             if ($instBackendHash -ne $prevBackendHash) { throw "the installed backend ($instBackendHash) is not the backup's ($prevBackendHash)" }
             "CASE3 RESTORE OK: the install holds the backup's files and version label"
-            "CASE3 DIAG: robocopy or error lines in the swap log = " + @(Select-String -Path (SwapLogPath) -Pattern 'robocopy', 'ERROR', 'Invalid', 'denied').Count
+            "CASE3 DIAG: robocopy or error lines in the swap log = " + @(((Get-SwapLogText (SwapLogPath)) -split "`r?`n") -match 'robocopy|ERROR|Invalid|denied').Count
             $diag = Join-Path $env:RUNNER_TEMP 'restoretest'
             if (Test-Path $diag) { Remove-Item -Recurse -Force $diag }
             New-Item -ItemType Directory -Force -Path $diag | Out-Null
@@ -1186,7 +1199,7 @@ jobs:
             if (-not $gaveUp) { throw "the swap log never said it gave up on the locked file" }
             # the literal lines the owner asked for: the first attempt reports a mismatch,
             # six tries end in swap failed, and the log never claims the swap was done
-            $logText = if (Test-Path (SwapLogPath)) { Get-Content (SwapLogPath) -Raw } else { '' }
+            $logText = if (Test-Path (SwapLogPath)) { Get-SwapLogText (SwapLogPath) } else { '' }
             if ($logText -notmatch 'copy attempt 1 did not match the staged bundle, errorlevel') { throw "the swap log has no 'copy attempt 1 did not match the staged bundle, errorlevel' line" }
             if ($logText -notmatch 'swap failed after 6 tries') { throw "the swap log has no 'swap failed after 6 tries' line" }
             if ($logText -notmatch 'putting the backup back after a failed copy') { throw "the swap log has no 'putting the backup back after a failed copy' line" }

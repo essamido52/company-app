@@ -1912,9 +1912,12 @@ def _fit_sections(win):
             for _c in body.findChildren(QWidget):
                 # 154: أي حاوية مسماة، مش الكروت بس. شريط الموديلات مثلاً حاوية
                 # عادية وكان بيتقص 16 بكسل على ويندوز.
-                if not isinstance(_c, QFrame) and not _c.objectName():
+                # 160: أي حاوية ليها layout، مسماة أو لأ. على ويندوز فضل
+                # specInner ناقص 6 بكسل وحاوية QWidget ناقص 11، والاتنين
+                # كانوا بيتخطّوا هنا (spec بالاسم والحاوية من غير اسم).
+                if _c.objectName() == "qt_scrollarea_viewport":
                     continue
-                if _c.objectName() == "qt_scrollarea_viewport" or _c.objectName().startswith("spec"):
+                if not isinstance(_c, QFrame) and not _c.objectName() and _c.layout() is None:
                     continue
                 _cl = _c.layout()
                 if _cl is None:
@@ -2469,6 +2472,16 @@ class WrapRow(QWidget):
 
     def addStretch(self, *a):
         return None
+
+    def clear(self):
+        """بيشيل كل العناصر من الشبكة والقايمة (الصف بيتبني من جديد كل رندر)."""
+        for w in list(self._items):
+            try:
+                self._grid.removeWidget(w)
+            except Exception:
+                pass
+        self._items = []
+        self._vertical = None
 
     def _visible(self):
         return [w for w in self._items if not w.isHidden()]
@@ -3805,19 +3818,18 @@ class ModelsPage(QWidget):
             for _lb in _head.findChildren(QLabel):
                 _lb.setWordWrap(True)
             _barlay.addWidget(_head)
-            btnbox = QWidget()
-            # ستايل شفاف مقيّد بالغلاف: «background: transparent» على الأب كان
-            # بيسرّب للزرار الأساسي فيمسح لونه الأزرق
+            # 160: صف الزراير WrapRow بيلف لما مجموع الحد الأدنى للعرض ما يكفيش.
+            # قبل كده كان QHBoxLayout بمحاذاة يمين: لما المساحة تقل عن مجموع
+            # الزراير، المحاذاة بتزحزحهم لبره الشمال (x=-16 على ويندوز) بدل ما
+            # الصف يلف. الحاوية بتاخد sizeHint الزرار بعد الستايل، فالزرار بيبقى
+            # جوه حدود النافذة بالكامل.
+            btnbox = WrapRow(spacing=8)
             btnbox.setObjectName("btnBox")
             btnbox.setAttribute(Qt.WA_TranslucentBackground, True)
             btnbox.setStyleSheet("QWidget#btnBox{background: transparent;}")
-            bt = QHBoxLayout(btnbox)
-            bt.setContentsMargins(0, 0, 0, 0)
-            bt.setSpacing(8)
-            bt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             _barlay.addWidget(btnbox)
             self.bodyLay.addWidget(bar)
-            self._vbar = bt
+            self._vbar = btnbox
             self._vnums = QLabel("")
             self._vnums.setObjectName("projMeta")
             self._vnums.setWordWrap(True)
@@ -3922,10 +3934,13 @@ class ModelsPage(QWidget):
         bl = self._vbar
         if bl is not None:
             # الزرارين بيتعادوا كل رندر: القديم بيتشال عشان مايتكررش
-            while bl.count():
-                it = bl.takeAt(0)
-                if it.widget() is not None:
-                    it.widget().setParent(None)
+            if hasattr(bl, "clear") and not hasattr(bl, "takeAt"):
+                bl.clear()
+            else:
+                while bl.count():
+                    it = bl.takeAt(0)
+                    if it.widget() is not None:
+                        it.widget().setParent(None)
         chk = getattr(self, "_chkBtn", None)
         if chk is not None and bl is not None:
             chk.setParent(None)

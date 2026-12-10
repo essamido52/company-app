@@ -2098,7 +2098,15 @@ def page_element_visibility(W, api):
             bad.append('زر ضيف حساب + مش موجود مع الحساب التجريبي')
         for b in btns:
             WHERE[1] = (b.text() or '').strip()[:24]
-            ok, note, _ = reach(W, b)
+            try:
+                ok, note, _ = reach(W, b)
+            except Exception as _e18:
+                # one widget that cannot be measured must not end the whole sweep: record it
+                # with the real error and keep going, so the rest of the page is still judged
+                add(COVERAGE, 'V/%s/%s' % (pg, (b.text() or '').strip()[:18]),
+                    'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg),
+                    False, 'استثناء أثناء القياس: %s' % repr(_e18)[:160], warn=True)
+                continue
             if not ok:
                 entry = '%s (%s)' % ((b.text() or '').strip()[:20], note)
                 bad.append(entry)
@@ -2463,8 +2471,9 @@ def main():
     except Exception:
         tb = traceback.format_exc()
         where = 'الصفحة=%r العنصر=%r' % (WHERE[0], WHERE[1])
+        # one line, error first: the CI log wraps at the newline and hides the reason
         add(DEFECT, 'X00', 'الهارنس نفسه اشتغل لآخره', False,
-            where + '\n' + tb[-3000:])
+            where + ' | ' + tb.strip().replace('\n', ' ⏎ ')[-1400:])
     finally:
         proc.terminate()
         try:
