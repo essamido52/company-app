@@ -30,7 +30,9 @@ func TestNewProjectAsksForANameAndRefusesADuplicate(t *testing.T) {
 		t.Fatal("مفيش create_project")
 	}
 	body := src[start : start+2200]
-	for _, want := range []string{"QInputDialog.getText", `api("/api/projects/create"`, "existing", "بالفعل"} {
+	// السؤال بقى من ask_text: نفس ديالوج QInputDialog.getText بالظبط، بس خانة
+	// الكتابة ليها اسم ثابت عشان UI Automation يقدر يكتب فيها (z149)
+	for _, want := range []string{"ask_text(", `api("/api/projects/create"`, "existing", "بالفعل"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("إنشاء المشروع لازم يسأل عن الاسم ويرفض المكرر، ناقص %q", want)
 		}

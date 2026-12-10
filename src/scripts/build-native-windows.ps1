@@ -46,6 +46,9 @@ if ($LASTEXITCODE -ne 0) {
 
 # 2. the PyInstaller shell
 Copy-Item (Join-Path $nat "zaynox_native.py") $work -Force
+# the internal in-process audit (--audit-in-process) is a second module; without this
+# copy PyInstaller would not bundle it and the flag would fail in the built exe
+Copy-Item (Join-Path $nat "zaynox_audit.py") $work -Force
 $icon = Join-Path $root "installer-assets\zaynox.ico"
 $pyiArgs = @(
     "--noconfirm", "--clean", "--windowed", "--name", "Zaynox",

@@ -605,6 +605,31 @@ def project_name_error(name):
     return ""
 
 
+def _ask_dialog(parent, title, label, text=""):
+    """ديالوج إدخال سطر واحد زي QInputDialog.getText بالظبط، بخانة ليها اسم.
+
+    UI Automation على ويندوز بيدوّر على اسم الخانة عشان يكتب فيها؛ الخانة اللي
+    جوه getText مالهاش اسم خالص.
+    """
+    dlg = QInputDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setLabelText(label)
+    dlg.setInputMode(QInputDialog.TextInput)
+    dlg.setTextValue(text)
+    le = dlg.findChild(QLineEdit)
+    if le is not None:
+        le.setAccessibleName("اسم المشروع")
+    return dlg
+
+
+def ask_text(parent, title, label, text=""):
+    """نفس القيمة الراجعة من QInputDialog.getText: (النص، اتأكد ولا اتلغى)."""
+    dlg = _ask_dialog(parent, title, label, text)
+    if dlg.exec() == QDialog.Accepted:
+        return dlg.textValue(), True
+    return "", False
+
+
 def api(path, payload=None, timeout=5, port=None):
     global LAST_ERROR
     # خطأ أي نداء بيخص النداء نفسه: بنصفّره قبل كل محاولة عشان خطأ ميزة قديمة
@@ -2276,6 +2301,7 @@ class ChatPage(QWidget):
         ctl.addStretch(1)
         self.searchIn = QLineEdit()
         self.searchIn.setPlaceholderText("دوّر في المحادثة…")
+        self.searchIn.setAccessibleName("البحث في المحادثة")
         self.searchIn.setMinimumWidth(120)
         self.searchIn.textChanged.connect(self._research)
         ctl.addWidget(self.searchIn)
@@ -3836,6 +3862,7 @@ class ModelsPage(QWidget):
         srow.setSpacing(8)
         sbox = QLineEdit(getattr(self, "_searchText", ""))
         sbox.setPlaceholderText("ابحث عن مزود بالاسم…")
+        sbox.setAccessibleName("البحث عن مزود")
         sbox.setClearButtonEnabled(True)
         sbox.textChanged.connect(self._on_search)
         self._searchBox = sbox
@@ -5531,6 +5558,7 @@ class KitPage(QWidget):
         row3 = QHBoxLayout(); row3.setSpacing(8)
         self.lq = QLineEdit()
         self.lq.setPlaceholderText("ابحث: XSS، subnetting، T1059…")
+        self.lq.setAccessibleName("البحث في قاعدة المعرفة")
         self.lq.returnPressed.connect(self.lib_find)
         self.libBtn = QPushButton("استعرض")
         self.libBtn.clicked.connect(self.lib_find)
@@ -6377,6 +6405,8 @@ class SettingsPage(QWidget):
         brow.setSpacing(8)
         self.driveIn = QLineEdit()
         self.driveIn.setPlaceholderText("مسار الفلاشة، مثلاً /media/usb")
+        # UI Automation على ويندوز بيدوّر على الاسم ده عشان يكتب في الخانة
+        self.driveIn.setAccessibleName("مسار النسخة الاحتياطية")
         self.driveIn.setLayoutDirection(Qt.LeftToRight)
         brow.addWidget(self.driveIn, 1)
         self.driveBtn = QPushButton("اعمل نسخة")
@@ -7039,6 +7069,7 @@ class OpsPage(QWidget):
         srchRow.setSpacing(8)
         self.projSearch = QLineEdit()
         self.projSearch.setPlaceholderText("بحث بالكلمات في ملفات المشروع…")
+        self.projSearch.setAccessibleName("البحث في ملفات المشروع")
         self.srchBtn = QPushButton("دوّر")
         self.srchBtn.setObjectName("ghostBtn")
         srchRow.addWidget(self.projSearch, 1)
@@ -9114,7 +9145,7 @@ class MainWindow(QMainWindow):
         if not mid:
             self.chat.show_error("الرسالة دي مش معاها رقم من السيرفر — حدّث الصفحة وجرب تاني")
             return
-        name, ok = QInputDialog.getText(self, "فرّع المحادثة", "اسم المشروع الجديد:")
+        name, ok = ask_text(self, "فرّع المحادثة", "اسم المشروع الجديد:")
         if not ok or not name.strip():
             return
         r = api("/api/chat/branch", {"from": self.current_project, "up_to": int(mid), "to": name.strip()})
@@ -9147,7 +9178,7 @@ class MainWindow(QMainWindow):
             return
         path = path.strip()
         _def = os.path.basename(path.rstrip("/")) or "مشروع-مستورد"
-        name, ok2 = QInputDialog.getText(self, "استورد فولدر", "اسم المشروع الجديد:", text=_def)
+        name, ok2 = ask_text(self, "استورد فولدر", "اسم المشروع الجديد:", text=_def)
         if not ok2 or not name.strip():
             return
         name = name.strip()
@@ -9176,7 +9207,7 @@ class MainWindow(QMainWindow):
         """181: نسخة كاملة من مشروع باسم تاني."""
         if not name:
             return
-        new, ok = QInputDialog.getText(self, "انسخ المشروع", "اسم النسخة:", text=name + "-نسخة")
+        new, ok = ask_text(self, "انسخ المشروع", "اسم النسخة:", text=name + "-نسخة")
         if not ok or not new.strip():
             return
         new = new.strip()
@@ -9307,7 +9338,7 @@ class MainWindow(QMainWindow):
         # أي رفض بيقول سببه في نفس الديالوج (كان بيرجع صامت لو الاسم عربي أو فيه مسافة)
         prompt = "اسم المشروع (عربي أو إنجليزي):"
         while True:
-            name, ok = QInputDialog.getText(self, "مشروع جديد", prompt)
+            name, ok = ask_text(self, "مشروع جديد", prompt)
             if not ok:
                 return
             name = (name or "").strip()
@@ -10600,6 +10631,11 @@ def main():
     fnt.setFamilies([_load_app_font(), "Segoe UI", "Tahoma", "Arial"])
     fnt.setPointSize(10)
     app.setFont(fnt)
+    if "--audit-in-process" in args:
+        # أداة فحص داخلية على العملية المجمّدة نفسها: بتشتغل بس لما الفلاج يتحدد،
+        # على home منفصل، وبتكتب ملف نتايج لوحده. مسار التشغيل العادي زي ما هو.
+        import zaynox_audit
+        sys.exit(zaynox_audit.run(sys.modules[__name__], app, args, bp))
     w = MainWindow()
     w.apply_theme("نهار Day")
     if "--shot" in args or "--pages" in args:

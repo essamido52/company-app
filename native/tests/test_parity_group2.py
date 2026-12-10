@@ -43,8 +43,10 @@ for _ in range(6):
     app.processEvents()
 
 # --- 158: استيراد فولدر -----------------------------------------------------
-seq = [("/tmp/src", True), ("imp-one", True), ("copy-one", True)]
+seq = [("/tmp/src", True)]
+_names = [("imp-one", True), ("copy-one", True)]
 zn.QInputDialog.getText = staticmethod(lambda *a, **k: seq.pop(0))
+zn.ask_text = lambda *a, **k: _names.pop(0)   # project-name fields come from ask_text
 replies["/api/projects/import-folder"] = {"ok": "استوردنا 3 ملف للمشروع imp-one", "files": 3, "skipped": 1}
 w.home.impBtn.click()
 imp = [c for c in calls if c[0] == "/api/projects/import-folder"]

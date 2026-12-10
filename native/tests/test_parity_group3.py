@@ -49,7 +49,7 @@ if labels.count("فرّع") != 2:
 
 # --- 141: التفريع بيبعت رقم الرسالة نفسه -----------------------------------
 w.current_project = "chatproj"
-zn.QInputDialog.getText = staticmethod(lambda *a, **k: ("chatproj-branch", True))
+zn.ask_text = lambda *a, **k: ("chatproj-branch", True)   # project name comes from ask_text
 replies["/api/chat/branch"] = {"ok": "اتفرعت المحادثة باسم chatproj-branch"}
 _branch_btns = [b for b in w.chat.findChildren(QPushButton) if b.text() == "فرّع"]
 if len(_branch_btns) < 2:

@@ -288,6 +288,52 @@ jobs:
           path: |
             build/dist/Zaynox-windows-amd64-native.zip
             build/dist/Zaynox-windows-amd64-native.zip.sha256
+      - name: Run internal audit on the exact Windows zip candidate
+        if: github.ref_name == 'nativebuild-144g'
+        id: packaged-audit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'zaynox-artifact-audit'
+          $null = New-Item -ItemType Directory $dir -Force
+          $zip = Join-Path $PWD 'build/dist/Zaynox-windows-amd64-native.zip'
+          $want = (Get-Content "$zip.sha256" -Raw).Trim()
+          if ((Get-FileHash $zip).Hash.ToLowerInvariant() -ne $want.ToLowerInvariant()) { throw 'ZIP SHA256 mismatch' }
+          Expand-Archive $zip -DestinationPath (Join-Path $dir 'bundle')
+          $exe = Join-Path $dir 'bundle/Zaynox/Zaynox.exe'
+          $loose = @(Get-ChildItem (Join-Path $dir 'bundle') -Recurse -Force -File | Where-Object { $_.Name -match '^zaynox_audit\.py(c|o)?$' })
+          if ($loose.Count -gt 0) { throw 'Audit module leaked as a loose file in the ZIP' }
+          $viewer = Get-Command pyi-archive_viewer -ErrorAction Stop
+          $list = @(& $viewer.Source -l -r $exe)
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller archive could not be inspected' }
+          $entry = @($list | Select-String -Pattern "(^|[\s,'\x22])zaynox_audit([\s,'\x22]|$)")
+          if ($entry.Count -ne 1) { throw "Expected one zaynox_audit entry inside the EXE PYZ; found $($entry.Count)" }
+          "ZIP sha256=$want; loose audit files=0; compiled module inside EXE: $($entry[0].Line.Trim())" | Set-Content (Join-Path $dir 'packaging.txt')
+          $env:COMPANYAPP_HOME = Join-Path $dir 'control-home'
+          $results = Join-Path $dir 'results.json'
+          $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--audit-in-process', '--audit-out', ('"' + $results + '"'))
+          if (-not $proc.WaitForExit(300000)) {
+            'TIMEOUT' | Set-Content (Join-Path $dir 'exit-code.txt')
+            & taskkill.exe /T /F /PID $proc.Id | Out-Null
+            throw 'Zaynox.exe audit exceeded 300s'
+          }
+          $code = $proc.ExitCode
+          $code | Set-Content (Join-Path $dir 'exit-code.txt')
+          Write-Host "packaged audit process exit=$code"
+          if (-not (Test-Path $results)) { throw 'Zaynox.exe did not produce results.json' }
+          $report = Get-Content $results -Raw | ConvertFrom-Json
+          if (-not $report.frozen -or $report.total -ne @($report.rows).Count) { throw 'Invalid frozen audit results' }
+          foreach ($row in $report.rows) { Write-Host ('{0} {1} {2} | {3}' -f $row.status, $row.id, $row.title, $row.note) }
+          if ($code -ne 0 -or $report.fail -ne 0) { throw "Packaged audit failed (process=$code, rows=$($report.fail))" }
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'nativebuild-144g'
+        with:
+          name: zaynox-packaged-audit
+          path: |
+            ${{ runner.temp }}/zaynox-artifact-audit/results.json
+            ${{ runner.temp }}/zaynox-artifact-audit/exit-code.txt
+            ${{ runner.temp }}/zaynox-artifact-audit/packaging.txt
+          if-no-files-found: warn
 
   native-transition:
     # Proves the update path the owner actually uses, on a real Windows machine:
