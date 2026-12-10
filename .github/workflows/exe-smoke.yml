@@ -393,9 +393,9 @@ jobs:
               if (-not (Test-Path $outf)) {
                 # a page that dies and a page that hangs look the same from here: say which one it was,
                 # with the process's own output, so a red gate is diagnosable without the runner
-                $so3 = if (Test-Path $o3) { ((Get-Content $o3 -Raw) -replace '\s+', ' ') } else { 'no stdout file' }
-                $se3 = if (Test-Path $e3) { ((Get-Content $e3 -Raw) -replace '\s+', ' ') } else { 'no stderr file' }
-                throw "the app rendered no $($pg.name) page picture in 120s: the render process $state3; stdout: $($so3.Substring(0, [Math]::Min(600, $so3.Length))); stderr: $($se3.Substring(0, [Math]::Min(600, $se3.Length)))"
+                $so3 = if ((Test-Path $o3) -and ((Get-Item $o3).Length -gt 0)) { ((Get-Content $o3 -Raw) -replace '\s+', ' ') } else { 'empty' }
+                $se3 = if ((Test-Path $e3) -and ((Get-Item $e3).Length -gt 0)) { ((Get-Content $e3 -Raw) -replace '\s+', ' ') } else { 'empty' }
+                throw "the app rendered no $($pg.name) page picture in 120s: the render process $state3; stdout: $so3; stderr: $se3"
               }
               "page $($pg.name): the app rendered it itself, $((Get-Item $outf).Length) bytes"
             }
