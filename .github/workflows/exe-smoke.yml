@@ -602,6 +602,9 @@ jobs:
             ${{ runner.temp }}/shots/*
             ${{ runner.temp }}/exe-stdout.log
             ${{ runner.temp }}/exe-stderr.log
+            ${{ runner.temp }}/zxhome/*.log
+            ${{ runner.temp }}/p900*.out
+            ${{ runner.temp }}/p900*.err
           if-no-files-found: warn
 
   # The update path the owner actually uses: a staged bundle next to the install, the app
