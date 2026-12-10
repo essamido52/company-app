@@ -443,8 +443,10 @@ jobs:
               $e9 = Join-Path $env:RUNNER_TEMP ("p900-" + $pg.name + ".err")
               $p9 = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--size', '900x620', '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o9 -RedirectStandardError $e9
               $null = $p9.WaitForExit(180000)
-              $out9 = if (Test-Path $o9) { ((Get-Content $o9 -Raw) -replace '\s+', ' ') } else { 'no stdout' }
-              $err9 = if (Test-Path $e9) { ((Get-Content $e9 -Raw) -replace '\s+', ' ') } else { 'no stderr' }
+              # Get-Content on an empty file returns $null, and $null.Substring() throws: an empty
+              # stderr must read as 'empty', not crash the message that says what went wrong
+              $out9 = if ((Test-Path $o9) -and ((Get-Item $o9).Length -gt 0)) { ((Get-Content $o9 -Raw) -replace '\s+', ' ') } else { 'empty' }
+              $err9 = if ((Test-Path $e9) -and ((Get-Item $e9).Length -gt 0)) { ((Get-Content $e9 -Raw) -replace '\s+', ' ') } else { 'empty' }
               if (-not $p9.HasExited) {
                 try { & taskkill.exe /T /F /PID $($p9.Id) | Out-Null } catch { }
                 throw "the $($pg.name) page at 900x620 never finished (180s): stdout $out9; stderr $err9"
