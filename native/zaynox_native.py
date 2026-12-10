@@ -10496,22 +10496,61 @@ def main():
     w = MainWindow()
     w.apply_theme("نهار Day")
     if "--shot" in args:
-        res = backend_start_sync(bp, PORT)
-        w.backend_state = "online" if res.get("ok") else "offline"
-        out = args[args.index("--shot") + 1]
-        if "--theme" in args:
-            w.apply_theme(args[args.index("--theme") + 1])
-        w.show()
-        def grab():
+        # مسار التصوير لازم يخلص بمهلة صريحة: قبل كده أي تعليق جوه الرندر كان
+        # بيسيب العملية ساكتة من غير صورة ومن غير أي رسالة، واللي بيشغّلها
+        # بيستنى لمهلة برّه (120 ثانية) ومايعرفش الصفحة ولا السبب.
+        _page = args[args.index("--page") + 1] if "--page" in args else ""
+        _out = args[args.index("--shot") + 1]
+        try:
+            _shot_to = float(os.environ.get("ZAYNOX_SHOT_TIMEOUT", "60") or 60)
+        except Exception:
+            _shot_to = 60.0
+        def _shot_hang():
+            try:
+                sys.stderr.write("--shot: رندر صفحة %s ما خلصش في %g ثانية (مهلة ZAYNOX_SHOT_TIMEOUT) — خروج بكود 4\n"
+                                 % (_page or "?", _shot_to))
+                sys.stderr.flush()
+            finally:
+                os._exit(4)
+        _wd = threading.Timer(_shot_to, _shot_hang)
+        _wd.daemon = True
+        _wd.start()
+        try:
+            res = backend_start_sync(bp, PORT)
+            w.backend_state = "online" if res.get("ok") else "offline"
+            if "--theme" in args:
+                w.apply_theme(args[args.index("--theme") + 1])
+            if "--size" in args:
+                _sz = str(args[args.index("--size") + 1]).lower().split("x")
+                if len(_sz) == 2:
+                    w.resize(max(320, int(_sz[0])), max(240, int(_sz[1])))
+            w.show()
             w.refresh(sync=True)
-            if "--page" in args and args[args.index("--page") + 1] == "gates" and w.current_project:
+            if _page == "gates" and w.current_project:
                 w.run_gates()
-            if "--page" in args:
-                w.goto(args[args.index("--page") + 1])
-            QApplication.processEvents()
-            w.grab().save(out)
-            app.quit()
-        grab()
+            if _page:
+                w.goto(_page)
+            for _i in range(6):
+                QApplication.processEvents()
+            ok = w.grab().save(_out)
+            if not ok or not os.path.exists(_out) or os.path.getsize(_out) <= 0:
+                sys.stderr.write("--shot: صفحة %s مااتصورتش (الملف %s فاضي أو مش موجود) — خروج بكود 5\n"
+                                 % (_page or "?", _out))
+                sys.stderr.flush()
+                os._exit(5)
+            sys.stdout.write("--shot: %s -> %s (%d بايت)\n" % (_page or "home", _out, os.path.getsize(_out)))
+            sys.stdout.flush()
+        except SystemExit:
+            raise
+        except BaseException:
+            import traceback as _tb
+            _tb.print_exc()
+            sys.stderr.write("--shot: فشل رندر صفحة %s — خروج بكود 5\n" % (_page or "?"))
+            sys.stderr.flush()
+            os._exit(5)
+        finally:
+            _wd.cancel()
+        app.quit()
         sys.exit(0)
     w.show()
     w.start_backend_async(bp)
