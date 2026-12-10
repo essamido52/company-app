@@ -267,7 +267,7 @@ try {
       $nm = $b.Name.Trim()
       if (-not $wide.ContainsKey($nm)) { continue }
       $w2 = [int]$b.BoundingRectangle.Width
-      if ($w2 -lt ($wide[$nm] - 2)) { $narrowBad += "$nm: $($wide[$nm])->$w2" }
+      if ($w2 -lt ($wide[$nm] - 2)) { $narrowBad += "${nm}: $($wide[$nm])->$w2" }
     }
     $nv = if (-not ($searchBox -and $wide.Count -gt 0)) { 'UNMEASURED' } elseif ($narrowBad.Count -eq 0) { 'PASS' } else { 'FAIL' }
     $rows.Add("| V/models-buttons/narrow | $nv | client ${nw}x${nh}; bar-buttons=$($wide.Count); narrower=$($narrowBad.Count) $($narrowBad -join '; ') |")
