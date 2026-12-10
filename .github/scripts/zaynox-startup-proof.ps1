@@ -252,6 +252,25 @@ try {
     if ($shown.Length -gt 140) { $shown = $shown.Substring(0, 140) }
     $eVerdict = if (-not $sse) { 'UNMEASURED' } elseif ($joined -and -not $rawJson) { 'PASS' } else { 'FAIL' }
     $rows.Add("| E/stream-error | $eVerdict | request with no accounts; data-texts=$($texts.Count); error-events=$errEvents; raw-json=$rawJson; text='$shown' |")
+    # أضيق عرض توصل له النافذة: نصغّرها تحت الحد وQt بيرجّعها لأقصى تصغير مسموح.
+    # نص الزرار مايتقطعش لو عرضه فضل زي عرضه على 900.
+    $wide = @{}
+    foreach ($b in $barButtons) { $wide[$b.Name.Trim()] = [int]$b.BoundingRectangle.Width }
+    [void][ProofWindow]::SetWindowPos($h, [IntPtr]::Zero, $origin.X, $origin.Y, 420, ($ch + 60), 0x0014)
+    Start-Sleep -Milliseconds 700
+    $c2 = New-Object ProofWindow+Rect
+    [void][ProofWindow]::GetClientRect($h, [ref]$c2)
+    $nw = [int]$c2.Right; $nh = [int]$c2.Bottom
+    $all2 = @($root.FindAll($scope, $cond) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current })
+    $narrowBad = @()
+    foreach ($b in @($all2 | Where-Object { $_.ControlType -eq [Windows.Automation.ControlType]::Button })) {
+      $nm = $b.Name.Trim()
+      if (-not $wide.ContainsKey($nm)) { continue }
+      $w2 = [int]$b.BoundingRectangle.Width
+      if ($w2 -lt ($wide[$nm] - 2)) { $narrowBad += "$nm: $($wide[$nm])->$w2" }
+    }
+    $nv = if (-not ($searchBox -and $wide.Count -gt 0)) { 'UNMEASURED' } elseif ($narrowBad.Count -eq 0) { 'PASS' } else { 'FAIL' }
+    $rows.Add("| V/models-buttons/narrow | $nv | client ${nw}x${nh}; bar-buttons=$($wide.Count); narrower=$($narrowBad.Count) $($narrowBad -join '; ') |")
     if (-not $searchBox) { throw 'Models section could not be verified on the settings page' }
   }
 } catch {

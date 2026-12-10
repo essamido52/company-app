@@ -553,6 +553,37 @@ def runtime_checks(W, api):
             exp_ok, imp_ok, wtext('rules')[-80:]))
     W.w.current_project = 'audit1'
 
+    # ---- 3b) فشل الطلب مايسيبش فقاعة فاضية ولا «بيكتب…» على الشاشة (156) ------
+    # المسار الحقيقي: stream_begin بيحط فقاعة «✍️ بيكتب…»، والفشل بيمر على
+    # _on_send_done. قبل الإصلاح الفقاعة كانت بتفضل بالنص ده للأبد.
+    W.goto('chat')
+    W.w.current_project = 'audit1'
+    leftovers = []
+    for _payload in ({'error': 'المفتاح مرفوض (401)'},
+                     {'error': 'المزود مردش في الوقت المحدد.', 'local': True}):
+        try:
+            W.w.chat.stream_begin()
+            W.pump(200)
+            W.w._on_send_done((_payload, None))
+            W.pump(450)
+        except Exception as _e:
+            leftovers.append('المسار نفسه وقع: %r' % (_e,))
+            continue
+        for _l in W.page('chat').findChildren(QLabel):
+            if not (_l.isVisible() and _l.isVisibleTo(W.w)):
+                continue
+            _t = (_l.text() or '').strip()
+            if 'بيكتب' in _t or 'بيفكر' in _t:
+                leftovers.append('سطر انتظار ظاهر بعد الفشل: %r' % _t[:30])
+            if (_l.objectName() or '') == 'bubbleBot' and not _t:
+                leftovers.append('فقاعة رد فاضية بعد الفشل')
+    W.w.refresh(sync=True)
+    W.pump(300)
+    add(REGRESSION, 'E/empty-bubble',
+        'بعد فشل الطلب مفيش فقاعة رد فاضية ولا «بيكتب…» على الشاشة',
+        not leftovers, '؛ '.join(leftovers[:3]) if leftovers else
+        'الحالتين اتجربوا: مفتاح مرفوض ووقفة المهلة')
+
     # ---- 4) settings ------------------------------------------------------
     W.goto('sett')
     W.click('sett', 'احفظ وافحص دلوقتي')
