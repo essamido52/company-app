@@ -289,7 +289,7 @@ jobs:
             build/dist/Zaynox-windows-amd64-native.zip
             build/dist/Zaynox-windows-amd64-native.zip.sha256
       - name: Run internal audit on the exact Windows zip candidate
-        if: github.ref_name == 'nativebuild-144g'
+        if: contains(fromJSON('["nativebuild-144g","nativebuild-144h"]'), github.ref_name)
         id: packaged-audit
         shell: pwsh
         run: |
@@ -324,15 +324,41 @@ jobs:
           $report = Get-Content $results -Raw | ConvertFrom-Json
           if (-not $report.frozen -or $report.total -ne @($report.rows).Count) { throw 'Invalid frozen audit results' }
           foreach ($row in $report.rows) { Write-Host ('{0} {1} {2} | {3}' -f $row.status, $row.id, $row.title, $row.note) }
+          if ($env:GITHUB_REF_NAME -eq 'nativebuild-144h') {
+            $pages = @('home','project','chat','run','quality','marketing','settings')
+            $sections = @('home','chat','spec','plan','models','gates','rules','mkt','mktch','kit','err','res','ops','friends','owner','status','sett','feat','docs','score')
+            $expectedLayout = @($pages | ForEach-Object { "L/$_" }) + @($sections | ForEach-Object { "L/section/$_" })
+            $layoutRows = @($report.rows | Where-Object { $_.id -like 'L/*' })
+            $missing = @($expectedLayout | Where-Object { $layoutRows.id -cnotcontains $_ })
+            if ($missing.Count -gt 0 -or $layoutRows.Count -ne $expectedLayout.Count) { throw "Incomplete layout audit: got $($layoutRows.Count), missing $($missing -join ', ')" }
+          }
           if ($code -ne 0 -or $report.fail -ne 0) { throw "Packaged audit failed (process=$code, rows=$($report.fail))" }
       - uses: actions/upload-artifact@v4
-        if: always() && github.ref_name == 'nativebuild-144g'
+        if: always() && contains(fromJSON('["nativebuild-144g","nativebuild-144h"]'), github.ref_name)
         with:
           name: zaynox-packaged-audit
           path: |
             ${{ runner.temp }}/zaynox-artifact-audit/results.json
             ${{ runner.temp }}/zaynox-artifact-audit/exit-code.txt
             ${{ runner.temp }}/zaynox-artifact-audit/packaging.txt
+          if-no-files-found: warn
+
+      - name: Capture clean startup on the exact 144h Windows ZIP
+        if: always() && github.ref_name == 'nativebuild-144h'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $PWD 'build/dist/Zaynox-windows-amd64-native.zip'
+          $want = (Get-Content "$zip.sha256" -Raw).Trim()
+          if ((Get-FileHash $zip).Hash.ToLowerInvariant() -ne $want.ToLowerInvariant()) { throw 'ZIP SHA256 mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'zaynox-startup-clean'
+          Expand-Archive $zip -DestinationPath $dir
+          ./.github/scripts/zaynox-startup-proof.ps1 -Exe (Join-Path $dir 'Zaynox/Zaynox.exe') -ExpectedVersion '${{ steps.ver.outputs.ver }}'
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'nativebuild-144h'
+        with:
+          name: zaynox-startup-windows
+          path: ${{ runner.temp }}/shots/*
           if-no-files-found: warn
 
   native-transition:

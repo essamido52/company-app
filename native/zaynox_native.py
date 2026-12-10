@@ -409,6 +409,18 @@ def logline(msg):
 # خطأ مكتوبة في الباك-إند كانت بتضيع والمستخدم يشوف «مفيش رد من البرنامج».
 LAST_ERROR = {"status": 0, "text": "", "path": "", "body": "", "network": False}
 API_ERROR_HANDLER = None
+# وقت الإقلاع: المحرك لسه بيقوم، فنداء الواجهة نفسه مش خطأ يستحق يظهر للمستخدم.
+# النداء بيتسجل في اللوج وبيتأجل، والخطأ يظهر بس لو المحرك فشل فعلًا.
+BOOT_PHASE = False
+
+
+def set_boot_phase(on):
+    global BOOT_PHASE
+    BOOT_PHASE = bool(on)
+
+
+def boot_phase():
+    return bool(BOOT_PHASE)
 QUIET_PATHS = ("/api/version",)
 _SHOWN = {"key": None, "at": 0.0}
 ACTION_NAMES = {
@@ -472,7 +484,9 @@ def api_fail_text(path=None, status=None, server_text=None, next_step=None):
         # 4: مسار الـendpoint ورقم الـHTTP مش للمستخدم؛ السبب والخطوة بس
         reason = "السبب من السيرفر: %s" % (server_text or "من غير نص")
     else:
-        reason = "السبب: البرنامج مش بيرد على البورت %s (%s)" % (PORT, server_text or "مفيش اتصال")
+        # نص النظام ورقم البورت تقنيين: مكانهم اللوج (api() بيكتبهم هناك)،
+        # والمستخدم بياخد جملة واحدة مفهومة بدل نص الخطأ الإنجليزي ورقم البورت
+        reason = "البرنامج مش قادر يوصل للمحرك دلوقتي"
     step = next_step if next_step is not None else next_step_for(status, server_text)
     if not step:
         return "فشل: %s — %s" % (api_action(path), reason)
@@ -654,13 +668,15 @@ def api(path, payload=None, timeout=5, port=None):
         LAST_ERROR = {"status": int(e.code), "text": server_error_text(raw),
                       "path": path, "body": raw, "network": False}
         logline("api %s -> HTTP %s %s" % (path, e.code, LAST_ERROR["text"][:160]))
-        _report_api_error(path)
+        if not boot_phase():
+            _report_api_error(path)
         return None
     except (urllib.error.URLError, ValueError, OSError) as e:
         LAST_ERROR = {"status": 0, "text": str(getattr(e, "reason", e)),
                       "path": path, "body": "", "network": True}
         logline("api %s -> no answer: %s" % (path, LAST_ERROR["text"][:160]))
-        _report_api_error(path)
+        if not boot_phase():
+            _report_api_error(path)
         return None
 
 
@@ -1708,6 +1724,15 @@ def unscroll(page):
             continue
 
 
+def _fit_retry(win):
+    """إعادة حساب محدودة بعد ما المحتوى يتحط: مرتين بالكتير لكل رندر."""
+    try:
+        win._fitRetry = int(getattr(win, "_fitRetry", 0)) + 1
+        _fit_sections(win)
+    except Exception:
+        pass
+
+
 def _fit_sections(win):
     """بعد كل رندر: كل قسم بياخد ارتفاعه الحقيقي جوه السكرول.
 
@@ -1790,13 +1815,62 @@ def _fit_sections(win):
                     # +8 هامش صغير: زيادة كانت بتعمل فراغ ميت تحت كل قسم
                     h = max(wl.sizeHint().height(), wl.minimumSize().height()) + 8
                 if h > 0:
-                    # ارتفاع ثابت على قد المحتوى: العناصر اللي بتاخد مساحة أكبر من
-                    # المتاح كانت بتتراكب فوق بعضها جوه القسم
-                    w.setFixedHeight(h)
+                    # حد أدنى من sizeHint مش ارتفاع ثابت: القسم يكبر مع محتواه
+                    # بدل ما يكبسه لما المحتوى يزيد بعد الحساب
+                    w.setMaximumHeight(16777215)
+                    w.setMinimumHeight(int(h))
             lay.activate()
             body.adjustSize()
             # الحارس الأخير: أي سكرول جوه الصفحة لسه عنده محتوى أطول من ارتفاعه
             # بياخد بار ظاهر (مسموح للسكرول إنه يتحرك) بدل ما يبقى مقفول
+            # الكروت المتداخلة (مش أبناء مباشرين للـbody): حد أدنى من sizeHint
+            # بتاع الـlayout، عشان القسم يكبر مع محتواه بدل ما يكبسه
+            for _c in body.findChildren(QWidget):
+                if not isinstance(_c, QFrame) and _c.objectName() != "card":
+                    continue
+                if _c.objectName() == "qt_scrollarea_viewport" or _c.objectName().startswith("spec"):
+                    continue
+                _cl = _c.layout()
+                if _cl is None:
+                    continue
+                _cl.activate()
+                _need = max(_cl.sizeHint().height(), _cl.minimumSize().height(),
+                            _c.sizeHint().height())
+                if _need > _c.minimumHeight():
+                    _c.setMaximumHeight(16777215)
+                    _c.setMinimumHeight(int(_need))
+            lay.activate()
+            # بعد ما الكروت خدت حدها الأدنى: أي سكرول جوه الصفحة بيتظبط تاني
+            # على المحتوى الجديد بدل ما يفضل على ارتفاع قديم
+            for _sc3 in body.findChildren(QScrollArea):
+                try:
+                    _b3 = _sc3.widget()
+                    if _b3 is None or _b3.layout() is None:
+                        continue
+                    _b3.layout().activate()
+                    _need3 = max(_b3.layout().sizeHint().height(),
+                                 _b3.layout().minimumSize().height(),
+                                 _b3.sizeHint().height())
+                    if _need3 > 0 and _sc3.height() < _need3 + 8:
+                        _sc3.setFixedHeight(int(_need3) + 8)
+                except Exception:
+                    continue
+            lay.activate()
+            # إعادة حساب واحدة بعد ما المحتوى يستقر (محدودة: مرتين بالكتير)
+            try:
+                _bad = 0
+                for _i in range(lay.count()):
+                    _w = lay.itemAt(_i).widget()
+                    if _w is None or _w.layout() is None:
+                        continue
+                    if _w.layout().sizeHint().height() - _w.height() > 3:
+                        _bad += 1
+                if _bad and int(getattr(win, "_fitRetry", 0)) < 2:
+                    QTimer.singleShot(0, lambda: _fit_retry(win))
+                else:
+                    win._fitRetry = 0
+            except Exception:
+                pass
             for _sc2 in body.findChildren(QScrollArea):
                 try:
                     _v2 = _sc2.verticalScrollBar()
@@ -2052,6 +2126,14 @@ class HomePage(QWidget):
             row.addWidget(chip, 1)
             self.chips[key] = v
         lay.addLayout(row)
+        # ملاحظة الحالة سطر تحت الشرائح: الشريحة كلمة قصيرة، والشرح بيتكتب هنا.
+        # قبل كده الشرح الطويل كان بيتحط جوه الشريحة فيطلع منها ويتراكب مع اللي جنبها.
+        self.noteLbl = QLabel("")
+        self.noteLbl.setObjectName("projMeta")
+        self.noteLbl.setWordWrap(True)
+        self.noteLbl.setMinimumWidth(1)
+        self.noteLbl.hide()
+        lay.addWidget(self.noteLbl)
         lay.addSpacing(8)
 
         head = QHBoxLayout()
@@ -2201,8 +2283,11 @@ class HomePage(QWidget):
 
     def render(self, projects, online, version, note=""):
         # D08: الحالة عربي بس، من غير الكلمة الإنجليزية جنبها
-        status = note if note else ("شغال" if online else "متوقف")
-        self.chips["status"].setText(status)
+        # الشريحة كلمة واحدة قصيرة بس؛ الشرح كله في السطر اللي تحتها
+        short = "شغال" if online else ("بيجهز" if "بيجهز" in (note or "") else "واقف")
+        self.chips["status"].setText(short)
+        self.noteLbl.setText(note or "")
+        self.noteLbl.setVisible(bool((note or "").strip()))
         self.chips["version"].setText(version or "—")
         self.chips["projects"].setText(str(len(projects)))
         acc = sum(p.get("accepted", 0) for p in projects)
@@ -8427,14 +8512,24 @@ class MainWindow(QMainWindow):
             note = "متصل بمحرك شغال بالفعل" if res.get("attached") else ""
             self.home.render([], True, "", note=note)
             logline("backend ready: " + str(res))
+            set_boot_phase(False)
             self.timer.start(4000)
             self.refresh()
+            # اللي اتأجل وقت الإقلاع بيتنفذ دلوقتي (مقاس النافذة المحفوظ)
+            if getattr(self, "_geomPending", False):
+                self._geomPending = False
+                try:
+                    self._restore_geom()
+                except Exception:
+                    pass
         else:
             self.backend_state = "offline"
-            err = str(res.get("error") or res)[:220]
             self.sidebar.verLbl.setText("Zaynox — المحرك مش شغال")
-            self.home.render([], False, "", note="المحرك مش شغال (%s) — السجل: %s — بنحاول تاني…" % (err, LOGPATH))
+            # التفاصيل (نص النظام ومسار السجل) في اللوج، والمستخدم بياخد جملة واحدة
             logline("backend failed: " + str(res))
+            set_boot_phase(False)
+            self.home.render([], False, "",
+                             note="المحرك مش شغال. بنحاول تاني كل ١٠ ثواني، والتفاصيل في السجل.")
             QTimer.singleShot(10000, self._retry_backend)
 
     def _retry_backend(self):
@@ -8867,6 +8962,10 @@ class MainWindow(QMainWindow):
     def _restore_geom(self):
         """194: حجم ومكان النافذة من uiprefs، وأي مقاس بره الشاشة بيترجع للافتراضي."""
         p = api("/api/uiprefs") or {}
+        if not p:
+            # المحرك لسه بيقوم: بنأجل المقاس لحد ما يجهز بدل ما نعرض خطأ أول فتحة
+            self._geomPending = True
+            return
         win = p.get("window") if isinstance(p.get("window"), dict) else p
         try:
             w, h = int(win.get("w") or win.get("win_w") or 0), int(win.get("h") or win.get("win_h") or 0)
@@ -10636,6 +10735,7 @@ def main():
         # على home منفصل، وبتكتب ملف نتايج لوحده. مسار التشغيل العادي زي ما هو.
         import zaynox_audit
         sys.exit(zaynox_audit.run(sys.modules[__name__], app, args, bp))
+    set_boot_phase(True)   # لحد ما المحرك يرد: مفيش خطأ اتصال بيوصل للشاشة
     w = MainWindow()
     w.apply_theme("نهار Day")
     if "--shot" in args or "--pages" in args:
@@ -10682,6 +10782,7 @@ def main():
         _wd.start()
         try:
             res = backend_start_sync(bp, PORT)
+            set_boot_phase(False)
             w.backend_state = "online" if res.get("ok") else "offline"
             if "--theme" in args:
                 w.apply_theme(args[args.index("--theme") + 1])

@@ -150,8 +150,13 @@ class Runner:
             self.pump(140)
             ok, tl, br = inside()
             if not ok:
-                probs.append("مستطيله بره النافذة حتى بعد السكرول (y=%d..%d من %d)"
-                             % (tl.y(), br.y(), w.rect().height()))
+                r = w.rect()
+                axes = []
+                if tl.x() < r.left() or br.x() > r.right():
+                    axes.append("أفقي")
+                if tl.y() < r.top() or br.y() > r.bottom():
+                    axes.append("رأسي")
+                probs.append("مستطيله بره النافذة حتى بعد السكرول (%s)" % ("+".join(axes) or "غير محدد"))
             for a in areas:
                 vb = a.verticalScrollBar()
                 if vb.maximum() > vb.minimum():
@@ -159,7 +164,15 @@ class Runner:
                         probs.append("محتاج سكرول والسكرول بار %s"
                                      % ("مش ظاهر" if not vb.isVisible()
                                         else "عرضه %dpx بس" % vb.width()))
-        return (not probs), "; ".join(probs)
+        if probs or (wd.text().strip() == "ضيف حساب +" if hasattr(wd, "text") else False):
+            r = w.rect()
+            probs_text = ("button x=%d y=%d width=%d height=%d sizeHintWidth=%d; "
+                          "window x=%d y=%d width=%d height=%d; inclusive button x=%d..%d y=%d..%d"
+                          % (tl.x(), tl.y(), wd.width(), wd.height(), wd.sizeHint().width(),
+                             r.x(), r.y(), r.width(), r.height(), tl.x(), br.x(), tl.y(), br.y()))
+        else:
+            probs_text = ""
+        return (not probs), "; ".join(probs + ([probs_text] if probs_text else []))
 
     # --------------------------------------------------------------- steps
     def start_engine(self):
@@ -228,8 +241,11 @@ class Runner:
             btns = [b for b in w.pages[pg].findChildren(QPushButton)
                     if b.isVisible() and b.window() is w]
             bad = []
+            geometry = []
             for b in btns:
                 ok, note = self.reach(b)
+                if pg == "models" and b.text().strip() == "ضيف حساب +" and note:
+                    geometry.append(note)
                 if ok:
                     continue
                 txt = (b.text() or "").strip()[:18]
@@ -238,7 +254,62 @@ class Runner:
                          "زرار «%s» مرئي على 900×620 في صفحة %s" % (txt, pg), False, note)
             self.add("coverage", "V/%s" % pg,
                      "كل أزرار صفحة %s مرئية على 900×620" % pg, not bad,
-                     ("%d من %d مش بيوصلوا" % (len(bad), len(btns))) if bad else "%d زرار" % len(btns))
+                     (("%d من %d مش بيوصلوا" % (len(bad), len(btns))) if bad else "%d زرار" % len(btns))
+                     + (" | ضيف حساب +: " + " / ".join(geometry) if geometry else ""))
+
+    def layout_rows(self):
+        """L/<page>: مفيش حاوية مكبوسة على 900×620.
+
+        نفس مقياس تست test_layout_no_squeeze: لكل widget ظاهر عنده layout،
+        max(layout.sizeHint, layout.minimumSize, widget.sizeHint) لازم يكون
+        <= height + 3. المقياس ده هو اللي بيرصد القص اللي بيتشاف بالعين.
+        """
+        from PySide6.QtWidgets import QWidget, QAbstractScrollArea
+        w = self.w
+        w.resize(900, 620)
+        self.pump(300)
+        selected = None if self.only_pages is None else set(self.only_pages)
+        selected_nav = None if selected is None else {w.page_alias.get(p, p) for p in selected}
+
+        def measure(cid, title, root):
+            if root is None or not root.isVisible():
+                self.add("layout", cid, title, False, "القسم مش ظاهر بعد فتح الصفحة؛ القياس ما اتعملش")
+                return
+            bad = []
+            measured = 0
+            for c in [root] + root.findChildren(QWidget):
+                if not c.isVisible() or isinstance(c, QAbstractScrollArea):
+                    continue
+                if c.objectName() == "qt_scrollarea_viewport":
+                    continue
+                lay = c.layout()
+                if lay is None:
+                    continue
+                measured += 1
+                want = max(lay.sizeHint().height(), lay.minimumSize().height(),
+                           c.sizeHint().height())
+                over = want - c.height()
+                if over > 3:
+                    bad.append("%s %d/%d (+%d)" % (c.objectName() or type(c).__name__,
+                                                   c.height(), want, over))
+            note = "حاويات اتقاست=%d" % measured
+            if bad:
+                note += " | " + "; ".join(bad[:3])
+            self.add("layout", cid, title, measured > 0 and not bad, note)
+
+        for pg, root in w.nav_pages.items():
+            if selected_nav is not None and pg not in selected_nav:
+                continue
+            w.goto(pg)
+            self.pump(200)
+            measure("L/%s" % pg, "مفيش قسم مكبوس في صفحة %s على 900×620" % pg, root)
+        for pg, root in w.pages.items():
+            nav = w.page_alias.get(pg, pg)
+            if selected is not None and pg not in selected and nav not in selected:
+                continue
+            w.goto(pg)
+            self.pump(200)
+            measure("L/section/%s" % pg, "القسم %s على 900×620 جوه صفحة %s" % (pg, nav), root)
 
     def backup_row(self):
         """Q186: النسخة الاحتياطية على فلاشة — من غير ما نلمس مسار حقيقي."""
@@ -296,6 +367,7 @@ class Runner:
             self.seed()
             self.open_window()
             self.page_rows()
+            self.layout_rows()
             self.backup_row()
         finally:
             self.isolation_rows()
