@@ -354,51 +354,6 @@ jobs:
               [void][W]::GetWindowRect($h, [ref]$rr)
               "window asked for ${width}x${height}, got $($rr.Right - $rr.Left)x$($rr.Bottom - $rr.Top)"
             }
-            # Every page is rendered by the app itself: --shot <file> --page <key> renders that
-            # page and exits, so the picture is the page that was asked for and no click can
-            # land on the wrong row. The window is then opened once more for the two widths a
-            # real user has, and the rest of the checks keep using that live window.
-            try { if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $($p.Id) | Out-Null } } catch { }
-            Start-Sleep -Milliseconds 900
-            foreach ($pg in @(@{ key = 'home'; name = 'home' },
-                              @{ key = 'project'; name = 'project' },
-                              @{ key = 'chat'; name = 'chat' },
-                              @{ key = 'run'; name = 'run' },
-                              @{ key = 'quality'; name = 'quality' },
-                              @{ key = 'marketing'; name = 'marketing' },
-                              @{ key = 'settings'; name = 'settings' })) {
-              $outf = Join-Path $shots ("page-" + $pg.name + ".png")
-              if (Test-Path $outf) { Remove-Item $outf -Force }
-              $o3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".out")
-              $e3 = Join-Path $env:RUNNER_TEMP ("render-" + $pg.name + ".err")
-              # no --theme: the app applies «نهار Day» itself, and a value with a space in it
-              # gets split by ArgumentList into a name that is not a theme
-              $pp = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o3 -RedirectStandardError $e3
-              # the render is done when the picture is on disk; the window may stay open after
-              # saving, so the file is the signal and the process is killed once it is there
-              $dl4 = (Get-Date).AddSeconds(120)
-              $prevLen = -1
-              while ((Get-Date) -lt $dl4) {
-                Start-Sleep -Milliseconds 500
-                if (Test-Path $outf) {
-                  $nowLen = (Get-Item $outf).Length
-                  if ($nowLen -gt 2000 -and $nowLen -eq $prevLen) { break }
-                  $prevLen = $nowLen
-                }
-              }
-              # read the process BEFORE the kill: after taskkill everything looks 'exited'
-              try { $pp.Refresh() } catch { }
-              $state3 = if ($pp.HasExited) { "exited with code $($pp.ExitCode)" } else { "still running with no picture after 120s" }
-              try { if (-not $pp.HasExited) { & taskkill.exe /T /F /PID $($pp.Id) | Out-Null } } catch { }
-              if (-not (Test-Path $outf)) {
-                # a page that dies and a page that hangs look the same from here: say which one it was,
-                # with the process's own output, so a red gate is diagnosable without the runner
-                $so3 = if ((Test-Path $o3) -and ((Get-Item $o3).Length -gt 0)) { ((Get-Content $o3 -Raw) -replace '\s+', ' ') } else { 'empty' }
-                $se3 = if ((Test-Path $e3) -and ((Get-Item $e3).Length -gt 0)) { ((Get-Content $e3 -Raw) -replace '\s+', ' ') } else { 'empty' }
-                throw "the app rendered no $($pg.name) page picture in 120s: the render process $state3; stdout: $so3; stderr: $se3"
-              }
-              "page $($pg.name): the app rendered it itself, $((Get-Item $outf).Length) bytes"
-            }
             # the window itself, at the two widths a real user has
             $o4 = Join-Path $env:RUNNER_TEMP 'exe-stdout-window.log'
             $e4 = Join-Path $env:RUNNER_TEMP 'exe-stderr-window.log'
@@ -423,9 +378,6 @@ jobs:
               Shot "w$($sz.w)-home"
             }
             "SHOTS_DONE"
-            # الصور اللي فوق بتتاخد من --shot وبتطلع 1024x720 لأن الأب مابيدعمش مقاس.
-            # اللي المستخدم بيشوفه على 900x620 هو ده، فبنتنقل في نفس النافذة الحية اللي
-            # مفتوحة أصلًا بالمقاس ده، بنضغط صف القايمة من layout-debug-nav.txt، وبنصوّر.
             # 900x620: one process, one window, one engine, seven pages (z146 --pages --shot-dir).
             # Seven separate processes shared one engine and one home, and the fifth of them could
             # take the swap handoff and exit 0 with no picture; one call is also what a person does.
@@ -486,15 +438,6 @@ jobs:
               } finally { $img.Dispose() }
               return (Get-FileHash $f -Algorithm SHA256).Hash
             }
-            $pageHashes = @{}
-            foreach ($n in @('home','project','chat','run','quality','marketing','settings')) {
-              $f = Join-Path $shots ("page-" + $n + ".png")
-              if (-not (Test-Path $f)) { throw "missing page picture page-$n.png" }
-              $pageHashes[$n] = ShotFacts $f
-            }
-            $uniqPages = @($pageHashes.Values | Select-Object -Unique)
-            if ($uniqPages.Count -ne 7) { throw "PAGES_NOT_PROVEN: only $($uniqPages.Count) of the 7 rendered pages differ, so a page did not render" }
-            "PAGES_DISTINCT_OK: 7 rendered pages, 7 different pictures"
             $wHashes = @()
             foreach ($n in @('w1044-home','w900-home')) {
               $f = Join-Path $shots ("$n.png")
