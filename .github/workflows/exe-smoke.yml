@@ -362,6 +362,36 @@ jobs:
             # real user has, and the rest of the checks keep using that live window.
             try { if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $($p.Id) | Out-Null } } catch { }
             Start-Sleep -Milliseconds 900
+            # DIAGNOSIS, not a gate: the per-page renders below die with exit -1 after four to six
+            # launches, with no dump, no WER event and no faulthandler traceback. These lines say
+            # whether it is the count (five runs of one page), whether it is one page (each page
+            # once), what piles up in the home folder, and what is still running afterwards.
+            function DiagShot([string]$dkey, [string]$tag) {
+              $dout = Join-Path $shots ("diag-" + $tag + "-" + $dkey + ".png")
+              if (Test-Path $dout) { Remove-Item $dout -Force }
+              $dO = Join-Path $env:RUNNER_TEMP ("diag-" + $tag + "-" + $dkey + ".out")
+              $dE = Join-Path $env:RUNNER_TEMP ("diag-" + $tag + "-" + $dkey + ".err")
+              $files = @(Get-ChildItem -Recurse $home2 -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)=$($_.Length)B@$($_.LastWriteTime.ToString('HH:mm:ss'))" })
+              "DIAG $tag/$dkey BEFORE: procs=$(LeftoverProcs) | home files ($($files.Count)): " + ($files -join ' ; ')
+              $pd = Start-Process -FilePath $exe -ArgumentList @('--shot', $dout, '--page', $dkey) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $dO -RedirectStandardError $dE
+              $null = $pd.WaitForExit(150000)
+              $alive = -not $pd.HasExited
+              if ($alive) { try { & taskkill.exe /T /F /PID $($pd.Id) | Out-Null } catch { } }
+              $code = if ($pd.HasExited) { $pd.ExitCode } else { 'killed-after-150s' }
+              $hex = if ($pd.HasExited) { '0x' + ('{0:X8}' -f ([int64]$pd.ExitCode -band [int64]4294967295)) } else { 'n/a' }
+              $dlen = if (Test-Path $dout) { (Get-Item $dout).Length } else { 0 }
+              $dso = if ((Test-Path $dO) -and ((Get-Item $dO).Length -gt 0)) { ((Get-Content $dO -Raw) -replace '\s+', ' ') } else { 'empty' }
+              $dse = if ((Test-Path $dE) -and ((Get-Item $dE).Length -gt 0)) { ((Get-Content $dE -Raw) -replace '\s+', ' ') } else { 'empty' }
+              $lg = Join-Path $home2 'zaynox-native.log'
+              $lt = if (Test-Path $lg) { (@(Get-Content $lg -Tail 5) -join ' / ') } else { 'no log' }
+              "DIAG ${tag}/${dkey}: exit=$code ($hex), $dlen bytes, alive=$alive | stdout: $dso | stderr: $dse | log tail: $lt"
+              "DIAG $tag/$dkey AFTER: procs=$(LeftoverProcs)"
+              Start-Sleep -Seconds 2
+            }
+            "DIAG SEQUENCE START"
+            foreach ($i in 1..5) { DiagShot 'settings' ("s" + $i) }
+            foreach ($dk in @('home', 'project', 'chat', 'run', 'quality', 'marketing', 'settings')) { DiagShot $dk 'once' }
+            "DIAG SEQUENCE END"
             foreach ($pg in @(@{ key = 'home'; name = 'home' },
                               @{ key = 'project'; name = 'project' },
                               @{ key = 'chat'; name = 'chat' },
