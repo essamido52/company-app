@@ -366,6 +366,11 @@ jobs:
             # launches, with no dump, no WER event and no faulthandler traceback. These lines say
             # whether it is the count (five runs of one page), whether it is one page (each page
             # once), what piles up in the home folder, and what is still running afterwards.
+            function LeftoverProcs {
+              $lp = @(Get-Process -Name 'Zaynox', 'zaynox-backend' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)" })
+              if ($lp.Count -eq 0) { return 'none' }
+              return ('running: ' + ($lp -join ','))
+            }
             function DiagShot([string]$dkey, [string]$tag) {
               $dout = Join-Path $shots ("diag-" + $tag + "-" + $dkey + ".png")
               if (Test-Path $dout) { Remove-Item $dout -Force }
