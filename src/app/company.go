@@ -113,17 +113,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		if !g.okProject(w, p) {
 			return
 		}
-		rows, _ := g.Mem.DB.Query(`SELECT who,text,ts FROM chat_msgs WHERE project=? ORDER BY id`, p)
-		out := []map[string]string{}
-		if rows != nil {
-			defer rows.Close()
-			for rows.Next() {
-				var a, b, c string
-				rows.Scan(&a, &b, &c)
-				out = append(out, map[string]string{"who": a, "text": b, "ts": c})
-			}
-		}
-		jsonOut(w, out)
+		jsonOut(w, g.chatHistoryRows(p))
 	})
 	g.registerChatStream(mux)
 	mux.HandleFunc("/api/chat/send", func(w http.ResponseWriter, r *http.Request) {
@@ -598,3 +588,25 @@ window.addEventListener('message',function(m){if(m.data&&m.data.pick!==undefined
 document.addEventListener('mouseover',function(e){if(on)e.target.style.outline='2px solid #f59e0b'},true);
 document.addEventListener('mouseout',function(e){if(on)e.target.style.outline=''},true);
 document.addEventListener('click',function(e){if(!on)return;e.preventDefault();e.stopPropagation();var t=e.target;t.style.outline='';parent.postMessage({picked:{selector:sel(t),text:(t.innerText||'').slice(0,80),html:t.outerHTML.slice(0,300),page:location.pathname}},'*')},true)})()</script>`
+
+// chatHistoryRows is the chat transcript of one project, oldest first.
+// Each row carries its own row id: the window needs it to branch the chat
+// "up to this message", and the id is what /api/chat/branch accepts as up_to.
+// The old keys (who/text/ts) are untouched; id is an added field.
+func (g *Gateway) chatHistoryRows(project string) []map[string]any {
+	out := []map[string]any{}
+	rows, err := g.Mem.DB.Query(`SELECT id,who,text,ts FROM chat_msgs WHERE project=? ORDER BY id`, project)
+	if err != nil || rows == nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var who, text, ts string
+		if rows.Scan(&id, &who, &text, &ts) != nil {
+			continue
+		}
+		out = append(out, map[string]any{"id": id, "who": who, "text": text, "ts": ts})
+	}
+	return out
+}

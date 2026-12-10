@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-from PySide6.QtCore import Qt, QTimer, QSize, QObject, Signal, QEvent, QPoint
+from PySide6.QtCore import QPoint, Qt, QTimer, QSize, QObject, Signal, QEvent
 from PySide6.QtGui import (
     QFont, QFontMetrics, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
     QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
@@ -36,13 +36,15 @@ from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout,
     QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox, QDialogButtonBox, QDialog,
+    QListWidget, QListWidgetItem, QSpinBox,
 )
 
 try:  # 144: QtMultimedia هو اللي بيخلي النافذة الأصلية تسمع. لازم يبقى في الباندل.
-    from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices
+    from PySide6.QtMultimedia import QAudioSource, QAudioFormat, QMediaDevices, QMediaPlayer, QAudioOutput
     HAVE_AUDIO = True
 except Exception:  # باندل قديم أو ناقص: نقول الحقيقة بدل ما الزرار يبان شغال
     QAudioSource = QAudioFormat = QMediaDevices = None
+    QMediaPlayer = QAudioOutput = None
     HAVE_AUDIO = False
 
 
@@ -1949,26 +1951,140 @@ class HomePage(QWidget):
         self.newBtn.setObjectName("primaryBtn")
         # الزرار الأساسي على اليمين زي باقي الصفحات، والفراغ بعده
         head.addWidget(self.newBtn)
+        # 158 / 156 / 160: استيراد فولدر، مقارنة مشروعين، وأفكار — كلهم على الرئيسية
+        self.impBtn = QPushButton("استورد فولدر")
+        self.impBtn.setObjectName("ghostBtn")
+        self.impBtn.setToolTip("تستورد فولدر موجود على جهازك كمشروع (ملفات المفاتيح ومجلدات البناء مابتتستوردش)")
+        head.addWidget(self.impBtn)
+        self.cmpBtn = QPushButton("قارن مشروعين")
+        self.cmpBtn.setObjectName("ghostBtn")
+        self.cmpBtn.setToolTip("مقارنة أرقام التشغيل بين مشروعين")
+        head.addWidget(self.cmpBtn)
+        self.ideaBtn = QPushButton("اقترح أفكار")
+        self.ideaBtn.setObjectName("ghostBtn")
+        self.ideaBtn.setToolTip("أفكار مشاريع من الموديل المجاني — مكالمة واحدة، ومفيش حفظ تلقائي")
+        head.addWidget(self.ideaBtn)
         head.addStretch(1)
         lay.addLayout(head)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
+        self.msg = QLabel("")
+        self.msg.setObjectName("projMeta")
+        self.msg.setWordWrap(True)
+        self.msg.setMinimumWidth(1)
+        lay.addWidget(self.msg)
+
+        # القايمة نفسها مش سكرول لوحدها: الصفحة كلها بتتسكرول مرة واحدة،
+        # وإلا بيبقى فيه شريطين تمرير جنب بعض
         self.listBox = QWidget()
         self.listLay = QVBoxLayout(self.listBox)
         self.listLay.setContentsMargins(0, 0, 0, 0)
         self.listLay.setSpacing(10)
         self.listLay.addStretch(1)
-        self.scroll.setWidget(self.listBox)
-        lay.addWidget(self.scroll, 1)
+        lay.addWidget(self.listBox, 1)
+
+        # 145: قيمة الشغل بالفلوس — تقدير معلن، مش فاتورة
+        self.costCard = QFrame()
+        self.costCard.setObjectName("card")
+        _cl = QVBoxLayout(self.costCard)
+        _cl.setContentsMargins(18, 14, 18, 14)
+        _cl.setSpacing(4)
+        _ct = QLabel("قيمة الشغل بالفلوس")
+        _ct.setObjectName("cardTitle")
+        _cl.addWidget(_ct)
+        self.costVal = QLabel("—")
+        self.costVal.setObjectName("chipVal")
+        _cl.addWidget(self.costVal)
+        self.costNote = QLabel("تقدير من اللوجات، مش فاتورة")
+        self.costNote.setObjectName("projMeta")
+        self.costNote.setWordWrap(True)
+        self.costNote.setMinimumWidth(1)
+        _cl.addWidget(self.costNote)
+        lay.addWidget(self.costCard)
+
+        # 167: كارت الإنتاجية تحت قايمة المشاريع، من /api/d/productivity
+        self.prodCard = QFrame()
+        self.prodCard.setObjectName("card")
+        _pl = QVBoxLayout(self.prodCard)
+        _pl.setContentsMargins(18, 14, 18, 14)
+        _pl.setSpacing(6)
+        _pt = QLabel("إنتاجيتك عبر الزمن")
+        _pt.setObjectName("cardTitle")
+        _pl.addWidget(_pt)
+        self.prodSub = QLabel("أرقام من لوجات الطلبات الحقيقية")
+        self.prodSub.setObjectName("projMeta")
+        self.prodSub.setWordWrap(True)
+        self.prodSub.setMinimumWidth(1)
+        _pl.addWidget(self.prodSub)
+        self.prodBody = QVBoxLayout()
+        self.prodBody.setSpacing(4)
+        _pl.addLayout(self.prodBody)
+        lay.addWidget(self.prodCard)
 
         self.on_open = None
         self.on_create = None
+        self.on_import = None
+        self.on_clone = None
+        self.on_compare = None
+        self.on_ideas = None
         self.newBtn.clicked.connect(self._create)
+        self.impBtn.clicked.connect(lambda: self.on_import and self.on_import())
+        self.cmpBtn.clicked.connect(lambda: self.on_compare and self.on_compare())
+        self.ideaBtn.clicked.connect(lambda: self.on_ideas and self.on_ideas())
 
     def _create(self):
         if self.on_create:
             self.on_create()
+
+    def render_cost(self, cost):
+        """145: قيمة الشغل تقديريًا — الرقم من السيرفر، والافتراضات مكتوبة جنبه."""
+        cost = cost or {}
+        tot = cost.get("total") or {}
+        if not cost.get("models"):
+            self.costVal.setText("—")
+            self.costNote.setText(cost.get("hint") or "مفيش طلبات في اللوجات للفترة دي لسه.")
+            return
+        usd = float(tot.get("est_usd") or 0)
+        self.costVal.setText("%.2f دولار تقديري · %d طلب · %s tokens" % (usd, int(tot.get("requests") or 0), "{:,}".format(int(tot.get("est_tokens") or 0))))
+        a = cost.get("assumptions") or {}
+        self.costNote.setText("%s الافتراضات: %s token داخل و%s خارج للطلب، بسعر %s و%s دولار لكل مليون." % (
+            cost.get("note") or "", a.get("AvgIn") or a.get("avg_in") or "—", a.get("AvgOut") or a.get("avg_out") or "—",
+            a.get("PriceIn") or a.get("price_in") or "—", a.get("PriceOut") or a.get("price_out") or "—"))
+
+    def render_productivity(self, prod):
+        """167: لوحة الإنتاجية — عمود لكل يوم، والأرقام من السيرفر مش من تقدير."""
+        while self.prodBody.count():
+            it = self.prodBody.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        days = (prod or {}).get("days") or []
+        if not days:
+            self.prodSub.setText((prod or {}).get("note") or "مفيش أرقام لسه. أول ما الموديل يشتغل هتظهر هنا.")
+            return
+        mx = max([int(d.get("requests") or 0) for d in days] or [0]) or 1
+        tot = sum(int(d.get("requests") or 0) for d in days)
+        self.prodSub.setText("آخر %d يوم · %d طلب · من لوجات الطلبات الحقيقية" % (len(days), tot))
+        for d in days:
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(8)
+            dl = QLabel(str(d.get("day") or ""))
+            dl.setObjectName("projMeta")
+            dl.setMinimumWidth(86)
+            rl.addWidget(dl)
+            bar = QFrame()
+            bar.setFixedHeight(12)
+            bar.setStyleSheet("QFrame{background:#4a7dff;border-radius:3px;}")
+            bar.setFixedWidth(max(3, int(200 * (int(d.get("requests") or 0) / mx))))
+            rl.addWidget(bar)
+            rl.addStretch(1)
+            cnt = QLabel("%d طلب · %d فشل · %s" % (int(d.get("requests") or 0), int(d.get("failed") or 0),
+                                                    d.get("busiest_hour") or d.get("busiest") or "—"))
+            cnt.setObjectName("projMeta")
+            rl.addWidget(cnt)
+            self.prodBody.addWidget(row)
 
     def render(self, projects, online, version, note=""):
         # D08: الحالة عربي بس، من غير الكلمة الإنجليزية جنبها
@@ -2031,6 +2147,16 @@ class HomePage(QWidget):
             meta = QLabel("دوس عشان تفتح الشات بتاع المشروع")
             meta.setObjectName("projMeta")
             cl.addWidget(meta)
+            # 181: نسخة من المشروع باسم تاني
+            actRow = QHBoxLayout()
+            actRow.setSpacing(8)
+            cloneB = QPushButton("انسخ")
+            cloneB.setObjectName("ghostBtn")
+            cloneB.setToolTip("نسخة كاملة من المشروع باسم تاني")
+            cloneB.clicked.connect(lambda _=False, n=p.get("name", ""): self.on_clone and self.on_clone(n))
+            actRow.addWidget(cloneB)
+            actRow.addStretch(1)
+            cl.addLayout(actRow)
             card.mouseReleaseEvent = lambda _e, n=p.get("name", ""): self.on_open and self.on_open(n)
             self.listLay.insertWidget(i, card)
 
@@ -2184,6 +2310,8 @@ class ChatPage(QWidget):
         self.on_project = None
         self.on_export = None
         self._all_msgs = []
+        self.on_speak = None
+        self.on_branch = None
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
     def _build_context(self):
@@ -2252,7 +2380,9 @@ class ChatPage(QWidget):
             line.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
             line.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.ctxRows.addWidget(line)
-        names = [str(f.get("path") or f.get("name") or "") for f in (files or [])][:8]
+        # ملفات المشروع بتيجي dict من الـAPI، وبتيجي نص من مشروع مستورد — الاتنين بيتعرضوا
+        names = [str((f.get("path") or f.get("name") or "") if isinstance(f, dict) else f)
+                 for f in (files or [])][:8]
         self.ctxFiles.setText("\n".join([n for n in names if n]) or "—")
 
     def resizeEvent(self, e):
@@ -2594,6 +2724,22 @@ class ChatPage(QWidget):
                 row2.addStretch(1)
                 row2.addWidget(bub)
             wrap.addLayout(row2)
+            # 144 + 141: على كل رد «اسمع»، وعلى كل رسالة «فرّع»
+            acts = QHBoxLayout()
+            acts.setSpacing(6)
+            if not user:
+                sp = QPushButton("اسمع")
+                sp.setObjectName("ghostBtn")
+                sp.setToolTip("يقرا الرد ده بصوت عالي بصوت الجهاز")
+                sp.clicked.connect(lambda _=False, t=text: self.on_speak and self.on_speak(t))
+                acts.addWidget(sp)
+            br = QPushButton("فرّع")
+            br.setObjectName("ghostBtn")
+            br.setToolTip("يعمل مشروع جديد من المحادثة لحد الرسالة دي")
+            br.clicked.connect(lambda _=False, mid=m.get("id"): self.on_branch and self.on_branch(mid))
+            acts.addWidget(br)
+            acts.addStretch(1)
+            wrap.addLayout(acts)
             holder = QWidget()
             holder.setLayout(wrap)
             self.msgLay.insertWidget(idx, holder)
@@ -2765,7 +2911,7 @@ class PlanPage(QWidget):
         self.estLbl.setWordWrap(True)
         self.estLbl.hide()
         self.pct.setObjectName("projMeta")
-        self.pct.setFixedWidth(50)
+        self.pct.setFixedWidth(88)
         self.bar = QProgressBar()
         self.bar.setTextVisible(False)
         self.bar.setRange(0, 1)
@@ -2786,6 +2932,21 @@ class PlanPage(QWidget):
         self.scroll.setWidget(self.listBox)
         lay.addWidget(self.scroll, 1)
 
+        self.board = QWidget()
+        self.boardLay = QHBoxLayout(self.board)
+        self.boardLay.setContentsMargins(0, 0, 0, 0)
+        self.boardLay.setSpacing(10)
+        # الأعمدة عريضة ثابتة وبسكرول أفقي: العمود الضيق بيعصر النص فوق بعضه
+        self.boardScroll = QScrollArea()
+        self.boardScroll.setWidgetResizable(True)
+        self.boardScroll.setFrameShape(QFrame.NoFrame)
+        self.boardScroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.boardScroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.boardScroll.setWidget(self.board)
+        self.boardScroll.setMinimumHeight(380)
+        self.boardScroll.hide()
+        lay.addWidget(self.boardScroll, 1)
+
         # الطريق المسدود: الصفحة كانت بتقول «وافق على المواصفات ودوس توليد الخطة» ومفيش
         # زرار واحد يعمل أي واحدة منهم. الزرارين دول بيعملوا الاتنين بنفسهم.
         actRow = QHBoxLayout()
@@ -2797,6 +2958,13 @@ class PlanPage(QWidget):
         self.specBtn.clicked.connect(lambda: self.on_spec and self.on_spec())
         actRow.addWidget(self.genBtn)
         actRow.addWidget(self.specBtn)
+        # 159: لوحة كانبان — نفس بيانات الخطة، عرض بالأعمدة، قراءة فقط
+        self.boardBtn = QPushButton("لوحة كانبان")
+        self.boardBtn.setObjectName("ghostBtn")
+        self.boardBtn.setCheckable(True)
+        self.boardBtn.setToolTip("نفس مهام الخطة بس بالأعمدة: مستنية / شغالة / خلصت / فشلت")
+        self.boardBtn.toggled.connect(self._toggle_board)
+        actRow.addWidget(self.boardBtn)
         actRow.addStretch(1)
         lay.addLayout(actRow)
         self.msg = QLabel("")
@@ -2807,7 +2975,75 @@ class PlanPage(QWidget):
         self.on_project = None
         self.on_gen = None
         self.on_spec = None
+        self.on_retry = None
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def _toggle_board(self, on):
+        """159: تبديل بين القايمة واللوحة، والاتنين من نفس البيانات."""
+        self.boardScroll.setVisible(bool(on))
+        self.scroll.setVisible(not on)
+        self.boardBtn.setText("عرض قايمة" if on else "لوحة كانبان")
+        if on:
+            self._fill_board()
+        # الارتفاع بيتقاس بعد التبديل، وإلا القسم بيفضل على ارتفاع القايمة ويقص اللوحة
+        try:
+            _fit_sections(self.window())
+        except Exception:
+            pass
+
+    def _fill_board(self):
+        while self.boardLay.count():
+            it = self.boardLay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        items = getattr(self, "_items", []) or []
+        cols = (("مستنية", ("pending",), "warn"), ("شغالة", ("running",), "ok"),
+                ("خلصت", ("accepted", "done"), "ok"), ("فشلت", ("failed", "error", "skipped", "stopped"), "err"))
+        for title, states, kind in cols:
+            box = QFrame()
+            box.setObjectName("card")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(12, 10, 12, 10)
+            bl.setSpacing(6)
+            mine = [p for p in items if (p.get("status") or "pending") in states]
+            th = QHBoxLayout()
+            tl = QLabel(title)
+            tl.setObjectName("cardTitle")
+            th.addWidget(tl)
+            th.addStretch(1)
+            th.addWidget(Pill(str(len(mine)), kind))
+            bl.addLayout(th)
+            if not mine:
+                none = QLabel("مفيش مهام هنا")
+                none.setObjectName("projMeta")
+                none.setWordWrap(True)
+                none.setMinimumWidth(1)
+                bl.addWidget(none)
+            for p in mine:
+                c = QFrame()
+                c.setStyleSheet("QFrame{background:%s;border:1px solid %s;border-radius:8px;}" % (zn_card_bg(), zn_card_border()))
+                cl2 = QVBoxLayout(c)
+                cl2.setContentsMargins(10, 8, 10, 8)
+                cl2.setSpacing(2)
+                _num = ("%s. " % p.get("num")) if p.get("num") else ""
+                _txt = str(p.get("text") or "")
+                _ph = " — ".join(x for x in (p.get("phase", ""), p.get("step", "")) if x)
+                # نص واحد بـHTML: سطر المهمة وسطر المرحلة، فالكارت بياخد ارتفاعه الحقيقي
+                _html = "%s%s" % (_num, _txt)
+                if _ph:
+                    _html += "<br><span style='font-size:11px;opacity:0.75'>%s</span>" % _ph
+                t2 = QLabel(_html)
+                t2.setObjectName("cellText")
+                t2.setTextFormat(Qt.RichText)
+                t2.setWordWrap(True)
+                t2.setMinimumWidth(1)
+                cl2.addWidget(t2)
+                bl.addWidget(c)
+            bl.addStretch(1)
+            box.setFixedWidth(238)
+            self.boardLay.addWidget(box)
 
     def render(self, items, estimate=None):
         while self.listLay.count() > 1:
@@ -2824,9 +3060,14 @@ class PlanPage(QWidget):
                         sw.hide()
                         sw.setParent(None)
                         sw.deleteLater()
-        acc = sum(1 for p in items if p.get("status") == "accepted")
+        self._items = list(items or [])
+        if getattr(self, "boardScroll", None) is not None and self.boardScroll.isVisible():
+            self._fill_board()
+        # البار بيعد المهام اللي خلصت فعلًا (مقبولة أو منفذة)، زي عمود «خلصت» في اللوحة
+        # بالظبط — رقمين مختلفين على نفس الشاشة أسوأ من رقم واحد واضح
+        acc = sum(1 for p in items if p.get("status") in ("accepted", "done"))
         tot = len(items)
-        self.pct.setText(f"{acc}/{tot}")
+        self.pct.setText(f"{acc}/{tot} خلصت")
         self.bar.setRange(0, max(tot, 1))
         self.bar.setValue(acc)
         est_note = (estimate or {}).get("note", "")
@@ -2867,6 +3108,13 @@ class PlanPage(QWidget):
             ar_all.update({"failed": "فشل", "error": "خطأ", "stopped": "متوقف",
                            "paused": "واقف مؤقت", "blocked": "معلّق محتاج قرار"})
             cl.addWidget(Pill(ar_all.get(st, "حالة غير معروفة"), kind.get(st, "warn")))
+            # 152: النقطة اللي فشلت ترجع مستنية بتوضيح من المالك
+            if st in ("failed", "rejected", "error"):
+                rb = QPushButton("حاول تاني بتوضيح")
+                rb.setObjectName("ghostBtn")
+                rb.setToolTip("ترجّع النقطة دي مستنية، والتوضيح بتاعك بيتحط جواها")
+                rb.clicked.connect(lambda _=False, n=p.get("num"): self.on_retry and self.on_retry(n))
+                cl.addWidget(rb)
             self.listLay.insertWidget(i, card)
 
 
@@ -2976,6 +3224,11 @@ class ModelsPage(QWidget):
         self.addMsg = QLabel("")
         self.addMsg.setObjectName("projMeta")
         self.addMsg.setWordWrap(True)
+        self.guessLbl = QLabel("")
+        self.guessLbl.setObjectName("projMeta")
+        self.guessLbl.setWordWrap(True)
+        self.guessLbl.setMinimumWidth(1)
+        bl.addWidget(self.guessLbl)
         bl.addWidget(self.addMsg)
         self.addCard = addCard
         self.addTitle = at
@@ -3013,6 +3266,7 @@ class ModelsPage(QWidget):
         self.on_toggle = None
         self.on_rotate = None
         self.on_probe = None
+        self.on_refresh = None
         self.on_test = None
         self.on_discover = None
         self.on_check_all = None
@@ -3164,6 +3418,57 @@ class ModelsPage(QWidget):
             self._vside.addStretch(1)
         elif v == 3 and self._vz.get("accounts") is not None:
             self._vz["accounts"].addWidget(self._take_add_card())
+
+    def _upd_bulk_cnt(self, *_):
+        """195: عدّاد المحدد بيتحدّث مع كل صندوق، ومفيش حالة مخفية."""
+        n = len([1 for c in (getattr(self, "_accChecks", {}) or {}).values() if c.isChecked()])
+        lbl = getattr(self, "_bulkCnt", None)
+        if lbl is not None:
+            lbl.setText(("%d حساب متحدد" % n) if n else "مفيش حساب متحدد")
+
+    def _bulk(self, enabled):
+        """195: طلب واحد للسيرفر بكل المحدد، زي المسار اللي الويب بيستخدمه."""
+        ids = [i for i, c in (getattr(self, "_accChecks", {}) or {}).items() if c.isChecked()]
+        lbl = getattr(self, "_bulkCnt", None)
+        if not ids:
+            if lbl is not None:
+                lbl.setText("اختار حساب واحد على الأقل من الصناديق")
+            return
+        r = api("/api/accounts/toggle-bulk", {"ids": ids, "enabled": bool(enabled)})
+        if isinstance(r, dict) and r.get("ok"):
+            if lbl is not None:
+                lbl.setText(r.get("message") or "اتغيّرت حالة الحسابات")
+            self._last_refresh_sig = None
+            if callable(getattr(self, "on_refresh", None)):
+                self.on_refresh()
+        elif lbl is not None:
+            lbl.setText((LAST_ERROR or {}).get("text") or "مش عارف أعدّل الحسابات دلوقتي")
+
+    def _save_meta(self, aid, tags, color, note):
+        """179 + 180: بيحفظ الوسوم واللون والملاحظة للحساب، والمفتاح نفسه مايتلمسش."""
+        tg = [t.strip() for t in (tags or "").split(",") if t.strip()]
+        r = api("/api/accounts/meta/set", {"id": aid, "tags": tg, "color": color or "", "note": note or ""})
+        if r is None:
+            self._metaMsg = api_fail_text("/api/accounts/meta/set")
+        else:
+            self._metaMsg = "اتحفظ"
+        data = getattr(self, "_lastData", None)
+        if data:
+            self.render(data[0], data[1], data[2])
+
+    def _on_search(self, text):
+        """185: الفلتر بيعيد رسم نفس القايمة على البيانات المحمّلة، من غير أي نداء."""
+        self._searchText = (text or "").strip()
+        data = getattr(self, "_lastData", None)
+        if not data:
+            return
+        self.render(data[0], data[1], data[2])
+
+        # ارتفاع الكارت بيتحسب على عدد الصفوف الظاهرة، فلازم يتقاس تاني بعد الفلترة
+        try:
+            _fit_sections(self.window())
+        except Exception:
+            pass
 
     def _fill_bar(self, strip):
         """الأرقام سطر رفيع جنب عنوان القسم، والزرارين في نفس السطر.
@@ -3320,6 +3625,8 @@ class ModelsPage(QWidget):
     def render(self, data, probe=None, suggest=None):
         if suggest is not None:
             self.suggest_data = suggest
+        # 185: الفلتر محلي على نفس البيانات المعروضة، مفيش مسار جديد
+        self._lastData = (data, probe, suggest)
         while self.bodyLay.count():
             it = self.bodyLay.takeAt(0)
             w = it.widget()
@@ -3408,6 +3715,22 @@ class ModelsPage(QWidget):
         self._chkBtn = chk
         self._add_block(strip, "overview")
 
+        # 185: بحث في قايمة المزودين — بيفلتر بالاسم أو الـid
+        srow = QHBoxLayout()
+        srow.setSpacing(8)
+        sbox = QLineEdit(getattr(self, "_searchText", ""))
+        sbox.setPlaceholderText("ابحث عن مزود بالاسم…")
+        sbox.setClearButtonEnabled(True)
+        sbox.textChanged.connect(self._on_search)
+        self._searchBox = sbox
+        srow.addWidget(sbox, 1)
+        self._searchCount = QLabel("")
+        self._searchCount.setObjectName("projMeta")
+        srow.addWidget(self._searchCount)
+        _sroww = QWidget()
+        _sroww.setLayout(srow)
+        self._add_block(_sroww, "providers")
+
         table = QFrame()
         table.setObjectName("card")
         tl = QVBoxLayout(table)
@@ -3417,7 +3740,9 @@ class ModelsPage(QWidget):
         head.setSpacing(8)
         # في تقسيمة العمودين الجدول بياخد عمود أضيق، فالأرقام بتتحول لسطر تحت اسم
         # المزود بدل عمودين كاملين: نفس المعلومة على عرض أقل
-        compact = int(getattr(self, "variant", 0) or 0) == 1
+        # الجدول بيضيق جوه صفحة الإعدادات (سايدبار + تاب داخلي)، فبنختار الأعمدة
+        # على العرض المتاح فعلًا مش على عرض النافذة، وإلا اسم المزود بيتقص
+        compact = int(getattr(self, "variant", 0) or 0) == 1 or (self.width() or 0) < 780
         self._colw = (96, 104) if compact else (118, 78, 78, 132)
         heads = (("المزود", 0), ("الحالة", 96), ("", 104)) if compact else \
                 (("المزود", 0), ("الحالة", 118), ("الحسابات", 78), ("موديلات", 78), ("", 132))
@@ -3436,23 +3761,36 @@ class ModelsPage(QWidget):
             ep.setAlignment(Qt.AlignCenter)
             ep.setWordWrap(True)
             tl.addWidget(ep)
+        _q = (getattr(self, "_searchText", "") or "").strip().lower()
+        _shown = 0
         for p in provs:
+            if _q and _q not in (str(p.get("name") or "") + " " + str(p.get("id") or "")).lower():
+                continue
+            _shown += 1
             pid = p.get("id", "")
             mine = _accs_of(pid)
             row = QFrame()
             row.setStyleSheet("QFrame{border-bottom:1px solid %s;}" % zn_card_border())
-            # كل الصفوف بنفس الارتفاع: اسم طويل بسطرين مايطلّعش صف أطول من اللي جنبه
-            row.setFixedHeight(56)
+            # كل الصفوف بنفس الارتفاع، وطويل بسطرين لسه جواه: 64 بتسيب سطرين
+            # كاملين من غير ما الاسم يطلع بره الصف أو يتراكب مع اللي تحته
+            row.setFixedHeight(56 if compact else 64)
             rl = QHBoxLayout(row)
             rl.setContentsMargins(0, 6, 0, 6)
             rl.setSpacing(8)
             nm = QHBoxLayout()
             nm.setSpacing(8)
             nm.addWidget(provider_dot(pid, p.get("name") or pid))
-            name = QLabel(provider_name(p.get("name") or pid))
+            _nm = provider_name(p.get("name") or pid)
+            if len(_nm) > 34:
+                _nm = _nm[:33].rstrip() + "…"
+            name = QLabel(_nm)
             name.setObjectName("projName")
             name.setWordWrap(True)
             name.setMinimumWidth(1)
+            # سطرين بالكتير جوه الصف: الاسم الطويل بيتقص عند حافة الصف
+            # بدل ما يتراكب مع الصف اللي تحته، والاسم الكامل في التلميح
+            name.setMaximumHeight(44 if not compact else 40)
+            name.setToolTip(provider_name(p.get("name") or pid))
             name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
             if compact:
                 ncol = QVBoxLayout()
@@ -3519,11 +3857,33 @@ class ModelsPage(QWidget):
             al2.addWidget(b)
             rl.addWidget(act)
             tl.addWidget(row)
+        if getattr(self, "_searchCount", None) is not None:
+            self._searchCount.setText(("%d من %d مزود" % (_shown, len(provs))) if _q else "")
         self._add_block(table, "providers")
 
         sec2 = QLabel("الحسابات")
         sec2.setObjectName("section")
         self._add_block(sec2, "accounts")
+        # 195: تشغيل/تعطيل مجموعة حسابات مرة واحدة
+        self._accChecks = {}
+        if accs:
+            bb = QFrame()
+            bb.setObjectName("card")
+            bbl = QHBoxLayout(bb)
+            bbl.setContentsMargins(18, 10, 18, 10)
+            bbl.setSpacing(8)
+            bt = QLabel("تشغيل أو تعطيل مجموعة")
+            bt.setObjectName("cardTitle")
+            bbl.addWidget(bt)
+            self._bulkCnt = QLabel("مفيش حساب متحدد")
+            self._bulkCnt.setObjectName("projMeta")
+            bbl.addWidget(self._bulkCnt, 1)
+            for _en, _lbl in ((True, "فعّل المختار"), (False, "وقّف المختار")):
+                _b = QPushButton(_lbl)
+                _b.setObjectName("ghostBtn")
+                _b.clicked.connect(lambda _=False, e=_en: self._bulk(e))
+                bbl.addWidget(_b)
+            self._add_block(bb, "accounts")
         if not accs:
             a = QLabel("لسه مفيش حسابات — ضيف مفتاح API تحت")
             a.setObjectName("emptyTitle")
@@ -3558,6 +3918,38 @@ class ModelsPage(QWidget):
                 cu.setObjectName("projMeta")
                 cl.addWidget(cu)
             aid = a.get("ID", a.get("id", ""))
+            _ck = QCheckBox()
+            _ck.setToolTip("اختار الحساب ده للتشغيل أو التعطيل الجماعي")
+            _ck.toggled.connect(self._upd_bulk_cnt)
+            cl.insertWidget(0, _ck)
+            if isinstance(getattr(self, "_accChecks", None), dict):
+                self._accChecks[aid] = _ck
+            # 179 + 180: لون ووسوم وملاحظة على الحساب، محفوظة في /api/accounts/meta
+            _meta = ((data.get("_meta") or {}).get(aid) or {})
+            _colors = data.get("_meta_colors") or {}
+            mrow = QHBoxLayout()
+            mrow.setSpacing(6)
+            cbox = QComboBox()
+            cbox.setMinimumWidth(120)
+            cbox.addItem("بدون لون", "")
+            for _cn, _ch in (_colors or {}).items():
+                cbox.addItem(_cn, _ch)
+            _cur = _meta.get("color") or ""
+            for _i in range(cbox.count()):
+                if cbox.itemData(_i) == _cur:
+                    cbox.setCurrentIndex(_i)
+            mrow.addWidget(cbox)
+            tagsIn = QLineEdit(", ".join(_meta.get("tags") or []))
+            tagsIn.setPlaceholderText("وسوم، مفصولة بفاصلة")
+            mrow.addWidget(tagsIn, 1)
+            noteIn = QLineEdit(_meta.get("note") or "")
+            noteIn.setPlaceholderText("ملاحظة على الحساب")
+            mrow.addWidget(noteIn, 1)
+            saveMeta = QPushButton("حفظ")
+            saveMeta.setObjectName("ghostBtn")
+            saveMeta.clicked.connect(lambda _=False, i=aid, t=tagsIn, n=noteIn, c=cbox: self._save_meta(i, t.text(), c.currentData(), n.text()))
+            mrow.addWidget(saveMeta)
+            cl.addLayout(mrow)
             togBtn = QPushButton("وقّفه" if a.get("Enabled", True) else "شغّله")
             togBtn.setObjectName("ghostBtn")
             togBtn.setToolTip("بتوقّف الحساب من غير ما تمسح مفتاحه، وتشغّله تاني في أي وقت")
@@ -3638,6 +4030,62 @@ class ModelsPage(QWidget):
                 pl2.setObjectName("projMeta")
                 ul.addWidget(pl2)
             self._add_block(ucard, "overview")
+
+        # 191: سجل الاستخدام — أعمدة لكل يوم من اللوج الحقيقي، مش أرقام مزوّقة
+        hist = data.get("_usage_hist") or {}
+        days = hist.get("days") or []
+        hcard = QFrame()
+        hcard.setObjectName("card")
+        hl = QVBoxLayout(hcard)
+        hl.setContentsMargins(18, 14, 18, 14)
+        hl.setSpacing(6)
+        hh = QLabel("سجل الاستخدام")
+        hh.setObjectName("cardTitle")
+        hl.addWidget(hh)
+        hs = QLabel("طلبات كل يوم من لوج البرنامج الحقيقي (آخر 14 يوم)")
+        hs.setObjectName("projMeta")
+        hs.setWordWrap(True)
+        hs.setMinimumWidth(1)
+        hl.addWidget(hs)
+        if days:
+            _mx = max([int(d.get("requests") or 0) for d in days] or [0]) or 1
+            for d in days[-14:]:
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                dl = QLabel(str(d.get("date") or ""))
+                dl.setObjectName("projMeta")
+                dl.setMinimumWidth(86)
+                row.addWidget(dl)
+                bar = QFrame()
+                bar.setFixedHeight(14)
+                bar.setStyleSheet("QFrame{background:#4a7dff;border-radius:3px;}")
+                bar.setFixedWidth(max(3, int(240 * (int(d.get("requests") or 0) / _mx))))
+                row.addWidget(bar)
+                row.addStretch(1)
+                cnt = QLabel("%d طلب · %d فشل · %d مللي" % (int(d.get("requests") or 0),
+                                                            int(d.get("failures") or 0),
+                                                            int(d.get("avg_ms") or 0)))
+                cnt.setObjectName("projMeta")
+                row.addWidget(cnt)
+                hl.addLayout(row)
+            weeks = hist.get("weeks") or []
+            if weeks:
+                wk = weeks[0]
+                wt = QLabel("الأسبوع %s: %d طلب في %d يوم" % (wk.get("week") or "", int(wk.get("requests") or 0), int(wk.get("days") or 0)))
+                wt.setObjectName("projMeta")
+                wt.setWordWrap(True)
+                wt.setMinimumWidth(1)
+                hl.addWidget(wt)
+            tot = QLabel("إجمالي آخر 14 يوم: %d طلب" % int(hist.get("total_requests") or 0))
+            tot.setObjectName("projMeta")
+            hl.addWidget(tot)
+        else:
+            he = QLabel(hist.get("hint") or "مفيش استخدام متسجل لسه. أول ما الموديل يشتغل الأرقام هتظهر هنا.")
+            he.setObjectName("projMeta")
+            he.setWordWrap(True)
+            he.setMinimumWidth(1)
+            hl.addWidget(he)
+        self._add_block(hcard, "overview")
 
         # active cooldowns with return times
         cds = (data.get("_cooldowns") or {}).get("items") or []
@@ -3836,7 +4284,23 @@ class ModelsPage(QWidget):
                 ids = [p.get("id", "") for p in self._prov_data]
                 if pid in ids and (self.provBox.currentData() or "") != pid:
                     self.provBox.setCurrentIndex(ids.index(pid))
-                return
+                break
+        # 105: شكل المفتاح من السيرفر، ومكتوب على الشاشة إنه تخمين مش تأكيد
+        lbl = getattr(self, "guessLbl", None)
+        if lbl is None:
+            return
+        if len(t) < 8:
+            lbl.setText("")
+            self._guessLast = ""
+            return
+        if t == getattr(self, "_guessLast", ""):
+            return
+        self._guessLast = t
+        r = api("/api/account/guess-provider", {"key": t}) or {}
+        if isinstance(r, dict) and r.get("guess"):
+            lbl.setText("شكل المفتاح بيقول: %s (تخمين، اتأكد من القايمة)" % (r.get("name") or r.get("provider") or ""))
+        else:
+            lbl.setText("شكل المفتاح مش بيقول مزود معروف — اختار المزود بنفسك")
 
     def _prov_changed(self, pid):
         prov = next((p for p in self._prov_data if p.get("id") == pid), {})
@@ -5561,6 +6025,64 @@ class SettingsPage(QWidget):
         scroll.setWidget(body)
         lay.addWidget(scroll, 1)
 
+        # 81: وضع الوصول — فولدرات المشروع (الافتراضي) / الجهاز كله / مخصص.
+        # كل مفتاح في البرنامج بيتفتح بيه ملف؛ الوضع ده هو اللي بيحدد إيه المسموح.
+        ac = QFrame()
+        ac.setObjectName("card")
+        acl = QVBoxLayout(ac)
+        acl.setContentsMargins(18, 14, 18, 14)
+        acl.setSpacing(8)
+        at = QLabel("وضع الوصول")
+        at.setObjectName("cardTitle")
+        acl.addWidget(at)
+        ad = QLabel("البرنامج بيشتغل على الملفات المسموح لها بس. الافتراضي فولدرات المشروع، وفولدرات البيانات والمفاتيح مقفولة في كل الأوضاع.")
+        ad.setObjectName("cellText")
+        ad.setWordWrap(True)
+        ad.setMinimumWidth(1)
+        acl.addWidget(ad)
+        self.accMode = QLabel("الوضع الحالي: —")
+        self.accMode.setObjectName("projMeta")
+        acl.addWidget(self.accMode)
+        arow = QHBoxLayout()
+        arow.setSpacing(8)
+        self.accBtns = {}
+        for _k, _lbl in (("projects", "فولدرات المشروع"), ("machine", "الجهاز كله"), ("custom", "مخصص")):
+            b = QPushButton(_lbl)
+            b.setObjectName("ghostBtn")
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=_k: self._set_access_mode(k))
+            arow.addWidget(b)
+            self.accBtns[_k] = b
+        arow.addStretch(1)
+        acl.addLayout(arow)
+        self.accRoots = QLabel("")
+        self.accRoots.setObjectName("projMeta")
+        self.accRoots.setWordWrap(True)
+        self.accRoots.setMinimumWidth(1)
+        acl.addWidget(self.accRoots)
+        prow = QHBoxLayout()
+        prow.setSpacing(8)
+        self.accPathIn = QLineEdit()
+        self.accPathIn.setPlaceholderText("مسار فولدر تسمح له (الوضع المخصص)")
+        prow.addWidget(self.accPathIn, 1)
+        _addp = QPushButton("ضيف")
+        _addp.setObjectName("ghostBtn")
+        _addp.clicked.connect(lambda: self._access_path("add"))
+        prow.addWidget(_addp)
+        _rmp = QPushButton("شيل")
+        _rmp.setObjectName("ghostBtn")
+        _rmp.clicked.connect(lambda: self._access_path("remove"))
+        prow.addWidget(_rmp)
+        acl.addLayout(prow)
+        self.accMsg = QLabel("")
+        self.accMsg.setObjectName("projMeta")
+        self.accMsg.setWordWrap(True)
+        self.accMsg.setMinimumWidth(1)
+        acl.addWidget(self.accMsg)
+        self.onAccessMode = None
+        self.onAccessPath = None
+        bl.insertWidget(0, ac)
+
         c1 = QFrame()
         c1.setObjectName("card")
         l1 = QVBoxLayout(c1)
@@ -5653,11 +6175,110 @@ class SettingsPage(QWidget):
         h3 = QLabel("الوصول والأمان")
         h3.setObjectName("cardTitle")
         l3.addWidget(h3)
-        d3 = QLabel("البرنامج بيسمع على جهازك بس (127.0.0.1). وضع «الجهاز كله» وتفضيلات الإشعارات لسه متبنوش.")
+        d3 = QLabel("البرنامج بيسمع على جهازك بس (127.0.0.1). وضع الوصول (فولدرات المشروع / الجهاز كله / مخصص) بيتظبط من الكارت اللي فوق، وملفات المفاتيح وبيانات البرنامج مقفولة في كل الأوضاع.")
         d3.setObjectName("projMeta")
         d3.setWordWrap(True)
         l3.addWidget(d3)
         bl.addWidget(c3)
+
+        # 196: webhook عند انتهاء الشغل — اختياري وفاضي افتراضيًا
+        c7 = QFrame()
+        c7.setObjectName("card")
+        l7 = QVBoxLayout(c7)
+        l7.setContentsMargins(18, 14, 18, 14)
+        l7.setSpacing(6)
+        h7 = QLabel("إشعار عند انتهاء الشغل (webhook)")
+        h7.setObjectName("cardTitle")
+        l7.addWidget(h7)
+        wrow = QHBoxLayout()
+        wrow.setSpacing(8)
+        self.hookIn = QLineEdit()
+        self.hookIn.setPlaceholderText("https://… (سيبه فاضي لو مش عايزه)")
+        self.hookIn.setLayoutDirection(Qt.LeftToRight)
+        wrow.addWidget(self.hookIn, 1)
+        self.hookBtn = QPushButton("احفظ")
+        self.hookBtn.setObjectName("ghostBtn")
+        self.hookBtn.clicked.connect(lambda: self.on_hook and self.on_hook(self.hookIn.text()))
+        wrow.addWidget(self.hookBtn)
+        l7.addLayout(wrow)
+        self.hookNote = QLabel("بيبعت POST بالمشروع والحدث والوقت لما الشغل يخلص. مفيش كود ولا مفاتيح بتتبعت.")
+        self.hookNote.setObjectName("projMeta")
+        self.hookNote.setWordWrap(True)
+        self.hookNote.setMinimumWidth(1)
+        l7.addWidget(self.hookNote)
+        bl.addWidget(c7)
+        self.on_hook = None
+
+        # 186: نسخة احتياطية على فلاشة
+        c8 = QFrame()
+        c8.setObjectName("card")
+        l8 = QVBoxLayout(c8)
+        l8.setContentsMargins(18, 14, 18, 14)
+        l8.setSpacing(6)
+        h8 = QLabel("نسخة احتياطية على فلاشة")
+        h8.setObjectName("cardTitle")
+        l8.addWidget(h8)
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        self.driveIn = QLineEdit()
+        self.driveIn.setPlaceholderText("مسار الفلاشة، مثلاً /media/usb")
+        self.driveIn.setLayoutDirection(Qt.LeftToRight)
+        brow.addWidget(self.driveIn, 1)
+        self.driveBtn = QPushButton("اعمل نسخة")
+        self.driveBtn.setObjectName("ghostBtn")
+        self.driveBtn.clicked.connect(lambda: self.on_backup and self.on_backup(self.driveIn.text()))
+        brow.addWidget(self.driveBtn)
+        l8.addLayout(brow)
+        self.driveNote = QLabel("بتاخد كل شجرة البرنامج في ملف واحد على المسار اللي تكتبه.")
+        self.driveNote.setObjectName("projMeta")
+        self.driveNote.setWordWrap(True)
+        self.driveNote.setMinimumWidth(1)
+        l8.addWidget(self.driveNote)
+        bl.addWidget(c8)
+        self.on_backup = None
+
+        # 150: وضع الشرح المبسّط — مقفول افتراضيًا، وبيأثر على ردود الشات بس
+        c6 = QFrame()
+        c6.setObjectName("card")
+        l6 = QVBoxLayout(c6)
+        l6.setContentsMargins(18, 14, 18, 14)
+        l6.setSpacing(6)
+        h6 = QLabel("وضع الشرح المبسّط")
+        h6.setObjectName("cardTitle")
+        l6.addWidget(h6)
+        self.simpleChk = QCheckBox("اشرح بعامية مصرية بسيطة: جمل قصيرة، والمصطلح التقني يتشرح في سطر، وخطوة واحدة في الآخر")
+        self.simpleChk.setToolTip("بيأثر على ردود الشات بس. المواصفات والخطة والكود زي ما هما.")
+        self.simpleChk.toggled.connect(lambda on: self.on_simple and self.on_simple(bool(on)))
+        l6.addWidget(self.simpleChk)
+        self.simpleNote = QLabel("")
+        self.simpleNote.setObjectName("projMeta")
+        self.simpleNote.setWordWrap(True)
+        self.simpleNote.setMinimumWidth(1)
+        l6.addWidget(self.simpleNote)
+        bl.addWidget(c6)
+        self.on_simple = None
+
+        # 149: مفتاح التحسين وقت الفراغ — مقفول افتراضيًا، والتفاصيل في «التشغيل».
+        c9 = QFrame()
+        c9.setObjectName("card")
+        l9 = QVBoxLayout(c9)
+        l9.setContentsMargins(18, 14, 18, 14)
+        l9.setSpacing(6)
+        h9 = QLabel("التحسين وقت الفراغ")
+        h9.setObjectName("cardTitle")
+        l9.addWidget(h9)
+        self.idleSetChk = QCheckBox("بيقترح تحسينات في وقت الفراغ، وكل دفعة محتاجة موافقتك")
+        self.idleSetChk.setToolTip("مقفول افتراضيًا. الاقتراحات والفرق والموافقة والتراجع في صفحة «التشغيل».")
+        self.idleSetChk.toggled.connect(lambda on: self.on_idle_switch and self.on_idle_switch(bool(on)))
+        l9.addWidget(self.idleSetChk)
+        self.idleSetNote = QLabel("مقفول افتراضيًا: مفيش اقتراحات ولا تطبيق دلوقتي. "
+                                  "المشاريع المسموحة والميزانية اليومية في صفحة «التشغيل» › وقت الفراغ.")
+        self.idleSetNote.setObjectName("projMeta")
+        self.idleSetNote.setWordWrap(True)
+        self.idleSetNote.setMinimumWidth(1)
+        l9.addWidget(self.idleSetNote)
+        bl.addWidget(c9)
+        self.on_idle_switch = None
 
         c5 = QFrame()
         c5.setObjectName("card")
@@ -5718,6 +6339,70 @@ class SettingsPage(QWidget):
         if getattr(sys, "frozen", False):
             self.rbBtn.hide()
         self.lxBtn.clicked.connect(lambda: self.on_linux_install and self.on_linux_install())
+
+    def _set_access_mode(self, mode):
+        if self.onAccessMode:
+            self.onAccessMode(mode)
+
+    def _access_path(self, action):
+        if self.onAccessPath:
+            self.onAccessPath(action, self.accPathIn.text().strip())
+
+    def render_idle_switch(self, on):
+        """149: حالة المفتاح من السيرفر، من غير ما نبعث حدث تغيير.
+
+        النص بيتغيّر مع الحالة: «مقفول» على مفتاح شغّال كانت بتقول عكس اللي على الشاشة.
+        """
+        chk = getattr(self, "idleSetChk", None)
+        if chk is None:
+            return
+        chk.blockSignals(True)
+        chk.setChecked(bool(on))
+        chk.blockSignals(False)
+        note = getattr(self, "idleSetNote", None)
+        if note is not None:
+            if on:
+                note.setText("شغّال دلوقتي: بيقترح في وقت الفراغ، ومبيطبّقش أي ملف غير بعد موافقتك على الدفعة. "
+                             "المشاريع المسموحة والميزانية اليومية في صفحة «التشغيل» › وقت الفراغ.")
+            else:
+                note.setText("مقفول افتراضيًا: مفيش اقتراحات ولا تطبيق دلوقتي. "
+                             "المشاريع المسموحة والميزانية اليومية في صفحة «التشغيل» › وقت الفراغ.")
+
+    def render_hook(self, view):
+        """196: الرابط المحفوظ من السيرفر، والملاحظة بتاعته."""
+        view = view or {}
+        if getattr(self, "hookIn", None) is not None:
+            self.hookIn.setText(str(view.get("url") or ""))
+        if getattr(self, "hookNote", None) is not None and view.get("note"):
+            self.hookNote.setText(str(view.get("note")))
+
+    def render_simple(self, view):
+        """150: الحالة من السيرفر مش من الواجهة، عشان الشاشة متكدبش على حد."""
+        view = view or {}
+        chk = getattr(self, "simpleChk", None)
+        if chk is None:
+            return
+        on = bool(view.get("on"))
+        chk.blockSignals(True)
+        chk.setChecked(on)
+        chk.blockSignals(False)
+        self.simpleNote.setText(("شغال. " if on else "مقفول. ") + str(view.get("note") or ""))
+
+    def render_access(self, view):
+        """حالة وضع الوصول زي ما السيرفر شايفها، مش تخمين من الواجهة."""
+        view = view or {}
+        mode = view.get("mode") or "projects"
+        names = {"projects": "فولدرات المشروع", "machine": "الجهاز كله", "custom": "مخصص"}
+        self.accMode.setText("الوضع الحالي: " + names.get(mode, mode))
+        for k, b in self.accBtns.items():
+            b.setChecked(k == mode)
+        roots = view.get("roots") or []
+        if roots:
+            self.accRoots.setText("المسموح: " + " · ".join(str(x) for x in roots))
+        elif mode == "machine":
+            self.accRoots.setText("المسموح: كل ملفات الجهاز، ما عدا فولدرات بيانات البرنامج والمفاتيح")
+        else:
+            self.accRoots.setText("المسموح: فولدرات المشروع بس")
 
     def render(self, upd, linux, settings=None):
         self.linuxCard.setVisible(sys.platform.startswith("linux"))
@@ -5914,6 +6599,91 @@ class OpsPage(QWidget):
         self.viewCard.hide()
         lay.addWidget(self.viewCard)
 
+        # 149: قسم «وقت الفراغ» — مقفول افتراضيًا، اقتراح + فرق + موافقة لكل دفعة + تراجع.
+        # الكارت بيتبني مرة واحدة وبيتحرك لآخر القايمة مع كل رسم: القايمة بتتفضى
+        # مع كل تحديث (كل 4 ثواني)، ولو الكارت كان جواها كان اختيار المستخدم
+        # في الدفعات بيتمسح وهو بيراجع الفرق.
+        self.idleCard = QFrame()
+        self.idleCard.setObjectName("card")
+        il = QVBoxLayout(self.idleCard)
+        il.setContentsMargins(18, 14, 18, 14)
+        il.setSpacing(6)
+        iht = QLabel("وقت الفراغ")
+        iht.setObjectName("cardTitle")
+        il.addWidget(iht)
+        idn = QLabel("بيقترح بس، ومبيطبّقش حاجة من غير موافقتك على كل دفعة. "
+                     "بيشتغل جوه فولدرات المشاريع اللي تسميها بس، ومش بيلمس البرنامج نفسه.")
+        idn.setObjectName("projMeta")
+        idn.setWordWrap(True)
+        idn.setMinimumWidth(1)
+        il.addWidget(idn)
+        self.idleOn = QCheckBox("مفعّل")
+        self.idleOn.setToolTip("لما يتقفل، مفيش اقتراحات ولا تطبيق، حتى لو فيه دفعات مستنية")
+        il.addWidget(self.idleOn)
+        ipr = QHBoxLayout()
+        ipr.setSpacing(8)
+        ipl = QLabel("المشاريع المسموحة:")
+        ipl.setObjectName("projMeta")
+        self.idleProjects = QLineEdit()
+        self.idleProjects.setPlaceholderText("اسم المشروع، ومشروع تاني بفاصلة")
+        self.idleProjects.setToolTip("الاقتراحات بتشتغل جوه فولدرات المشاريع دي بس")
+        ipr.addWidget(ipl)
+        ipr.addWidget(self.idleProjects, 1)
+        il.addLayout(ipr)
+        itm = QHBoxLayout()
+        itm.setSpacing(8)
+        ia = QLabel("بعد")
+        ia.setObjectName("projMeta")
+        self.idleMin = QSpinBox()
+        self.idleMin.setRange(5, 600)
+        self.idleMin.setSuffix(" دقيقة فراغ")
+        ib = QLabel("ميزانية")
+        ib.setObjectName("projMeta")
+        self.idleBud = QSpinBox()
+        self.idleBud.setRange(1, 10)
+        self.idleBud.setSuffix(" طلب في اليوم")
+        self.idleLeft = QLabel("")
+        self.idleLeft.setObjectName("projMeta")
+        itm.addWidget(ia)
+        itm.addWidget(self.idleMin)
+        itm.addWidget(ib)
+        itm.addWidget(self.idleBud)
+        itm.addWidget(self.idleLeft, 1)
+        il.addLayout(itm)
+        irow = QHBoxLayout()
+        irow.setSpacing(8)
+        self.idleSaveBtn = QPushButton("احفظ")
+        self.idleSaveBtn.setObjectName("ghostBtn")
+        self.idleSaveBtn.clicked.connect(lambda: self.on_idle_save and self.on_idle_save(
+            self.idleOn.isChecked(),
+            [x.strip() for x in self.idleProjects.text().split(",") if x.strip()],
+            int(self.idleMin.value()), int(self.idleBud.value())))
+        self.idleProposeBtn = QPushButton("اقترح دلوقتي للمشروع الحالي")
+        self.idleProposeBtn.setObjectName("ghostBtn")
+        self.idleProposeBtn.setToolTip("طلب موديل واحد بيتخصم من ميزانية اليوم")
+        self.idleProposeBtn.clicked.connect(lambda: self.on_idle_propose and self.on_idle_propose())
+        irow.addWidget(self.idleSaveBtn)
+        irow.addWidget(self.idleProposeBtn)
+        self.idleMsg = QLabel("")
+        self.idleMsg.setObjectName("projMeta")
+        self.idleMsg.setWordWrap(True)
+        self.idleMsg.setMinimumWidth(1)
+        irow.addWidget(self.idleMsg, 1)
+        il.addLayout(irow)
+        self.idleList = QVBoxLayout()
+        self.idleList.setSpacing(6)
+        il.addLayout(self.idleList)
+        self._idleCfgSig = None
+        self._idleBatchSig = None
+        self._idleChecked = {}
+        self._idleChecks = {}
+        self.on_idle_save = None
+        self.on_idle_propose = None
+        self.on_idle_do = None
+        # الكارت بيبدأ في القايمة من أول لحظة: الصفحة بتتعرض قبل أول تحديث،
+        # ومن غير كده كان بيبان ناقص لغاية ما السيرفر يرد.
+        self.listLay.insertWidget(max(0, self.listLay.count() - 1), self.idleCard)
+
         self.on_run = None
         self.on_project = None
         self.on_review = None
@@ -5963,6 +6733,9 @@ class OpsPage(QWidget):
             self.stateLbl.setText(" · ".join(parts))
         self.prog.setValue(int(100 * acc / tot) if tot else 0)
 
+        # 149: كارت وقت الفراغ بيتشال قبل التنضيف ويرجع في الآخر، عشان مايتمسحش
+        # هو ولا اختيارات المستخدم في الدفعات مع كل تحديث.
+        self.listLay.removeWidget(self.idleCard)
         while self.listLay.count() > 1:
             it = self.listLay.takeAt(0)
             if it.widget():
@@ -6315,6 +7088,187 @@ class OpsPage(QWidget):
                 w.setObjectName("projMeta")
                 ol.addWidget(w)
         self.listLay.insertWidget(2, oc)
+        self.listLay.insertWidget(max(0, self.listLay.count() - 1), self.idleCard)
+        self.idleCard.show()
+
+    IDLE_ST = {"pending": "مستنية موافقتك", "applied": "اتطبّقت", "rejected": "مرفوضة",
+               "stale": "بايتة (الملف اتغيّر)", "undone": "اتشالت"}
+
+    def render_idle(self, cfg_resp, batches_resp, force=False):
+        """149: إعدادات وقت الفراغ والدفعات من السيرفر.
+
+        الخانات بتتغير بس لما اللي في السيرفر يتغير (أو بعد حفظ/رفض بforce)،
+        عشان كتابة المستخدم ماتتمسحش وهي بيكتب.
+        """
+        cfg_resp = cfg_resp if isinstance(cfg_resp, dict) else {}
+        cf = cfg_resp.get("config") if isinstance(cfg_resp.get("config"), dict) else None
+        if cf is None and cfg_resp.get("enabled") is not None:
+            cf = cfg_resp
+        if cf is None:
+            if not self.idleMsg.text():
+                self.idleMsg.setText("مقدرتش أجيب إعدادات وقت الفراغ")
+        else:
+            try:
+                sig = (bool(cf.get("enabled")), tuple(cf.get("projects") or []),
+                       int(cf.get("idle_minutes") or 0), int(cf.get("daily_budget") or 0))
+            except Exception:
+                sig = None
+            if sig is not None and (force or sig != self._idleCfgSig):
+                self._idleCfgSig = sig
+                self.idleOn.setChecked(sig[0])
+                self.idleProjects.setText(", ".join(str(x) for x in sig[1]))
+                self.idleMin.setValue(max(5, sig[2] or 15))
+                self.idleBud.setValue(min(10, max(1, sig[3] or 2)))
+            left = cfg_resp.get("budget_left")
+            if left is not None:
+                self.idleLeft.setText("المتبقي النهارده: %s طلب" % left)
+        bs = batches_resp if isinstance(batches_resp, dict) else {}
+        lst = [b for b in (bs.get("batches") or []) if isinstance(b, dict)]
+        # الأحدث الأول: ملف الدفعات مش مضمون إنه مرتب
+        lst.sort(key=lambda b: str(b.get("created") or ""))
+        try:
+            sig2 = json.dumps([[b.get("id"), b.get("status"), b.get("applied"),
+                                [[k.get("path"), k.get("added"), k.get("removed"), k.get("diff")]
+                                 for k in (b.get("changes") or []) if isinstance(k, dict)]]
+                               for b in lst[-5:]], ensure_ascii=False, default=str)
+        except Exception:
+            sig2 = None
+        if sig2 is None or sig2 != self._idleBatchSig:
+            self._idleBatchSig = sig2
+            self._idle_rebuild(lst)
+
+    def _idle_clear(self):
+        while self.idleList.count():
+            it = self.idleList.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+                continue
+            sub = it.layout()
+            if sub is not None:
+                while sub.count():
+                    s2 = sub.takeAt(0)
+                    if s2.widget() is not None:
+                        s2.widget().hide()
+                        s2.widget().setParent(None)
+                        s2.widget().deleteLater()
+
+    def _idle_rebuild(self, batches):
+        self._idle_clear()
+        self._idleChecks = {}
+        if not batches:
+            e = QLabel("مفيش دفعات لسه. «اقترح دلوقتي» بيجيب أول اقتراح، ومفيش أي ملف بيتغيّر قبل موافقتك.")
+            e.setObjectName("emptyTitle")
+            e.setWordWrap(True)
+            e.setMinimumWidth(1)
+            self.idleList.addWidget(e)
+            return
+        for b in list(batches)[-5:][::-1]:
+            bid = str(b.get("id") or "")
+            st = str(b.get("status") or "")
+            box = QFrame()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 6, 0, 0)
+            bl.setSpacing(4)
+            head = QHBoxLayout()
+            head.setSpacing(6)
+            hn = QLabel(str(b.get("project") or ""))
+            hn.setObjectName("projName")
+            head.addWidget(hn)
+            head.addWidget(Pill(self.IDLE_ST.get(st, "حالة غير معروفة"),
+                                "ok" if st == "applied" else ("warn" if st == "pending" else "mut")))
+            head.addStretch(1)
+            if b.get("created"):
+                # التاريخ والوقت في سطر لوحده باتجاه LTR، عشان مايتلخبطوش مع العربي
+                cr = QLabel(str(b.get("created")))
+                cr.setObjectName("projMeta")
+                cr.setLayoutDirection(Qt.LeftToRight)
+                head.addWidget(cr)
+            bl.addLayout(head)
+            if b.get("report"):
+                rp = QLabel(str(b.get("report")))
+                rp.setObjectName("projMeta")
+                rp.setWordWrap(True)
+                rp.setMinimumWidth(1)
+                bl.addWidget(rp)
+            if st == "pending":
+                checks = []
+                for k in (b.get("changes") or []):
+                    if not isinstance(k, dict):
+                        continue
+                    path = str(k.get("path") or "")
+                    ckb = QCheckBox(path)
+                    ckb.setLayoutDirection(Qt.LeftToRight)
+                    ckb.setToolTip("شيل العلامة لو الملف ده مش عايزه يتغيّر")
+                    key = (bid, path)
+                    ckb.setChecked(bool(self._idleChecked.get(key, True)))
+                    ckb.toggled.connect(lambda on, kk=key: self._idleChecked.__setitem__(kk, bool(on)))
+                    bl.addWidget(ckb)
+                    meta = QLabel("+" + str(k.get("added", 0)) + " -" + str(k.get("removed", 0)) +
+                                  (" · " + str(k.get("reason")) if k.get("reason") else ""))
+                    meta.setObjectName("projMeta")
+                    meta.setWordWrap(True)
+                    meta.setMinimumWidth(1)
+                    bl.addWidget(meta)
+                    dv = QTextEdit()
+                    dv.setReadOnly(True)
+                    dv.setLayoutDirection(Qt.LeftToRight)
+                    dv.setPlainText(str(k.get("diff") or ""))
+                    # اتجاه الفقرة LTR بالثابت: من غير كده سطور الفرق اللي فيها
+                    # عربي بتتقلب، وعلامة + أو - بتقف في آخر السطر بدل أوله
+                    _opt = dv.document().defaultTextOption()
+                    _opt.setTextDirection(Qt.LeftToRight)
+                    _opt.setAlignment(Qt.AlignLeft)
+                    dv.document().setDefaultTextOption(_opt)
+                    dv.setMinimumHeight(70)
+                    dv.setMaximumHeight(150)
+                    f = QFont("monospace")
+                    f.setStyleHint(QFont.Monospace)
+                    f.setPointSize(max(8, self.font().pointSize() - 1))
+                    dv.setFont(f)
+                    bl.addWidget(dv)
+                    checks.append(ckb)
+                self._idleChecks[bid] = checks
+                row = QHBoxLayout()
+                row.setSpacing(8)
+                okb = QPushButton("وافق على المحدد")
+                okb.setObjectName("primaryBtn")
+                okb.clicked.connect(lambda _=False, b2=bid: self._idle_act(b2, "approve"))
+                no = QPushButton("ارفض الدفعة")
+                no.setObjectName("ghostBtn")
+                no.clicked.connect(lambda _=False, b2=bid: self._idle_act(b2, "reject"))
+                row.addWidget(okb)
+                row.addWidget(no)
+                row.addStretch(1)
+                bl.addLayout(row)
+            elif st == "applied":
+                ap = QLabel("اتطبّق على الملفات دي:")
+                ap.setObjectName("okText")
+                bl.addWidget(ap)
+                ap2 = QLabel(", ".join(str(x) for x in (b.get("applied") or [])))
+                ap2.setObjectName("okText")
+                ap2.setWordWrap(True)
+                ap2.setMinimumWidth(1)
+                ap2.setLayoutDirection(Qt.LeftToRight)
+                bl.addWidget(ap2)
+                r2 = QHBoxLayout()
+                un = QPushButton("ارجع عنها")
+                un.setObjectName("ghostBtn")
+                un.clicked.connect(lambda _=False, b2=bid: self._idle_act(b2, "undo"))
+                r2.addWidget(un)
+                r2.addStretch(1)
+                bl.addLayout(r2)
+            self.idleList.addWidget(box)
+
+    def _idle_act(self, bid, act):
+        paths = [c.text() for c in (self._idleChecks.get(bid) or []) if c.isChecked()]
+        if act == "approve" and not paths:
+            self.idleMsg.setText("اختار ملف واحد على الأقل من الدفعة.")
+            return
+        if self.on_idle_do:
+            self.on_idle_do(bid, act, paths)
 
     def show_file(self, path, text, ok=True):
         self.viewTitle.setText(path if ok else "خطأ")
@@ -7142,12 +8096,29 @@ class MainWindow(QMainWindow):
         self.models.on_discover = self.discover_free
         self.models.on_check_all = self.check_all_accounts
         self.models.on_delete = self.account_delete
+        self.sett.onAccessMode = self.access_set_mode
+        self.sett.onAccessPath = self.access_set_path
         self.models.on_toggle = self.account_toggle
+        self.models.on_refresh = lambda: self.refresh(sync=True)
         self.models.on_rotate = self.provider_rotate
 
         self.current_project = None
         self.home.on_open = self.open_project
         self.home.on_create = self.create_project
+        self.sett.on_simple = self.simple_mode
+        self.sett.on_hook = self.webhook_save
+        self.sett.on_backup = self.backup_drive
+        self.sett.on_idle_switch = self.idle_switch
+        self.ops.on_idle_save = self.idle_save
+        self.ops.on_idle_propose = self.idle_propose
+        self.ops.on_idle_do = self.idle_do
+        self.chat.on_speak = self.chat_speak
+        self.chat.on_branch = self.chat_branch
+        self.plan.on_retry = self.plan_retry
+        self.home.on_import = self.home_import
+        self.home.on_clone = self.home_clone
+        self.home.on_compare = self.home_compare
+        self.home.on_ideas = self.home_ideas
         self.chat.on_send = self.send_msg
         self.chat.on_rate = self.send_feedback
         self.ops.on_review = self.project_review
@@ -7212,6 +8183,9 @@ class MainWindow(QMainWindow):
         # 173: سؤال سريع من أي صفحة. الاختصار ده شغال جوه البرنامج كله (ApplicationShortcut)
         # وبيرفع النافذة ويفتح المحادثة ويركّز على صندوق الكتابة. النظام العام
         # (وانت في برنامج تاني) محتاج تسجيل hotkey مع ويندوز، وده مش مبني لسه.
+        # 169: لوحة أوامر على Ctrl+K من أي صفحة
+        self.palSc = QShortcut(QKeySequence("Ctrl+K"), self)
+        self.palSc.activated.connect(self.open_palette)
         self.quickSc = QShortcut(QKeySequence("Ctrl+J"), self)
         self.quickSc.setContext(Qt.ApplicationShortcut)
         self.quickSc.activated.connect(self.quick_ask)
@@ -7320,7 +8294,16 @@ class MainWindow(QMainWindow):
             if pg is not None and sc is not None and getattr(wrap, "sections", None):
                 for _t, _w in wrap.sections.items():
                     if _w is pg:
-                        sc.ensureWidgetVisible(_w, 0, 12)
+                        # صفحة كاملة جواها سكرول خاص بيها (زي الإعدادات): بنحط أولها
+                        # على أول الشاشة، مش ensureWidgetVisible اللي بيقص أول كارت
+                        _own = _w.findChildren(QScrollArea)
+                        if _own:
+                            for _sa in _own:
+                                _sa.verticalScrollBar().setValue(0)
+                            sc.verticalScrollBar().setValue(
+                                _w.mapTo(sc.widget(), QPoint(0, 0)).y())
+                        else:
+                            sc.ensureWidgetVisible(_w, 0, 12)
                         break
         except Exception:
             pass
@@ -7635,10 +8618,509 @@ class MainWindow(QMainWindow):
                 lbl.setMinimumWidth(1)
                 lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
 
+    def access_set_mode(self, mode):
+        """81: تغيير وضع الوصول. «الجهاز كله» بيسأل الأول، والسيرفر بيرفض من غير تأكيد."""
+        r = api("/api/access/mode", {"mode": mode})
+        if r is None and (LAST_ERROR or {}).get("status") == 409:
+            why = (LAST_ERROR or {}).get("text") or "الجهاز كله بيفتح ملفات بره فولدرات المشروع."
+            ok = QMessageBox.question(self, "فتح الجهاز كله",
+                                      why + "\n\nمتأكد إنك عايز تفتح كل ملفات الجهاز للبرنامج؟",
+                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ok == QMessageBox.Yes:
+                r = api("/api/access/mode", {"mode": mode, "confirm_whole_machine": True})
+        if r is None:
+            self.sett.accMsg.setText("مقدرتش أغيّر الوضع: " + api_fail_text("/api/access/mode"))
+        else:
+            self.sett.accMsg.setText("الوضع اتغيّر.")
+        self.sett.render_access(api("/api/access") or {})
+        self.sett.render_simple(api("/api/simple-mode") or {})
+        self.sett.render_hook(api("/api/webhook/done") or {})
+
+    def access_set_path(self, action, path):
+        """81: ضيف/شيل فولدر في الوضع المخصص."""
+        if not path:
+            self.sett.accMsg.setText("اكتب مسار فولدر الأول.")
+            return
+        r = api("/api/access/paths", {"action": action, "path": path})
+        if r is None:
+            self.sett.accMsg.setText("مقدرتش أعدّل القايمة: " + api_fail_text("/api/access/paths"))
+        else:
+            self.sett.accMsg.setText("القايمة اتعدّلت.")
+        self.sett.render_access(api("/api/access") or {})
+
+    def _remember_project(self, name):
+        """198: آخر مشروع — البرنامج بيفتح عليه تاني."""
+        if name:
+            api("/api/lastproject", {"project": name})
+
+    def _restore_geom(self):
+        """194: حجم ومكان النافذة من uiprefs، وأي مقاس بره الشاشة بيترجع للافتراضي."""
+        p = api("/api/uiprefs") or {}
+        win = p.get("window") if isinstance(p.get("window"), dict) else p
+        try:
+            w, h = int(win.get("w") or win.get("win_w") or 0), int(win.get("h") or win.get("win_h") or 0)
+            x, y = int(win.get("x") or win.get("win_x") or 0), int(win.get("y") or win.get("win_y") or 0)
+        except Exception:
+            return
+        if w < 860 or h < 560:
+            return
+        scr = self.screen() or QApplication.primaryScreen()
+        av = scr.availableGeometry() if scr is not None else None
+        if av is not None:
+            w, h = min(w, av.width()), min(h, av.height())
+            x = min(max(x, av.x()), av.x() + max(0, av.width() - w))
+            y = min(max(y, av.y()), av.y() + max(0, av.height() - h))
+        self.resize(w, h)
+        self.move(x, y)
+
+    def _save_geom(self):
+        g = self.geometry()
+        api("/api/uiprefs", {"win_w": int(g.width()), "win_h": int(g.height()),
+                             "win_x": int(g.x()), "win_y": int(g.y())})
+
+    def showEvent(self, e):
+        # 194: أول عرض بياخد المقاس المحفوظ (لو موجود)
+        if not getattr(self, "_geomRestored", False):
+            self._geomRestored = True
+            try:
+                self._restore_geom()
+            except Exception:
+                pass
+        super().showEvent(e)
+
+    def closeEvent(self, e):
+        # 194: المقاس بيتحفظ عند القفل، والبرنامج بيقراه تاني أول ما يفتح
+        try:
+            self._save_geom()
+        except Exception:
+            pass
+        super().closeEvent(e)
+
     def open_project(self, name):
         self.current_project = name
+        self._remember_project(name)
         self.goto("chat")
         self.refresh()
+
+    def palette_items(self):
+        """169: كل عنصر هنا بيعمل حاجة فعلًا — تنقل لصفحة أو يفتح اللي بيتعمل."""
+        items = []
+        for key, label in NAV_FLAT:
+            items.append((label, (lambda k=key: self.goto(k))))
+        # الصفحات اللي جوه الأقسام (الموديلات، الخطة، المواصفات…) — قسم/صفحة
+        for _k, _title, _secs in NAV_SECTIONS:
+            for _sk, _sl, _sd in _secs:
+                if _sk in getattr(self, "pages", {}):
+                    items.append(("%s — %s" % (_title, _sl), (lambda k=_sk: self.goto(k))))
+        items += [
+            ("مشروع جديد", self.create_project),
+            ("استورد فولدر كمشروع", self.home_import),
+            ("قارن مشروعين", self.home_compare),
+            ("اقترح أفكار مشاريع", self.home_ideas),
+            ("وضع الوصول", lambda: self.goto("sett")),
+            ("افحص الموديلات", lambda: self.goto("models")),
+        ]
+        return items
+
+    def open_palette(self):
+        """169: لوحة أوامر — بحث في الصفحات والأوامر، والاختصارات من /api/d/shortcuts."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("أوامر سريعة")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(8)
+        search = QLineEdit()
+        search.setPlaceholderText("اكتب اسم صفحة أو أمر…")
+        lay.addWidget(search)
+        lst = QListWidget()
+        lst.setMinimumHeight(240)
+        lay.addWidget(lst)
+        items = self.palette_items()
+
+        def fill(q=""):
+            lst.clear()
+            q = (q or "").strip().lower()
+            for label, fn in items:
+                if q and q not in label.lower():
+                    continue
+                it = QListWidgetItem(label)
+                it.setData(Qt.UserRole, items.index((label, fn)))
+                lst.addItem(it)
+            if lst.count():
+                lst.setCurrentRow(0)
+
+        fill()
+        search.textChanged.connect(fill)
+        # الاختصارات المعرّفة من السيرفر، مع أي تعارض بيقول عليه
+        sc = api("/api/d/shortcuts") or {}
+        rows = sc.get("shortcuts") or []
+        if rows:
+            hint = " · ".join("%s: %s" % (r.get("keys"), r.get("desc")) for r in rows[:7])
+            conf = sc.get("conflicts") or []
+            if conf:
+                hint += "  |  تعارض: " + "؛ ".join(conf)
+            hl = QLabel(hint)
+            hl.setObjectName("projMeta")
+            hl.setWordWrap(True)
+            hl.setMinimumWidth(1)
+            lay.addWidget(hl)
+
+        def run(idx=None):
+            row = lst.currentRow() if idx is None else idx
+            if row < 0 or row >= lst.count():
+                return
+            label = lst.item(row).text()
+            fn = dict(items).get(label)
+            dlg.accept()
+            if callable(fn):
+                fn()
+
+        lst.itemActivated.connect(lambda it: run(lst.row(it)))
+        search.returnPressed.connect(lambda: run())
+        dlg.resize(520, 420)
+        search.setFocus()
+        dlg.exec()
+
+    def webhook_save(self, url):
+        """196: حفظ رابط الإشعار، والنتيجة من السيرفر."""
+        r = api("/api/webhook/done", {"url": (url or "").strip()})
+        if isinstance(r, dict) and r.get("ok"):
+            self.sett.render_hook(r)
+        else:
+            self.sett.hookNote.setText("آخر محاولة اترفضت: " + ((LAST_ERROR or {}).get("text") or "") +
+                                       " — الرابط المحفوظ زي ما هو.")
+            # الخانة ترجع للقيمة المحفوظة فعلًا، عشان ماتبانش كأنها اتحفظت
+            self.sett.render_hook(api("/api/webhook/done") or {})
+
+    def backup_drive(self, path):
+        """186: نسخة كاملة على مسار الفلاشة اللي المستخدم كتبه."""
+        path = (path or "").strip()
+        if not path:
+            self.sett.driveNote.setText("اكتب مسار الفلاشة الأول")
+            return
+        self.sett.driveNote.setText("بيعمل النسخة…")
+        r = api("/api/backup/drive", {"path": path})
+        if isinstance(r, dict) and r.get("ok"):
+            # الوصف من اللي حصل فعلًا: المسار اللي اتكتب، مش كلمة «فلاشة» على أي مسار
+            self.sett.driveNote.setText("النسخة اتحفظت في: %s (%s ملف)" % (r.get("file") or path, r.get("files")))
+        else:
+            self.sett.driveNote.setText((LAST_ERROR or {}).get("text") or "النسخة مافيش نجحت")
+
+    def idle_save(self, on, projects, minutes, budget):
+        """149: حفظ إعدادات وقت الفراغ، والخانات بترجع للي السيرفر قاله فعلًا."""
+        r = api("/api/idle/config", {"enabled": bool(on), "projects": list(projects or []),
+                                     "idle_minutes": int(minutes), "daily_budget": int(budget)})
+        ok = isinstance(r, dict) and r.get("ok")
+        cur = api("/api/idle/config") or {}
+        self.ops.render_idle(cur, api("/api/idle/batches") or {}, force=True)
+        try:
+            self.sett.render_idle_switch(bool((cur.get("config") or {}).get("enabled")))
+        except Exception:
+            pass
+        if ok:
+            self.ops.idleMsg.setText("اتحفظ.")
+        else:
+            self.ops.idleMsg.setText("مقدرتش أحفظ: " + ((LAST_ERROR or {}).get("text") or "السيرفر مارضاش") +
+                                     ". الإعدادات اللي فوق هي المحفوظة زي ما هي.")
+
+    def idle_propose(self):
+        """149: طلب اقتراح واحد للمشروع الحالي، بيتخصم من ميزانية اليوم."""
+        p = self.current_project
+        if not p:
+            self.ops.idleMsg.setText("اختار مشروع الأول من فوق.")
+            return
+        self.ops.idleMsg.setText("بيراجع المشروع… طلب موديل واحد بيتخصم من ميزانية اليوم")
+        r = api("/api/idle/propose", {"project": p})
+        if isinstance(r, dict) and r.get("ok"):
+            self.ops.idleMsg.setText("الاقتراح جاهز. راجع الفرق تحت، ووافق على اللي توافق عليه بس.")
+        else:
+            self.ops.idleMsg.setText((LAST_ERROR or {}).get("text") or "مقدرتش أجيب اقتراح دلوقتي")
+        self.ops.render_idle(api("/api/idle/config") or {}, api("/api/idle/batches") or {}, force=True)
+
+    def idle_do(self, bid, act, paths):
+        """149: موافقة على الملفات المحددة، رفض الدفعة، أو تراجع عن التطبيق."""
+        ep = {"approve": "/api/idle/approve", "reject": "/api/idle/reject", "undo": "/api/idle/undo"}.get(act)
+        if not ep:
+            return
+        body = {"id": bid}
+        if act == "approve":
+            body["paths"] = list(paths or [])
+        r = api(ep, body)
+        if isinstance(r, dict) and r.get("ok"):
+            self.ops.idleMsg.setText({"approve": "اتطبّق على الملفات المحددة.",
+                                      "reject": "الدفعة اترفضت، ومفيش أي ملف اتغيّر.",
+                                      "undo": "رجعت عن التطبيق، والملفات رجعت زي ما كانت."}.get(act, "تمام"))
+        else:
+            self.ops.idleMsg.setText((LAST_ERROR or {}).get("text") or "ماحصلش")
+        self.ops.render_idle(api("/api/idle/config") or {}, api("/api/idle/batches") or {}, force=True)
+
+    def idle_switch(self, on):
+        """149: مفتاح الإعدادات، وبيحافظ على المشاريع والميزانية المحفوظة."""
+        cur = api("/api/idle/config") or {}
+        cf = cur.get("config") or {}
+        r = api("/api/idle/config", {"enabled": bool(on),
+                                     "projects": cf.get("projects") or [],
+                                     "idle_minutes": int(cf.get("idle_minutes") or 15),
+                                     "daily_budget": int(cf.get("daily_budget") or 2)})
+        cur2 = api("/api/idle/config") or {}
+        self.ops.render_idle(cur2, api("/api/idle/batches") or {}, force=True)
+        try:
+            self.sett.render_idle_switch(bool((cur2.get("config") or {}).get("enabled")))
+        except Exception:
+            pass
+        if isinstance(r, dict) and r.get("ok"):
+            self.sett.idleSetNote.setText("اتحفظ. التفاصيل والموافقة على الدفعات في صفحة «التشغيل».")
+        else:
+            self.sett.idleSetNote.setText("مقدرتش أحفظ: " + ((LAST_ERROR or {}).get("text") or "السيرفر مارضاش") +
+                                          "، والحالة زي ما هي.")
+
+    def simple_mode(self, on):
+        """150: تشغيل/قفل وضع الشرح المبسّط، والحالة بتتقرا من رد السيرفر."""
+        r = api("/api/simple-mode", {"on": bool(on)})
+        if isinstance(r, dict) and r.get("ok"):
+            self.sett.render_simple(r)
+        else:
+            self.sett.render_simple({"on": not on, "note": (LAST_ERROR or {}).get("text") or "مقدرتش أحفظ الاختيار"})
+
+    def chat_speak(self, text):
+        """144: الرد بيتقرا بصوت الجهاز من /api/tts. لو الجهاز مفيهوش صوت، بنقول الحقيقة."""
+        text = (text or "").strip()
+        if not text:
+            return
+        try:
+            _url = safe_url("http://127.0.0.1:" + str(PORT) + "/api/tts")
+            req = urllib.request.Request(_url, data=json.dumps({"text": text}).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                ctype = (resp.headers.get("Content-Type") or "")
+                body = resp.read()
+        except Exception as e:
+            self.chat.show_error("مقدرتش أجيب الصوت دلوقتي (%s)" % str(e)[:80])
+            return
+        if ctype.startswith("audio/") and body[:4] == b"RIFF" and len(body) > 44:
+            if not HAVE_AUDIO or QMediaPlayer is None:
+                self.chat.show_error("الصوت جاهز بس مشغل الصوت مش موجود في النسخة دي، فمش هقدر أشغله.")
+                return
+            path = os.path.join(tempfile.gettempdir(), "zaynox-tts.wav")
+            try:
+                with open(path, "wb") as f:
+                    f.write(body)
+            except Exception as e:
+                self.chat.show_error("مقدرتش أكتب ملف الصوت (%s)" % str(e)[:60])
+                return
+            try:
+                if getattr(self, "_player", None) is None:
+                    self._audio_out = QAudioOutput(self)
+                    self._player = QMediaPlayer(self)
+                    self._player.setAudioOutput(self._audio_out)
+                from PySide6.QtCore import QUrl
+                self._player.setSource(QUrl.fromLocalFile(path))
+                self._player.play()
+            except Exception as e:
+                self.chat.show_error("الصوت اتجاب بس التشغيل فشل (%s)" % str(e)[:60])
+            return
+        note = ""
+        try:
+            note = (json.loads(body.decode("utf-8")) or {}).get("note") or ""
+        except Exception:
+            note = ""
+        self.chat.show_error(note or "مفيش صوت متسطّب على الجهاز ده، فمش هقدر أقرا الرد بصوت.")
+
+    def chat_branch(self, mid):
+        """141: مشروع جديد من المحادثة لحد الرسالة دي. الرقم جاي من /api/chat/history."""
+        if not self.current_project:
+            self.chat.show_error("اختار مشروع الأول")
+            return
+        if not mid:
+            self.chat.show_error("الرسالة دي مش معاها رقم من السيرفر — حدّث الصفحة وجرب تاني")
+            return
+        name, ok = QInputDialog.getText(self, "فرّع المحادثة", "اسم المشروع الجديد:")
+        if not ok or not name.strip():
+            return
+        r = api("/api/chat/branch", {"from": self.current_project, "up_to": int(mid), "to": name.strip()})
+        if isinstance(r, dict) and r.get("ok"):
+            self._last_refresh_sig = None
+            self.refresh(sync=True)
+            self.chat.show_error(str(r.get("ok")), kind="info")
+        else:
+            self.chat.show_error((LAST_ERROR or {}).get("text") or "التفريع مافيش نجح")
+
+    def plan_retry(self, num):
+        """152: إعادة نقطة فاشلة بتوضيح من المالك — نفس مسار الويب."""
+        if not self.current_project:
+            return
+        note, ok = QInputDialog.getText(self, "حاول تاني بتوضيح", "إيه اللي كان ناقص أو غلط؟")
+        if not ok or not note.strip():
+            return
+        r = api("/api/plan/retry", {"project": self.current_project, "num": int(num or 0), "note": note.strip()})
+        if isinstance(r, dict) and r.get("ok"):
+            self.plan.msg.setText(str(r.get("ok")))
+            self._last_refresh_sig = None
+            self.refresh(sync=True)
+        else:
+            self.plan.msg.setText((LAST_ERROR or {}).get("text") or "الإعادة مافيش نجحت")
+
+    def home_import(self):
+        """158: استيراد فولدر موجود على الجهاز كمشروع. المسار والاسم من المستخدم."""
+        path, ok = QInputDialog.getText(self, "استورد فولدر", "مسار الفولدر على الجهاز:")
+        if not ok or not path.strip():
+            return
+        path = path.strip()
+        _def = os.path.basename(path.rstrip("/")) or "مشروع-مستورد"
+        name, ok2 = QInputDialog.getText(self, "استورد فولدر", "اسم المشروع الجديد:", text=_def)
+        if not ok2 or not name.strip():
+            return
+        name = name.strip()
+        r = api("/api/projects/import-folder", {"project": name, "path": path})
+        err = LAST_ERROR or {}
+        if int(err.get("status") or 0) == 409:
+            q = QMessageBox.question(self, "المشروع فيه ملفات",
+                                     "المشروع " + name + " فيه ملفات بالفعل. أكتب فوق اللي موجود؟")
+            if q != QMessageBox.Yes:
+                return
+            r = api("/api/projects/import-folder", {"project": name, "path": path, "overwrite": True})
+            err = LAST_ERROR or {}
+        if isinstance(r, dict) and r.get("ok"):
+            _m = str(r.get("ok"))
+            if r.get("skipped"):
+                _m += " — اتخطى %s ملف (مفاتيح أو مجلدات بناء)" % r.get("skipped")
+            self.home.msg.setText(_m)
+            self._last_refresh_sig = None
+            self.refresh(sync=True)
+        else:
+            _t = (err or {}).get("text") or ""
+            self.home.msg.setText(_t or ("الاستيراد مافيش نجح. لو الفولدر بره فولدرات المشروع، "
+                                         "اسمح له من «وضع الوصول» في الإعدادات وجرب تاني."))
+
+    def home_clone(self, name):
+        """181: نسخة كاملة من مشروع باسم تاني."""
+        if not name:
+            return
+        new, ok = QInputDialog.getText(self, "انسخ المشروع", "اسم النسخة:", text=name + "-نسخة")
+        if not ok or not new.strip():
+            return
+        new = new.strip()
+        r = api("/api/project/clone", {"from": name, "to": new})
+        if isinstance(r, dict) and r.get("ok") is not False and not (LAST_ERROR or {}).get("status"):
+            self.home.msg.setText("اتعملت نسخة: " + new)
+            self._last_refresh_sig = None
+            self.refresh(sync=True)
+        else:
+            _t = (LAST_ERROR or {}).get("text") or ""
+            self.home.msg.setText(_t or "النسخ مافيش نجح — جرّب اسم تاني، ولو المشروع شغال وقّفه الأول")
+
+    def home_compare(self):
+        """156: مقارنة أرقام مشروعين من /api/runs/compare."""
+        names = [p.get("name", "") for p in (getattr(self, "_projects_cache", None) or []) if p.get("name")]
+        if len(names) < 2:
+            self.home.msg.setText("محتاج مشروعين على الأقل علشان تقارن")
+            return
+        a, ok = QInputDialog.getItem(self, "قارن مشروعين", "المشروع الأول:", names, 0, False)
+        if not ok:
+            return
+        b, ok2 = QInputDialog.getItem(self, "قارن مشروعين", "المشروع التاني:", names, min(1, len(names) - 1), False)
+        if not ok2:
+            return
+        r = api("/api/runs/compare", {"project_a": a, "project_b": b}) or {}
+        d = r.get("diff") or {}
+        if not d:
+            self.home.msg.setText((LAST_ERROR or {}).get("text") or "المقارنة مافيش نجحت")
+            return
+        sa, sb = d.get("a") or {}, d.get("b") or {}
+        txt = (d.get("summary") or "") + "\n\n" + "\n".join([
+            "%s: %s/%s مهمة، %s حدث، %s فشل" % (sa.get("label") or a, sa.get("accepted", 0), sa.get("total", 0), sa.get("events", 0), sa.get("failures", 0)),
+            "%s: %s/%s مهمة، %s حدث، %s فشل" % (sb.get("label") or b, sb.get("accepted", 0), sb.get("total", 0), sb.get("events", 0), sb.get("failures", 0)),
+            "الفرق في المهام المقبولة: %+d، وفي الأحداث: %+d" % (int(d.get("accepted_delta") or 0), int(d.get("event_delta") or 0)),
+        ])
+        if d.get("better"):
+            txt += "\nالأفضل: " + str(d.get("better"))
+        QMessageBox.information(self, "مقارنة المشروعين", txt)
+
+    def home_ideas(self):
+        """160: مولّد أفكار — مكالمة واحدة، مفيش حفظ تلقائي، والحفظ بضغطة على الفكرة."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("اقترح أفكار مشاريع")
+        dl = QVBoxLayout(dlg)
+        dl.setContentsMargins(18, 16, 18, 16)
+        dl.setSpacing(8)
+        hint = QLabel("اكتب موضوع أو سوق، والبرنامج بيطلب أفكار من الموديل المجاني مرة واحدة. مفيش حاجة بتتحفظ لوحدها.")
+        hint.setObjectName("projMeta")
+        hint.setWordWrap(True)
+        hint.setMinimumWidth(1)
+        dl.addWidget(hint)
+        topic = QLineEdit()
+        topic.setPlaceholderText("مثلاً: أدوات للمحاسبين في مصر")
+        dl.addWidget(topic)
+        go = QPushButton("اقترح أفكار")
+        go.setObjectName("primaryBtn")
+        dl.addWidget(go)
+        res = QVBoxLayout()
+        res.setSpacing(6)
+        dl.addLayout(res)
+        st = QLabel("")
+        st.setObjectName("projMeta")
+        st.setWordWrap(True)
+        st.setMinimumWidth(1)
+        dl.addWidget(st)
+        close = QPushButton("قفل")
+        close.setObjectName("ghostBtn")
+        close.clicked.connect(dlg.close)
+        dl.addWidget(close)
+
+        def _save(text, row_lbl, btn):
+            r = api("/api/ideas", {"text": text})
+            if isinstance(r, dict) and r.get("ok") is not False and not (LAST_ERROR or {}).get("status"):
+                btn.setText("اتحفظت ✓")
+                btn.setEnabled(False)
+                row_lbl.setText("اتحفظت في صندوق الأفكار")
+            else:
+                row_lbl.setText((LAST_ERROR or {}).get("text") or "الحفظ مافيش نجح")
+
+        def _go():
+            while res.count():
+                it = res.takeAt(0)
+                w = it.widget()
+                if w is not None:
+                    w.hide()
+                    w.deleteLater()
+            t = topic.text().strip()
+            if not t:
+                st.setText("اكتب موضوع الأول")
+                return
+            st.setText("بيجيب الأفكار…")
+            r = api("/api/ideas/generate", {"topic": t}) or {}
+            ideas = r.get("ideas") or []
+            if not ideas:
+                _err = LAST_ERROR or {}
+                if int(_err.get("status") or 0) == 0:
+                    st.setText("مفيش رد من الموديل دلوقتي. اتأكد إن فيه مزود شغال من صفحة الموديلات، وجرب تاني.")
+                else:
+                    st.setText(_err.get("text") or r.get("note") or "مفيش أفكار رجعت")
+                return
+            st.setText(r.get("note") or "مكالمة واحدة. دوس «احفظ» على اللي يعجبك.")
+            for it in ideas:
+                txt = it if isinstance(it, str) else str(it.get("text") or it.get("idea") or it)
+                row = QWidget()
+                rl = QHBoxLayout(row)
+                rl.setContentsMargins(0, 0, 0, 0)
+                rl.setSpacing(8)
+                lb = QLabel(txt)
+                lb.setObjectName("cellText")
+                lb.setWordWrap(True)
+                lb.setMinimumWidth(1)
+                rl.addWidget(lb, 1)
+                sm = QLabel("")
+                sm.setObjectName("projMeta")
+                rl.addWidget(sm)
+                sb2 = QPushButton("احفظ")
+                sb2.setObjectName("ghostBtn")
+                sb2.clicked.connect(lambda _=False, t2=txt, s2=sm, b2=sb2: _save(t2, s2, b2))
+                rl.addWidget(sb2)
+                res.addWidget(row)
+
+        go.clicked.connect(lambda: _go())
+        dlg.resize(560, 460)
+        dlg.exec()
 
     def create_project(self):
         """مشروع جديد بالاسم اللي صاحبه يكتبه، مش اسم ثابت جوه الكود."""
@@ -7668,12 +9150,14 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "مشروع جديد", "فشل إنشاء المشروع: " + why)
             return
         self.current_project = name
+        self._remember_project(name)
         self.goto("chat")
         self.refresh()
 
     def pick_project(self, name):
         if name:
             self.current_project = name
+            self._remember_project(name)
             self.gates_result = None
             self.refresh()
 
@@ -8783,6 +10267,15 @@ class MainWindow(QMainWindow):
                     pass
         self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
         self.home.render(projects, online, version)
+        self._projects_cache = projects
+        try:
+            self.home.render_productivity(api("/api/d/productivity?days=14") or {})
+        except Exception:
+            pass
+        try:
+            self.home.render_cost(api("/api/d/cost-estimate?days=7") or {})
+        except Exception:
+            pass
         # 37: مستخدم جديد على حساب فاضي لازم يشوف «الموديلات» من غير ما يعرف إن
         # السايدبار بيتفتح. بنعملها مرة واحدة في أول تحديث، وبعدها القرار للمستخدم.
         if not getattr(self, "_adminOpenedOnce", False):
@@ -8794,6 +10287,11 @@ class MainWindow(QMainWindow):
         names = [p.get("name", "") for p in projects]
         cur = self.chat.projBox.currentText()
         self.fill_proj(self.chat.projBox, names)
+        # 198: أول ما البرنامج يفتح بيرجع على آخر مشروع اشتغلت عليه
+        if not self.current_project and names:
+            lp = (api("/api/lastproject") or {}).get("project") or ""
+            if lp in names:
+                self.current_project = lp
         want = self.current_project if self.current_project in names else (names[0] if names else "")
         if want:
             self.chat.projBox.setCurrentText(want)
@@ -8818,8 +10316,13 @@ class MainWindow(QMainWindow):
                                  self.gates_result is not None, len(self.gates_result or []))
         st_models = api("/api/status") or {}
         st_models["_usage_today"] = data.get("usage_today") or {}
+        _meta_all = api("/api/accounts/meta") or {}
+        st_models["_meta"] = _meta_all.get("meta") or {}
+        st_models["_meta_colors"] = _meta_all.get("colors") or {}
         st_models["_cooldowns"] = data.get("cooldowns") or {}
+        st_models["_usage_hist"] = api("/api/usage/history?days=14") or {}
         self.models.render(st_models, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
+        self.sett.render_access(api("/api/access") or {})
         # R01: من غير مزود، الشات بيقولها في فقاعة واضحة
         if st_models.get("accounts"):
             self.chat.clear_no_provider()
@@ -8863,6 +10366,13 @@ class MainWindow(QMainWindow):
         run_events = api("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
         run_files = api("/api/run/files?project=" + self.current_project) if self.current_project else []
         self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {}, data.get("insights") or {}, data.get("decisions") or {})
+        # 149: وقت الفراغ — الدفعات المستنية والإعدادات، والمفتاح في الإعدادات من نفس المصدر
+        idle_cur = api("/api/idle/config") or {}
+        self.ops.render_idle(idle_cur, api("/api/idle/batches") or {})
+        try:
+            self.sett.render_idle_switch(bool((idle_cur.get("config") or {}).get("enabled")))
+        except Exception:
+            pass
         try:
             self.refresh_skills()
             self.refresh_compress()
