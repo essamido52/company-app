@@ -792,6 +792,41 @@ def parity_checks(W, api, native_src):
 
     only = [x.strip() for x in (os.environ.get('ZAYNOX_PARITY_ONLY') or '').split(',') if x.strip()]
 
+    READY = {}
+    LAST = {'page': ''}
+
+    def _sig(pg):
+        from PySide6.QtWidgets import QLabel as _L, QPushButton as _B
+        page = W.page(pg)
+        n_b = len([b for b in page.findChildren(_B) if b.isVisible()])
+        labs = [l.text() for l in page.findChildren(_L) if l.isVisible()]
+        return (n_b, len(labs), sum(len(t) for t in labs))
+
+    def wait_ready(pg, timeout=15.0):
+        """الصفحة بقت جاهزة لما بصمتها تفضل زي ما هي تلات قراءات ورا بعض (كل 100 مللي).
+
+        ده شرط جهوزية حقيقي مش استنى أطول: لو المحتوى لسه بيتبني البصمة بتتغير،
+        وأول ما تثبت تلات مرات يبقى اللي على الشاشة هو اللي هيتقاس.
+        """
+        t0 = time.time()
+        last, same = None, 0
+        while time.time() - t0 < timeout:
+            W.app.processEvents()
+            time.sleep(0.1)
+            cur = _sig(pg)
+            same = same + 1 if cur == last else 0
+            last = cur
+            if same >= 2:
+                break
+        ms = int((time.time() - t0) * 1000)
+        READY[pg] = ms
+        return ms
+
+    def go(pg, _wait=None):
+        W.goto(pg, 250)
+        LAST['page'] = pg
+        return wait_ready(pg)
+
     def row(num, title, fn, kind=REGRESSION):
         if only and str(num) not in only:
             return
@@ -801,6 +836,11 @@ def parity_checks(W, api, native_src):
             ok, note = fn()
         except Exception as e:
             ok, note = False, 'الفحص نفسه وقع: %r' % (e,)
+        pg = LAST['page']
+        ms = READY.get(pg, 0)
+        note = str(note) + ' | جهوزية %s = %d ms' % (pg or '—', ms)
+        if ms > 5000:
+            note = 'WARN بطء رندر: الصفحة خدت %d ms تبقى جاهزة. ' % ms + note
         add(kind, 'Q%s' % num, 'بند %s — %s' % (num, title), ok, note)
 
     def btn(widget, label):
@@ -945,7 +985,7 @@ def parity_checks(W, api, native_src):
     def q81():
         if not proj():
             return False, seeded['note']
-        W.goto('sett', 600)
+        go('sett')
         sett = W.w.sett
         with _Dlg():
             if click(sett, 'الجهاز كله') is None:
@@ -1008,7 +1048,7 @@ def parity_checks(W, api, native_src):
         W.w.open_project(P)
         W.pump(600)
         lp = (api('GET', '/api/lastproject') or {}).get('project') or ''
-        W.goto('home', 500)
+        go('home')
         W.w.refresh(sync=True)
         W.pump(500)
         return lp == P, 'السيرفر بيرجّع آخر مشروع=%r والمشروع الحالي في النافذة=%r' % (lp, W.w.current_project)
@@ -1017,7 +1057,7 @@ def parity_checks(W, api, native_src):
     def q185():
         if not proj():
             return False, seeded['note']
-        W.goto('models', 800)
+        go('models')
         pg = W.w.models
         edits = [e for e in pg.findChildren(QLineEdit) if 'مزود' in (e.placeholderText() or '')]
         if not edits:
@@ -1073,7 +1113,7 @@ def parity_checks(W, api, native_src):
     def q179():
         if not proj() or not seeded['aid']:
             return False, seeded['note'] or 'مفيش حساب اتضاف'
-        W.goto('models', 800)
+        go('models')
         pg = W.w.models
         edits = [e for e in pg.findChildren(QLineEdit) if 'وسوم' in (e.placeholderText() or '')]
         if not edits:
@@ -1094,7 +1134,7 @@ def parity_checks(W, api, native_src):
     def q180():
         if not proj() or not seeded['aid']:
             return False, seeded['note'] or 'مفيش حساب اتضاف'
-        W.goto('models', 800)
+        go('models')
         pg = W.w.models
         notes = [e for e in pg.findChildren(QLineEdit) if 'ملاحظة' in (e.placeholderText() or '')]
         if not notes:
@@ -1124,7 +1164,7 @@ def parity_checks(W, api, native_src):
     def q195():
         if not proj() or not seeded['aid']:
             return False, seeded['note'] or 'مفيش حساب اتضاف'
-        W.goto('models', 900)
+        go('models')
         pg = W.w.models
         checks = getattr(pg, '_accChecks', {}) or {}
         ck = checks.get(seeded['aid'])
@@ -1149,7 +1189,7 @@ def parity_checks(W, api, native_src):
     def q105():
         if not proj():
             return False, seeded['note']
-        W.goto('models', 800)
+        go('models')
         pg = W.w.models
         if click(pg, 'ضيف حساب +') is None:
             return False, 'زرار «ضيف حساب +» مش موجود'
@@ -1182,7 +1222,7 @@ def parity_checks(W, api, native_src):
     def q158():
         if not proj():
             return False, seeded['note']
-        W.goto('home', 600)
+        go('home')
         src = os.path.join(seeded['dir'] or '/tmp', 'imported24')
         os.makedirs(src, exist_ok=True)
         with open(os.path.join(src, 'a.txt'), 'w', encoding='utf-8') as f:
@@ -1204,7 +1244,7 @@ def parity_checks(W, api, native_src):
     def q181():
         if not proj():
             return False, seeded['note']
-        W.goto('home', 700)
+        go('home')
         W.w.refresh(sync=True)
         W.pump(600)
         clones = [b for b in W.w.home.findChildren(QPushButton) if (b.text() or '').strip() == 'انسخ']
@@ -1226,7 +1266,7 @@ def parity_checks(W, api, native_src):
         names = project_names()
         if len(names) < 2:
             return False, 'محتاج مشروعين على الأقل، الموجود: %s' % names
-        W.goto('home', 700)
+        go('home')
         W.w.refresh(sync=True)
         W.pump(700)
         a_name, b_name = names[0], names[1]
@@ -1249,7 +1289,7 @@ def parity_checks(W, api, native_src):
     def q160():
         if not proj():
             return False, seeded['note']
-        W.goto('home', 700)
+        go('home')
         with _Dlg('أفكار لمشروع صغير'):
             if click(W.w.home, 'اقترح أفكار') is None:
                 return False, 'زرار «اقترح أفكار» مش موجود'
@@ -1267,7 +1307,7 @@ def parity_checks(W, api, native_src):
     def q167():
         if not proj():
             return False, seeded['note']
-        W.goto('home', 700)
+        go('home')
         W.w.refresh(sync=True)
         W.pump(800)
         prod = api('GET', '/api/d/productivity?days=14') or {}
@@ -1283,7 +1323,7 @@ def parity_checks(W, api, native_src):
     def q145():
         if not proj():
             return False, seeded['note']
-        W.goto('home', 700)
+        go('home')
         W.w.refresh(sync=True)
         W.pump(800)
         cost = api('GET', '/api/d/cost-estimate?days=7') or {}
@@ -1300,7 +1340,7 @@ def parity_checks(W, api, native_src):
     def q159():
         if not proj():
             return False, seeded['note']
-        W.goto('plan', 800)
+        go('plan')
         W.w.refresh(sync=True)
         W.pump(700)
         items = ledger()
@@ -1329,7 +1369,7 @@ def parity_checks(W, api, native_src):
             return False, seeded['note']
         W.w.open_project(P)
         W.pump(400)
-        W.goto('chat', 800)
+        go('chat')
         W.w.refresh(sync=True)
         W.pump(800)
         wait_btn(W.w.chat, 'فرّع')
@@ -1353,7 +1393,7 @@ def parity_checks(W, api, native_src):
         if not proj():
             return False, seeded['note']
         W.w.open_project(P)
-        W.goto('chat', 800)
+        go('chat')
         W.w.refresh(sync=True)
         W.pump(800)
         wait_btn(W.w.chat, 'اسمع')
@@ -1383,7 +1423,7 @@ def parity_checks(W, api, native_src):
     def q152():
         if not proj():
             return False, seeded['note']
-        W.goto('plan', 800)
+        go('plan')
         W.w.refresh(sync=True)
         W.pump(800)
         rbs = [b for b in W.w.plan.findChildren(QPushButton) if 'حاول تاني' in (b.text() or '')]
@@ -1412,7 +1452,7 @@ def parity_checks(W, api, native_src):
         for want in ('الرئيسية', 'الشات', 'الإعدادات'):
             for lbl, fn in items:
                 if lbl.strip() == want:
-                    W.goto('home', 250)
+                    go('home')
                     fn()
                     W.pump(400)
                     cur = ''
@@ -1432,7 +1472,7 @@ def parity_checks(W, api, native_src):
     def q150():
         if not proj():
             return False, seeded['note']
-        W.goto('sett', 700)
+        go('sett')
         ck = W.w.sett.simpleChk
         before = api('GET', '/api/simple-mode') or {}
         ck.setChecked(True)
@@ -1450,7 +1490,7 @@ def parity_checks(W, api, native_src):
     def q196():
         if not proj():
             return False, seeded['note']
-        W.goto('sett', 700)
+        go('sett')
         sett = W.w.sett
         url = 'https://example.invalid/audit24'
         sett.hookIn.setText(url)
@@ -1469,7 +1509,7 @@ def parity_checks(W, api, native_src):
     def q186():
         if not proj():
             return False, seeded['note']
-        W.goto('sett', 700)
+        go('sett')
         sett = W.w.sett
         dest = os.path.join(tempfile.mkdtemp(prefix='zxbackup-'), 'backup24')
         os.makedirs(dest, exist_ok=True)
@@ -1488,13 +1528,13 @@ def parity_checks(W, api, native_src):
     def q149():
         if not proj():
             return False, seeded['note']
-        W.goto('sett', 700)
+        go('sett')
         ck = W.w.sett.idleSetChk
         ck.setChecked(True)
         W.pump(900)
         cfg = api('GET', '/api/idle/config') or {}
         on = ((cfg.get('config') or {}).get('enabled'))
-        W.goto('ops', 800)
+        go('ops')
         ops = W.w.ops
         ops.idleOn.setChecked(True)
         ops.idleProjects.setText(P)
@@ -1512,7 +1552,7 @@ def parity_checks(W, api, native_src):
         rows = batches.get('batches') or batches.get('items') or []
         proposed = bool(rows) or bool(msg.strip())
         # نقفل المفتاح تاني من صفحة الإعدادات
-        W.goto('sett', 500)
+        go('sett')
         W.w.sett.idleSetChk.setChecked(False)
         W.pump(600)
         off = ((api('GET', '/api/idle/config') or {}).get('config') or {}).get('enabled')
@@ -1524,7 +1564,7 @@ def parity_checks(W, api, native_src):
     def q191():
         if not proj():
             return False, seeded['note']
-        W.goto('models', 900)
+        go('models')
         W.w.refresh(sync=True)
         W.pump(800)
         hist = api('GET', '/api/usage/history?days=14') or {}
@@ -1817,6 +1857,27 @@ def reveal_sections(W, pg):
             return
 
 
+def page_ready(W, pg, timeout=15.0):
+    """بصمة الصفحة تفضل ثابتة تلات قراءات ورا بعض = جاهزة. بيرجّع المدة بالمللي."""
+    from PySide6.QtWidgets import QLabel, QPushButton
+    def sig():
+        page = W.page(pg)
+        n_b = len([b for b in page.findChildren(QPushButton) if b.isVisible()])
+        labs = [l.text() for l in page.findChildren(QLabel) if l.isVisible()]
+        return (n_b, len(labs), sum(len(t) for t in labs))
+    t0 = time.time()
+    last, same = None, 0
+    while time.time() - t0 < timeout:
+        W.app.processEvents()
+        time.sleep(0.1)
+        cur = sig()
+        same = same + 1 if cur == last else 0
+        last = cur
+        if same >= 2:
+            break
+    return int((time.time() - t0) * 1000)
+
+
 def page_element_visibility(W):
     """At 900x620, is every button on every page actually on screen?"""
     from PySide6.QtWidgets import QPushButton
@@ -1827,6 +1888,9 @@ def page_element_visibility(W):
         # وسكرول متغيّر. القياس لازم يبقى من اللي المستخدم بيشوفه أول ما يفتحها.
         WHERE[0] = pg
         W.goto(pg, wait=250)
+        _rms = page_ready(W, pg)
+        if _rms > 5000:
+            print('  !! بطء رندر: صفحة %s خدت %d ms تبقى جاهزة' % (pg, _rms), flush=True)
         reset_scroll(W)
         W.pump(150)
         btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
