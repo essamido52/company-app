@@ -455,7 +455,7 @@ jobs:
               if (Test-Path $outf) { Remove-Item $outf -Force }
               $o9 = Join-Path $env:RUNNER_TEMP ("p900" + $suffix + "-" + $key + ".out")
               $e9 = Join-Path $env:RUNNER_TEMP ("p900" + $suffix + "-" + $key + ".err")
-              "PORT before $key$suffix: $(PortBindTest) | $(PortHolders) | procs: $(LeftoverProcs)"
+              "PORT before ${key}${suffix}: $(PortBindTest) | $(PortHolders) | procs: $(LeftoverProcs)"
               $sw = [Diagnostics.Stopwatch]::StartNew()
               $p9 = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--size', '900x620', '--page', $key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o9 -RedirectStandardError $e9
               $null = $p9.WaitForExit(180000)
@@ -471,7 +471,7 @@ jobs:
                 try { $w = $img9.Width; $h = $img9.Height } finally { $img9.Dispose() }
               }
               "RENDER $key ($label): exit=$rc, $len bytes, ${w}x${h}, $([int]$sw.Elapsed.TotalSeconds)s | stdout: $out9 | stderr: $err9"
-              "PORT after $key$suffix: $(PortBindTest) | $(PortHolders) | procs: $(LeftoverProcs)"
+              "PORT after ${key}${suffix}: $(PortBindTest) | $(PortHolders) | procs: $(LeftoverProcs)"
               # a second between processes: if the failure is a port that has not been released yet,
               # the delay is what makes it disappear
               Start-Sleep -Milliseconds 1000
