@@ -28,8 +28,14 @@ jobs:
       - name: Install Qt runtime libs for the offscreen window
         run: |
           sudo apt-get update
+          # أسماء الحزم بتتغير مع صورة الرَنَّر (libegl1 مش موجود على 26.04)،
+          # والبايثون بتاع PySide6 شايل مكتبات Qt معاه. فبنجرب الاسمين وبعدها
+          # بنكمّل: لو مكتبة ناقصة فعلًا، الهارنس نفسه هو اللي هيفشل ويقول.
           sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 \
+            || sudo apt-get install -y --no-install-recommends \
+                 libegl1-mesa libgl1-mesa-glx libxkbcommon0 libdbus-1-3 libfontconfig1 \
+            || echo 'WARN: some Qt runtime libs are missing on this image; PySide6 wheels carry their own'
 
       - name: Install PySide6 (the harness drives the real window)
         run: |
