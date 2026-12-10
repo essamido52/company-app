@@ -805,6 +805,14 @@ def parity_checks(W, api, native_src):
                 return b
         return None
 
+    def wait_btn(page, label, timeout=12.0):
+        """الرنر في CI أبطأ من الجهاز: بنستنى الزرار يظهر بدل ما نفترض إنه ظاهر."""
+        def found():
+            return btn(page, label) is not None or any(label in (b.text() or '') for b in page.findChildren(QPushButton))
+        W.wait_until(found, timeout)
+        W.pump(200)
+        return btn(page, label)
+
     def click(w, label, page=None, timeout=4.0):
         b = btn(w if page is None else page, label)
         if b is None:
@@ -1283,7 +1291,11 @@ def parity_checks(W, api, native_src):
         W.w.refresh(sync=True)
         W.pump(700)
         items = ledger()
-        b = btn(W.w.plan, 'لوحة كانبان')
+        b = wait_btn(W.w.plan, 'لوحة كانبان')
+        if b is None:
+            W.w.refresh(sync=True)
+            W.pump(900)
+            b = wait_btn(W.w.plan, 'لوحة كانبان')
         if b is None:
             return False, 'زرار «لوحة كانبان» مش موجود'
         QTest.mouseClick(b, Qt.LeftButton)
@@ -1306,7 +1318,13 @@ def parity_checks(W, api, native_src):
         W.goto('chat', 800)
         W.w.refresh(sync=True)
         W.pump(800)
+        wait_btn(W.w.chat, 'فرّع')
         brs = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'فرّع']
+        if not brs:
+            W.w.refresh(sync=True)
+            W.pump(900)
+            wait_btn(W.w.chat, 'فرّع')
+            brs = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'فرّع']
         if not brs:
             return False, 'زرار «فرّع» مش موجود على الرسايل'
         with _Dlg('audit-branch'):
@@ -1323,7 +1341,13 @@ def parity_checks(W, api, native_src):
         W.goto('chat', 800)
         W.w.refresh(sync=True)
         W.pump(800)
+        wait_btn(W.w.chat, 'اسمع')
         sps = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'اسمع']
+        if not sps:
+            W.w.refresh(sync=True)
+            W.pump(900)
+            wait_btn(W.w.chat, 'اسمع')
+            sps = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'اسمع']
         if not sps:
             return False, 'زرار «اسمع» مش موجود على الردود'
         before = W.text('chat')
