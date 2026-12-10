@@ -184,8 +184,10 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()
 		modelStart := time.Now()
-		txt, model, err := e().llm(ctx, "auto", in.Project, msgs)
-		via := g.takeVia() // 154: اسم المزود البديل، فاضي لو مفيش فشل لمزود المستخدم
+		// 156: صندوق اسم المزود البديل مربوط بالطلب ده لوحده
+		vctx, vbox := withViaBox(ctx)
+		txt, model, err := e().llm(vctx, "auto", in.Project, msgs)
+		via := viaOf(vbox) // فاضي لو مفيش فشل لمزود المستخدم
 		modelMs := time.Since(modelStart).Milliseconds()
 		timing := chatTiming{Path: "/api/chat/send", Project: in.Project, Model: model, Msgs: len(msgs),
 			Chars: chars, PreMs: preMs, ModelMs: modelMs, TotalMs: time.Since(startAt).Milliseconds(), Result: "ok"}

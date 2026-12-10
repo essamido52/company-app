@@ -224,6 +224,34 @@ try {
     }
     $btnVerdict = if (-not ($searchBox -and $barButtons.Count -gt 0)) { 'UNMEASURED' } elseif ($outside.Count -eq 0) { 'PASS' } else { 'FAIL' }
     $rows.Add("| V/models-buttons | $btnVerdict | client ${cw}x${ch}; bar-buttons=$($barButtons.Count); outside=$($outside.Count) $($outside -join '; ') |")
+    # 156: مسار الخطأ في الستريم على الـEXE نفسه. طلب واحد من غير أي حساب، ونتأكد إن
+    # نص اللي بيوصل المستخدم (delta أو error) مش فيه جسم JSON خام.
+    $sse = ''
+    try {
+      $payload = '{"project":"","text":"اختبار مسار الخطأ"}'
+      $resp = Invoke-WebRequest -Uri ("http://127.0.0.1:$apiPort/api/chat/stream") -Method Post `
+        -Body ([Text.Encoding]::UTF8.GetBytes($payload)) -ContentType 'application/json; charset=utf-8' `
+        -TimeoutSec 90 -UseBasicParsing
+      $sse = [string]$resp.Content
+    } catch {
+      $sse = ''
+      $streamErr = $_.Exception.Message
+    }
+    $texts = @()
+    foreach ($d in @([regex]::Matches($sse, '(?m)^data:\s*(.+)$') | ForEach-Object { $_.Groups[1].Value })) {
+      if ($d.Trim() -eq '[DONE]') { continue }
+      try { $o = $d | ConvertFrom-Json } catch { continue }
+      if ($o.error) { $texts += [string]$o.error }
+      if ($o.reply) { $texts += [string]$o.reply }
+      foreach ($c in @($o.choices)) { if ($c.delta.content) { $texts += [string]$c.delta.content } }
+    }
+    $joined = ($texts -join ' ').Trim()
+    $rawJson = $joined -match '\{\s*"|"error"\s*:'
+    $errEvents = @([regex]::Matches($sse, '(?m)^event: error\s*$')).Count
+    $shown = $joined -replace '\s+', ' '
+    if ($shown.Length -gt 140) { $shown = $shown.Substring(0, 140) }
+    $eVerdict = if (-not $sse) { 'UNMEASURED' } elseif ($joined -and -not $rawJson) { 'PASS' } else { 'FAIL' }
+    $rows.Add("| E/stream-error | $eVerdict | request with no accounts; data-texts=$($texts.Count); error-events=$errEvents; raw-json=$rawJson; text='$shown' |")
     if (-not $searchBox) { throw 'Models section could not be verified on the settings page' }
   }
 } catch {

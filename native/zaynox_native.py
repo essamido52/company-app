@@ -506,11 +506,15 @@ def engine_fail_text(res):
     else:
         # نص النظام الإنجليزي مايوصلش للشاشة: السبب بيتحوّل لجملة عربي واحدة
         why = "المحرك مقدرش يشتغل"
-    return ("المحرك مش شغال. السبب: " + why + ".\nالسجل: " + LOGPATH +
+    return ("المحرك مش شغال. السبب: " + why + ".\nالسجل: " + os.path.abspath(LOGPATH) +
             "\nبنحاول تاني كل ١٠ ثواني.")
 
 
 def next_step_for(status, server_text=""):
+    # 156: لو السيرفر قال الخطوة الجاية بنفسه، مفيش خطوة تانية تتحط جنبها — كانت
+    # بتطلع سطرين متضاربين («افتح صفحة الموديلات» + «استنى ثانيتين»).
+    if "الخطوة الجاية" in (server_text or ""):
+        return ""
     # 400 جاي من سبب مكتوب بالفعل (باسورد قصير، اسم مش سليم، مسار غلط). خطوة عامة
     # زي «راجع المدخلات» بتتناقض مع السبب، فلو السبب موجود مفيش خطوة نضيفها.
     if status == 400:
@@ -525,7 +529,8 @@ def next_step_for(status, server_text=""):
         502: "المزود مردّش. جرّب مزود تاني من صفحة الموديلات.",
         503: "السيرفر مش جاهز للطلب ده دلوقتي. استنى ثانيتين وابعت تاني.",
         504: "المزود اتأخر أكتر من الوقت المسموح. جرّب موديل أخف.",
-    }.get(status, "لو المشكلة فضلت، افتح السجل (zaynox-native.log في مجلد البرنامج) وابعت آخر سطر منه.")
+        # 156: خبر بمسار مطلق، مش شرط ولا مسار يدوّر عليه المستخدم
+    }.get(status, "السجل مكتوب في: " + os.path.abspath(LOGPATH))
 
 
 def api_fail_text(path=None, status=None, server_text=None, next_step=None):
@@ -2906,6 +2911,18 @@ class ChatPage(QWidget):
         self.errLine.style().polish(self.errLine)
         self.errLine.show()
 
+    def show_note(self, msg):
+        """سطر واحد عادي تحت الشات (مش خطأ ومش نجاح): إشعار واحد وقت الإرسال."""
+        text = str(msg or "").strip()
+        if not text:
+            return
+        self.errLine.setText(text)
+        emoji_safe(self.errLine)
+        self.errLine.setProperty("kind", "info")
+        self.errLine.style().unpolish(self.errLine)
+        self.errLine.style().polish(self.errLine)
+        self.errLine.show()
+
     def clear_error(self):
         self.errLine.setText("")
         self.errLine.hide()
@@ -3757,20 +3774,17 @@ class ModelsPage(QWidget):
             # 154: على ويندوز الأزرار كانت بتطلع 16 بكسل بره الشمال لأن عنوان
             # القسم ماكانش يقدر يضيق. الصف بقى WrapRow: يلف تحت بعضه لما المتاح
             # مايكفيش، والحد الأدنى بقى أوسع عنصر مش مجموع الصف.
+            # 156: الهيدر ثابت على كل عرض: سطر العنوان والوصف، وتحته سطر الزراير.
+            # مفيش WrapRow ولا حساب عرض ديناميكي: أي حساب بيسيب الهيدر على الحد
+            # بالظبط، فأي فرق خط (ويندوز، رانر، جهاز تاني) يقلبه سطرين أو يزق
+            # الزرار بره الشاشة. ترتيب ثابت ما بيتغيّرش مهما كانت الخطوط.
             _barlay = QVBoxLayout(bar)
             _barlay.setContentsMargins(0, 6, 0, 0)
-            _barlay.setSpacing(0)
-            bl = WrapRow(spacing=10)
-            _barlay.addWidget(bl)
+            _barlay.setSpacing(6)
             _head = self._sec_head("المزودين", "الحالة والحسابات والموديلات لكل مزود")
             for _lb in _head.findChildren(QLabel):
                 _lb.setWordWrap(True)
-                # 155: الوصف بياخد عرض سطره الواحد كحد أدنى، فمش بيتعصر في عمود
-                # ضيق جنب الزراير؛ لما المساحة ما تكفيش الصف كله بيلف والزراير
-                # تنزل تحت. على 900 بيفضل سطر واحد زي z152.
-                _lb.setMinimumWidth(max(QFontMetrics(_lb.font()).horizontalAdvance(_lb.text()), 1))
-            _head.setMinimumWidth(1)
-            bl.addWidget(_head)
+            _barlay.addWidget(_head)
             btnbox = QWidget()
             # ستايل شفاف مقيّد بالغلاف: «background: transparent» على الأب كان
             # بيسرّب للزرار الأساسي فيمسح لونه الأزرق
@@ -3781,7 +3795,7 @@ class ModelsPage(QWidget):
             bt.setContentsMargins(0, 0, 0, 0)
             bt.setSpacing(8)
             bt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            bl.addWidget(btnbox, 0)
+            _barlay.addWidget(btnbox)
             self.bodyLay.addWidget(bar)
             self._vbar = bt
             self._vnums = QLabel("")
@@ -10339,6 +10353,14 @@ class MainWindow(QMainWindow):
         self._last_refresh_sig = None
         self.refresh()
 
+    def _disclose_public_provider(self):
+        """سطر واحد، مرة واحدة: من غير حساب الرسالة بتروح مزود عام مجاني."""
+        if not getattr(self, "_no_accounts", False) or getattr(self, "_pub_disclosed", False):
+            return
+        self._pub_disclosed = True
+        self.chat.show_note("الرد جاي من مزود عام مجاني، والرسالة بتتبعتله. "
+                            "ضيف مفتاح من صفحة الموديلات لو عايز تختار المزود بنفسك.")
+
     def send_msg(self, text):
         """الشات من غير ما تجمّد النافذة: الطلب في خيط، والحالة بتظهر على طول."""
         if not text.strip():
@@ -10354,6 +10376,9 @@ class MainWindow(QMainWindow):
         proj = self.current_project
         self._sending = True
         self.chat.clear_error()
+        # 156: من غير أي حساب، أول رسالة بتروح مزود عام مجاني — لازم المستخدم
+        # يعرف إن نص رسالته بيتبعت له، سطر واحد وقت الإرسال مش بانر ولا إعداد.
+        self._disclose_public_provider()
         self.chat.show_pending(text)
         self.chat.stream_begin()
 
@@ -10407,6 +10432,12 @@ class MainWindow(QMainWindow):
             if deadline is not None:
                 _left = max(5.0, deadline - time.monotonic())
             with urllib.request.urlopen(req, timeout=_left) as resp:
+                # 156: اسم المزود اللي بيرد، عشان رسالة المهلة تسمّيه بدل ما تقول
+                # «مفيش رد من السيرفر» والمحرك شغال
+                try:
+                    self._last_stream_prov = str(resp.headers.get("X-Gateway-Provider") or "")
+                except Exception:
+                    self._last_stream_prov = ""
                 for raw in resp:
                     line = raw.decode("utf-8", "replace").strip()
                     if not line.startswith("data:"):
@@ -10433,8 +10464,17 @@ class MainWindow(QMainWindow):
                             reply = cand
                         got_any = True
                     elif obj.get("error"):
-                        return None
-        except Exception:
+                        # 156: نص الخطأ النضيف اللي السيرفر بعته (مفيش JSON خام)
+                        return {"error": str(obj.get("error") or "").strip()}
+        except Exception as e:
+            # 156: المهلة معناها إن المزود مردش، مش إن المحرك مش موجود
+            if "timed out" in str(e).lower() or "timeout" in str(e).lower():
+                prov = str(getattr(self, "_last_stream_prov", "") or "")
+                msg = "المزود مردش في الوقت المحدد."
+                if prov:
+                    msg = "المزود " + prov + " مردش في الوقت المحدد."
+                msg += " الخطوة الجاية: جرّب تاني، ولو اتكرر بدّل المزود من صفحة الموديلات."
+                return {"error": msg, "local": True}
             return None
         if not got_any and not reply:
             return None
@@ -10455,8 +10495,13 @@ class MainWindow(QMainWindow):
         if r is None:
             self.chat.show_error(chat_fail_text())
         elif r.get("error"):
-            # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
-            self.chat.clear_error()
+            if r.get("local"):
+                # 156: المهلة من عندنا: مفيش فقاعة في المحادثة، فالسطر الأحمر بيقول
+                # السبب والخطوة باسم المزود
+                self.chat.show_error(str(r.get("error") or ""))
+            else:
+                # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
+                self.chat.clear_error()
         else:
             self.chat.clear_error()
         self._last_refresh_sig = None
@@ -10920,6 +10965,7 @@ class MainWindow(QMainWindow):
         self.models.render(st_models, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
         self.sett.render_access(api("/api/access") or {})
         # R01: من غير مزود، الشات بيقولها في فقاعة واضحة
+        self._no_accounts = not bool(st_models.get("accounts"))
         if st_models.get("accounts"):
             self.chat.clear_no_provider()
         else:

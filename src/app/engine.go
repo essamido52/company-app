@@ -39,9 +39,16 @@ const (
 )
 
 // noModelsFrom picks the real cause from the proxy's own 503 body.
+//
+// 156: أربع حالات مختلفة، وكل واحدة ليها نصها: limit خلص، مفيش حساب أصلاً،
+// مفتاح مرفوض، أو مزود مش موصول/مردش. قبل كده «مفيش حساب» و«مزود مش موصول»
+// كانوا بيتصنّفوا «limit خلص»، والنص كان بيقول للمستخدم يستنى ثانيتين.
 func noModelsFrom(typ string) error {
-	if typ == "all_limits_exhausted" {
+	switch typ {
+	case "all_limits_exhausted":
 		return noModelsErr{msgLimitsGone}
+	case "no_candidates":
+		return noModelsErr{msgNoAccounts}
 	}
 	return noModelsErr{msgNoAccounts}
 }
@@ -149,21 +156,46 @@ func (g *Gateway) handleEngineMaxTokens(w http.ResponseWriter, r *http.Request) 
 
 func (g *Gateway) chatLLM(ctx context.Context, model, project string, msgs []Msg) (string, string, error) {
 	txt, used, via, err := g.chatLLMFull(ctx, model, project, msgs)
-	// 154: الاسم بيتخزن هنا، والمسار اللي بيريد يقولها للمستخدم. الاختبارات
-	// اللي بتستبدل llm مش بتلمس القيمة دي، فبتفضل فاضية زي ما هي.
-	g.viaMu.Lock()
-	g.lastVia = via
-	g.viaMu.Unlock()
+	// 156: اسم المزود البديل بيتسجّل في صندوق مربوط بالطلب نفسه (شايله الـcontext)،
+	// مش في حالة عامة على الـGateway. قبل كده شاتين شغالين في نفس اللحظة كان ممكن
+	// واحد ياخد اسم مزود التاني.
+	setViaInCtx(ctx, via)
 	return txt, used, err
 }
 
-// takeVia: اسم المزود البديل لآخر نداء، وبيتفضّى بعد القراءة عشان ما يتكررش.
-func (g *Gateway) takeVia() string {
-	g.viaMu.Lock()
-	defer g.viaMu.Unlock()
-	v := g.lastVia
-	g.lastVia = ""
-	return v
+// viaBox هو الصندوق اللي بيشيل اسم المزود البديل لطلب واحد. كل طلب له صندوقه،
+// فمفيش أي حالة مشتركة بين الطلبات.
+type viaBox struct {
+	mu   sync.Mutex
+	name string
+}
+
+type viaCtxKey struct{}
+
+// withViaBox بيربط صندوق باسم الطلب ويرجّعه، عشان اللي بعت الطلب يقرا نتيجته.
+func withViaBox(ctx context.Context) (context.Context, *viaBox) {
+	b := &viaBox{}
+	return context.WithValue(ctx, viaCtxKey{}, b), b
+}
+
+func setViaInCtx(ctx context.Context, name string) {
+	b, _ := ctx.Value(viaCtxKey{}).(*viaBox)
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.name = name
+	b.mu.Unlock()
+}
+
+// viaOf بيقرا اسم المزود البديل من صندوق الطلب، وفاضي لو مفيش فشل لمزود المستخدم.
+func viaOf(b *viaBox) string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.name
 }
 
 // chatLLMFull: نفس chatLLM، وبترجّع كمان اسم المزود البديل لما مزود المستخدم
@@ -194,7 +226,8 @@ func (g *Gateway) chatLLMFull(ctx context.Context, model, project string, msgs [
 			} `json:"error"`
 		}
 		if json.Unmarshal(rec.Body.Bytes(), &e) == nil {
-			if e.Error.Type == "all_attempts_failed" {
+			if e.Error.Type == "all_attempts_failed" || e.Error.Type == "no_candidates" {
+				// النص الجاهز من الراوتر فيه السبب والخطوة الصح، فما نستبدلوش
 				return "", "", "", errors.New(e.Error.Message)
 			}
 			return "", "", "", noModelsFrom(e.Error.Type)

@@ -644,6 +644,12 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		tr.Span("routing", routeBegin, nil, map[string]string{"candidates": strconv.Itoa(len(cs)), "requested": reqModel})
 	}
 	if len(cs) == 0 {
+		// 156: مفيش حساب متظبط خالص ≠ «مفيش موديل للقدرة دي». الحالة الأولى كانت
+		// بتتقال كأنها مشكلة موديل، والمستخدم معندوش أصلاً مفتاح يحطه.
+		if len(g.Accounts) == 0 {
+			writeErr(w, 503, msgNoAccounts+" الخطوة الجاية: افتح صفحة الموديلات وضيف مفتاح أو فعّل حساب.")
+			return
+		}
 		// say what is actually missing: the capability, not a generic "no model"
 		writeErr(w, 503, "مفيش "+capabilityAr(reqModel)+" متاح دلوقتي. المشكلة مش في الحساب: الطلب محتاج قدرة معيّنة ومفيش موديل مطابق لها متاح أو مستنفد حده. جرّب تاني بعد شوية أو زوّد موديل بالدرجة المطلوبة.")
 		return
@@ -827,9 +833,12 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.logRequest(reqModel, tried, g.now().Sub(start), "paused")
+	// 156: ولا محاولة واحدة = مفيش حساب أو موديل يخدم الطلب. ده مش «الـlimit خلص»،
+	// والتصنيف القديم كان بيقول للمستخدم يستنى ثانيتين ويبعت تاني بنفس الحساب
+	// اللي أصلاً مش موجود.
 	// Say what actually happened. A rejected key or a server error is not a limit,
 	// and telling the owner to wait for a limit to reset would hide the real fault.
-	limitOnly, authFails, otherFails := true, 0, 0
+	limitOnly, authFails, otherFails, timeFails := true, 0, 0, 0
 	for _, t := range tried {
 		switch t.Reason {
 		case "limit", "credits", "model_gone":
@@ -838,6 +847,10 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			limitOnly = false
 		case "network", "bad_body":
 			otherFails++
+			limitOnly = false
+		case "timeout":
+			otherFails++
+			timeFails++
 			limitOnly = false
 		default:
 			if t.Reason != "" {
@@ -878,6 +891,9 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 		if bodyFails > 0 {
 			msg += " السبب: المزود رد بصيغة مش مفهومة."
 		}
+		if timeFails > 0 {
+			msg += " السبب: المزود مردش في الوقت المحدد."
+		}
 		if otherFails > bodyFails {
 			msg += " السبب: المزود رجّع خطأ."
 		}
@@ -886,6 +902,8 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 			msg += " الخطوة الجاية: المزود مش موصول — افتح صفحة الموديلات وشوف حالته، أو بدّل لمزود تاني."
 		case authFails > 0:
 			msg += " الخطوة الجاية: افتح صفحة الموديلات وجرّب المفتاح، أو بدّل الحساب."
+		case timeFails > 0:
+			msg += " الخطوة الجاية: جرّب تاني، ولو اتكرر بدّل المزود من صفحة الموديلات."
 		case bodyFails > 0:
 			msg += " الخطوة الجاية: المزود بيرد بصيغة غلط — جرّب موديل تاني من صفحة الموديلات."
 		default:
@@ -987,7 +1005,12 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 		}
 		g.setCooldown(c.Prov, c.Acc, c.Model, time.Hour, true)
 		return "model_gone"
-	case status >= 500 || status == 408 || status == 409:
+	case status == 408 || status == 504:
+		// 156: المزود مردش في الوقت. ده مش «المزود رجّع خطأ»، وله نص وخطوة مختلفين.
+		g.setCooldown(c.Prov, c.Acc, c.Model, 30*time.Second, true)
+		g.markFail(c.Acc, fmt.Sprintf("مردش في الوقت (%d)", status), false)
+		return "timeout"
+	case status >= 500 || status == 409:
 		g.setCooldown(c.Prov, c.Acc, c.Model, 30*time.Second, true)
 		g.markFail(c.Acc, fmt.Sprintf("خطأ من المزود %d", status), false)
 		return "server"

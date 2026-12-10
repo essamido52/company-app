@@ -46,19 +46,26 @@ def main():
         d = desc[0]
         one = QFontMetrics(d.font()).horizontalAdvance(d.text())
         line_h = d.fontMetrics().height()
-        print("%dx%d: desc w=%d h=%d oneline=%d lineh=%d bar=%d" %
-              (ww, hh, d.width(), d.height(), one, line_h, bar.width()))
+        print("%dx%d: desc w=%d h=%d oneline=%d lineh=%d bar=%d win=%d" %
+              (ww, hh, d.width(), d.height(), one, line_h, bar.width(), w.width()))
         if d.width() < one:
             bad.append(("الوصف اتعصر", ww, d.width(), one))
         if d.height() > line_h * 2:
             bad.append(("الوصف بقى أكتر من سطرين", ww, d.height(), line_h))
-        if ww >= 900 and d.height() > line_h + 4:
-            bad.append(("الوصف مش سطر واحد على 900", d.height(), line_h))
-        for b in bar.findChildren(QPushButton):
-            tl = b.mapTo(pg, b.rect().topLeft())
-            br = b.mapTo(pg, b.rect().bottomRight())
-            if tl.x() < 0 or br.x() > pg.width():
-                bad.append(("زرار بره الصفحة", b.text(), ww, tl.x(), br.x(), pg.width()))
+        if d.height() > line_h + 2:
+            bad.append(("الوصف مش سطر واحد", ww, d.height(), line_h))
+        # 156: سطر الزراير تحت الوصف دايمًا، وكل زرار جوه حدود النافذة
+        desc_bottom = d.mapTo(w, d.rect().bottomLeft()).y()
+        btns = bar.findChildren(QPushButton)
+        if not btns:
+            bad.append(("مفيش زراير في الهيدر", ww))
+        for b in btns:
+            tl = b.mapTo(w, b.rect().topLeft())
+            br = b.mapTo(w, b.rect().bottomRight())
+            if tl.y() < desc_bottom:
+                bad.append(("الزرار مش تحت الوصف", b.text(), ww, tl.y(), desc_bottom))
+            if tl.x() < 0 or br.x() > w.width():
+                bad.append(("زرار بره النافذة", b.text(), ww, tl.x(), br.x(), w.width()))
     w.close()
     if bad:
         print("FAIL:", bad)

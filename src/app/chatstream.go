@@ -19,12 +19,46 @@ import (
 
 type streamTap struct {
 	http.ResponseWriter
-	buf bytes.Buffer
+	buf    bytes.Buffer
+	status int
+	hold   bool
+}
+
+func (s *streamTap) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	if code != 200 {
+		// 156: رد الخطأ مش نص للمستخدم. بنمسكه هنا بدل ما يتبعت جوه الستريم،
+		// وبعدين بنحوّله لحدث خطأ واحد نضيف. قبل كده جسم الـ503 الخام كان
+		// بيوصل للشاشة كفقاعة فيها JSON.
+		s.hold = true
+		return
+	}
+	s.ResponseWriter.WriteHeader(code)
 }
 
 func (s *streamTap) Write(p []byte) (int, error) {
 	s.buf.Write(p)
+	if s.hold {
+		return len(p), nil
+	}
 	return s.ResponseWriter.Write(p)
+}
+
+// proxyErrMessage بيطلّع نص الخطأ النضيف من جسم الرد، من غير أي JSON خام.
+func proxyErrMessage(b []byte) string {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(b, &e) == nil {
+		if m := strings.TrimSpace(e.Error.Message); m != "" {
+			return m
+		}
+	}
+	return ""
 }
 
 func (s *streamTap) Flush() {
@@ -108,18 +142,43 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 		req.Header.Set("X-Project", in.Project)
 		tap := &streamTap{ResponseWriter: w}
 		g.Proxy(tap, req)
+		code := tap.status
+		if code == 0 {
+			code = 200
+		}
+		if code != 200 {
+			// 156: الخطأ بيتبعت حدث واحد نضيف، وبيتحفظ في المحادثة بنفس النص.
+			// جسم الرد الخام ما يوصلش للمستخدم أبدًا.
+			msg := proxyErrMessage(tap.buf.Bytes())
+			if msg == "" {
+				msg = "مفيش رد من السيرفر — جرّب تاني."
+			}
+			g.addChat(in.Project, "company", "⚠ "+msg)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]string{"error": msg}))
+			return
+		}
 		reply := strings.TrimSpace(assembleOpenAIStream(tap.buf.Bytes()))
-		// 154: مزود المستخدم فشل ومزود بديل رد — السطر ده بيقولها مرة واحدة
+		// 154/156: مزود المستخدم فشل ومزود بديل رد — السطر بيتبعت delta جوه الستريم
+		// قبل الحدث الأخير، فالمستخدم يشوفه في نفس لحظة الرد مش بعد ما التوكنز تخلص.
 		if from := strings.TrimSpace(tap.Header().Get("X-Zaynox-Fallback-From")); from != "" {
 			if via := strings.TrimSpace(tap.Header().Get("X-Gateway-Provider")); via != "" {
-				reply += "\n\nالرد ده جه من مزود بديل (" + via + ")."
+				note := "\n\nالرد ده جه من مزود بديل (" + via + ")."
+				fmt.Fprintf(w, "data: %s\n\n",
+					mustJSON(map[string]any{"choices": []map[string]any{{"delta": map[string]string{"content": note}}}}))
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+				reply += note
 			}
 		}
 		if reply == "" {
-			// الرد مكتملش: السبب بيتقال في المحادثة زي مسار الإرسال العادي
-			msg := strings.TrimSpace(tap.buf.String())
-			if msg == "" {
-				msg = "مفيش رد من السيرفر — جرّب تاني."
+			// 156: الرد مكتملش والمزود هو اللي مردش — نقول اسمه، وما نقولش إن
+			// المحرك مش موجود وهو شغال.
+			prov := strings.TrimSpace(tap.Header().Get("X-Gateway-Provider"))
+			msg := "المزود مردش في الوقت المحدد — جرّب تاني."
+			if prov != "" {
+				msg = "المزود " + prov + " مردش في الوقت المحدد. الخطوة الجاية: جرّب تاني، ولو اتكرر بدّل المزود من صفحة الموديلات."
 			}
 			g.addChat(in.Project, "company", "⚠ "+msg)
 			fmt.Fprintf(w, "\nevent: error\ndata: %s\n\n", mustJSON(map[string]string{"error": msg}))
