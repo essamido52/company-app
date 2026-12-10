@@ -37,6 +37,19 @@ class Silent(BaseHTTPRequestHandler):
         pass
 
 
+class SilentNoHeader(BaseHTTPRequestHandler):
+    """مزود مردش ومفيش اسم معروف: الرسالة ما تقولش «المزود» من غير اسم."""
+    def do_POST(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.flush()
+        time.sleep(7)
+
+    def log_message(self, *a):
+        pass
+
+
 class FallbackSSE(BaseHTTPRequestHandler):
     """رد عادي وفيه سطر المزود البديل كـdelta جوه الستريم."""
     def do_POST(self):
@@ -101,6 +114,27 @@ def main():
             bad.append(("المهلة لسه بتتهم السيرفر", m))
         if "الخطوة الجاية" not in m:
             bad.append(("المهلة من غير خطوة", m))
+
+    # 4b) من غير اسم مزود: مفيش «المزود» من غير اسم
+    srv3, base3 = serve(SilentNoHeader)
+    old_base = zn.BASE
+    try:
+        zn.BASE = base3
+        w = zn.MainWindow()
+        r3 = w._stream_send("proj", "مرحبا", deadline=time.monotonic() + 1.0)
+        w.close()
+    finally:
+        zn.BASE = old_base
+        srv3.shutdown()
+    if not isinstance(r3, dict) or not r3.get("error"):
+        bad.append(("مهلة من غير هيدر: مفيش رسالة", r3))
+    else:
+        m3 = r3["error"]
+        print("unnamed timeout:", m3[:70])
+        if m3.startswith("المزود ") and "مفيش مزود" not in m3:
+            bad.append(("«المزود» من غير اسم", m3))
+        if "مفيش مزود رد في الوقت المحدد" not in m3:
+            bad.append(("الرسالة مش بتقول الحقيقة", m3))
 
     # 5) جملة المزود البديل بتيجي كـdelta جوه الستريم
     srv2, base2 = serve(FallbackSSE)

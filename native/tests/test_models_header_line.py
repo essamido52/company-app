@@ -45,15 +45,20 @@ def main():
             return 1
         d = desc[0]
         one = QFontMetrics(d.font()).horizontalAdvance(d.text())
-        line_h = d.fontMetrics().height()
+        # 157: ارتفاع السطر المتوقع من خط الوصف نفسه (lineSpacing) مش من ارتفاع
+        # سطر العنوان: الوصف خطه أصغر، فسطر واحد عنده 19 مش 14، والشرط القديم كان
+        # بيفشّل سطر واحد سليم على خطوط الرانر.
+        line_h = QFontMetrics(d.font()).lineSpacing()
         print("%dx%d: desc w=%d h=%d oneline=%d lineh=%d bar=%d win=%d" %
               (ww, hh, d.width(), d.height(), one, line_h, bar.width(), w.width()))
         if d.width() < one:
             bad.append(("الوصف اتعصر", ww, d.width(), one))
         if d.height() > line_h * 2:
             bad.append(("الوصف بقى أكتر من سطرين", ww, d.height(), line_h))
-        if d.height() > line_h + 2:
+        if d.height() > line_h + 3:
             bad.append(("الوصف مش سطر واحد", ww, d.height(), line_h))
+        if d.height() >= line_h * 2 - 2:
+            bad.append(("الوصف بقى سطرين", ww, d.height(), line_h))
         # 156: سطر الزراير تحت الوصف دايمًا، وكل زرار جوه حدود النافذة
         desc_bottom = d.mapTo(w, d.rect().bottomLeft()).y()
         btns = bar.findChildren(QPushButton)

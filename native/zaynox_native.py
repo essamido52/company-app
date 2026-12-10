@@ -510,6 +510,19 @@ def engine_fail_text(res):
             "\nبنحاول تاني كل ١٠ ثواني.")
 
 
+def _fit_btn_text(btn, pad=56):
+    """عرض الزرار من نصه هو، على أي خط وأي عرض: مفيش نص جوه زرار يتقطع (157)."""
+    try:
+        btn.ensurePolished()  # الستايل بيتطبق هنا، فالخط المقاس هو الخط اللي هيتعرض
+        txt = btn.text() or ""
+        w = QFontMetrics(btn.font()).horizontalAdvance(txt) + pad
+        btn.setMinimumWidth(max(w, 60))
+        btn.setSizePolicy(QSizePolicy.Minimum, btn.sizePolicy().verticalPolicy())
+    except Exception:
+        pass
+    return btn
+
+
 def next_step_for(status, server_text=""):
     # 156: لو السيرفر قال الخطوة الجاية بنفسه، مفيش خطوة تانية تتحط جنبها — كانت
     # بتطلع سطرين متضاربين («افتح صفحة الموديلات» + «استنى ثانيتين»).
@@ -2999,7 +3012,14 @@ class ChatPage(QWidget):
                 txt = getattr(self, "_streamBuf", "") or ""
                 if txt:
                     lbl.setText(txt)
-                self._streamKeep = (lbl, txt)
+                    self._streamKeep = (lbl, txt)
+                else:
+                    # 157: مفيش نص = الطلب فشل أو اتوقف. فقاعة «✍️ بيكتب…» الفاضية
+                    # بتتفصل خالص، مش تفضل فقاعة رد بيضا تحت رسالة الخطأ.
+                    self.msgLay.removeWidget(lbl)
+                    lbl.hide()
+                    lbl.setParent(None)
+                    lbl.deleteLater()
             except Exception:
                 pass
         self._streamPainted = 0.0
@@ -3912,12 +3932,15 @@ class ModelsPage(QWidget):
             chk.setMinimumHeight(32)
             chk.setObjectName("ghostBtn")
             bl.addWidget(chk)
+            # 157: القياس بعد ما الزرار يبقى جوه الشجرة، فالستايل والخط مطبّقين
+            _fit_btn_text(chk)
         addb = QPushButton("ضيف حساب +")
         addb.setObjectName("primaryBtn")
         addb.setMinimumHeight(32)
         addb.clicked.connect(lambda _=False: self._focus_add())
         if bl is not None:
             bl.addWidget(addb)
+            _fit_btn_text(addb)
         # الكارت الأصلية بتتشال خالص: لو فضلت مخفية في مكانها القديم بتبان خلف السطر
         strip.setVisible(False)
         strip.setParent(None)
@@ -10470,9 +10493,12 @@ class MainWindow(QMainWindow):
             # 156: المهلة معناها إن المزود مردش، مش إن المحرك مش موجود
             if "timed out" in str(e).lower() or "timeout" in str(e).lower():
                 prov = str(getattr(self, "_last_stream_prov", "") or "")
-                msg = "المزود مردش في الوقت المحدد."
                 if prov:
                     msg = "المزود " + prov + " مردش في الوقت المحدد."
+                else:
+                    # 157: مفيش اسم مزود معروف (محدش بدأ يرد أصلاً) — مانقولش
+                    # «المزود» من غير اسم، بنقول الحقيقة
+                    msg = "مفيش مزود رد في الوقت المحدد."
                 msg += " الخطوة الجاية: جرّب تاني، ولو اتكرر بدّل المزود من صفحة الموديلات."
                 return {"error": msg, "local": True}
             return None
@@ -10966,7 +10992,14 @@ class MainWindow(QMainWindow):
         self.sett.render_access(api("/api/access") or {})
         # R01: من غير مزود، الشات بيقولها في فقاعة واضحة
         self._no_accounts = not bool(st_models.get("accounts"))
-        if st_models.get("accounts"):
+        # 157: الفقاعة دي وعد إن الشركة بترد. لو الرد الأخير فشل، الوعد غلط،
+        # فما بتتقالش في نفس اللحظة اللي الرد فيها فشل.
+        _last_failed = False
+        for _m in reversed(list(data.get("msgs") or [])):
+            if str(_m.get("who") or "") == "company":
+                _last_failed = str(_m.get("text") or "").startswith("⚠")
+                break
+        if st_models.get("accounts") or _last_failed:
             self.chat.clear_no_provider()
         else:
             self.chat.show_no_provider()
