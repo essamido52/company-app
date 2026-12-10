@@ -431,11 +431,31 @@ jobs:
             # its own exit code, size and dimensions, and the loop does not stop at the first
             # failure: a page that fails alone and a page that only fails as the sixth are two
             # different bugs, and the numbers have to say which one it is.
+            # every render starts its own engine on 8897: if a previous engine still holds the
+            # port, the next process waits on it. These lines say what the port looked like before
+            # and after each render, and whether any process was left behind.
+            function PortBindTest {
+              try {
+                $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8897)
+                $l.Start(); $l.Stop(); return 'bind ok (free)'
+              } catch { return ('bind refused: ' + $_.Exception.Message.Split([char]10)[0]) }
+            }
+            function PortHolders {
+              $ns = @(netstat -ano | Select-String ':8897')
+              if ($ns.Count -eq 0) { return 'nothing listening' }
+              return (($ns | ForEach-Object { ($_.Line -replace '\s+', ' ').Trim() }) -join ' | ')
+            }
+            function LeftoverProcs {
+              $lp = @(Get-Process -Name 'Zaynox', 'zaynox-backend' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+              if ($lp.Count -eq 0) { return 'none' }
+              return ('still running: ' + ($lp -join ','))
+            }
             function Render900([string]$key, [string]$label, [string]$suffix) {
               $outf = Join-Path $shots ("p900" + $suffix + "-" + $key + ".png")
               if (Test-Path $outf) { Remove-Item $outf -Force }
               $o9 = Join-Path $env:RUNNER_TEMP ("p900" + $suffix + "-" + $key + ".out")
               $e9 = Join-Path $env:RUNNER_TEMP ("p900" + $suffix + "-" + $key + ".err")
+              "PORT before $key$suffix: $(PortBindTest) | $(PortHolders) | procs: $(LeftoverProcs)"
               $sw = [Diagnostics.Stopwatch]::StartNew()
               $p9 = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--size', '900x620', '--page', $key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o9 -RedirectStandardError $e9
               $null = $p9.WaitForExit(180000)
@@ -451,6 +471,10 @@ jobs:
                 try { $w = $img9.Width; $h = $img9.Height } finally { $img9.Dispose() }
               }
               "RENDER $key ($label): exit=$rc, $len bytes, ${w}x${h}, $([int]$sw.Elapsed.TotalSeconds)s | stdout: $out9 | stderr: $err9"
+              "PORT after $key$suffix: $(PortBindTest) | $(PortHolders) | procs: $(LeftoverProcs)"
+              # a second between processes: if the failure is a port that has not been released yet,
+              # the delay is what makes it disappear
+              Start-Sleep -Milliseconds 1000
               return [pscustomobject]@{ key = $key; rc = $rc; len = $len; w = $w; h = $h; path = $outf }
             }
             $seven = @(@{ key = 'home'; label = 'الرئيسية' },
