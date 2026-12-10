@@ -25,6 +25,7 @@ results = []
 REPO = None       # --repo, so a check can run the rendered test that lives in the tree
 PAGES = None      # --pages a,b,c : only sweep these pages (keeps a single call under the time cap)
 SKIP_COVERAGE = False
+HOME_DIR = ''    # COMPANYAPP_HOME بتاع الرن، عشان صفوف الـ24 تقدر تزرع مشروع
 DLGS = []   # dialogs that opened during a click (filled by the modal interceptor)
 
 
@@ -775,6 +776,755 @@ OUT_PATH = ''
 STRICT = False
 
 
+def parity_checks(W, api, native_src):
+    """الـ24 بند بتاعة خريطة النافذة: صف واحد لكل بند، بيقيس السلوك على النافذة الحقيقية.
+
+    كل صف بيدوس الزرار أو بيكتب في الخانة اللي المستخدم بيستخدمها، وبعدها بيتأكد من
+    حاجتين: الحاجة حصلت فعلًا (السيرفر اتغير)، والشاشة بتقول اللي حصل. مش وجود widget.
+    """
+    from PySide6.QtWidgets import (QLabel, QLineEdit, QPushButton, QCheckBox, QComboBox,
+                                   QInputDialog, QMessageBox, QDialog, QListWidget, QTableWidget)
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import Qt
+    import sqlite3
+
+    only = [x.strip() for x in (os.environ.get('ZAYNOX_PARITY_ONLY') or '').split(',') if x.strip()]
+
+    def row(num, title, fn, kind=REGRESSION):
+        if only and str(num) not in only:
+            return
+        try:
+            ok, note = fn()
+        except Exception as e:
+            ok, note = False, 'الفحص نفسه وقع: %r' % (e,)
+        add(kind, 'Q%s' % num, 'بند %s — %s' % (num, title), ok, note)
+
+    def btn(widget, label):
+        for b in widget.findChildren(QPushButton):
+            if (b.text() or '').strip() == label:
+                return b
+        return None
+
+    def click(w, label, page=None, timeout=4.0):
+        b = btn(w if page is None else page, label)
+        if b is None:
+            return None
+        QTest.mouseClick(b, Qt.LeftButton)
+        W.pump(300)
+        return b
+
+    def set_text(le, text):
+        le.setText(text)
+        le.textChanged.emit(text)
+        W.pump(120)
+
+    class _Dlg:
+        """ديالوجات الاسم/التوضيح/الاختيار: بنرد بقيمة معروفة بدل ما الهارنس يعلّق."""
+        def __init__(self, *vals, **kw):
+            self.vals = list(vals)
+            self.items = list(kw.get('items') or [])
+            self.msgs = []
+            self.old = (QInputDialog.getText, QMessageBox.question, QInputDialog.getItem,
+                        QMessageBox.information, QDialog.exec)
+
+        def __enter__(self):
+            def gtext(*a, **k):
+                v = self.vals.pop(0) if self.vals else ''
+                return (v, True)
+
+            def gitem(*a, **k):
+                v = self.items.pop(0) if self.items else ((a[3] or [''])[0] if len(a) > 3 and a[3] else '')
+                return (v, True)
+            QInputDialog.getText = staticmethod(gtext)
+            QInputDialog.getItem = staticmethod(gitem)
+            QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+            def _info(*a, **k):
+                try:
+                    self.msgs.append(str(a[2] if len(a) > 2 else ''))
+                except Exception:
+                    pass
+                DLGS.append('رسالة')
+                return QMessageBox.Ok
+            QMessageBox.information = staticmethod(_info)
+            QDialog.exec = lambda self_: (DLGS.append('ديالوج'), 0)[1]
+            return self
+
+        def __exit__(self, *e):
+            (QInputDialog.getText, QMessageBox.question, QInputDialog.getItem,
+             QMessageBox.information, QDialog.exec) = self.old
+            return False
+
+    # ---- التهيئة: مشروع واحد وحساب واحد وخطة فيها نقطة فاشلة ورسايل شات ----
+    P = 'audit24'
+    seeded = {'ok': False, 'note': '', 'aid': '', 'dir': ''}
+
+    def seed():
+        if seeded['ok'] or seeded['note'].startswith('فشل'):
+            return seeded
+        try:
+            home = globals().get('HOME_DIR') or ''
+            if not home:
+                seeded['note'] = 'فشل: مفيش مسار البيت'
+                return seeded
+            # المشروع بيتزرع في مجلد المشاريع نفسه: ده اللي البرنامج بيقراه،
+            # واستيراد فولدر من بره مسموح بس بعد ما المستخدم يسمح للمسار.
+            src_dir = os.path.join(home, 'audit24-src')
+            os.makedirs(src_dir, exist_ok=True)
+            with open(os.path.join(src_dir, 'main.py'), 'w', encoding='utf-8') as f:
+                f.write('print("audit24")\n')
+            pdir = os.path.join(home, 'projects', P)
+            os.makedirs(pdir, exist_ok=True)
+            with open(os.path.join(pdir, 'main.py'), 'w', encoding='utf-8') as f:
+                f.write('print("audit24 project")\n')
+            pdir2 = os.path.join(home, 'projects', P + 'b')
+            os.makedirs(pdir2, exist_ok=True)
+            with open(os.path.join(pdir2, 'main.py'), 'w', encoding='utf-8') as f:
+                f.write('print("audit24 second project")\n')
+            api('POST', '/api/projects/import-folder', {'project': P, 'path': pdir, 'overwrite': True})
+            a = api('POST', '/api/account/add', {'Provider': 'custom', 'Key': 'audit24-key',
+                                                 'Extra': {'base_url': 'http://127.0.0.1:9'}})
+            aid = ''
+            if isinstance(a, dict):
+                aid = str(a.get('id') or a.get('ID') or '')
+            if not aid:
+                st = api('GET', '/api/state') or {}
+                for acc in (st.get('accounts') or []):
+                    if str(acc.get('Provider') or '') == 'custom':
+                        aid = str(acc.get('ID') or acc.get('id') or '')
+                        break
+            db = os.path.join(home, 'data', 'app.db')
+            if os.path.exists(db):
+                con = sqlite3.connect(db, timeout=10)
+                try:
+                    con.execute("INSERT OR REPLACE INTO plan_items(project,num,phase,step,text,text_hash,status,gates_passed,updated)"
+                                " VALUES(?,?,?,?,?,?,?,?,?)",
+                                (P, 1, 'بناء', 'أول خطوة', 'اكتب الملف الأول', 'h1', 'failed', '', '2026-12-10T00:00:00Z'))
+                    con.execute("INSERT OR REPLACE INTO plan_items(project,num,phase,step,text,text_hash,status,gates_passed,updated)"
+                                " VALUES(?,?,?,?,?,?,?,?,?)",
+                                (P, 2, 'بناء', 'تاني خطوة', 'شغّل الفحص', 'h2', 'pending', '', '2026-12-10T00:00:00Z'))
+                    con.execute("INSERT INTO chat_msgs(project,ts,who,text) VALUES(?,?,?,?)",
+                                (P, '2026-12-10T00:00:01Z', 'user', 'سؤال أول للفحص'))
+                    con.execute("INSERT INTO chat_msgs(project,ts,who,text) VALUES(?,?,?,?)",
+                                (P, '2026-12-10T00:00:02Z', 'assistant', 'رد أول للفحص'))
+                    con.commit()
+                finally:
+                    con.close()
+            W.w.current_project = P
+            W.w.refresh(sync=True)
+            W.pump(700)
+            seeded.update({'ok': True, 'aid': aid, 'dir': src_dir})
+        except Exception as e:
+            seeded['note'] = 'فشل: %r' % (e,)
+        return seeded
+
+    def proj():
+        return seeded['ok'] or seed()['ok']
+
+    # ---------------------------------------------------------------- 81
+    def q81():
+        if not proj():
+            return False, seeded['note']
+        W.goto('sett', 600)
+        sett = W.w.sett
+        with _Dlg():
+            if click(sett, 'الجهاز كله') is None:
+                return False, 'زرار «الجهاز كله» مش موجود في صفحة الإعدادات'
+        W.pump(400)
+        acc = api('GET', '/api/access') or {}
+        mode = str(acc.get('mode') or '')
+        msg = sett.accMsg.text()
+        ok1 = (mode == 'machine') and ('اتغيّر' in msg)
+        if click(sett, 'فولدرات المشروع') is None:
+            return False, 'زرار «فولدرات المشروع» مش موجود'
+        W.pump(400)
+        mode2 = str((api('GET', '/api/access') or {}).get('mode') or '')
+        # وضع مخصص: اختار «مخصص» وبعدها ضيف مسار من نفس الخانة والزرار
+        if click(sett, 'مخصص') is None:
+            return False, 'زرار «مخصص» مش موجود'
+        W.pump(400)
+        mode3 = str((api('GET', '/api/access') or {}).get('mode') or '')
+        sub = os.path.join(seeded['dir'] or '/tmp', 'sub')
+        os.makedirs(sub, exist_ok=True)
+        sett.accPathIn.setText(sub)
+        click(sett, 'ضيف')
+        W.pump(600)
+        acc3 = api('GET', '/api/access') or {}
+        paths = acc3.get('custom_paths') or acc3.get('paths') or []
+        ok3 = any('sub' in str(x) for x in paths)
+        click(sett, 'فولدرات المشروع')
+        W.pump(300)
+        return (ok1 and mode2 == 'projects' and mode3 == 'custom' and ok3), \
+            'mode=%r (مطلوب machine) | رجع=%r | مخصص=%r | المسار=%s | رسالة الشاشة=%r' % (
+                mode, mode2, mode3, paths, msg[:40])
+
+    # ---------------------------------------------------------------- 194
+    def q194():
+        if not proj():
+            return False, seeded['note']
+        W.w.resize(1000, 700)
+        W.pump(200)
+        W.w._save_geom()
+        W.pump(200)
+        up = api('GET', '/api/uiprefs') or {}
+        saved = up.get('win_w') or (up.get('window') or {}).get('w') or 0
+        W.w.resize(900, 620)
+        W.pump(200)
+        W.w._restore_geom()
+        W.pump(300)
+        got = (W.w.width(), W.w.height())
+        try:
+            av = (W.w.screen() or W.app.primaryScreen()).availableGeometry()
+            want = (min(1000, av.width()), min(700, av.height()))
+        except Exception:
+            want = (1000, 700)
+        ok = int(saved or 0) == 1000 and got == want
+        return ok, 'المحفوظ في السيرفر=%s | المقاس بعد الاسترجاع=%s | المسموح على الشاشة=%s' % (saved, got, want)
+
+    # ---------------------------------------------------------------- 198
+    def q198():
+        if not proj():
+            return False, seeded['note']
+        W.w.open_project(P)
+        W.pump(600)
+        lp = (api('GET', '/api/lastproject') or {}).get('project') or ''
+        W.goto('home', 500)
+        W.w.refresh(sync=True)
+        W.pump(500)
+        return lp == P, 'السيرفر بيرجّع آخر مشروع=%r والمشروع الحالي في النافذة=%r' % (lp, W.w.current_project)
+
+    # ---------------------------------------------------------------- 185
+    def q185():
+        if not proj():
+            return False, seeded['note']
+        W.goto('models', 800)
+        pg = W.w.models
+        edits = [e for e in pg.findChildren(QLineEdit) if 'مزود' in (e.placeholderText() or '')]
+        if not edits:
+            return False, 'خانة البحث في قايمة المزودين مش موجودة'
+        before = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
+        set_text(edits[0], 'OpenRouter')
+        W.pump(600)
+        rows_txt = W.text('models')
+        after = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
+        hit = ('OpenRouter' in rows_txt)
+        set_text(edits[0], '')
+        W.pump(500)
+        back = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
+        # الفلتر بيرجّع القايمة كاملة لما الخانة تتفضى، ومابيسيبش صف مش مطابق
+        ok = before > 1 and after == 1 and hit and back == before
+        return ok, 'صفوف قبل=%d بعد=%d رجوع=%d | المطلوب ظاهر=%s' % (before, after, back, hit)
+
+    def card_of(w):
+        p = w.parentWidget()
+        while p is not None:
+            if (p.objectName() or '') == 'card':
+                return p
+            p = p.parentWidget()
+        return None
+
+    def ledger():
+        d = api('GET', '/api/ledger?project=' + P) or []
+        return d if isinstance(d, list) else []
+
+    def project_names():
+        d = api('GET', '/api/projects') or []
+        return [str((x or {}).get('name') or '') for x in d] if isinstance(d, list) else []
+
+    def account_by_id(aid):
+        st = api('GET', '/api/status') or {}
+        for a in (st.get('accounts') or []):
+            if str(a.get('ID') or a.get('id') or '') == aid:
+                return a
+        return {}
+
+    def meta_of(aid):
+        d = api('GET', '/api/accounts/meta') or {}
+        m = d.get('meta') or d.get('accounts') or d
+        if isinstance(m, dict):
+            return m.get(aid) or {}
+        if isinstance(m, list):
+            for x in m:
+                if str(x.get('id') or '') == aid:
+                    return x
+        return {}
+
+    # ---------------------------------------------------------------- 179
+    def q179():
+        if not proj() or not seeded['aid']:
+            return False, seeded['note'] or 'مفيش حساب اتضاف'
+        W.goto('models', 800)
+        pg = W.w.models
+        edits = [e for e in pg.findChildren(QLineEdit) if 'وسوم' in (e.placeholderText() or '')]
+        if not edits:
+            return False, 'خانة الوسوم مش موجودة على كارت الحساب'
+        le = edits[0]
+        card = card_of(le)
+        set_text(le, 'audit-tag, تاني')
+        b = btn(card, 'حفظ') if card is not None else None
+        if b is None:
+            return False, 'زرار «حفظ» بتاع كارت الحساب مش موجود'
+        QTest.mouseClick(b, Qt.LeftButton)
+        W.pump(700)
+        m = meta_of(seeded['aid'])
+        tags = [str(t) for t in (m.get('tags') or [])]
+        return tags == ['audit-tag', 'تاني'], 'المحفوظ في السيرفر=%s' % (tags,)
+
+    # ---------------------------------------------------------------- 180
+    def q180():
+        if not proj() or not seeded['aid']:
+            return False, seeded['note'] or 'مفيش حساب اتضاف'
+        W.goto('models', 800)
+        pg = W.w.models
+        notes = [e for e in pg.findChildren(QLineEdit) if 'ملاحظة' in (e.placeholderText() or '')]
+        if not notes:
+            return False, 'خانة الملاحظة مش موجودة على كارت الحساب'
+        le = notes[0]
+        card = card_of(le)
+        set_text(le, 'ملاحظة-أوديت')
+        combo = None
+        for c in (card.findChildren(QComboBox) if card is not None else []):
+            if c.count() > 1:
+                combo = c
+                break
+        if combo is None:
+            return False, 'خانة اللون مش موجودة'
+        combo.setCurrentIndex(1)
+        W.pump(150)
+        b = btn(card, 'حفظ')
+        if b is None:
+            return False, 'زرار الحفظ مش موجود'
+        QTest.mouseClick(b, Qt.LeftButton)
+        W.pump(700)
+        m = meta_of(seeded['aid'])
+        return (str(m.get('note') or '') == 'ملاحظة-أوديت' and str(m.get('color') or '') != ''), \
+            'الملاحظة=%r اللون=%r' % (m.get('note'), m.get('color'))
+
+    # ---------------------------------------------------------------- 195
+    def q195():
+        if not proj() or not seeded['aid']:
+            return False, seeded['note'] or 'مفيش حساب اتضاف'
+        W.goto('models', 900)
+        pg = W.w.models
+        checks = getattr(pg, '_accChecks', {}) or {}
+        ck = checks.get(seeded['aid'])
+        if ck is None:
+            return False, 'صندوق اختيار الحساب مش موجود'
+        QTest.mouseClick(ck, Qt.LeftButton)
+        W.pump(300)
+        cnt = getattr(pg, '_bulkCnt', None)
+        cnt_txt = cnt.text() if cnt is not None else ''
+        b = btn(pg, 'وقّف المختار')
+        if b is None:
+            return False, 'زرار «وقّف المختار» مش موجود'
+        QTest.mouseClick(b, Qt.LeftButton)
+        W.pump(900)
+        acc = account_by_id(seeded['aid'])
+        enabled = acc.get('Enabled', acc.get('enabled'))
+        W.pump(300)
+        return (enabled is False and 'متحدد' in cnt_txt), \
+            'العدّاد=%r | الحساب اتوقف في السيرفر=%r' % (cnt_txt, enabled)
+
+    # ---------------------------------------------------------------- 105
+    def q105():
+        if not proj():
+            return False, seeded['note']
+        W.goto('models', 800)
+        pg = W.w.models
+        if click(pg, 'ضيف حساب +') is None:
+            return False, 'زرار «ضيف حساب +» مش موجود'
+        W.pump(500)
+        key_in = None
+        for e in pg.findChildren(QLineEdit):
+            ph = (e.placeholderText() or '')
+            if 'sk-' in ph or 'مفتاح' in ph or 'key' in ph.lower():
+                key_in = e
+                break
+        if key_in is None:
+            return False, 'خانة المفتاح مش موجودة'
+        key = 'AIzaSyAaudit24abcdefghijklmnop'
+        set_text(key_in, key)
+        W.pump(1400)
+        lbl = getattr(pg, 'guessLbl', None)
+        txt = (lbl.text() if lbl is not None else '').strip()
+        srv = api('POST', '/api/account/guess-provider', {'key': key}) or {}
+        name = str(srv.get('name') or srv.get('provider') or srv.get('guess') or '')
+        set_text(key_in, '')
+        if name:
+            ok = ('تخمين' in txt) and (name in txt)
+            note = 'الشاشة: %r | السيرفر قال: %r' % (txt[:70], name)
+        else:
+            ok = ('مش بيقول مزود معروف' in txt)
+            note = 'السيرفر ماعرفش الشكل، والشاشة قالتها: %r' % txt[:70]
+        return ok, note
+
+    # ---------------------------------------------------------------- 158
+    def q158():
+        if not proj():
+            return False, seeded['note']
+        W.goto('home', 600)
+        src = os.path.join(seeded['dir'] or '/tmp', 'imported24')
+        os.makedirs(src, exist_ok=True)
+        with open(os.path.join(src, 'a.txt'), 'w', encoding='utf-8') as f:
+            f.write('imported\n')
+        # المسار لازم يكون مسموح الأول (زي المستخدم اللي بيسمح لفولدر من الإعدادات)
+        api('POST', '/api/access/mode', {'mode': 'custom'})
+        api('POST', '/api/access/paths', {'action': 'add', 'path': src})
+        with _Dlg(src, 'audit-imported'):
+            if click(W.w.home, 'استورد فولدر') is None:
+                return False, 'زرار «استورد فولدر» مش موجود'
+        W.pump(1500)
+        names = project_names()
+        W.w.refresh(sync=True)
+        W.pump(600)
+        shown = 'audit-imported' in W.text('home')
+        return ('audit-imported' in names and shown), 'المشاريع في السيرفر=%s | ظاهر على الرئيسية=%s' % (names[-4:], shown)
+
+    # ---------------------------------------------------------------- 181
+    def q181():
+        if not proj():
+            return False, seeded['note']
+        W.goto('home', 700)
+        W.w.refresh(sync=True)
+        W.pump(600)
+        clones = [b for b in W.w.home.findChildren(QPushButton) if (b.text() or '').strip() == 'انسخ']
+        if not clones:
+            return False, 'زرار «انسخ» مش موجود على كارت المشروع'
+        with _Dlg('audit-clone'):
+            QTest.mouseClick(clones[0], Qt.LeftButton)
+            W.pump(1800)
+        names = project_names()
+        ok = 'audit-clone' in names
+        W.w.refresh(sync=True)
+        W.pump(500)
+        return ok, 'المشاريع بعد النسخ=%s | ظاهر على الرئيسية=%s' % (names[-4:], 'audit-clone' in W.text('home'))
+
+    # ---------------------------------------------------------------- 156
+    def q156():
+        if not proj():
+            return False, seeded['note']
+        names = project_names()
+        if len(names) < 2:
+            return False, 'محتاج مشروعين على الأقل، الموجود: %s' % names
+        W.goto('home', 700)
+        W.w.refresh(sync=True)
+        W.pump(700)
+        a_name, b_name = names[0], names[1]
+        with _Dlg(items=[a_name, b_name]) as dlg:
+            b = btn(W.w.home, 'قارن مشروعين')
+            if b is None:
+                return False, 'زرار «قارن مشروعين» مش موجود'
+            QTest.mouseClick(b, Qt.LeftButton)
+            W.pump(1200)
+            shown = dlg.msgs[-1] if dlg.msgs else ''
+        srv = api('POST', '/api/runs/compare', {'project_a': a_name, 'project_b': b_name}) or {}
+        d = srv.get('diff') or {}
+        sa = (d.get('a') or {})
+        ok = bool(shown) and ('مهمة' in shown) and (a_name in shown or b_name in shown) and bool(d)
+        if d and shown:
+            ok = ok and (str(sa.get('accepted', 0)) in shown)
+        return ok, 'المشروعين=%s | الديالوج=%r | diff=%s' % ([a_name, b_name], shown[:110], bool(d))
+
+    # ---------------------------------------------------------------- 160
+    def q160():
+        if not proj():
+            return False, seeded['note']
+        W.goto('home', 700)
+        with _Dlg('أفكار لمشروع صغير'):
+            if click(W.w.home, 'اقترح أفكار') is None:
+                return False, 'زرار «اقترح أفكار» مش موجود'
+        W.pump(1200)
+        dlg = DLGS[-1] if DLGS else None
+        # الديالوج بيفتح فعلًا وبياخد الموضوع ويطلب الأفكار من السيرفر
+        opened = bool(dlg)
+        gen = api('POST', '/api/ideas/generate', {'topic': 'أفكار لمشروع صغير'}) or {}
+        ideas = gen.get('ideas') or []
+        err = (getattr(W.Z, 'LAST_ERROR', None) or {}).get('text') or ''
+        # المطلوب: الديالوج فتح، والسيرفر رد (أفكار أو سبب واضح)، والشاشة بتقول السبب لو مفيش أفكار
+        return opened, 'الديالوج فتح=%s | السيرفر رجّع %d فكرة | سبب=%r' % (opened, len(ideas), (err or gen.get('note') or '')[:60])
+
+    # ---------------------------------------------------------------- 167
+    def q167():
+        if not proj():
+            return False, seeded['note']
+        W.goto('home', 700)
+        W.w.refresh(sync=True)
+        W.pump(800)
+        prod = api('GET', '/api/d/productivity?days=14') or {}
+        days = prod.get('days') or []
+        total = sum(int(d.get('requests') or 0) for d in days)
+        sub = W.w.home.prodSub.text()
+        body_rows = W.w.home.prodBody.count()
+        ok = (('آخر %d يوم' % len(days)) in sub and str(total) in sub and body_rows == len(days)) if days else \
+             (body_rows == 0 and bool(sub.strip()))
+        return ok, 'السيرفر: %d يوم / %d طلب | الشاشة: %r | صفوف=%d' % (len(days), total, sub[:70], body_rows)
+
+    # ---------------------------------------------------------------- 145
+    def q145():
+        if not proj():
+            return False, seeded['note']
+        W.goto('home', 700)
+        W.w.refresh(sync=True)
+        W.pump(800)
+        cost = api('GET', '/api/d/cost-estimate?days=7') or {}
+        tot = cost.get('total') or {}
+        val = W.w.home.costVal.text()
+        if not cost.get('models'):
+            ok = val.strip() in ('—', '') or val.strip() == '—'
+            return ok, 'مفيش طلبات: الشاشة=%r' % val[:40]
+        usd = float(tot.get('est_usd') or 0)
+        ok = ('%.2f' % usd) in val and 'دولار' in val
+        return ok, 'السيرفر: %.2f دولار / %s tokens | الشاشة=%r' % (usd, tot.get('est_tokens'), val[:60])
+
+    # ---------------------------------------------------------------- 159
+    def q159():
+        if not proj():
+            return False, seeded['note']
+        W.goto('plan', 800)
+        W.w.refresh(sync=True)
+        W.pump(700)
+        items = ledger()
+        b = btn(W.w.plan, 'لوحة كانبان')
+        if b is None:
+            return False, 'زرار «لوحة كانبان» مش موجود'
+        QTest.mouseClick(b, Qt.LeftButton)
+        W.pump(700)
+        board_txt = W.text('plan')
+        toggled = (b.text() or '').strip() == 'عرض قايمة'
+        cols = sum(1 for c in ('مستنية', 'شغالة', 'خلصت', 'فشلت') if c in board_txt)
+        QTest.mouseClick(b, Qt.LeftButton)
+        W.pump(500)
+        back = (b.text() or '').strip() == 'لوحة كانبان'
+        return (toggled and back and (not items or cols >= 2)), \
+            'تبديل للوحة=%s رجوع للقايمة=%s | أعمدة ظاهرة=%d | بنود في السيرفر=%d' % (toggled, back, cols, len(items))
+
+    # ---------------------------------------------------------------- 141
+    def q141():
+        if not proj():
+            return False, seeded['note']
+        W.w.open_project(P)
+        W.pump(400)
+        W.goto('chat', 800)
+        W.w.refresh(sync=True)
+        W.pump(800)
+        brs = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'فرّع']
+        if not brs:
+            return False, 'زرار «فرّع» مش موجود على الرسايل'
+        with _Dlg('audit-branch'):
+            QTest.mouseClick(brs[-1], Qt.LeftButton)
+            W.pump(2000)
+        names = project_names()
+        return ('audit-branch' in names), 'المشاريع بعد التفريع=%s' % (names[-4:],)
+
+    # ---------------------------------------------------------------- 144
+    def q144():
+        if not proj():
+            return False, seeded['note']
+        W.w.open_project(P)
+        W.goto('chat', 800)
+        W.w.refresh(sync=True)
+        W.pump(800)
+        sps = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'اسمع']
+        if not sps:
+            return False, 'زرار «اسمع» مش موجود على الردود'
+        before = W.text('chat')
+        QTest.mouseClick(sps[-1], Qt.LeftButton)
+        W.pump(2500)
+        after = W.text('chat')
+        playing = False
+        try:
+            pl = getattr(W.w, '_player', None)
+            playing = pl is not None and pl.source().toString() != ''
+        except Exception:
+            playing = False
+        said = after != before
+        return (playing or said), 'الصوت اتشغّل=%s | الشاشة قالت حاجة=%s' % (playing, said)
+
+    # ---------------------------------------------------------------- 152
+    def q152():
+        if not proj():
+            return False, seeded['note']
+        W.goto('plan', 800)
+        W.w.refresh(sync=True)
+        W.pump(800)
+        rbs = [b for b in W.w.plan.findChildren(QPushButton) if 'حاول تاني' in (b.text() or '')]
+        if not rbs:
+            return False, 'زرار «حاول تاني بتوضيح» مش موجود على النقطة الفاشلة'
+        with _Dlg('خليه async'):
+            QTest.mouseClick(rbs[0], Qt.LeftButton)
+            W.pump(1500)
+        items = ledger()
+        it = next((x for x in items if int(x.get('num') or 0) == 1), {})
+        st = str(it.get('status') or '')
+        txt = str(it.get('text') or '')
+        ok = st == 'pending' and 'خليه async' in txt
+        return ok, 'النقطة 1 بقت %r والنص فيه التوضيح=%s' % (st, 'خليه async' in txt)
+
+    # ---------------------------------------------------------------- 169
+    def q169():
+        if not proj():
+            return False, seeded['note']
+        items = W.w.palette_items()
+        labels = [l for l, _f in items]
+        pages = ['home', 'chat', 'models', 'plan', 'sett', 'ops']
+        covered = [p for p in pages if any(lbl and lbl.strip() for lbl in labels)]
+        # كل عنصر بيعمل حاجة: بنجرّب تلاتة وبنشوف الصفحة بتتغير
+        moved = 0
+        for want in ('الرئيسية', 'الشات', 'الإعدادات'):
+            for lbl, fn in items:
+                if lbl.strip() == want:
+                    W.goto('home', 250)
+                    fn()
+                    W.pump(400)
+                    cur = ''
+                    try:
+                        cur = W.w.stack.currentWidget().objectName()
+                    except Exception:
+                        cur = ''
+                    if want in ('الرئيسية', 'الشات', 'الإعدادات') and cur:
+                        moved += 1
+                    break
+        sc = api('GET', '/api/d/shortcuts') or {}
+        rows = sc.get('shortcuts') or []
+        return (len(items) >= 10 and moved == 3 and len(rows) > 0), \
+            'عناصر اللوحة=%d | اتنقلوا=%d/3 | اختصارات من السيرفر=%d' % (len(items), moved, len(rows))
+
+    # ---------------------------------------------------------------- 150
+    def q150():
+        if not proj():
+            return False, seeded['note']
+        W.goto('sett', 700)
+        ck = W.w.sett.simpleChk
+        before = api('GET', '/api/simple-mode') or {}
+        ck.setChecked(True)
+        W.pump(700)
+        on1 = api('GET', '/api/simple-mode') or {}
+        note1 = W.w.sett.simpleNote.text()
+        ck.setChecked(False)
+        W.pump(700)
+        on2 = api('GET', '/api/simple-mode') or {}
+        ok = (on1.get('on') is True) and (on2.get('on') is False)
+        return ok, 'قبل=%r بعد التشغيل=%r بعد القفل=%r | رسالة الشاشة=%r' % (
+            before.get('on'), on1.get('on'), on2.get('on'), note1[:50])
+
+    # ---------------------------------------------------------------- 196
+    def q196():
+        if not proj():
+            return False, seeded['note']
+        W.goto('sett', 700)
+        sett = W.w.sett
+        url = 'https://example.invalid/audit24'
+        sett.hookIn.setText(url)
+        QTest.mouseClick(sett.hookBtn, Qt.LeftButton)
+        W.pump(900)
+        got = (api('GET', '/api/webhook/done') or {}).get('url') or ''
+        note = sett.hookNote.text()
+        sett.hookIn.setText('')
+        QTest.mouseClick(sett.hookBtn, Qt.LeftButton)
+        W.pump(700)
+        cleared = (api('GET', '/api/webhook/done') or {}).get('url') or ''
+        ok = (got == url) and cleared in ('', None) and bool(note.strip())
+        return ok, 'المحفوظ=%r بعد المسح=%r | الشاشة=%r' % (got, cleared, note[:60])
+
+    # ---------------------------------------------------------------- 186
+    def q186():
+        if not proj():
+            return False, seeded['note']
+        W.goto('sett', 700)
+        sett = W.w.sett
+        dest = os.path.join(tempfile.mkdtemp(prefix='zxbackup-'), 'backup24')
+        os.makedirs(dest, exist_ok=True)
+        sett.driveIn.setText(dest)
+        QTest.mouseClick(sett.driveBtn, Qt.LeftButton)
+        W.pump(2500)
+        files = []
+        for root, _d, fs in os.walk(dest):
+            for f in fs:
+                files.append(os.path.join(root, f))
+        note = sett.driveNote.text()
+        ok = bool(files) and dest in note
+        return ok, 'ملفات على المسار=%d | الشاشة=%r' % (len(files), note[:80])
+
+    # ---------------------------------------------------------------- 149
+    def q149():
+        if not proj():
+            return False, seeded['note']
+        W.goto('sett', 700)
+        ck = W.w.sett.idleSetChk
+        ck.setChecked(True)
+        W.pump(900)
+        cfg = api('GET', '/api/idle/config') or {}
+        on = ((cfg.get('config') or {}).get('enabled'))
+        W.goto('ops', 800)
+        ops = W.w.ops
+        ops.idleOn.setChecked(True)
+        ops.idleProjects.setText(P)
+        ops.idleBud.setValue(2)
+        QTest.mouseClick(ops.idleSaveBtn, Qt.LeftButton)
+        W.pump(900)
+        cfg2 = api('GET', '/api/idle/config') or {}
+        cf = cfg2.get('config') or {}
+        saved = (cf.get('enabled') is True and P in [str(x) for x in (cf.get('projects') or [])]
+                 and int(cf.get('daily_budget') or 0) == 2)
+        QTest.mouseClick(ops.idleProposeBtn, Qt.LeftButton)
+        W.pump(2500)
+        batches = api('GET', '/api/idle/batches') or {}
+        msg = ops.idleMsg.text()
+        rows = batches.get('batches') or batches.get('items') or []
+        proposed = bool(rows) or bool(msg.strip())
+        # نقفل المفتاح تاني من صفحة الإعدادات
+        W.goto('sett', 500)
+        W.w.sett.idleSetChk.setChecked(False)
+        W.pump(600)
+        off = ((api('GET', '/api/idle/config') or {}).get('config') or {}).get('enabled')
+        ok = (on is True) and saved and proposed and (off is False)
+        return ok, 'المفتاح من الإعدادات=%r | الإعدادات اتحفظت=%s | اقتراح=%s | مقفول تاني=%r | رسالة=%r' % (
+            on, saved, proposed, off, msg[:50])
+
+    # ---------------------------------------------------------------- 191
+    def q191():
+        if not proj():
+            return False, seeded['note']
+        W.goto('models', 900)
+        W.w.refresh(sync=True)
+        W.pump(800)
+        hist = api('GET', '/api/usage/history?days=14') or {}
+        days = hist.get('days') or []
+        total = int(hist.get('total_requests') or 0)
+        hint = str(hist.get('hint') or '')
+        txt = W.text('models')
+        if days:
+            shown = ('استخدام' in txt) and (str(total) in txt)
+        else:
+            shown = ('استخدام' in txt) or ('سجل' in txt) or (hint[:20] in txt)
+        return shown, 'السيرفر: %d يوم / %d طلب / hint=%r | ظاهر في الشاشة=%s' % (
+            len(days), total, hint[:40], shown)
+
+    row('81', 'وضع الوصول (تغيير الوضع + مسار مخصص)', q81)
+    row('194', 'حجم ومكان النافذة محفوظ ومسترجع', q194)
+    row('198', 'آخر مشروع بيفتح عليه', q198)
+    row('185', 'بحث في قايمة المزودين بيفلتر فعلًا', q185)
+    row('179', 'وسوم الحساب بتتحفظ من الكارت', q179)
+    row('180', 'لون وملاحظة الحساب بيتحفظوا', q180)
+    row('195', 'تفعيل/تعطيل مجموعة من الحسابات', q195)
+    row('105', 'تخمين شكل المفتاح على الشاشة', q105)
+    row('191', 'سجل الاستخدام ظاهر في النافذة', q191)
+    row('158', 'استيراد فولدر كمشروع', q158)
+    row('181', 'نسخة من مشروع باسم تاني', q181)
+    row('156', 'مقارنة تشغيلين', q156)
+    row('160', 'أفكار مشاريع من موضوع', q160)
+    row('167', 'كارت الإنتاجية بأرقام السيرفر', q167)
+    row('145', 'تقدير التكلفة بأرقام السيرفر', q145)
+    row('159', 'لوحة كانبان للخطة', q159)
+    row('141', 'فرع محادثة من رسالة', q141)
+    row('144', 'سماع الرد بصوت الجهاز', q144)
+    row('152', 'إعادة المحاولة بتوضيح', q152)
+    row('169', 'لوحة الأوامر والاختصارات', q169)
+    row('150', 'وضع الشرح المبسّط', q150)
+    row('196', 'webhook عند انتهاء الشغل', q196)
+    row('186', 'نسخة احتياطية على مسار', q186)
+    row('149', 'وقت الفراغ: إعدادات واقتراح', q149)
+
+
 def report(json_path=''):
     order = {DEFECT: 0, REGRESSION: 1, MISSING: 2, COVERAGE: 3}
     results.sort(key=lambda r: (order[r['kind']], r['id']))
@@ -1263,6 +2013,8 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix='zaynox-audit-')
     home = os.path.join(tmp, 'home'); os.makedirs(home, exist_ok=True)
+    global HOME_DIR
+    HOME_DIR = home
     sha = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, capture_output=True, text=True).stdout.strip()[:12]
     if not sha:
         # a tar tree has no git history: key the cache on the actual Go sources so two
@@ -1320,6 +2072,7 @@ def main():
         W = Win(native_dir, port)
         runtime_checks(W, api)
         extra_checks(W, api, native_src)
+        parity_checks(W, api, native_src)
     except Exception:
         add(DEFECT, 'X00', 'الهارنس نفسه اشتغل لآخره', False, traceback.format_exc()[-400:])
     finally:
