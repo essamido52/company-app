@@ -363,7 +363,13 @@ jobs:
       - name: Build the next bundle with the same script
         shell: pwsh
         run: |
-          $next = 'native-win-' + ([int]($env:VER -replace 'native-win-', '') + 1)
+          # Transition fixtures use the next numeric tag even when this bundle
+          # has a letter suffix (e.g. native-win-144f -> native-win-145).
+          if ($env:VER -notmatch '^native-win-(?<base>[0-9]+)[a-z]*$') {
+            throw "Unsupported native bundle version for the transition test: '$($env:VER)'"
+          }
+          $next = 'native-win-' + ([long]$Matches['base'] + 1)
+          Write-Host "Transition test version: $env:VER -> $next (local fixture only)"
           "NEXT=$next" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           ./src/scripts/build-native-windows.ps1 -Version $next -Dist (Join-Path $env:GITHUB_WORKSPACE 'build\next')
       - name: Hop one - the real native-win-20 stages the update (swap run by hand)
