@@ -51,7 +51,7 @@ calls = {"killed": 0}
 real_api, real_kill, real_version = zn.api, zn.kill_install_backends, zn.install_version
 zn.api = lambda path, payload=None, timeout=5, port=None: ({"version": "native-win-65"}
                                                            if "/api/version" in path else {"ok": True})
-zn.kill_install_backends = lambda: calls.__setitem__("killed", calls["killed"] + 1) or 1
+zn.kill_install_backends = lambda: calls.__setitem__("killed", calls["killed"] + 1) or 1  # مش المفروض يتنادى
 zn.install_version = lambda: "native-win-80"
 try:
     res = zn.backend_start_sync("", 8899)
@@ -59,8 +59,8 @@ finally:
     zn.api, zn.kill_install_backends, zn.install_version = real_api, real_kill, real_version
 if res.get("attached"):
     fails.append("اتـattach على باك-إند قديم: %r" % (res,))
-if calls["killed"] != 1:
-    fails.append("الباك-إند القديم ماتقتلش (kills=%d)" % calls["killed"])
+if calls["killed"] != 0:
+    fails.append("الباك-إند القديم اتقتل — ممكن يكون محرك نافذة تانية حية (kills=%d)" % calls["killed"])
 
 if fails:
     print("FAIL")

@@ -1,8 +1,12 @@
-"""قفل النافذة لازم يقفل المحرك معاها.
+"""قفل النافذة يقفل محركاتها هي بس، ومش بيلمس محرك عملية تانية حية.
 
-اللي حصل على ويندوز: النافذة قفلت والـengine فضل شغال، فمساعد التبديل فضل
-مستني pid حي والتبديل ما بدأش. النافذة كانت بتعمل terminate() على المحرك اللي
-هي شغّلته بنفسها بس؛ لو كانت اتعلّقت بمحرك قديم، محدش بيقفله.
+اللي حصل على ويندوز قبل كده: النافذة قفلت والـengine فضل شغال، فمساعد التبديل
+فضل مستني pid حي. التصليح القديم كان بيقتل أي zaynox-backend.exe من مجلد
+التثبيت، وده كان بيقتل محرك عملية تانية شغالة من نفس المجلد (سموك بيشغّل تصوير
+ورا تصوير). العقد دلوقتي:
+1) محرك النافذة نفسها (BACKEND_PROC) بيتقفل.
+2) المحرك اللي النافذة شغّلته بيتسجل بالـpid، والقفل بالـpid ده بس.
+3) محرك عملية تانية (مش مسجل عندنا) مايتلمسش خالص.
 """
 import importlib.util
 import os
@@ -19,38 +23,58 @@ spec.loader.exec_module(zn)
 
 fails = []
 calls = {"kill": 0, "term": 0}
-
-
-def fake_kill():
-    calls["kill"] += 1
-    return 1
+killed_pids = []
 
 
 class FakeProc:
+    pid = 424242
+
     def terminate(self):
         calls["term"] += 1
 
+    def wait(self, timeout=None):
+        return 0
+
 
 real_kill = zn.kill_install_backends
-zn.kill_install_backends = fake_kill
+real_os_kill = os.kill
 
-# 1) النافذة شغّلت المحرك بنفسها: الاتنين بيتقفلوا
+
+def fake_os_kill(pid, sig):
+    killed_pids.append(pid)
+
+
+# 1) النافذة شغّلت المحرك بنفسها: terminate + قتل بالـpid المسجل
 zn.BACKEND_PROC = FakeProc()
+zn.OUR_ENGINE_PIDS.clear()
+zn.OUR_ENGINE_PIDS.add(424242)
+if os.name != "nt":
+    zn.os.kill = fake_os_kill
 zn.shutdown_backend()
 if calls["term"] != 1:
     fails.append("المحرك اللي النافذة شغّلته ماتقفلش")
-if calls["kill"] != 1:
-    fails.append("مفيش قتل لأي محرك شغال من مجلد التثبيت")
+if os.name != "nt":
+    if killed_pids != [424242]:
+        fails.append("القفل مالمسش الـpid بتاعنا بالظبط: %r" % (killed_pids,))
+    zn.os.kill = real_os_kill
 
-# 2) النافذة اتعلّقت بمحرك قديم (BACKEND_PROC = None): لازم برضه يتقفل
-calls["kill"] = calls["term"] = 0
+# 2) محرك عملية تانية: مش مسجل عندنا، فمايتلمسش
+killed_pids[:] = []
+calls["term"] = 0
 zn.BACKEND_PROC = None
-zn.shutdown_backend()
-if calls["kill"] != 1:
-    fails.append("محرك مش تابع للنافذة فضل شغال بعد القفل")
+zn.OUR_ENGINE_PIDS.clear()
+n = zn.kill_install_backends()
+if n != 0:
+    fails.append("قفل محرك مش بتاعنا: رجع %r" % (n,))
+if killed_pids:
+    fails.append("اتقتل محرك مش بتاع النافذة: %r" % (killed_pids,))
 
-# 3) القفل بينادي الفنكشن من main، مش سطر ميت
+# 3) مسار البورت القديم ما بيقتلش: بيتخطى البورت بس
 src = open(SRC, encoding="utf-8").read()
+if "skipping this port, not killing it" not in src:
+    fails.append("مسار الباك-إند القديم لسه بيقتل بدل ما يتخطى البورت")
+
+# 4) القفل بينادي الفنكشن من main، مش سطر ميت
 if "shutdown_backend()" not in src.split("def main(", 1)[1]:
     fails.append("main مش بينادي shutdown_backend، فالتصليح مش موصول")
 
@@ -60,4 +84,4 @@ if fails:
     for f in fails:
         print("FAIL:", f)
     raise SystemExit(1)
-print("ok: النافذة بتقفل المحرك معاها في الحالتين")
+print("ok: النافذة بتقفل محركها هي بس، ومحرك عملية تانية مايتلمسش")

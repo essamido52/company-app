@@ -11,6 +11,7 @@ Run:  python3 zaynox_native.py [--port 8787] [--backend /path/to/zaynox]
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -678,6 +679,10 @@ def shutdown_backend():
 
 HARD_EXIT = os._exit
 
+# محركات النافذة دي بس: كل pid بنشغّله بنفسنا بيتسجل هنا، والقفل عند الخروج
+# بيمسكهم هما بس. مش بنلمس محرك عملية تانية حتى لو من نفس مجلد التثبيت.
+OUR_ENGINE_PIDS = set()
+
 
 def install_dir():
     """مجلد التثبيت اللي فيه Zaynox.exe (أو مجلد الملف ده وقت التطوير)."""
@@ -815,11 +820,9 @@ def install_version():
     المساعد بيسيب .zaynox-version جنب Zaynox.exe بعد أي تبديل، فالنافذة تعرف
     النسخة اللي المفروض تكون شغالة من غير ما تسأل باك-إند ممكن يكون قديم.
     """
-    try:
-        base = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
-                else os.path.dirname(os.path.abspath(__file__)))
-    except Exception:
-        return ""
+    # نفس مصدر مجلد التثبيت المستخدم في باقي الملف، عشان الاختبارات تقدر
+    # تحوّله بدل ما تقرا نسخة الشجرة الحقيقية
+    base = install_dir()
     for cand in (os.path.join(base, ".zaynox-version"),
                  os.path.join(base, "_internal", ".zaynox-version")):
         try:
@@ -839,28 +842,58 @@ def backend_is_stale(expected, answered):
 
 
 def kill_install_backends():
-    """يقتل أي zaynox-backend.exe شغال من مجلد التثبيت (مش أي باك-إند على الجهاز)."""
-    if os.name != "nt":
+    """يقفل محركات النافذة دي بس، بالـpid اللي هي شغّلتها.
+
+    قبل كده كان بيقتل أي zaynox-backend.exe مساره بيبدأ بمجلد التثبيت. ده كان
+    بيقتل محرك عملية تانية حية شغالة من نفس المجلد (سموك بيشغّل تصوير ورا
+    تصوير، أو نافذتين مفتوحتين). دلوقتي كل عملية بتقتل محركاتها هي بس.
+    """
+    pids = [p for p in list(OUR_ENGINE_PIDS) if p]
+    if not pids:
         return 0
+    n = 0
+    for pid in pids:
+        try:
+            if os.name == "nt":
+                ps = ("$ErrorActionPreference='SilentlyContinue'; "
+                      "Stop-Process -Id %d -Force; 'ok'" % int(pid))
+                subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
+                                "-Command", ps], capture_output=True, text=True, timeout=20)
+            else:
+                os.kill(int(pid), signal.SIGTERM)
+            n += 1
+        except Exception as e:
+            logline("kill engine " + str(pid) + " failed: " + str(e))
+        OUR_ENGINE_PIDS.discard(pid)
+    return n
+
+
+def shot_stop_engine():
+    """يقفل المحرك اللي عملية التصوير شغّلته. بتتنادى قبل أي خروج من --shot.
+
+    مسار التصوير كان بيخرج من غير shutdown_backend، فكل رنة كانت بتسيب محرك
+    شغال وراها على بورت وعلى مجلد البيانات.
+    """
+    global BACKEND_PROC
     try:
-        base = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
-                else os.path.dirname(os.path.abspath(__file__)))
+        if BACKEND_PROC is not None:
+            try:
+                BACKEND_PROC.terminate()
+            except Exception as e:
+                logline("shot cleanup terminate failed: " + str(e))
+            try:
+                BACKEND_PROC.wait(timeout=5)
+            except Exception:
+                pass
     except Exception:
-        return 0
-    if not base:
-        return 0
-    ps = ("$ErrorActionPreference='SilentlyContinue'; "
-          "$n=0; "
-          "Get-Process zaynox-backend | Where-Object { $_.Path -and $_.Path.StartsWith('" +
-          base.replace("'", "''") + "') } | ForEach-Object { $n++; Stop-Process -Id $_.Id -Force }; "
-          "$n")
+        pass
+    BACKEND_PROC = None
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
-                              "-Command", ps], capture_output=True, text=True, timeout=20)
-        return int((out.stdout or "0").strip() or 0)
+        n = kill_install_backends()
+        if n:
+            logline("shot cleanup stopped %d engine(s)" % n)
     except Exception as e:
-        logline("kill stale backend failed: " + str(e))
-        return 0
+        logline("shot cleanup kill failed: " + str(e))
 
 
 def backend_start_sync(bp, preferred):
@@ -890,10 +923,10 @@ def backend_start_sync(bp, preferred):
         if backend_is_stale(expected, answered):
             # the new window must never talk to the previous install's engine: it holds
             # the port, answers with the old version, and the panel then says "up to date"
+            # مش بنقتله: ممكن يكون محرك نافذة تانية حية. بنتخطى البورت وبنشغّل
+            # محركنا على بورت تاني، والنافذة ما بتتكلمش معاه خالص.
             logline("stale engine on " + str(preferred) + ": answers " + answered +
-                    ", install is " + expected + " — killing it")
-            killed = kill_install_backends()
-            logline("stale engine killed: " + str(killed))
+                    ", install is " + expected + " — skipping this port, not killing it")
         else:
             logline("attach: engine already answering on " + str(preferred))
             return {"ok": True, "port": str(preferred), "attached": True}
@@ -948,6 +981,10 @@ def backend_start_sync(bp, preferred):
             time.sleep(0.2)
         if started:
             BACKEND_PROC = proc
+            try:
+                OUR_ENGINE_PIDS.add(int(proc.pid))
+            except Exception:
+                pass
             logline("engine started on " + p)
             # أول تشغيل على تثبيت نضيف مفيش فيه .zaynox-version: بنسجّل نسخة الباك-إند
             # اللي إحنا شغّليناه بنفسنا، فالإقلاع اللي بعده يعرف يفرّق القديم من الجديد
@@ -10542,6 +10579,7 @@ def main():
             except Exception as e:
                 sys.stderr.write("--shot: مش قادر أعمل مجلد الصور %r: %s — خروج بكود 5\n" % (_dir, e))
                 sys.stderr.flush()
+                shot_stop_engine()
                 os._exit(5)
         try:
             _shot_to = float(os.environ.get("ZAYNOX_SHOT_TIMEOUT", "60") or 60)
@@ -10555,6 +10593,7 @@ def main():
                                  % (_page or "?", _shot_to))
                 sys.stderr.flush()
             finally:
+                shot_stop_engine()
                 os._exit(4)
         _wd = threading.Timer(_shot_to, _shot_hang)
         _wd.daemon = True
@@ -10594,6 +10633,7 @@ def main():
                 if _bad:
                     sys.stderr.write("--shot: صفحات فشلت: %s — خروج بكود 5\n" % ", ".join(_bad))
                     sys.stderr.flush()
+                    shot_stop_engine()
                     os._exit(5)
             else:
                 ok = w.grab().save(_out)
@@ -10601,6 +10641,7 @@ def main():
                     sys.stderr.write("--shot: صفحة %s مااتصورتش (الملف %s فاضي أو مش موجود) — خروج بكود 5\n"
                                      % (_page or "?", _out))
                     sys.stderr.flush()
+                    shot_stop_engine()
                     os._exit(5)
                 sys.stdout.write("--shot: %s -> %s (%d بايت)\n" % (_page or "home", _out, os.path.getsize(_out)))
                 sys.stdout.flush()
@@ -10611,15 +10652,29 @@ def main():
             _tb.print_exc()
             sys.stderr.write("--shot: فشل رندر صفحة %s — خروج بكود 5\n" % (_page or "?"))
             sys.stderr.flush()
+            shot_stop_engine()
             os._exit(5)
         finally:
             _wd.cancel()
+        # مفيش محرك يتساب شغال ورا أي رنة تصوير، حتى في حالة النجاح
+        shot_stop_engine()
         app.quit()
         sys.exit(0)
     w.show()
     w.start_backend_async(bp)
     code = app.exec()
     shutdown_backend()
+    try:
+        code = int(code)
+    except Exception:
+        code = -1
+    if code < 0:
+        # كيو تي بيرجّع -1 لما حلقة الأحداث نفسها ما تقومش (plugin المنصة، أو
+        # إنشاء النافذة). الخروج الساكت بكود سالب كان بيبان كأنه انهيار غامض.
+        sys.stderr.write("zaynox: app.exec() رجّع %d — حلقة الأحداث ماقامتش (plugin المنصة أو إنشاء النافذة). خروج بكود 6\n" % code)
+        sys.stderr.flush()
+        logline("event loop failed: app.exec() returned %d" % code)
+        sys.exit(6)
     sys.exit(code)
 
 
