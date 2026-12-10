@@ -36,6 +36,27 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "PySide6-Essentials==6.12.1"
 
+      - name: Run the native window tests (every file, offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cd native
+          fail=0
+          n=0
+          for f in tests/test_*.py; do
+            n=$((n+1))
+            echo "== $f"
+            if ! timeout 180 python3 "$f"; then
+              echo "FAILED: $f"
+              fail=1
+            fi
+          done
+          echo "native test files: $n"
+          if [ "$fail" != "0" ]; then
+            echo "native window tests failed: the build is red"
+            exit 1
+          fi
+
       - name: Run the audit harness against this checkout
         env:
           QT_QPA_PLATFORM: offscreen
