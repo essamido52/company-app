@@ -1940,7 +1940,7 @@ def page_ready(W, pg, timeout=15.0):
     return int((time.time() - t0) * 1000)
 
 
-def page_element_visibility(W):
+def page_element_visibility(W, api):
     """At 900x620, is every button on every page actually on screen?"""
     from PySide6.QtWidgets import QPushButton
     W.w.resize(900, 620); W.pump(500)
@@ -1949,7 +1949,18 @@ def page_element_visibility(W):
         # حالة نضيفة لكل صفحة: المسح بيدوس كل الأزرار، وده بيسيب بانلات مفتوحة
         # وسكرول متغيّر. القياس لازم يبقى من اللي المستخدم بيشوفه أول ما يفتحها.
         WHERE[0] = pg
+        fixture_id = ''
+        fixture_ok = True
+        if pg == 'models':
+            reply = api('POST', '/api/account/add', {'Provider': 'custom', 'Label': 'audit V/models',
+                        'Key': 'audit-visibility-fixture', 'Extra': {'base_url': 'http://127.0.0.1:9'}})
+            fixture_id = (reply or {}).get('id', '')
+            accounts = (api('GET', '/api/status') or {}).get('accounts') or []
+            fixture_ok = bool(fixture_id and any(str(a.get('id') or a.get('ID') or '') == fixture_id
+                                                for a in accounts))
         W.goto(pg, wait=250)
+        if pg == 'models':
+            W.w.refresh(sync=True)
         _rms = page_ready(W, pg)
         if _rms > 5000:
             print('  !! بطء رندر: صفحة %s خدت %d ms تبقى جاهزة' % (pg, _rms), flush=True)
@@ -1957,6 +1968,10 @@ def page_element_visibility(W):
         W.pump(150)
         btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
         bad = []
+        if pg == 'models' and not fixture_ok:
+            bad.append('الإعداد فشل: الحساب التجريبي مش ظاهر في /api/status')
+        if pg == 'models' and fixture_ok and not any(b.text().strip() == 'ضيف حساب +' for b in btns):
+            bad.append('زر ضيف حساب + مش موجود مع الحساب التجريبي')
         for b in btns:
             WHERE[1] = (b.text() or '').strip()[:24]
             ok, note, _ = reach(W, b)
@@ -1965,8 +1980,14 @@ def page_element_visibility(W):
                 add(COVERAGE, 'V/%s/%s' % (pg, (b.text() or '').strip()[:18]),
                     'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg), False, note,
                     warn=('السكرول بار' not in note))
-        add(COVERAGE, 'V/%s' % pg, 'كل أزرار صفحة %s مرئية على 900×620' % pg, not bad,
-            ('%d من %d مش بيوصلوا' % (len(bad), len(btns))) if bad else '%d زرار' % len(btns))
+        note = ('%d زرار؛ حساب تجريبي مؤكد من /api/status=%s' % (len(btns), fixture_ok)
+                if pg == 'models' else '%d زرار' % len(btns))
+        if bad:
+            note += ' | ' + '؛ '.join(bad)
+        add(COVERAGE, 'V/%s' % pg, 'كل أزرار صفحة %s مرئية على 900×620' % pg, not bad, note)
+        if fixture_id:
+            api('POST', '/api/account/delete?id=' + fixture_id)
+            W.w.refresh(sync=True)
     W.w.resize(1100, 760); W.pump(300)
 
 
@@ -2111,7 +2132,7 @@ def extra_checks(W, api, native_src):
     from PySide6.QtWidgets import QWidget
     # ---- 9) zoom 125% / 150%: is every sidebar item really reachable? ----
     nav_visibility_checks(W)
-    page_element_visibility(W)
+    page_element_visibility(W, api)
     text_checks(W)
 
     # ---- 10) tooltips: one row per page, one row per tooltip text --------
