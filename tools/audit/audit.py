@@ -541,11 +541,16 @@ def runtime_checks(W, api):
     rt = [l.text() for l in W.page('rules').findChildren(QLabel) if l.text().strip()]
     bad = [t for t in rt if t.strip().rstrip().endswith('فشل الحفظ:') or t.strip() == 'فشل الحفظ:']
     add(DEFECT, 'D14', 'فشل حفظ القواعد بيقول السبب', not bad, str(bad[:2]))
-    W.click('rules', 'احفظ القواعد الأساسية')
-    add(REGRESSION, 'R02', 'حفظ القواعد الأساسية', 'اتحفظت' in wtext('rules'), wtext('rules')[-60:])
+    # 155: الحفظ شغال في الخلفية (بحفظ القواعد… ثم اتحفظت ✓)، فالقراءة الفورية بتلحق
+    # نص الانتظار. بنستنى رسالة النجاح بمهلة، ولو ما جتش الصف بيفضل فاشل.
+    W.click('rules', 'احفظ القواعد الأساسية', cond=lambda: 'اتحفظت' in wtext('rules'), timeout=10.0)
+    rt2 = wtext('rules')
+    add(REGRESSION, 'R02', 'حفظ القواعد الأساسية', 'اتحفظت' in rt2, rt2[-60:])
     W.click('rules', 'صدّر كل القواعد', cond=lambda: 'اتصدّرت' in wtext('rules')); exp_ok = 'اتصدّرت' in wtext('rules')
     W.click('rules', 'استورد من آخر تصدير', cond=lambda: 'اتستوردت' in wtext('rules')); imp_ok = 'اتستوردت' in wtext('rules')
-    add(REGRESSION, 'R03', 'تصدير واستيراد القواعد', exp_ok and imp_ok, '')
+    add(REGRESSION, 'R03', 'تصدير واستيراد القواعد', exp_ok and imp_ok,
+        'التصدير=%s («اتصدّرت») الاستيراد=%s («اتستوردت») | آخر نص: %r' % (
+            exp_ok, imp_ok, wtext('rules')[-80:]))
     W.w.current_project = 'audit1'
 
     # ---- 4) settings ------------------------------------------------------
@@ -1127,18 +1132,23 @@ def parity_checks(W, api, native_src):
         go('models')
         pg = W.w.models
         edits = [e for e in pg.findChildren(QLineEdit) if 'مزود' in (e.placeholderText() or '')]
-        before = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
+        def vis_rows():
+            # 185: الفلتر بيعيد رسم نفس القايمة، فالصفوف المخفية بتفضل أبناء للصفحة.
+            # عدّ الأبناء كلهم بيخلي الفلترة تبان كأنها مش شغالة؛ بنعدّ الظاهر بس.
+            return len([b for b in pg.findChildren(QPushButton)
+                        if (b.text() or '').strip() == 'اربط حساب' and b.isVisible()])
+        before = vis_rows()
         before_st = fixture_state()
         if not edits:
             return fixture_failure('خانة البحث في قايمة المزودين مش موجودة', 'models', before_st, before)
         set_text(edits[0], 'OpenRouter')
         W.pump(600)
         rows_txt = W.text('models')
-        after = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
+        after = vis_rows()
         hit = ('OpenRouter' in rows_txt)
         set_text(edits[0], '')
         W.pump(500)
-        back = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
+        back = vis_rows()
         # الفلتر بيرجّع القايمة كاملة لما الخانة تتفضى، ومابيسيبش صف مش مطابق
         ok = before > 1 and after == 1 and hit and back == before
         note = 'صفوف قبل=%d بعد=%d رجوع=%d | المطلوب ظاهر=%s' % (before, after, back, hit)
@@ -1440,24 +1450,33 @@ def parity_checks(W, api, native_src):
         W.w.refresh(sync=True)
         W.pump(700)
         items = ledger()
-        b = wait_btn(W.w.plan, 'لوحة كانبان')
-        if b is None:
+        # 159: الزرار بيبدّل نصه بنفسه — «لوحة كانبان» وانت في القايمة، و«عرض قايمة»
+        # وانت في اللوحة. فالحالة اللي الصفحة بتفتح بيها مش خطأ، والقياس هو التبديل
+        # في الاتجاهين وأعمدة اللوحة لما تكون اللوحة معروضة.
+        btn = wait_btn(W.w.plan, 'لوحة كانبان', timeout=2.0) or wait_btn(W.w.plan, 'عرض قايمة', timeout=8.0)
+        if btn is None:
             W.w.refresh(sync=True)
             W.pump(900)
-            b = wait_btn(W.w.plan, 'لوحة كانبان')
-        if b is None:
-            return fixture_failure('زرار «لوحة كانبان» مش موجود', 'plan')
-        QTest.mouseClick(b, Qt.LeftButton)
+            btn = (wait_btn(W.w.plan, 'لوحة كانبان', timeout=2.0)
+                   or wait_btn(W.w.plan, 'عرض قايمة', timeout=8.0))
+        if btn is None:
+            return fixture_failure('زرار تبديل العرض (لوحة/قايمة) مش موجود', 'plan')
+        def cols(t):
+            return sum(1 for c in ('مستنية', 'شغالة', 'خلصت', 'فشلت') if c in t)
+        start = (btn.text() or '').strip()
+        cols_seen = cols(W.text('plan')) if start == 'عرض قايمة' else 0
+        QTest.mouseClick(btn, Qt.LeftButton)
         W.pump(700)
-        board_txt = W.text('plan')
-        toggled = (b.text() or '').strip() == 'عرض قايمة'
-        cols = sum(1 for c in ('مستنية', 'شغالة', 'خلصت', 'فشلت') if c in board_txt)
-        QTest.mouseClick(b, Qt.LeftButton)
+        mid = (btn.text() or '').strip()
+        if mid == 'عرض قايمة':
+            cols_seen = max(cols_seen, cols(W.text('plan')))
+        QTest.mouseClick(btn, Qt.LeftButton)
         W.pump(500)
-        back = (b.text() or '').strip() == 'لوحة كانبان'
-        return (toggled and back and (not items or cols >= 2)), \
-            'تبديل للوحة=%s رجوع للقايمة=%s | أعمدة=%d | بنود=%d | استنى الزرار %d ms' % (
-                toggled, back, cols, len(items), WAITS.get('لوحة كانبان', 0))
+        back = (btn.text() or '').strip()
+        flipped = mid != start and {start, mid} == {'لوحة كانبان', 'عرض قايمة'}
+        ok = flipped and back == start and (not items or cols_seen >= 2)
+        return ok, 'بدأ=%r بعد الضغط=%r رجع=%r | أعمدة اللوحة=%d | بنود=%d | استنى الزرار %d ms' % (
+            start, mid, back, cols_seen, len(items), WAITS.get('لوحة كانبان', 0))
 
     # ---------------------------------------------------------------- 141
     def q141():
@@ -2144,7 +2163,15 @@ def text_checks(W, api):
             grams = {id(p.parentWidget()) for p in pars}
             if len(classes) == 1 and len(grams) == 1:
                 continue      # one copy per row of a repeated list (cards, rows): normal
-            dup.append('«%s» ×%d في عناصر مختلفة' % (t[:22], len(lst)))
+            def _path(p):
+                names = []
+                q = p
+                while q is not None and len(names) < 3:
+                    names.append(type(q).__name__ + '.' + (q.objectName() or '-'))
+                    q = q.parentWidget()
+                return '>'.join(names)
+            where = ['%s@%d,%d' % (_path(p), r.x(), r.y()) for p, r in lst]
+            dup.append('«%s» ×%d في عناصر مختلفة: %s' % (t[:22], len(lst), ' vs '.join(where[:4])))
         add(COVERAGE, 'DUP/%s' % pg, 'مفيش نص ثابت مكرر في صفحة %s' % pg, not dup,
             ('؛ '.join(dup[:3])) if dup else '')
 
