@@ -426,38 +426,51 @@ jobs:
             # الصور اللي فوق بتتاخد من --shot وبتطلع 1024x720 لأن الأب مابيدعمش مقاس.
             # اللي المستخدم بيشوفه على 900x620 هو ده، فبنتنقل في نفس النافذة الحية اللي
             # مفتوحة أصلًا بالمقاس ده، بنضغط صف القايمة من layout-debug-nav.txt، وبنصوّر.
-            # 900x620: the app renders each page itself at that size (--shot --size), so no click
-            # can land on the wrong row and no resize can leave a page in a stale state. The
-            # render is required to exit 0, say which page it wrote, and leave a real picture.
-            $p900 = @()
-            foreach ($pg in @(@{ key = 'home'; name = 'home' },
-                              @{ key = 'project'; name = 'project' },
-                              @{ key = 'chat'; name = 'chat' },
-                              @{ key = 'run'; name = 'run' },
-                              @{ key = 'quality'; name = 'quality' },
-                              @{ key = 'marketing'; name = 'marketing' },
-                              @{ key = 'settings'; name = 'settings' })) {
-              $outf = Join-Path $shots ("p900-" + $pg.name + ".png")
+            # 900x620: the app renders each page itself at that size (--shot --size), one process
+            # per page, so a separate window and a separate engine each time. Every render reports
+            # its own exit code, size and dimensions, and the loop does not stop at the first
+            # failure: a page that fails alone and a page that only fails as the sixth are two
+            # different bugs, and the numbers have to say which one it is.
+            function Render900([string]$key, [string]$label, [string]$suffix) {
+              $outf = Join-Path $shots ("p900" + $suffix + "-" + $key + ".png")
               if (Test-Path $outf) { Remove-Item $outf -Force }
-              $o9 = Join-Path $env:RUNNER_TEMP ("p900-" + $pg.name + ".out")
-              $e9 = Join-Path $env:RUNNER_TEMP ("p900-" + $pg.name + ".err")
-              $p9 = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--size', '900x620', '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o9 -RedirectStandardError $e9
+              $o9 = Join-Path $env:RUNNER_TEMP ("p900" + $suffix + "-" + $key + ".out")
+              $e9 = Join-Path $env:RUNNER_TEMP ("p900" + $suffix + "-" + $key + ".err")
+              $sw = [Diagnostics.Stopwatch]::StartNew()
+              $p9 = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--size', '900x620', '--page', $key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o9 -RedirectStandardError $e9
               $null = $p9.WaitForExit(180000)
-              # Get-Content on an empty file returns $null, and $null.Substring() throws: an empty
-              # stderr must read as 'empty', not crash the message that says what went wrong
+              $sw.Stop()
+              if (-not $p9.HasExited) { try { & taskkill.exe /T /F /PID $($p9.Id) | Out-Null } catch { } }
+              $rc = if ($p9.HasExited) { $p9.ExitCode } else { 'killed-after-180s' }
+              $len = if (Test-Path $outf) { (Get-Item $outf).Length } else { 0 }
               $out9 = if ((Test-Path $o9) -and ((Get-Item $o9).Length -gt 0)) { ((Get-Content $o9 -Raw) -replace '\s+', ' ') } else { 'empty' }
               $err9 = if ((Test-Path $e9) -and ((Get-Item $e9).Length -gt 0)) { ((Get-Content $e9 -Raw) -replace '\s+', ' ') } else { 'empty' }
-              if (-not $p9.HasExited) {
-                try { & taskkill.exe /T /F /PID $($p9.Id) | Out-Null } catch { }
-                throw "the $($pg.name) page at 900x620 never finished (180s): stdout $out9; stderr $err9"
+              $w = 0; $h = 0
+              if ($len -gt 0) {
+                $img9 = [System.Drawing.Image]::FromFile($outf)
+                try { $w = $img9.Width; $h = $img9.Height } finally { $img9.Dispose() }
               }
-              $rc9 = $p9.ExitCode
-              if ($rc9 -eq 4) { throw "PAGE_RENDER_TIMEOUT: the $($pg.name) page at 900x620 hit the render deadline: $err9" }
-              if ($rc9 -ne 0) { throw "the $($pg.name) page at 900x620 exited $($rc9): stderr $err9; stdout $out9" }
-              if (-not (Test-Path $outf)) { throw "the $($pg.name) page at 900x620 exited 0 but wrote no picture: stdout $out9" }
-              "page $($pg.name) at 900x620: exit 0, $((Get-Item $outf).Length) bytes, $out9"
-              $p900 += $outf
+              "RENDER $key ($label): exit=$rc, $len bytes, ${w}x${h}, $([int]$sw.Elapsed.TotalSeconds)s | stdout: $out9 | stderr: $err9"
+              return [pscustomobject]@{ key = $key; rc = $rc; len = $len; w = $w; h = $h; path = $outf }
             }
+            $seven = @(@{ key = 'home'; label = 'الرئيسية' },
+                       @{ key = 'project'; label = 'المشروع' },
+                       @{ key = 'chat'; label = 'الشات' },
+                       @{ key = 'run'; label = 'التشغيل' },
+                       @{ key = 'quality'; label = 'الجودة' },
+                       @{ key = 'marketing'; label = 'التسويق' },
+                       @{ key = 'settings'; label = 'الإعدادات' })
+            $p900res = @()
+            foreach ($pg in $seven) { $p900res += (Render900 $pg.key $pg.label '') }
+            "PAGE_CODES: " + (($p900res | ForEach-Object { "$($_.key)=$($_.rc)/$($_.len)" }) -join ' ')
+            $alone = Render900 'marketing' 'التسويق لوحده' '-alone'
+            "PAGE_CODES_ALONE: marketing=$($alone.rc)/$($alone.len)"
+            $first = @(@{ key = 'marketing'; label = 'التسويق أول واحد' }) + @($seven | Where-Object { $_.key -ne 'marketing' })
+            $p900first = @()
+            foreach ($pg in $first) { $p900first += (Render900 $pg.key $pg.label '-first') }
+            "PAGE_CODES_MARKETING_FIRST: " + (($p900first | ForEach-Object { "$($_.key)=$($_.rc)/$($_.len)" }) -join ' ')
+            $p900 = @()
+            foreach ($r in $p900res) { $p900 += $r.path }
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
               foreach ($dir in @($home2, $env:RUNNER_TEMP, $env:LOCALAPPDATA, (Split-Path $exe), (Join-Path $home2 'logs'), (Join-Path $home2 'debug'))) {
                 $f = Join-Path $dir $n
@@ -510,13 +523,11 @@ jobs:
             if (($wHashes | Select-Object -Unique).Count -ne 2) { throw "PAGES_NOT_PROVEN: the two window widths produced the same picture" }
             "SHOTS_DISTINCT_OK"
             $p900Hashes = @()
-            foreach ($f in $p900) {
-              if (-not (Test-Path $f)) { throw "missing 900x620 page picture $f" }
-              $img9 = [System.Drawing.Image]::FromFile($f)
-              try {
-                if ($img9.Width -ne 900 -or $img9.Height -ne 620) { throw "900x620_NOT_PROVEN: $(Split-Path $f -Leaf) is $($img9.Width)x$($img9.Height)" }
-              } finally { $img9.Dispose() }
-              $p900Hashes += ShotFacts $f
+            foreach ($r in $p900res) {
+              if ($r.rc -ne 0) { throw "PAGE_RENDER_FAILED: the $($r.key) page at 900x620 exited $($r.rc) with $($r.len) bytes (see the RENDER line above for its own message)" }
+              if ($r.len -le 0) { throw "PAGE_RENDER_EMPTY: the $($r.key) page at 900x620 exited 0 but wrote no picture" }
+              if ($r.w -ne 900 -or $r.h -ne 620) { throw "900x620_NOT_PROVEN: the $($r.key) page is $($r.w)x$($r.h)" }
+              $p900Hashes += (ShotFacts $r.path)
             }
             "PAGES_900_SIZE_OK: all seven pictures are exactly 900x620"
             if (($p900Hashes | Select-Object -Unique).Count -ne 7) { throw "PAGES_900_NOT_PROVEN: only $(($p900Hashes | Select-Object -Unique).Count) of the 7 pages differ at 900x620" }
