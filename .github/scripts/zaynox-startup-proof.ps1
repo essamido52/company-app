@@ -25,8 +25,12 @@ try {
 "@
   $http = [System.Net.Http.HttpClient]::new()
   $http.Timeout = [TimeSpan]::FromMilliseconds(700)
+  $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+  $listener.Start()
+  $preferred = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
+  $listener.Stop()
   $clock = [Diagnostics.Stopwatch]::StartNew()
-  $p = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru
+  $p = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--port', "$preferred")
   do {
     Start-Sleep -Milliseconds 300
     $p.Refresh()
@@ -60,7 +64,7 @@ try {
   }
   $apiPort = 0; $apiVersion = ''; $apiAt = 0; $uiAt = 0
   $did2 = $false; $did10 = $false; $didReady = $false; $didReadyPlus3 = $false
-  $lo = 8787; $hi = 8796
+  $lo = $preferred; $hi = [Math]::Min(65535, $preferred + 9)
   $log = Join-Path (Split-Path $exe) 'zaynox-native.log'
   $pending = [System.Collections.Generic.Dictionary[int,object]]::new()
   $lastProbe = -1000

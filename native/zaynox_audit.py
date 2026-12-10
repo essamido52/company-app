@@ -292,6 +292,10 @@ class Runner:
                 if over > 3:
                     bad.append("%s %d/%d (+%d)" % (c.objectName() or type(c).__name__,
                                                    c.height(), want, over))
+                # A wrapped label's sizeHint encodes unwrapped width; use the layout minimum.
+                wneed = lay.minimumSize().width()
+                if wneed - c.width() > 3:
+                    bad.append("عرض %s %d/%d" % (c.objectName() or type(c).__name__, c.width(), wneed))
             note = "حاويات اتقاست=%d" % measured
             if bad:
                 note += " | " + "; ".join(bad[:3])

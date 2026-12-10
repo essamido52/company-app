@@ -229,7 +229,7 @@ func (g *Gateway) fProject(w http.ResponseWriter, r *http.Request) (string, stri
 		p = r.FormValue("project")
 	}
 	if !validProjectName(p) {
-		jsonOut(w, map[string]any{"ok": false, "hint": "اكتب اسم المشروع (حروف إنجليزي وأرقام وشرطة بس) عشان نبدأ."})
+		jsonOut(w, map[string]any{"ok": false, "hint": "اكتب اسم المشروع (عربي أو إنجليزي، أرقام، و- أو _ أو مسافة) عشان نبدأ."})
 		return "", "", false
 	}
 	dir := g.projectDir(p)

@@ -162,14 +162,21 @@ def _chevron(p):
     path.closeSubpath()
     qp.drawPath(path)
     qp.end()
-    out = "/tmp/zaynox-chev.png"
-    pm.save(out)
-    return out
+    # 153: المسار الثابت /tmp/zaynox-chev.png على ويندوز معناه C:\tmp ومش موجود
+    # على جهاز نضيف، فالسهم كان يختفي في كل القوايم. مجلد النظام المؤقت دايمًا موجود.
+    out = os.path.join(tempfile.gettempdir(), "zaynox-chev.png")
+    try:
+        ok = bool(pm.save(out))
+    except Exception:
+        ok = False
+    return out if ok else ""
 
 
 def qss(p):
     p = dict(p)
     p['chev'] = _chevron(p)
+    p['chevRule'] = ("QComboBox::down-arrow { image: url(%s); width: 12px; height: 12px; }"
+                     % p['chev']) if p['chev'] else ""
     return f"""
     * {{ font-family: "{FONT}", "Segoe UI", "Noto Sans"; }}
     QWidget {{ background: {p['window']}; color: {p['text']}; font-size: 14px; }}
@@ -284,7 +291,7 @@ def qss(p):
     }}
     QComboBox:hover {{ border: 1px solid {p['accent']}; }}
     QComboBox::drop-down {{ border: none; width: 32px; }}
-    QComboBox::down-arrow {{ image: url({p['chev']}); width: 12px; height: 12px; }}
+    {p['chevRule']}
     QComboBox QAbstractItemView {{
         background: {p['card']}; border: 1px solid {p['cardBorder']}; border-radius: 10px;
         selection-background-color: {p['accentSoft']}; selection-color: {p['accent']};
@@ -457,6 +464,47 @@ def server_error_text(raw):
     return raw.strip()[:400]
 
 
+def chat_fail_text(path="/api/chat/send"):
+    """سبب فشل الشات بنفس مسار api_fail_text: السبب من السيرفر والخطوة الجاية.
+
+    153: الشات كان المكان الوحيد اللي بيقول «مفيش رد من السيرفر» وخلاص، مع إن
+    المواصفات والخطة بيستخدموا api_fail_text من الأول.
+    """
+    try:
+        why = api_fail_text(path)
+    except Exception:
+        why = ""
+    return why or "مفيش رد من السيرفر — جرّب تاني."
+
+
+def engine_fail_text(res):
+    """سبب فشل المحرك بلغة المستخدم، مع مسار السجل، ومن غير نص نظام أو رقم بورت.
+
+    153: الشاشة كانت بتقول «افتح صفحة الأخطاء والدروس وابعت آخر سطر منها»،
+    والصفحة دي بتيجي من المحرك نفسه، فوهو واقف بتبقى فاضية. والسبب الحقيقي
+    (ملف المحرك مش موجود، أو خرج بكود خطأ) كان بيفضل في اللوج بس.
+    """
+    err = str((res or {}).get("error") or "").strip()
+    low = err.lower()
+    code = ""
+    m = re.search(r"\b(?:exit|code)[^0-9]{0,8}(\d{1,3})\b", low)
+    if m:
+        code = m.group(1)
+    if "not found" in low or "no such file" in low:
+        why = "ملف المحرك (zaynox) مش موجود جوه مجلد البرنامج"
+    elif code:
+        why = "المحرك خرج من غير ما يشتغل (كود " + code + ")"
+    elif "refused" in low or "no connection" in low:
+        why = "المحرك ردّ بالرفض على أول اتصال"
+    elif "timeout" in low or "timed out" in low:
+        why = "المحرك اتأخر في الرد"
+    else:
+        # نص النظام الإنجليزي مايوصلش للشاشة: السبب بيتحوّل لجملة عربي واحدة
+        why = "المحرك مقدرش يشتغل"
+    return ("المحرك مش شغال. السبب: " + why + ".\nالسجل: " + LOGPATH +
+            "\nبنحاول تاني كل ١٠ ثواني.")
+
+
 def next_step_for(status, server_text=""):
     # 400 جاي من سبب مكتوب بالفعل (باسورد قصير، اسم مش سليم، مسار غلط). خطوة عامة
     # زي «راجع المدخلات» بتتناقض مع السبب، فلو السبب موجود مفيش خطوة نضيفها.
@@ -468,11 +516,11 @@ def next_step_for(status, server_text=""):
         404: "الحاجة المطلوبة مش موجودة. اضغط تحديث عشان القايمة تتظبط.",
         409: "الحاجة موجودة بالفعل. اختار اسم أو عنصر تاني.",
         429: "وصلت لحد الاستخدام. استنى شوية أو غيّر المزود من صفحة الموديلات.",
-        500: "مشكلة جوه السيرفر. آخر تفاصيل في صفحة الأخطاء والدروس.",
+        500: "مشكلة جوه السيرفر. جرّب تاني، ولو فضلت ابعت آخر سطر من السجل.",
         502: "المزود مردّش. جرّب مزود تاني من صفحة الموديلات.",
         503: "السيرفر مش جاهز للطلب ده دلوقتي. استنى ثانيتين وابعت تاني.",
         504: "المزود اتأخر أكتر من الوقت المسموح. جرّب موديل أخف.",
-    }.get(status, "لو المشكلة فضلت، افتح صفحة الأخطاء والدروس وابعت آخر سطر منها.")
+    }.get(status, "لو المشكلة فضلت، افتح السجل (zaynox-native.log في مجلد البرنامج) وابعت آخر سطر منه.")
 
 
 def api_fail_text(path=None, status=None, server_text=None, next_step=None):
@@ -2359,6 +2407,77 @@ class HomePage(QWidget):
             self.listLay.insertWidget(i, card)
 
 
+class WrapRow(QWidget):
+    """صف أزرار بيلف لسطر تحت التاني لما العرض ما يكفيش.
+
+    152: صف «احفظ وافحص دلوقتي / ارجع للنسخة القديمة / نزّل تقرير التشخيص»
+    أدنى عرض ليه 507 بكسل، فكان بيكبّر محتوى صفحة الإعدادات عن الـviewport عند
+    860×560. بدل ما الأزرار تتقص، بتترتب تحت بعض.
+    """
+
+    def __init__(self, spacing=10, parent=None):
+        super().__init__(parent)
+        self._spacing = spacing
+        self._items = []
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(spacing)
+        self._vertical = None
+
+    def addWidget(self, w, *a):
+        self._items.append(w)
+        self._grid.addWidget(w, 0, len(self._items))
+        return w
+
+    def addStretch(self, *a):
+        return None
+
+    def _visible(self):
+        return [w for w in self._items if not w.isHidden()]
+
+    def _need(self):
+        vis = self._visible()
+        if not vis:
+            return 0
+        return sum(w.sizeHint().width() for w in vis) + self._spacing * (len(vis) - 1)
+
+    def _reflow(self):
+        vis = self._visible()
+        vert = self._need() > max(self.width(), 1)
+        if vert == self._vertical:
+            return
+        self._vertical = vert
+        for w in self._items:
+            try:
+                self._grid.removeWidget(w)
+            except Exception:
+                pass
+        for i, w in enumerate(vis):
+            if vert:
+                self._grid.addWidget(w, i, 0, Qt.AlignRight)
+            else:
+                self._grid.addWidget(w, 0, i + 1)
+        for c in range(0, len(self._items) + 2):
+            self._grid.setColumnStretch(c, 1 if (not vert and c == 0) else 0)
+
+    def minimumSizeHint(self):
+        # الصف لازم يقدر يضيق، وإلا الـlayout بيفرض عليه عرض الأزرار كلها مع بعض
+        # وبعدين مفيش لف. الارتفاع بييجي من الـgrid نفسه.
+        vis = self._visible()
+        if not vis:
+            return QSize(0, 0)
+        return QSize(max(w.minimumSizeHint().width() for w in vis),
+                     max(w.minimumSizeHint().height() for w in vis))
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, self._reflow)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._reflow()
+
+
 class ChatPage(QWidget):
     def __init__(self):
         super().__init__()
@@ -2428,6 +2547,7 @@ class ChatPage(QWidget):
         rateRow.setSpacing(6)
         rlbl = QLabel("قيّم آخر رد:")
         rlbl.setObjectName("projMeta")
+        self.rateLbl = rlbl
         self.rateBox = QComboBox()
         self.rateBox.addItems(["5", "4", "3", "2", "1"])
         self.rateBox.setFixedWidth(56)
@@ -2766,27 +2886,41 @@ class ChatPage(QWidget):
         self.errLine.setText("")
         self.errLine.hide()
 
+    def _no_prov_widgets(self):
+        """كل فقاعات «مفيش مزود» الموجودة فعلًا، متتبعة أو لا.
+
+        153: التنضيف كان بيعتمد على _noProv بس. أي فقاعة اتعملت من غير ما تتخزن
+        في المرجع كانت تفضل في الـlayout للأبد وتتراكب مع اللي بعدها. المالك
+        بيتعرف من خاصية على الـwidget نفسه، مش من مرجع في الذاكرة.
+        """
+        return [lb for lb in self.findChildren(QLabel) if lb.property("znNoProv")]
+
+    def clear_no_provider(self):
+        for lbl in self._no_prov_widgets():
+            try:
+                self.msgLay.removeWidget(lbl)
+            except Exception:
+                pass
+            try:
+                lbl.hide()
+                lbl.setParent(None)
+                lbl.deleteLater()
+            except Exception:
+                pass
+        self._noProv = None
+
     def show_no_provider(self):
         """R01: «مفيش مزود» تظهر كفقاعة عربي واضحة في الشات، مش كسطر خطأ."""
-        if getattr(self, "_noProv", None) is not None:
-            return
-        lbl = QLabel("مفيش مزود متظبط لسه. ضيف مفتاح من صفحة الموديلات والحسابات، "
-                     "وبعدها الشركة ترد على رسايلك.")
+        # مالك واحد ومكان واحد: أي فقاعة قديمة تتشال الأول، وبعدها واحدة جديدة
+        self.clear_no_provider()
+        lbl = QLabel("مفيش مفتاح متظبط لسه. الشركة بترد على الأسئلة البسيطة من مزود "
+                     "مجاني، وضيف مفتاح من صفحة الموديلات لو عايز موديل أقوى.")
         lbl.setObjectName("bubbleBot")
+        lbl.setProperty("znNoProv", True)
         lbl.setWordWrap(True)
         emoji_safe(lbl)
         self.msgLay.addWidget(lbl)
         self._noProv = lbl
-
-    def clear_no_provider(self):
-        lbl = getattr(self, "_noProv", None)
-        self._noProv = None
-        if lbl is not None:
-            try:
-                self.msgLay.removeWidget(lbl)
-                lbl.deleteLater()
-            except Exception:
-                pass
 
     def stream_begin(self):
         """فقاعة الشركة بتبدأ فاضية وتكبر مع الأجزاء."""
@@ -2858,9 +2992,30 @@ class ChatPage(QWidget):
 
     def render(self, msgs, online):
         self._all_msgs = msgs
+        # 153: سطر «قيّم آخر رد» مايظهرش في شات فاضي: مفيش رد يتقيّم
+        # سطر الحالة (rateMsg) مش جزء من سطر التقييم: بيفضل ظاهر دايمًا
+        for _w in (getattr(self, "rateLbl", None), getattr(self, "rateBox", None),
+                   getattr(self, "rateNote", None), getattr(self, "rateBtn", None)):
+            if _w is not None:
+                _w.setVisible(bool(msgs))
         q = self.searchIn.text().strip() if hasattr(self, "searchIn") else ""
         if q:
             msgs = [m for m in msgs if q in str(m.get("text", ""))]
+        # 152: مراجع الفقاعات القديمة بتتفضى مع الـwidgets. قبل كده _noProv
+        # كان بيفضل شايل لابل متمسوح، فshow_no_provider كان بيرجع بدري والفقاعة
+        # القديمة كانت تفضل في الـlayout وتتراكب مع الجديدة.
+        # 153: فقاعات «مفيش مزود» بتتشال بالخاصية مش بالمرجع، فمفيش واحدة تتسيب
+        self.clear_no_provider()
+        _stale = [x for x in (getattr(self, "_streamLab", None),) if x is not None]
+        self._streamLab = None
+        for _s in _stale:
+            try:
+                self.msgLay.removeWidget(_s)
+                _s.hide()
+                _s.setParent(None)
+                _s.deleteLater()
+            except Exception:
+                pass
         while self.msgLay.count() > 1:
             it = self.msgLay.takeAt(0)
             if it.widget():
@@ -6402,8 +6557,7 @@ class SettingsPage(QWidget):
         erow.addWidget(self.modeLbl)
         erow.addStretch(1)
         l2.addLayout(erow)
-        brow = QHBoxLayout()
-        brow.setSpacing(10)
+        brow = WrapRow(spacing=10)
         self.saveBtn = QPushButton("احفظ وافحص دلوقتي")
         self.saveBtn.setObjectName("primaryBtn")
         brow.addWidget(self.saveBtn)
@@ -6417,8 +6571,7 @@ class SettingsPage(QWidget):
         self.applyBtn.setObjectName("primaryBtn")
         self.applyBtn.hide()
         brow.addWidget(self.applyBtn)
-        brow.addStretch(1)
-        l2.addLayout(brow)
+        l2.addWidget(brow)
         self.updMsg = QLabel("")
         # D15: نتيجة «احفظ وافحص دلوقتي» لازم تفضل ظاهرة بعد ما الصفحة تترسم تاني
         self._sticky = ""
@@ -8493,7 +8646,7 @@ class MainWindow(QMainWindow):
         self.backend_state = "starting"
         self._refresh_busy = False
         self._refresh_done.connect(self._on_refresh_data)
-        self.sidebar.verLbl.setText("Zaynox — بيجهز المحرك…")
+        self.sidebar.verLbl.setText("زينوكس — بيجهز المحرك…")
         self.home.render([], False, "", note="بيجهز المحرك…")
         self.starter = BackendStarter()
         self.starter.done.connect(self._backend_ready)
@@ -8524,12 +8677,11 @@ class MainWindow(QMainWindow):
                     pass
         else:
             self.backend_state = "offline"
-            self.sidebar.verLbl.setText("Zaynox — المحرك مش شغال")
+            self.sidebar.verLbl.setText("زينوكس — المحرك مش شغال")
             # التفاصيل (نص النظام ومسار السجل) في اللوج، والمستخدم بياخد جملة واحدة
             logline("backend failed: " + str(res))
             set_boot_phase(False)
-            self.home.render([], False, "",
-                             note="المحرك مش شغال. بنحاول تاني كل ١٠ ثواني، والتفاصيل في السجل.")
+            self.home.render([], False, "", note=engine_fail_text(res))
             QTimer.singleShot(10000, self._retry_backend)
 
     def _retry_backend(self):
@@ -8549,6 +8701,42 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
+    def reset_view_state(self, reason=""):
+        """حالة العرض المتروكة بترجع لأصلها عند تغيير المشروع أو فتح صفحة.
+
+        152: نص بحث متروك في الشات كان بيفلتر كل الرسايل فيبقى الشات فاضي
+        (Q141/Q144)، ونص بحث متروك في المزودين كان بيخلي القايمة صفر صفوف
+        (Q185)، ومراجع فقاعات قديمة كانت تفضل في الـlayout (DUP/chat).
+        مسار واحد للتنضيف بدل تصليح كل عرض لوحده.
+        """
+        try:
+            ch = getattr(self, "chat", None)
+            if ch is not None:
+                box = getattr(ch, "searchIn", None)
+                if box is not None and box.text():
+                    box.blockSignals(True)
+                    box.clear()
+                    box.blockSignals(False)
+                ch._noProv = None
+                ch._streamLab = None
+                ch.render(getattr(ch, "_all_msgs", []) or [], self.backend_state == "online")
+        except Exception:
+            pass
+        try:
+            md = getattr(self, "models", None)
+            if md is not None:
+                md._searchText = ""
+                sbox = getattr(md, "_searchBox", None)
+                if sbox is not None and sbox.text():
+                    sbox.blockSignals(True)
+                    sbox.clear()
+                    sbox.blockSignals(False)
+                cnt = getattr(md, "_searchCount", None)
+                if cnt is not None:
+                    cnt.setText("")
+        except Exception:
+            pass
+
     def goto(self, key):
         # لوحة «ضيف حساب» طبقة فوق المحتوى: أي تنقل بيقفلها، وإلا تغطي الصفحة
         try:
@@ -8567,6 +8755,13 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
             self._zxStatusCur = None
+        # 152: أول ما الصفحة تتفتح، حالة العرض المتروكة بتترجع لأصلها
+        _prev = getattr(self, "current_key", None)
+        if _prev != key and key in ("chat", "models"):
+            try:
+                self.reset_view_state("open:" + key)
+            except Exception:
+                pass
         self.current_key = key
         target = self.page_alias.get(key, key)
         self.current_page = target
@@ -9009,6 +9204,10 @@ class MainWindow(QMainWindow):
     def open_project(self, name):
         self.current_project = name
         self._remember_project(name)
+        try:
+            self.reset_view_state("open_project")
+        except Exception:
+            pass
         self.goto("chat")
         self.refresh()
 
@@ -9469,6 +9668,10 @@ class MainWindow(QMainWindow):
             self.current_project = name
             self._remember_project(name)
             self.gates_result = None
+            try:
+                self.reset_view_state("pick_project")
+            except Exception:
+                pass
             self.refresh()
 
     def spec_generate(self):
@@ -10038,6 +10241,11 @@ class MainWindow(QMainWindow):
 
     def run_gates(self):
         if not self.current_project:
+            # 153: الزرار كان بيدوس ومفيش أي رد خالص لما مفيش مشروع
+            self.gates.render([], ran=False)
+            empty_state(self.gates.listLay, "اختار مشروع الأول",
+                        "الفحوصات بتشتغل على مشروع معيّن. اختار المشروع من القايمة فوق "
+                        "وبعدها دوس «شغّل الفحوصات».")
             return
         self.gates_running = True
         self.gates.render([], ran=False, running=True)
@@ -10112,17 +10320,42 @@ class MainWindow(QMainWindow):
         self.chat.show_pending(text)
         self.chat.stream_begin()
 
+        # 153: إجمالي الانتظار (المسار المتدفق + المسار العادي) مقفول عند 90 ثانية،
+        # وبعد 20 ثانية الشاشة تقول إن الرد واخد وقت أطول من المتوقع. قبل كده كان
+        # ممكن تفضل «بيفكر…» أكتر من 70 ثانية والنداء نفسه مهلته 300.
+        self._send_t0 = time.monotonic()
+        self._send_deadline = self._send_t0 + 90
+        self._slow_note()
+
         def work():
             # D03: الرد بيتبعت على أجزاء، فالفقاعة بتكبر وهو نازل
-            r = self._stream_send(proj, text)
-            if r is None:
+            r = self._stream_send(proj, text, deadline=self._send_deadline)
+            if r is None and time.monotonic() < self._send_deadline:
+                left = max(5.0, self._send_deadline - time.monotonic())
                 # المسار الجديد ماوصلش: نرجع للمسار العادي بدل ما الرسالة تضيع
-                r = api("/api/chat/send", {"Project": proj, "Text": text}, timeout=300)
+                r = api("/api/chat/send", {"Project": proj, "Text": text}, timeout=int(left))
             self.sendDone.emit((r, dict(LAST_ERROR)))
 
         threading.Thread(target=work, name="zx-chat-send", daemon=True).start()
 
-    def _stream_send(self, proj, text):
+    def _slow_note(self):
+        """بعد 20 ثانية: جملة واحدة تقول إن الرد واخد وقت أطول من المتوقع."""
+        def check():
+            try:
+                if not getattr(self, "_sending", False):
+                    return
+                el = time.monotonic() - getattr(self, "_send_t0", time.monotonic())
+                if el >= 20 and getattr(self, "_sending", False):
+                    self.chat.show_error(
+                        "الرد واخد وقت أطول من المتوقع. بنستنى لحد ٩٠ ثانية وبعدها بنوقف.",
+                        "info")
+                    return
+                QTimer.singleShot(5000, check)
+            except Exception:
+                pass
+        QTimer.singleShot(20000, check)
+
+    def _stream_send(self, proj, text, deadline=None):
         """بيقرأ رد الشركة وهو نازل، ويرجّع dict فيه reply أو None لو المسار مش متاح."""
         import json as _json
         payload = _json.dumps({"Project": proj, "Text": text}).encode("utf-8")
@@ -10133,7 +10366,10 @@ class MainWindow(QMainWindow):
         reply = ""
         got_any = False
         try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
+            _left = 90.0
+            if deadline is not None:
+                _left = max(5.0, deadline - time.monotonic())
+            with urllib.request.urlopen(req, timeout=_left) as resp:
                 for raw in resp:
                     line = raw.decode("utf-8", "replace").strip()
                     if not line.startswith("data:"):
@@ -10180,8 +10416,7 @@ class MainWindow(QMainWindow):
         self.chat.clear_pending()
         self.chat.stream_end()
         if r is None:
-            # لو الفقاعة فيها سبب الفشل، السطر تحت مايكررش نفس السبب
-            self.chat.show_error("مفيش رد من السيرفر — جرّب تاني.")
+            self.chat.show_error(chat_fail_text())
         elif r.get("error"):
             # البرنامج بيكتب الخطأ نفسه في المحادثة كفقاعة، فما نكررش نفس الكلام هنا (24)
             self.chat.clear_error()
@@ -10581,7 +10816,7 @@ class MainWindow(QMainWindow):
                     self.sett.updMsg.setText(swap_stalled_text())
                 except Exception:
                     pass
-        self.sidebar.verLbl.setText(("Zaynox " + version) if version else "Zaynox — offline")
+        self.sidebar.verLbl.setText(("زينوكس " + version) if version else "زينوكس — المحرك مش شغال")
         self.home.render(projects, online, version)
         self._projects_cache = projects
         try:

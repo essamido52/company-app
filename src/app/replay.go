@@ -161,7 +161,7 @@ func (g *Gateway) registerReplay(mux *http.ServeMux) {
 			in.Method = "GET"
 		}
 		if !replayNameRe.MatchString(in.Name) {
-			jsonOut(w, map[string]any{"ok": false, "hint": "الاسم حروف إنجليزي وأرقام وشرطة بس."})
+			jsonOut(w, map[string]any{"ok": false, "hint": "الاسم عربي أو إنجليزي وأرقام و - أو _ أو مسافة."})
 			return
 		}
 		e, did, err := g.ReplayRecord(mux, in.Name, strings.ToUpper(in.Method), in.Path, in.Body)

@@ -254,7 +254,7 @@ func (g *Gateway) handleH4MentionsParse(w http.ResponseWriter, r *http.Request) 
 	}
 	project := strings.TrimSpace(in.Project)
 	if !scValidProject(project) {
-		jsonOut(w, scNeutral("ابعت اسم المشروع (حروف إنجليزي وأرقام وشرطة بس) عشان أتحقق من الملفات جواه.", "missing or invalid project"))
+		jsonOut(w, scNeutral("ابعت اسم المشروع (عربي أو إنجليزي، أرقام، و- أو _ أو مسافة) عشان أتحقق من الملفات جواه.", "missing or invalid project"))
 		return
 	}
 	dir, err := scProjectDir(g, project)

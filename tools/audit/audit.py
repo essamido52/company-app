@@ -941,8 +941,9 @@ def parity_checks(W, api, native_src):
             os.makedirs(pdir2, exist_ok=True)
             with open(os.path.join(pdir2, 'main.py'), 'w', encoding='utf-8') as f:
                 f.write('print("audit24 second project")\n')
-            imported = api('POST', '/api/projects/import-folder', {'project': P, 'path': pdir, 'overwrite': True})
-            seeded['writes']['import'] = (getattr(api, 'last_status', None), reply_shape(imported))
+            # Fixture projects already exist in the project root. Importing one into
+            # itself is rejected by design and is not a prerequisite for this fixture.
+            seeded['writes']['project_dirs'] = [P, P + 'b']
             a = api('POST', '/api/account/add', {'Provider': 'custom', 'Key': 'audit24-key',
                                                  'Extra': {'base_url': 'http://127.0.0.1:9'}})
             seeded['writes']['account_add'] = (getattr(api, 'last_status', None), reply_shape(a))
@@ -1289,45 +1290,70 @@ def parity_checks(W, api, native_src):
         return ok, note
 
     # ---------------------------------------------------------------- 158
+    def _project_fixture_ready():
+        names = project_names()
+        return P in names and P + 'b' in names
+
+    class _ProjectName:
+        # The accessible-name change moved project names off static getText().
+        # Feed the exact same test input to ask_text; do not bypass the UI action.
+        def __init__(self, name):
+            self.name = name
+        def __enter__(self):
+            self.old = W.Z.ask_text
+            W.Z.ask_text = lambda *args, **kwargs: (self.name, True)
+        def __exit__(self, *exc):
+            W.Z.ask_text = self.old
+
     def q158():
-        if not proj():
-            return False, seeded['note']
+        if not proj() or not _project_fixture_ready():
+            return False, 'الإعداد فشل: المشروعين مش مؤكدين من /api/projects'
         go('home')
-        src = os.path.join(seeded['dir'] or '/tmp', 'imported24')
+        home = globals().get('HOME_DIR') or ''
+        src = os.path.join(home, 'projects', P, 'import-source')
         os.makedirs(src, exist_ok=True)
         with open(os.path.join(src, 'a.txt'), 'w', encoding='utf-8') as f:
             f.write('imported\n')
-        # المسار لازم يكون مسموح الأول (زي المستخدم اللي بيسمح لفولدر من الإعدادات)
-        api('POST', '/api/access/mode', {'mode': 'custom'})
-        api('POST', '/api/access/paths', {'action': 'add', 'path': src})
-        with _Dlg(src, 'audit-imported'):
-            if click(W.w.home, 'استورد فولدر') is None:
-                return False, 'زرار «استورد فولدر» مش موجود'
-        W.pump(1500)
-        names = project_names()
-        W.w.refresh(sync=True)
-        W.pump(600)
-        shown = 'audit-imported' in W.text('home')
-        return ('audit-imported' in names and shown), 'المشاريع في السيرفر=%s | ظاهر على الرئيسية=%s' % (names[-4:], shown)
+        previous = (api('GET', '/api/access') or {}).get('mode')
+        if previous not in ('projects', 'custom', 'machine'):
+            return False, 'الإعداد فشل: /api/access مرجّعش وضع معروف'
+        try:
+            api('POST', '/api/access/mode', {'mode': 'projects'})
+            mode = (api('GET', '/api/access') or {}).get('mode')
+            if mode != 'projects':
+                return False, 'الإعداد فشل: وضع الوصول=%r والمطلوب projects' % mode
+            with _Dlg(src), _ProjectName('audit-imported'):
+                if click(W.w.home, 'استورد فولدر') is None:
+                    return False, 'زرار «استورد فولدر» مش موجود | الإعداد: المسار تحت projects'
+            W.pump(1500)
+            names = project_names()
+            W.w.refresh(sync=True)
+            W.pump(600)
+            shown = 'audit-imported' in W.text('home')
+            return ('audit-imported' in names and shown), ('الإعداد: projects مؤكد، المصدر جوه مشروع تجريبي؛ '
+                'المشاريع=%s | ظاهر=%s | رسالة=%r' % (names[-4:], shown, W.w.home.msg.text()[:160]))
+        finally:
+            api('POST', '/api/access/mode', {'mode': previous, 'confirm_whole_machine': previous == 'machine'})
 
     # ---------------------------------------------------------------- 181
     def q181():
-        if not proj():
-            return False, seeded['note']
+        if not proj() or not _project_fixture_ready():
+            return False, 'الإعداد فشل: المشروعين مش مؤكدين من /api/projects'
         go('home')
         W.w.refresh(sync=True)
         W.pump(600)
         clones = [b for b in W.w.home.findChildren(QPushButton) if (b.text() or '').strip() == 'انسخ']
         if not clones:
             return False, 'زرار «انسخ» مش موجود على كارت المشروع'
-        with _Dlg('audit-clone'):
+        with _ProjectName('audit-clone'):
             QTest.mouseClick(clones[0], Qt.LeftButton)
             W.pump(1800)
         names = project_names()
         ok = 'audit-clone' in names
         W.w.refresh(sync=True)
         W.pump(500)
-        return ok, 'المشاريع بعد النسخ=%s | ظاهر على الرئيسية=%s' % (names[-4:], 'audit-clone' in W.text('home'))
+        return ok, 'الإعداد: المشروعين مؤكدين من /api/projects؛ النسخ=%s | ظاهر=%s | رسالة=%r' % (
+            names[-4:], 'audit-clone' in W.text('home'), W.w.home.msg.text()[:160])
 
     # ---------------------------------------------------------------- 156
     def q156():
@@ -1451,7 +1477,7 @@ def parity_checks(W, api, native_src):
             brs = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'فرّع']
         if not brs:
             return fixture_failure('زرار «فرّع» مش موجود على الرسايل', 'chat')
-        with _Dlg('audit-branch'):
+        with _ProjectName('audit-branch'):
             QTest.mouseClick(brs[-1], Qt.LeftButton)
             W.pump(2000)
         names = project_names()
