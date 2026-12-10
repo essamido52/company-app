@@ -11,7 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+    # ubuntu-latest بقى 26.04 (resolute) ومفيهوش ffmpeg ولا libegl1 في الفهرس،
+    # فالساق بتموت عند apt-get. بنشغّل الساق على 24.04 ونسيب اسم الأرتيفاكت
+    # زي ما هو عشان cmd/matrixcheck يلاقي gate-ubuntu-latest.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
