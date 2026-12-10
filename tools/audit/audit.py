@@ -805,12 +805,21 @@ def parity_checks(W, api, native_src):
                 return b
         return None
 
+    WAITS = {}
+
     def wait_btn(page, label, timeout=12.0):
-        """الرنر في CI أبطأ من الجهاز: بنستنى الزرار يظهر بدل ما نفترض إنه ظاهر."""
+        """الرنر في CI أبطأ من الجهاز: بنستنى الزرار يظهر، وبنسجّل استنى كام.
+
+        لو الاستنى عدّى 3 ثواني على الرانر بانتظام يبقى ده بطء رندر حقيقي، والرقم
+        بيطلع في ملاحظة الصف مش بيتغطى بالسكوت.
+        """
+        t0 = time.time()
+
         def found():
-            return btn(page, label) is not None or any(label in (b.text() or '') for b in page.findChildren(QPushButton))
+            return any(label in (b.text() or '') for b in page.findChildren(QPushButton))
         W.wait_until(found, timeout)
         W.pump(200)
+        WAITS[label] = int((time.time() - t0) * 1000)
         return btn(page, label)
 
     def click(w, label, page=None, timeout=4.0):
@@ -1307,7 +1316,8 @@ def parity_checks(W, api, native_src):
         W.pump(500)
         back = (b.text() or '').strip() == 'لوحة كانبان'
         return (toggled and back and (not items or cols >= 2)), \
-            'تبديل للوحة=%s رجوع للقايمة=%s | أعمدة ظاهرة=%d | بنود في السيرفر=%d' % (toggled, back, cols, len(items))
+            'تبديل للوحة=%s رجوع للقايمة=%s | أعمدة=%d | بنود=%d | استنى الزرار %d ms' % (
+                toggled, back, cols, len(items), WAITS.get('لوحة كانبان', 0))
 
     # ---------------------------------------------------------------- 141
     def q141():
@@ -1331,7 +1341,8 @@ def parity_checks(W, api, native_src):
             QTest.mouseClick(brs[-1], Qt.LeftButton)
             W.pump(2000)
         names = project_names()
-        return ('audit-branch' in names), 'المشاريع بعد التفريع=%s' % (names[-4:],)
+        return ('audit-branch' in names), 'المشاريع بعد التفريع=%s | استنى «فرّع» %d ms' % (
+            names[-4:], WAITS.get('فرّع', 0))
 
     # ---------------------------------------------------------------- 144
     def q144():
@@ -1361,7 +1372,8 @@ def parity_checks(W, api, native_src):
         except Exception:
             playing = False
         said = after != before
-        return (playing or said), 'الصوت اتشغّل=%s | الشاشة قالت حاجة=%s' % (playing, said)
+        return (playing or said), 'الصوت اتشغّل=%s | الشاشة قالت حاجة=%s | استنى «اسمع» %d ms' % (
+            playing, said, WAITS.get('اسمع', 0))
 
     # ---------------------------------------------------------------- 152
     def q152():
