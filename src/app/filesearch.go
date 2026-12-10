@@ -50,7 +50,15 @@ func (g *Gateway) searchAllFiles(q string, limit int) []fileSearchHit {
 				}
 				return nil
 			}
+			// a link is never followed: a file link into ~/.ssh used to be read and
+			// its content came back in the hits (and from there into the model context)
+			if info.Mode()&os.ModeSymlink != 0 {
+				return nil
+			}
 			if info.Size() > 1<<20 || strings.Contains(name, "\x00") {
+				return nil
+			}
+			if _, gerr := g.pathReadable(p); gerr != nil {
 				return nil
 			}
 			b, err := os.ReadFile(p)

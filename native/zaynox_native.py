@@ -444,9 +444,12 @@ def server_error_text(raw):
     return raw.strip()[:400]
 
 
-def next_step_for(status):
+def next_step_for(status, server_text=""):
+    # 400 جاي من سبب مكتوب بالفعل (باسورد قصير، اسم مش سليم، مسار غلط). خطوة عامة
+    # زي «راجع المدخلات» بتتناقض مع السبب، فلو السبب موجود مفيش خطوة نضيفها.
+    if status == 400:
+        return "" if (server_text or "").strip() else "راجع المدخلات اللي اتبعتت (الاسم أو المسار) وعدّلها."
     return {
-        400: "راجع المدخلات اللي اتبعتت (الاسم أو المسار) وعدّلها.",
         401: "المفتاح أو التوكن مرفوض. افتح صفحة الموديلات وجرّب المفتاح تاني.",
         403: "الحساب مش مسموح له بالعملية دي. راجع صلاحيات الحساب في صفحة الموديلات.",
         404: "الحاجة المطلوبة مش موجودة. اضغط تحديث عشان القايمة تتظبط.",
@@ -469,7 +472,9 @@ def api_fail_text(path=None, status=None, server_text=None, next_step=None):
         reason = "السبب من السيرفر: %s" % (server_text or "من غير نص")
     else:
         reason = "السبب: البرنامج مش بيرد على البورت %s (%s)" % (PORT, server_text or "مفيش اتصال")
-    step = next_step or next_step_for(status)
+    step = next_step if next_step is not None else next_step_for(status, server_text)
+    if not step:
+        return "فشل: %s — %s" % (api_action(path), reason)
     return "فشل: %s — %s — الخطوة الجاية: %s" % (api_action(path), reason, step)
 
 
@@ -491,7 +496,10 @@ def fail_text(r, path=None, action="الحفظ"):
     # 35: لو السيرفر قال الخطوة الجاية بنفسه، مانكررهاش بخطوة عامة.
     if "الخطوة الجاية" in why:
         return "%s فشل: %s" % (action, why[:400])
-    return "%s فشل: %s — الخطوة الجاية: %s" % (action, why[:200], next_step_for(LAST_ERROR.get("status")))
+    step = next_step_for(LAST_ERROR.get("status"), why)
+    if not step:
+        return "%s فشل: %s" % (action, why[:200])
+    return "%s فشل: %s — الخطوة الجاية: %s" % (action, why[:200], step)
 
 
 def _report_api_error(path):
@@ -1784,7 +1792,8 @@ class SectionPage(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # المحتوى مبيتقصّش أبدًا: لو الجدول أعرض من المساحة بيظهر سكرول أفقي واضح
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.setLayoutDirection(Qt.RightToLeft)
         body = QWidget()
@@ -2044,7 +2053,9 @@ class HomePage(QWidget):
             self.costNote.setText(cost.get("hint") or "مفيش طلبات في اللوجات للفترة دي لسه.")
             return
         usd = float(tot.get("est_usd") or 0)
-        self.costVal.setText("%.2f دولار تقديري · %d طلب · %s tokens" % (usd, int(tot.get("requests") or 0), "{:,}".format(int(tot.get("est_tokens") or 0))))
+        # رقم الطلبات على الصفحة واحد بس (كارت الإنتاجية)، عشان رقمين مختلفين
+        # لنفس الكلمة يبانوا تناقض. التكلفة تقدير بالدولار وافتراضاته مكتوبة.
+        self.costVal.setText("%.2f دولار تقديري · %s tokens" % (usd, "{:,}".format(int(tot.get("est_tokens") or 0))))
         a = cost.get("assumptions") or {}
         self.costNote.setText("%s الافتراضات: %s token داخل و%s خارج للطلب، بسعر %s و%s دولار لكل مليون." % (
             cost.get("note") or "", a.get("AvgIn") or a.get("avg_in") or "—", a.get("AvgOut") or a.get("avg_out") or "—",
@@ -2366,7 +2377,9 @@ class ChatPage(QWidget):
             st = str(it.get("status") or "")
             if st in ("done", "completed", "مقبول"):
                 phase = str(it.get("phase") or phase)
-            elif st not in ("", "pending"):
+            elif st:
+                # 149/وكيل المصفوفة: «مستنية» مفتوحة. العنوان بيقول «المهام المفتوحة»،
+                # وكانت بتستثنيها فالصفحة تقول 0 والمشروع فيه نقطتين.
                 open_tasks += 1
         pairs = [("المرحلة", phase),
                  ("آخر فحص", ("%d بوابة" % gates_total) if gates_ran else "لسه مفيش فحص"),
@@ -3141,7 +3154,8 @@ class ModelsPage(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         # 39: مفيش سكرول أفقي في صفحة الموديلات؛ أي نص طويل يلتف جوه الكارت
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # أسماء المزودين الطويلة كانت بتتقص ومفيش سكرول أفقي: سكرول أفقي واضح بدلها
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         # الشريط الرأسي ظاهر دايماً: من غيره الصف اللي بيتقطع عند حد الكارت بيبان كأنه عيب
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.verticalScrollBar().setFixedWidth(12)
@@ -3507,6 +3521,21 @@ class ModelsPage(QWidget):
         self._strip = None
         self._statCards = []
 
+    def _avail_width(self):
+        """العرض المتاح فعلًا للجدول جوه صفحة الإعدادات (مش عرض النافذة).
+
+        السايدبار + هامش الصفحة بياخدوا 360px من عرض النافذة، والباقي هو اللي
+        الجدول بيتحسب عليه. القياس ده ثابت قبل وبعد ما النافذة تترسم، عكس
+        عرض الـviewport اللي بيكون لسه قديم أول مرة.
+        """
+        try:
+            w = int(self.window().width() or 0)
+        except Exception:
+            w = 0
+        if w <= 0:
+            return 0
+        return max(200, w - 360)
+
     def _add_block(self, w, zone):
         """يضيف بلوك للصفحة وهو عارف منطقه: overview / providers / accounts.
 
@@ -3742,10 +3771,11 @@ class ModelsPage(QWidget):
         # المزود بدل عمودين كاملين: نفس المعلومة على عرض أقل
         # الجدول بيضيق جوه صفحة الإعدادات (سايدبار + تاب داخلي)، فبنختار الأعمدة
         # على العرض المتاح فعلًا مش على عرض النافذة، وإلا اسم المزود بيتقص
-        compact = int(getattr(self, "variant", 0) or 0) == 1 or (self.width() or 0) < 780
-        self._colw = (96, 104) if compact else (118, 78, 78, 132)
+        # العرض المتاح جوه الصفحة هو اللي بيحدد الأعمدة، مش عرض النافذة
+        compact = int(getattr(self, "variant", 0) or 0) == 1 or self._avail_width() < 600
+        self._colw = (96, 104) if compact else (104, 112, 132)
         heads = (("المزود", 0), ("الحالة", 96), ("", 104)) if compact else \
-                (("المزود", 0), ("الحالة", 118), ("الحسابات", 78), ("موديلات", 78), ("", 132))
+                (("المزود", 0), ("الحالة", 104), ("الحسابات · الموديلات", 112), ("", 132))
         for txt, wd in heads:
             h = QLabel(txt)
             h.setObjectName("tableHead")
@@ -3771,9 +3801,9 @@ class ModelsPage(QWidget):
             mine = _accs_of(pid)
             row = QFrame()
             row.setStyleSheet("QFrame{border-bottom:1px solid %s;}" % zn_card_border())
-            # كل الصفوف بنفس الارتفاع، وطويل بسطرين لسه جواه: 64 بتسيب سطرين
-            # كاملين من غير ما الاسم يطلع بره الصف أو يتراكب مع اللي تحته
-            row.setFixedHeight(56 if compact else 64)
+            # أقل ارتفاع للصف، والصف بيكبر لو الاسم احتاج سطرين كاملين. قبل كده
+            # كان ارتفاع ثابت، فالسطر التاني من الاسم كان بيتقص ويتراكب مع اللي تحته.
+            row.setMinimumHeight(56 if compact else 64)
             rl = QHBoxLayout(row)
             rl.setContentsMargins(0, 6, 0, 6)
             rl.setSpacing(8)
@@ -3786,10 +3816,11 @@ class ModelsPage(QWidget):
             name = QLabel(_nm)
             name.setObjectName("projName")
             name.setWordWrap(True)
-            name.setMinimumWidth(1)
-            # سطرين بالكتير جوه الصف: الاسم الطويل بيتقص عند حافة الصف
-            # بدل ما يتراكب مع الصف اللي تحته، والاسم الكامل في التلميح
-            name.setMaximumHeight(44 if not compact else 40)
+            name.setMinimumWidth(1 if compact else 150)
+            # الاسم بيلف على سطرين والصف بيكبر معاه. قبل كده كان فيه سقف ارتفاع
+            # ثابت، فعند 900×620 السطر التاني كان بيتقص في نصه ويتراكب مع الصف اللي تحته.
+            name.setMinimumHeight(0)
+            name.setMaximumHeight(16777215)
             name.setToolTip(provider_name(p.get("name") or pid))
             name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
             if compact:
@@ -3817,16 +3848,14 @@ class ModelsPage(QWidget):
             if compact:
                 cnt = mc = None
             else:
-                cnt = QLabel(str(len(mine)))
+                # عمود واحد للاتنين: «1 حساب · 12 موديل» بدل عمودين بياكلوا عرض الاسم
+                _mcn = int(p.get("model_count", p.get("ModelCount", 0)) or len(p.get("static_models") or []))
+                cnt = QLabel("%d حساب · %d موديل" % (len(mine), _mcn))
                 cnt.setObjectName("projMeta")
-                cnt.setFixedWidth(78)
+                cnt.setFixedWidth(112)
                 cnt.setAlignment(Qt.AlignCenter)
+                cnt.setWordWrap(True)
                 rl.addWidget(cnt)
-                mc = QLabel(str(p.get("model_count", p.get("ModelCount", 0)) or len(p.get("static_models") or [])))
-                mc.setObjectName("projMeta")
-                mc.setFixedWidth(78)
-                mc.setAlignment(Qt.AlignCenter)
-                rl.addWidget(mc)
             if mine:
                 rot = QPushButton("التبديل مقفول" if not p.get("rotate_accounts") else "بيبدّل بين الحسابات")
                 rot.setObjectName("ghostBtn")
@@ -3911,8 +3940,11 @@ class ModelsPage(QWidget):
                 cl.addWidget(Pill("مفتاح بايظ", "err"))
             elif not a.get("Enabled", True):
                 cl.addWidget(Pill("متوقف", "warn"))
+            elif a.get("Verified"):
+                # علامة «شغال» معناها إن المزود نفسه قبل المفتاح في فحص حقيقي
+                cl.addWidget(Pill("متأكد ✓", "ok"))
             else:
-                cl.addWidget(Pill("شغال ✓", "ok"))
+                cl.addWidget(Pill("متضاف — مش متحقق", "warn"))
             if a.get("CooldownUntil"):
                 cu = QLabel("موقوف لحد " + str(a["CooldownUntil"]).replace("T", " ")[:16])
                 cu.setObjectName("projMeta")
@@ -8307,6 +8339,13 @@ class MainWindow(QMainWindow):
                         break
         except Exception:
             pass
+        # الرئيسية بتفتح من أولها: أي نزول تلقائي على قسم بيسيب شرائح الحالة
+        # وزرار «مشروع جديد» مقطوعين فوق عند 900×620
+        try:
+            if target == "home" and sc is not None:
+                sc.verticalScrollBar().setValue(0)
+        except Exception:
+            pass
 
     def quick_ask(self):
         """173: Ctrl+J من أي صفحة — رفع النافذة وفتح المحادثة على صندوق الكتابة."""
@@ -9694,7 +9733,13 @@ class MainWindow(QMainWindow):
             self.models.addMsg.setText("الفحص فشل: " + str((r or {}).get("error", "مفيش رد")))
 
     def account_delete(self, acc_id):
-        api("/api/account/delete?id=" + acc_id, timeout=10)
+        """حذف حساب: الرفض بيتقال بسببه، مش يعدي في صمت."""
+        r = api("/api/account/delete?id=" + acc_id, timeout=10)
+        if r is None or (isinstance(r, dict) and r.get("ok") is False):
+            self.models._metaMsg = "الحساب ماتحذفش: " + fail_text(r, "/api/account/delete", "الحذف")
+        else:
+            self.models._metaMsg = "الحساب اتشال."
+        self.models._last_refresh_sig = None
         self.refresh()
 
     def owner_register(self, username, password):

@@ -97,3 +97,76 @@ func (g *Gateway) registerArchive(mux *http.ServeMux) {
 		jsonOut(w, map[string]any{"ok": true, "archive": name, "files": n, "bytes": size, "deleted_anything": false})
 	})
 }
+
+// sdZipProjectSkippingTop is the same archive as sdZipProject, minus the named
+// top-level folders. The drive backup uses it with config and data so the zip
+// never carries the encrypted accounts file or the database out of the app.
+func sdZipProjectSkippingTop(root, dest string, skipTop ...string) (int, int64, error) {
+	skip := map[string]bool{}
+	for _, s := range skipTop {
+		skip[s] = true
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return 0, 0, err
+	}
+	f, err := os.Create(dest)
+	if err != nil {
+		return 0, 0, err
+	}
+	zw := zip.NewWriter(f)
+	n := 0
+	var werr error
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || werr != nil {
+			return nil
+		}
+		if p == root {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		top := strings.Split(filepath.ToSlash(rel), "/")[0]
+		if skip[top] {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if sdSkipDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 || !d.Type().IsRegular() {
+			return nil
+		}
+		w, err := zw.Create(filepath.ToSlash(rel))
+		if err != nil {
+			werr = err
+			return nil
+		}
+		src, err := os.Open(p)
+		if err != nil {
+			return nil
+		}
+		defer src.Close()
+		if _, err := io.Copy(w, src); err != nil {
+			werr = err
+			return nil
+		}
+		n++
+		return nil
+	})
+	if cerr := zw.Close(); werr == nil {
+		werr = cerr
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(dest)
+		return 0, 0, werr
+	}
+	st, _ := os.Stat(dest)
+	return n, st.Size(), nil
+}

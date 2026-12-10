@@ -201,7 +201,7 @@ func TestAPIKeepsTheServerErrorAndSaysWhatToDoNext(t *testing.T) {
 		`"status": int(e.code)`,
 		"server_error_text(raw)",
 		"def api_fail_text(",
-		"next_step_for(status)",
+		"next_step_for(status, server_text)",
 		"API_ERROR_HANDLER = self.apiError.emit",
 		"def server_error_text(",
 	} {

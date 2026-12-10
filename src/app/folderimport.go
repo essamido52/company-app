@@ -34,6 +34,9 @@ func (g *Gateway) importFolderResolve(given string) (string, error) {
 		if g.accessClosed(real) {
 			return "", errors.New("فولدر بيانات البرنامج مقفول في كل الأوضاع")
 		}
+		if pathInKeyDir(real) {
+			return "", errors.New("المسار ده جوه مجلد مفاتيح، مش هقراه")
+		}
 		st, err := os.Stat(real)
 		if err != nil || !st.IsDir() {
 			return "", errors.New("المسار ده مش فولدر موجود")

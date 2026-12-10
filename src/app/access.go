@@ -225,6 +225,12 @@ func (g *Gateway) registerAccess(mux *http.ServeMux) {
 				writeErr(w, 400, "فولدر بيانات البرنامج مقفول في كل الأوضاع")
 				return
 			}
+			// the card says the keys folders are closed in every mode; adding one as a
+			// root would make that sentence false, so it is refused here
+			if pathInKeyDir(p) {
+				writeErr(w, 400, "مجلد مفاتيح مينفعش يبقى جذر مسموح: مفاتيحك مقفولة في كل الأوضاع")
+				return
+			}
 			for _, e := range st.Paths {
 				if e == p {
 					jsonOut(w, g.accessView(st))

@@ -51,7 +51,11 @@ if labels.count("فرّع") != 2:
 w.current_project = "chatproj"
 zn.QInputDialog.getText = staticmethod(lambda *a, **k: ("chatproj-branch", True))
 replies["/api/chat/branch"] = {"ok": "اتفرعت المحادثة باسم chatproj-branch"}
-w.chat_branch(12)
+_branch_btns = [b for b in w.chat.findChildren(QPushButton) if b.text() == "فرّع"]
+if len(_branch_btns) < 2:
+    fails.append("141: زرار «فرّع» مش على الرسايل")
+else:
+    _branch_btns[1].click()
 br = [c for c in calls if c[0] == "/api/chat/branch"]
 if not br:
     fails.append("141: التفريع مابعتش للسيرفر")
@@ -76,7 +80,11 @@ if "حاول تاني بتوضيح" not in pb:
     fails.append("152: زرار الإعادة مش على الصف الفاشل")
 zn.QInputDialog.getText = staticmethod(lambda *a, **k: ("المفتاح كان ناقص", True))
 replies["/api/plan/retry"] = {"ok": "النقطة رجعت مستنية بالتوضيح"}
-w.plan_retry(7)
+_retry_btns = [b for b in w.plan.findChildren(QPushButton) if b.text() == "حاول تاني بتوضيح"]
+if not _retry_btns:
+    fails.append("152: زرار الإعادة مش موجود على الصف")
+else:
+    _retry_btns[0].click()
 rt = [c for c in calls if c[0] == "/api/plan/retry"]
 if not rt:
     fails.append("152: الإعادة مابعتتش")
@@ -93,6 +101,22 @@ if "/api/tts" not in src:
     fails.append("144: مفيش نداء لـ/api/tts")
 if "QMediaPlayer" not in src:
     fails.append("144: مفيش مشغل صوت (QtMultimedia)")
+replies["/api/tts"] = {"available": False, "note": "مفيش صوت على الجهاز ده"}
+w.chat.render(msgs, True)
+for _ in range(4):
+    app.processEvents()
+_speak_btns = [b for b in w.chat.findChildren(QPushButton) if b.text() == "اسمع"]
+if not _speak_btns:
+    fails.append("144: زرار «اسمع» مش موجود على رد الشركة")
+else:
+    _speak_btns[0].click()
+    for _ in range(4):
+        app.processEvents()
+    # الضغط بيوصل لمسار الصوت فعلًا: هنا مفيش باك-إند، فاللي لازم يظهر هو
+    # الرد الصادق اللي بيقول إن الصوت ماجاش، مش زرار ساكت
+    line = w.chat.errLine.text()
+    if "صوت" not in line:
+        fails.append("144: دوس «اسمع» ماعملش حاجة معروضة (%r)" % line)
 
 w.close()
 if fails:

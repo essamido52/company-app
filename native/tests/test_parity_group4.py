@@ -42,7 +42,8 @@ if not all(callable(f) for _l, f in items):
 
 # الفتح: البحث بيفلتر، والاختصارات من السيرفر ظاهرة
 zn.QDialog.exec = lambda self: (self.show(), app.processEvents(), 0)[-1]
-w.open_palette()
+# بنضغط الاختصار نفسه اللي البرنامج سجّله، مش بننادي الدالة على طول
+w.palSc.activated.emit()
 for _ in range(4):
     app.processEvents()
 dlg = [d for d in w.findChildren(QDialog)][-1]
