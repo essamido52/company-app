@@ -771,6 +771,23 @@ def swap_stalled_text():
             "دوس «تحقق من التحديث» وجرّب تاني.")
 
 
+# كود خروج التبديل: خروج مقصود لازم يبان للي بيشغّل العملية، مش 0 زي أي نجاح.
+SWAP_EXIT_CODE = 3
+
+# وضع التصوير (--shot / --pages): التصوير مش تسليم تبديل، فالمسار ده بيتجاهل
+# منطق التبديل بالكامل. الاسم مقفول على الدالتين زي SWAP_PROBE.
+SHOT_MODE = False
+
+
+def shot_mode():
+    return bool(SHOT_MODE)
+
+
+def set_shot_mode(on):
+    global SHOT_MODE
+    SHOT_MODE = bool(on)
+
+
 def exit_for_swap():
     """خروج فعلي للعملية عند تسليم التبديل، مش إخفاء للنافذة.
 
@@ -779,7 +796,8 @@ def exit_for_swap():
     60 ثانية ويخرج من غير ما يلمس حاجة والتبديل ما يحصلش أبدًا. هنا بنسجّل السطر
     وبعدين بنخرج خروج صريح للعملية كلها.
     """
-    logline("exiting for the swap, window pid " + str(os.getpid()))
+    logline("exiting for the swap (real handoff: fresh lock + live helper), window pid %d, exit code %d"
+            % (os.getpid(), SWAP_EXIT_CODE))
     # logline بتفتح الملف وتقفله، فالسطر مكتوب على القرص خلاص. الباقي مخرجات
     # الكونسول بس، وبنفلشها عشان مفيش حاجة تضيع.
     for f in (sys.stdout, sys.stderr):
@@ -788,7 +806,7 @@ def exit_for_swap():
                 f.flush()
         except Exception:
             pass
-    HARD_EXIT(0)
+    HARD_EXIT(SWAP_EXIT_CODE)
 
 
 def install_version():
@@ -856,6 +874,10 @@ def backend_start_sync(bp, preferred):
         # فاضل مش سبب إن النسخة تخرج في إيد الفحص
         set_swap_probe(True)
         logline("swap probe launch: skipping the handoff exit for the helper's check")
+    elif shot_mode() and swap_handed_off():
+        # التصوير مش تسليم: بنصوّر ونكمّل، ونسجّل إن فيه قفل تبديل كان موجود
+        logline("shot mode: swap lock present (helper alive=%s) — shooting instead of handing off"
+                % swap_helper_alive())
     elif swap_handed_off() and swap_helper_alive():
         logline("swap handoff at boot: exiting before starting any engine")
         exit_for_swap()
@@ -918,7 +940,7 @@ def backend_start_sync(bp, preferred):
             if proc.poll() is not None:
                 logline("engine exited early on " + p + " rc=" + str(proc.returncode))
                 # نفس القاعدة جوه الحلقة: خروج المحرك وسط تبديل = تسليم، مش سبب لبورت تاني
-                if not swap_probe_active() and swap_handed_off() and swap_helper_alive():
+                if not shot_mode() and not swap_probe_active() and swap_handed_off() and swap_helper_alive():
                     logline("engine exit was a swap handoff: exiting instead of another port")
                     exit_for_swap()
                     return {"ok": False, "error": "swap handoff"}
@@ -10334,7 +10356,7 @@ class MainWindow(QMainWindow):
             # the helper cleared the lock: the check is over and this build is the live one
             set_swap_probe(False)
             logline("swap probe finished: this build is live now")
-        if not swap_probe_active() and not online and swap_handed_off():
+        if not shot_mode() and not swap_probe_active() and not online and swap_handed_off():
             if swap_helper_alive():
                 exit_for_swap()
                 return
@@ -10488,6 +10510,8 @@ def main():
                     break
             if bp:
                 break
+    # وضع التصوير لازم يتعرف قبل أي حاجة بتلمس المحرك أو التبديل
+    set_shot_mode(("--shot" in args) or ("--pages" in args))
     app = QApplication(sys.argv)
     fnt = QFont()
     fnt.setFamilies([_load_app_font(), "Segoe UI", "Tahoma", "Arial"])
@@ -10495,16 +10519,36 @@ def main():
     app.setFont(fnt)
     w = MainWindow()
     w.apply_theme("نهار Day")
-    if "--shot" in args:
+    if "--shot" in args or "--pages" in args:
         # مسار التصوير لازم يخلص بمهلة صريحة: قبل كده أي تعليق جوه الرندر كان
         # بيسيب العملية ساكتة من غير صورة ومن غير أي رسالة، واللي بيشغّلها
         # بيستنى لمهلة برّه (120 ثانية) ومايعرفش الصفحة ولا السبب.
         _page = args[args.index("--page") + 1] if "--page" in args else ""
-        _out = args[args.index("--shot") + 1]
+        _pages = [x.strip() for x in (args[args.index("--pages") + 1] if "--pages" in args else "").split(",") if x.strip()]
+        _out = args[args.index("--shot") + 1] if "--shot" in args else ""
+        _dir = args[args.index("--shot-dir") + 1] if "--shot-dir" in args else ""
+        if _pages and not _dir:
+            # مسار --shot في وضع الصفحات المتعددة = مجلد (أو ملف نستخرج مجلده)
+            if _out and os.path.isdir(_out):
+                _dir = _out
+            elif _out:
+                _dir = os.path.dirname(os.path.abspath(_out)) or "."
+            else:
+                _dir = os.getcwd()
+        if _pages:
+            _page = ",".join(_pages)
+            try:
+                os.makedirs(_dir, exist_ok=True)
+            except Exception as e:
+                sys.stderr.write("--shot: مش قادر أعمل مجلد الصور %r: %s — خروج بكود 5\n" % (_dir, e))
+                sys.stderr.flush()
+                os._exit(5)
         try:
             _shot_to = float(os.environ.get("ZAYNOX_SHOT_TIMEOUT", "60") or 60)
         except Exception:
             _shot_to = 60.0
+        if _pages:
+            _shot_to = max(_shot_to, 30.0 * len(_pages))
         def _shot_hang():
             try:
                 sys.stderr.write("--shot: رندر صفحة %s ما خلصش في %g ثانية (مهلة ZAYNOX_SHOT_TIMEOUT) — خروج بكود 4\n"
@@ -10532,14 +10576,34 @@ def main():
                 w.goto(_page)
             for _i in range(6):
                 QApplication.processEvents()
-            ok = w.grab().save(_out)
-            if not ok or not os.path.exists(_out) or os.path.getsize(_out) <= 0:
-                sys.stderr.write("--shot: صفحة %s مااتصورتش (الملف %s فاضي أو مش موجود) — خروج بكود 5\n"
-                                 % (_page or "?", _out))
+            if _pages:
+                # نداء واحد، نافذة واحدة، محرك واحد: صورة لكل صفحة
+                _bad = []
+                for _p in _pages:
+                    w.goto(_p)
+                    for _i in range(6):
+                        QApplication.processEvents()
+                    _f = os.path.join(_dir, "page-%s.png" % _p)
+                    if not w.grab().save(_f) or not os.path.exists(_f) or os.path.getsize(_f) <= 0:
+                        _bad.append(_p)
+                        sys.stderr.write("--shot: صفحة %s مااتصورتش (الملف %s فاضي أو مش موجود)\n" % (_p, _f))
+                        continue
+                    sys.stdout.write("--shot: %s -> %s (%d بايت)\n" % (_p, _f, os.path.getsize(_f)))
+                sys.stdout.flush()
                 sys.stderr.flush()
-                os._exit(5)
-            sys.stdout.write("--shot: %s -> %s (%d بايت)\n" % (_page or "home", _out, os.path.getsize(_out)))
-            sys.stdout.flush()
+                if _bad:
+                    sys.stderr.write("--shot: صفحات فشلت: %s — خروج بكود 5\n" % ", ".join(_bad))
+                    sys.stderr.flush()
+                    os._exit(5)
+            else:
+                ok = w.grab().save(_out)
+                if not ok or not os.path.exists(_out) or os.path.getsize(_out) <= 0:
+                    sys.stderr.write("--shot: صفحة %s مااتصورتش (الملف %s فاضي أو مش موجود) — خروج بكود 5\n"
+                                     % (_page or "?", _out))
+                    sys.stderr.flush()
+                    os._exit(5)
+                sys.stdout.write("--shot: %s -> %s (%d بايت)\n" % (_page or "home", _out, os.path.getsize(_out)))
+                sys.stdout.flush()
         except SystemExit:
             raise
         except BaseException:

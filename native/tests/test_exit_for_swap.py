@@ -48,10 +48,12 @@ real_exit = zn.HARD_EXIT
 zn.HARD_EXIT = lambda code: calls.append(code)
 zn.exit_for_swap()
 zn.HARD_EXIT = real_exit
-if calls != [0]:
-    fails.append("مفيش خروج صريح للعملية: %r" % (calls,))
+if calls != [zn.SWAP_EXIT_CODE]:
+    fails.append("مفيش خروج صريح للعملية بكود التبديل: %r" % (calls,))
+if zn.SWAP_EXIT_CODE == 0:
+    fails.append("كود خروج التبديل لازم يبقى غير صفري، مش 0 زي أي نجاح")
 log = open(zn.LOGPATH, encoding="utf-8").read()
-if "exiting for the swap, window pid %d" % os.getpid() not in log:
+if "exiting for the swap (real handoff" not in log:
     fails.append("سطر الخروج مش في اللوج: %r" % log[-200:])
 
 # 3) زر التثبيت: مفيش رد من المحرك + المساعد عايش فعلًا = تسليم، مش خطأ
@@ -93,7 +95,7 @@ zn.exit_for_swap = real_exit_fn
 
 # 4) القفل كمان بيتشاف في التحديث الدوري (التحديث التلقائي مش النافذة اللي طلبته)
 src = open(SRC, encoding="utf-8").read()
-MARK = "if not swap_probe_active() and not online and swap_handed_off():"
+MARK = "if not shot_mode() and not swap_probe_active() and not online and swap_handed_off():"
 if MARK not in src:
     fails.append("التحديث الدوري مش بيشوف التسليمة، فالتحديث التلقائي هيفضل معلّق")
 # ونسخة الفحص نفسها مابتخرجش على القفل: القفل بيفضل موجود طول فحص الصحة

@@ -37,8 +37,8 @@ p.wait(timeout=60)
 fails = []
 if "still alive" in out:
     fails.append("exit_for_swap رجع والكود كمّل: العملية ماخرجتش")
-if p.returncode != 0:
-    fails.append("كود الخروج مش 0: %r (%s)" % (p.returncode, out[-300:]))
+if p.returncode != 3:
+    fails.append("كود الخروج مش 3 (كود التبديل): %r (%s)" % (p.returncode, out[-300:]))
 # الـpid بقى مش موجود بعد wait
 try:
     os.kill(p.pid, 0)
@@ -51,7 +51,7 @@ try:
     log = open(logp, encoding="utf-8").read()
 except OSError:
     log = ""
-if "exiting for the swap, window pid" not in log:
+if "exiting for the swap (real handoff" not in log:
     fails.append("سطر الخروج مش مكتوب في اللوج: %r" % log[-200:])
 
 if fails:
