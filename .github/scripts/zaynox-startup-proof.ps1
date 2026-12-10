@@ -152,7 +152,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -ceq 'native-win-144j') {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -161,46 +161,70 @@ try {
     $rows.Add("| B/sidebar-version | $versionCheck | ZIP=$ExpectedVersion; API=$apiVersion; sidebar='$sidebarVersion'; expected='زينوكس — المحرك $ExpectedVersion' |")
     if ($versionCheck -ne 'PASS') { throw "Sidebar/API version did not match $ExpectedVersion" }
     $find = { param($rx) @($root.FindAll($scope, $cond) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match $rx }) }
-    $click = {
+    # كليك بالباترن بس: الكليك بالإحداثيات داس قبل كده على زرار اختبار الاتصال في الإعدادات
+    # وفتح كونسول فوق البرنامج، فالصورة طلعت مش صالحة.
+    $btnTypes = @([Windows.Automation.ControlType]::Button, [Windows.Automation.ControlType]::ListItem,
+                  [Windows.Automation.ControlType]::TabItem, [Windows.Automation.ControlType]::MenuItem)
+    $clickSafe = {
       param($el)
+      if (-not $el) { return $false }
+      if ($btnTypes -notcontains $el.Current.ControlType) { return $false }
       foreach ($pat in @($el.GetSupportedPatterns())) {
-        if ($pat -eq [Windows.Automation.SelectionItemPattern]::Pattern) { $el.GetCurrentPattern($pat).Select(); return }
-        if ($pat -eq [Windows.Automation.InvokePattern]::Pattern) { $el.GetCurrentPattern($pat).Invoke(); return }
+        if ($pat -eq [Windows.Automation.SelectionItemPattern]::Pattern) { $el.GetCurrentPattern($pat).Select(); return $true }
+        if ($pat -eq [Windows.Automation.InvokePattern]::Pattern) { $el.GetCurrentPattern($pat).Invoke(); return $true }
       }
-      $r = $el.Current.BoundingRectangle
-      [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
-      [ProofWindow]::mouse_event(2, 0, 0, 0, 0); [ProofWindow]::mouse_event(4, 0, 0, 0, 0)
+      return $false
     }
     [void][ProofWindow]::SetForegroundWindow($h)
-    $sett = (& $find '^الإعدادات$') | Select-Object -First 1
-    if (-not $sett) { $sett = (& $find 'الإعدادات') | Select-Object -First 1 }
-    if (-not $sett) { throw 'Settings navigation element not found' }
-    & $click $sett
+    $sett = (& $find '^الإعدادات$') | Where-Object { $btnTypes -contains $_.Current.ControlType } | Select-Object -First 1
+    if (-not $sett) { throw 'Settings element not found among buttons/tabs' }
+    if (-not (& $clickSafe $sett)) { throw 'Settings element offered no select/invoke pattern' }
     $settClock = [Diagnostics.Stopwatch]::StartNew()
-    $addBtn = $null
+    $searchBox = $null
     do {
       Start-Sleep -Milliseconds 250
-      $addBtn = (& $find 'ضيف حساب') | Select-Object -First 1
-    } until ($addBtn -or $settClock.Elapsed.TotalSeconds -ge 6)
-    if (-not $addBtn) {
-      $modelsNav = (& $find '^الموديلات$') | Select-Object -First 1
-      if ($modelsNav) { & $click $modelsNav }
+      $searchBox = (& $find '^البحث عن مزود') | Select-Object -First 1
+    } until ($searchBox -or $settClock.Elapsed.TotalSeconds -ge 8)
+    if (-not $searchBox) {
+      $modelsNav = (& $find '^الموديلات$') | Where-Object { $btnTypes -contains $_.Current.ControlType } | Select-Object -First 1
+      if ($modelsNav) { [void](& $clickSafe $modelsNav) }
       $settClock.Restart()
       do {
         Start-Sleep -Milliseconds 250
-        $addBtn = (& $find 'ضيف حساب') | Select-Object -First 1
-      } until ($addBtn -or $settClock.Elapsed.TotalSeconds -ge 8)
+        $searchBox = (& $find '^البحث عن مزود') | Select-Object -First 1
+      } until ($searchBox -or $settClock.Elapsed.TotalSeconds -ge 8)
     }
-    $modelsHeader = @(& $find '^الموديلات' | Sort-Object { $_.Current.BoundingRectangle.Left } -Descending) | Select-Object -First 1
-    $headerText = if ($modelsHeader) { $modelsHeader.Current.Name } else { '' }
-    $headerRect = if ($modelsHeader) { $modelsHeader.Current.BoundingRectangle } else { $null }
-    $btnRect = if ($addBtn) { $addBtn.Current.BoundingRectangle } else { $null }
-    $sameLine = ($modelsHeader -and $addBtn) -and ($headerRect.Top -lt $btnRect.Bottom) -and ($btnRect.Top -lt $headerRect.Bottom)
-    $headerVerdict = if (-not ($modelsHeader -and $addBtn)) { 'UNMEASURED' } elseif ($sameLine) { 'PASS' } else { 'FAIL' }
-    $rows.Add("| V/models-header | $headerVerdict | client ${cw}x${ch}; header='$headerText' x=$([int]$headerRect.Left) y=$([int]$headerRect.Top) w=$([int]$headerRect.Width) h=$([int]$headerRect.Height); add-button x=$([int]$btnRect.Left) y=$([int]$btnRect.Top) w=$([int]$btnRect.Width) h=$([int]$btnRect.Height); same-line=$sameLine |")
     Start-Sleep -Milliseconds 400
     Snapshot 'startup-settings-models'
-    if (-not $addBtn) { throw 'Could not verify the Models section is shown' }
+    $all = @($root.FindAll($scope, $cond) | Where-Object { -not $_.Current.IsOffscreen } | ForEach-Object { $_.Current })
+    $desc = @($all | Where-Object { $_.Name -match 'الحالة' }) | Select-Object -First 1
+    $title = @($all | Where-Object { $_.Name -match '^الموديلات' } | Sort-Object { $_.BoundingRectangle.Left } -Descending) | Select-Object -First 1
+    $barButtons = @()
+    if ($desc) {
+      $dr = $desc.BoundingRectangle
+      $barButtons = @($all | Where-Object {
+          $_.ControlType -eq [Windows.Automation.ControlType]::Button -and
+          $_.BoundingRectangle.Top -ge ($dr.Top - 2) -and $_.BoundingRectangle.Top -le ($dr.Bottom + 120) })
+    }
+    $descH = if ($desc) { [int]$desc.BoundingRectangle.Height } else { 0 }
+    $lineH = if ($title) { [int]$title.BoundingRectangle.Height } else { 0 }
+    $oneLine = ($desc -and $lineH -gt 0 -and $descH -le [int]($lineH * 1.6))
+    $below = ($barButtons.Count -gt 0) -and (@($barButtons | Where-Object { $_.BoundingRectangle.Top -lt ($desc.BoundingRectangle.Bottom - 2) }).Count -eq 0)
+    $headerVerdict = if (-not ($searchBox -and $desc -and $barButtons.Count -gt 0)) { 'UNMEASURED' } elseif ($oneLine -and $below) { 'PASS' } else { 'FAIL' }
+    $descText = if ($desc) { ($desc.Name -replace '\s+', ' ').Substring(0, [Math]::Min(70, ($desc.Name -replace '\s+', ' ').Length)) } else { '' }
+    $rows.Add("| V/models-header | $headerVerdict | models-page=$([bool]$searchBox); desc='$descText' h=$descH; one-line(<=1.6x title h=$lineH)=$oneLine; buttons-below-desc=$below; buttons=$($barButtons.Count) |")
+    $outside = @()
+    foreach ($b in $barButtons) {
+      $r = $b.BoundingRectangle
+      $l = [int]($r.Left - $origin.X); $t = [int]($r.Top - $origin.Y)
+      $rr = $l + [int]$r.Width; $bb = $t + [int]$r.Height
+      if ($l -lt 0 -or $t -lt 0 -or $rr -gt $cw -or $bb -gt $ch) {
+        $outside += "$($b.Name.Trim()): x=$l..$rr y=$t..$bb"
+      }
+    }
+    $btnVerdict = if (-not ($searchBox -and $barButtons.Count -gt 0)) { 'UNMEASURED' } elseif ($outside.Count -eq 0) { 'PASS' } else { 'FAIL' }
+    $rows.Add("| V/models-buttons | $btnVerdict | client ${cw}x${ch}; bar-buttons=$($barButtons.Count); outside=$($outside.Count) $($outside -join '; ') |")
+    if (-not $searchBox) { throw 'Models section could not be verified on the settings page' }
   }
 } catch {
   foreach ($id in @('V/home-UIA', 'D17-UIA')) {
@@ -209,7 +233,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -ceq 'native-win-144j') { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
