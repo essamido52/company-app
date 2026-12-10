@@ -410,6 +410,24 @@ jobs:
               Shot "w$($sz.w)-home"
             }
             "SHOTS_DONE"
+            # الصور اللي فوق بتتاخد من --shot وبتطلع 1024x720 لأن الأب مابيدعمش مقاس.
+            # اللي المستخدم بيشوفه على 900x620 هو ده، فبنتنقل في نفس النافذة الحية اللي
+            # مفتوحة أصلًا بالمقاس ده، بنضغط صف القايمة من layout-debug-nav.txt، وبنصوّر.
+            $p900 = @()
+            foreach ($pg in @(@{ key = 'home'; label = 'الرئيسية' },
+                              @{ key = 'project'; label = 'المشروع' },
+                              @{ key = 'chat'; label = 'الشات' },
+                              @{ key = 'run'; label = 'التشغيل' },
+                              @{ key = 'quality'; label = 'الجودة' },
+                              @{ key = 'marketing'; label = 'التسويق' },
+                              @{ key = 'settings'; label = 'الإعدادات' })) {
+              ResizeW 900 620
+              $rowY = RowY $pg.label
+              if ($null -eq $rowY) { throw "layout-debug-nav.txt has no row for $($pg.label)" }
+              Nav $rowY
+              Shot ("p900-" + $pg.key)
+              $p900 += (Join-Path $shots ("p900-" + $pg.key + ".png"))
+            }
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
               foreach ($dir in @($home2, $env:RUNNER_TEMP, $env:LOCALAPPDATA, (Split-Path $exe), (Join-Path $home2 'logs'), (Join-Path $home2 'debug'))) {
                 $f = Join-Path $dir $n
@@ -461,6 +479,13 @@ jobs:
             }
             if (($wHashes | Select-Object -Unique).Count -ne 2) { throw "PAGES_NOT_PROVEN: the two window widths produced the same picture" }
             "SHOTS_DISTINCT_OK"
+            $p900Hashes = @()
+            foreach ($f in $p900) {
+              if (-not (Test-Path $f)) { throw "missing 900x620 page picture $f" }
+              $p900Hashes += ShotFacts $f
+            }
+            if (($p900Hashes | Select-Object -Unique).Count -ne 7) { throw "PAGES_900_NOT_PROVEN: only $(($p900Hashes | Select-Object -Unique).Count) of the 7 pages differ at 900x620" }
+            "PAGES_900_DISTINCT_OK: 7 pages at 900x620, 7 different pictures"
             # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
             try {
               $base = $null
