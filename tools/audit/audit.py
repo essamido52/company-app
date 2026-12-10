@@ -917,7 +917,7 @@ def parity_checks(W, api, native_src):
 
     # ---- التهيئة: مشروع واحد وحساب واحد وخطة فيها نقطة فاشلة ورسايل شات ----
     P = 'audit24'
-    seeded = {'ok': False, 'note': '', 'aid': '', 'dir': ''}
+    seeded = {'ok': False, 'note': '', 'aid': '', 'dir': '', 'writes': {}, 'readback': {}}
 
     def seed():
         if seeded['ok'] or seeded['note'].startswith('فشل'):
@@ -941,9 +941,11 @@ def parity_checks(W, api, native_src):
             os.makedirs(pdir2, exist_ok=True)
             with open(os.path.join(pdir2, 'main.py'), 'w', encoding='utf-8') as f:
                 f.write('print("audit24 second project")\n')
-            api('POST', '/api/projects/import-folder', {'project': P, 'path': pdir, 'overwrite': True})
+            imported = api('POST', '/api/projects/import-folder', {'project': P, 'path': pdir, 'overwrite': True})
+            seeded['writes']['import'] = (getattr(api, 'last_status', None), reply_shape(imported))
             a = api('POST', '/api/account/add', {'Provider': 'custom', 'Key': 'audit24-key',
                                                  'Extra': {'base_url': 'http://127.0.0.1:9'}})
+            seeded['writes']['account_add'] = (getattr(api, 'last_status', None), reply_shape(a))
             aid = ''
             if isinstance(a, dict):
                 aid = str(a.get('id') or a.get('ID') or '')
@@ -954,7 +956,8 @@ def parity_checks(W, api, native_src):
                         aid = str(acc.get('ID') or acc.get('id') or '')
                         break
             db = os.path.join(home, 'data', 'app.db')
-            if os.path.exists(db):
+            seeded['writes']['db_exists'] = os.path.isfile(db)
+            if seeded['writes']['db_exists']:
                 con = sqlite3.connect(db, timeout=10)
                 try:
                     con.execute("INSERT OR REPLACE INTO plan_items(project,num,phase,step,text,text_hash,status,gates_passed,updated)"
@@ -973,10 +976,64 @@ def parity_checks(W, api, native_src):
             W.w.current_project = P
             W.w.refresh(sync=True)
             W.pump(700)
-            seeded.update({'ok': True, 'aid': aid, 'dir': src_dir})
+            seeded['aid'] = aid
+            seeded['readback'] = fixture_state()
+            seeded.update({'ok': True, 'dir': src_dir})
         except Exception as e:
             seeded['note'] = 'فشل: %r' % (e,)
         return seeded
+
+    def reply_shape(reply):
+        # Only schema/outcome, never account keys, chat text, or raw API bodies.
+        if isinstance(reply, dict):
+            return {'keys': sorted(reply), 'error': bool(reply.get('error')),
+                    'ok': bool(reply.get('ok'))}
+        return type(reply).__name__
+
+    def fixture_state():
+        projects = api('GET', '/api/projects')
+        msgs = api('GET', '/api/chat/history?project=' + P)
+        plan = api('GET', '/api/ledger?project=' + P)
+        status = api('GET', '/api/status')
+        last = api('GET', '/api/lastproject')
+        accounts = status.get('accounts') if isinstance(status, dict) else None
+        providers = status.get('providers') if isinstance(status, dict) else None
+        def count(v):
+            return len(v) if isinstance(v, list) else None
+        return {'projects': [x.get('name') for x in projects if isinstance(x, dict)] if isinstance(projects, list) else None,
+                'chat_messages': count(msgs),
+                'assistant_messages': sum(1 for m in msgs if isinstance(m, dict) and m.get('who') == 'assistant') if isinstance(msgs, list) else None,
+                'plan_items': count(plan),
+                'accounts': count(accounts), 'providers': count(providers),
+                'seed_account': bool(seeded['aid'] and isinstance(accounts, list) and any(
+                    str(a.get('ID') or a.get('id') or '') == seeded['aid'] for a in accounts if isinstance(a, dict))),
+                'selected_ui': W.w.current_project,
+                'selected_api': last.get('project') if isinstance(last, dict) else None}
+
+    def fixture_failure(msg, pg, state=None, provider_before=None):
+        st = state if state is not None else fixture_state()
+        problems = []
+        if not {P, P + 'b'}.issubset(st['projects'] or []):
+            problems.append('المشروعين')
+        if not st['seed_account']:
+            problems.append('الحساب')
+        if (st['chat_messages'] or 0) < 2 or not st['assistant_messages']:
+            problems.append('رسالتين منهم رد')
+        if (st['plan_items'] or 0) < 2:
+            problems.append('بندين خطة')
+        if pg in ('chat', 'plan') and st['selected_ui'] != P:
+            problems.append('المشروع المختار')
+        api_before = st['providers']
+        if pg == 'models' and (api_before or 0) < 2:
+            problems.append('قايمة المزودين من /api/status قبل الكتابة')
+        widgets = [(b.text(), b.isVisible()) for b in W.page(pg).findChildren(QPushButton)]
+        detail = ' | أزرار (النص, visible)=%r | API الآن=%r | API بعد الإعداد=%r | ردود الإعداد=%r' % (
+            widgets, st, seeded['readback'], seeded['writes'])
+        if pg == 'models':
+            detail += ' | صفوف قبل الكتابة: UI=%s /api/status.providers=%s' % (provider_before, api_before)
+        if problems or not seeded['ok']:
+            msg = 'الإعداد فشل: %s | %s | ملاحظة الإعداد=%s' % ('، '.join(problems), msg, seeded['note'])
+        return False, msg + detail
 
     def proj():
         return seeded['ok'] or seed()['ok']
@@ -1056,13 +1113,14 @@ def parity_checks(W, api, native_src):
     # ---------------------------------------------------------------- 185
     def q185():
         if not proj():
-            return False, seeded['note']
+            return fixture_failure('تعذّر بدء اختبار البحث', 'models')
         go('models')
         pg = W.w.models
         edits = [e for e in pg.findChildren(QLineEdit) if 'مزود' in (e.placeholderText() or '')]
-        if not edits:
-            return False, 'خانة البحث في قايمة المزودين مش موجودة'
         before = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
+        before_st = fixture_state()
+        if not edits:
+            return fixture_failure('خانة البحث في قايمة المزودين مش موجودة', 'models', before_st, before)
         set_text(edits[0], 'OpenRouter')
         W.pump(600)
         rows_txt = W.text('models')
@@ -1073,7 +1131,10 @@ def parity_checks(W, api, native_src):
         back = len([b for b in pg.findChildren(QPushButton) if (b.text() or '').strip() == 'اربط حساب'])
         # الفلتر بيرجّع القايمة كاملة لما الخانة تتفضى، ومابيسيبش صف مش مطابق
         ok = before > 1 and after == 1 and hit and back == before
-        return ok, 'صفوف قبل=%d بعد=%d رجوع=%d | المطلوب ظاهر=%s' % (before, after, back, hit)
+        note = 'صفوف قبل=%d بعد=%d رجوع=%d | المطلوب ظاهر=%s' % (before, after, back, hit)
+        if not ok:
+            return fixture_failure(note, 'models', before_st, before)
+        return True, note + ' | /api/status.providers قبل الكتابة=%s' % before_st['providers']
 
     def card_of(w):
         p = w.parentWidget()
@@ -1339,7 +1400,7 @@ def parity_checks(W, api, native_src):
     # ---------------------------------------------------------------- 159
     def q159():
         if not proj():
-            return False, seeded['note']
+            return fixture_failure('تعذّر بدء الفحص', 'plan')
         go('plan')
         W.w.refresh(sync=True)
         W.pump(700)
@@ -1350,7 +1411,7 @@ def parity_checks(W, api, native_src):
             W.pump(900)
             b = wait_btn(W.w.plan, 'لوحة كانبان')
         if b is None:
-            return False, 'زرار «لوحة كانبان» مش موجود'
+            return fixture_failure('زرار «لوحة كانبان» مش موجود', 'plan')
         QTest.mouseClick(b, Qt.LeftButton)
         W.pump(700)
         board_txt = W.text('plan')
@@ -1366,7 +1427,7 @@ def parity_checks(W, api, native_src):
     # ---------------------------------------------------------------- 141
     def q141():
         if not proj():
-            return False, seeded['note']
+            return fixture_failure('تعذّر بدء الفحص', 'chat')
         W.w.open_project(P)
         W.pump(400)
         go('chat')
@@ -1380,7 +1441,7 @@ def parity_checks(W, api, native_src):
             wait_btn(W.w.chat, 'فرّع')
             brs = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'فرّع']
         if not brs:
-            return False, 'زرار «فرّع» مش موجود على الرسايل'
+            return fixture_failure('زرار «فرّع» مش موجود على الرسايل', 'chat')
         with _Dlg('audit-branch'):
             QTest.mouseClick(brs[-1], Qt.LeftButton)
             W.pump(2000)
@@ -1391,7 +1452,7 @@ def parity_checks(W, api, native_src):
     # ---------------------------------------------------------------- 144
     def q144():
         if not proj():
-            return False, seeded['note']
+            return fixture_failure('تعذّر بدء الفحص', 'chat')
         W.w.open_project(P)
         go('chat')
         W.w.refresh(sync=True)
@@ -1404,7 +1465,7 @@ def parity_checks(W, api, native_src):
             wait_btn(W.w.chat, 'اسمع')
             sps = [b for b in W.w.chat.findChildren(QPushButton) if (b.text() or '').strip() == 'اسمع']
         if not sps:
-            return False, 'زرار «اسمع» مش موجود على الردود'
+            return fixture_failure('زرار «اسمع» مش موجود على الردود', 'chat')
         before = W.text('chat')
         QTest.mouseClick(sps[-1], Qt.LeftButton)
         W.pump(2500)
@@ -1621,7 +1682,8 @@ def report(json_path=''):
                 fails += 1
             elif r['status'] == 'WARN':
                 warns += 1
-            print('%-4s %-4s %-55s %s' % (r['status'], r['id'], r['title'], r['note'][:90]), flush=True)
+            long_note = r['status'] == 'FAIL' and r['id'] in {'Q141', 'Q144', 'Q159', 'Q185'}
+            print('%-4s %-4s %-55s %s' % (r['status'], r['id'], r['title'], r['note'] if long_note else r['note'][:90]), flush=True)
     total = len(results)
     print('\n%d check / %d pass / %d fail / %d محتاج تأكيد'
           % (total, total - fails - warns, fails, warns), flush=True)
@@ -2155,6 +2217,7 @@ def main():
     if not wait_port(port):
         proc.kill(); print('backend did not start'); return 2
 
+    import urllib.error
     import urllib.request
     def api(method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -2162,8 +2225,13 @@ def main():
                                      headers={'Content-Type': 'application/json'}, method=method)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
+                api.last_status = r.status
                 return json.loads(r.read().decode() or 'null')
+        except urllib.error.HTTPError as e:
+            api.last_status = e.code
+            return None
         except Exception:
+            api.last_status = None
             return None
 
     def _watchdog():
