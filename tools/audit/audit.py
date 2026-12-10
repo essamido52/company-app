@@ -1029,6 +1029,15 @@ def parity_checks(W, api, native_src):
         widgets = [(b.text(), b.isVisible()) for b in W.page(pg).findChildren(QPushButton)]
         detail = ' | أزرار (النص, visible)=%r | API الآن=%r | API بعد الإعداد=%r | ردود الإعداد=%r' % (
             widgets, st, seeded['readback'], seeded['writes'])
+        if pg == 'chat':
+            chat = W.w.chat
+            history = api('GET', '/api/chat/history?project=' + P)
+            detail += ' | chat_render=%r' % ({
+                'search_is_empty': not bool(chat.searchIn.text().strip()),
+                'api_has_expected_assistant_text': any(m.get('who') == 'assistant' and m.get('text') == 'رد أول للفحص' for m in (history or []) if isinstance(m, dict)),
+                'render_input_count': len(getattr(chat, '_all_msgs', []) or []),
+                'rendered_message_widgets': sum(1 for l in chat.findChildren(QLabel) if l.isVisible() and l.objectName() == 'bubbleMeta'),
+            },)
         if pg == 'models':
             detail += ' | صفوف قبل الكتابة: UI=%s /api/status.providers=%s' % (provider_before, api_before)
         if problems or not seeded['ok']:
@@ -1991,7 +2000,7 @@ def page_element_visibility(W, api):
     W.w.resize(1100, 760); W.pump(300)
 
 
-def text_checks(W):
+def text_checks(W, api):
     """Duplicate static text, overlapping visible elements, and clipped labels."""
     from collections import Counter
     from PySide6.QtWidgets import (QLabel, QPushButton, QLineEdit, QComboBox,
@@ -2057,6 +2066,26 @@ def text_checks(W):
         by = {}
         for t, par, rect in items:
             by.setdefault(t, []).append((par, rect))
+        if pg == 'chat':
+            prefix = 'مفيش مزود متظبط لسه'
+            warnings = [l for l in page.findChildren(QLabel) if l.isVisible() and l.text().startswith(prefix)]
+            if len(warnings) > 1:
+                chat = W.w.chat
+                project = W.w.current_project
+                history = api('GET', '/api/chat/history?project=' + project) if project else []
+                history = history if isinstance(history, list) else []
+                summary = [(m.get('id'), m.get('who'), str(m.get('text','')).startswith(prefix))
+                           for m in history if isinstance(m, dict)]
+                widgets = []
+                for l in warnings:
+                    loc = l.mapTo(W.w, QPoint(0, 0))
+                    widgets.append({'leaf': l.objectName(), 'parent': l.parentWidget().objectName(),
+                                    'xywh': (loc.x(), loc.y(), l.width(), l.height()),
+                                    'is_current_banner': l is getattr(chat, '_noProv', None),
+                                    'is_stream_bubble': l is getattr(chat, '_streamLab', None),
+                                    'is_direct_msg_layout_child': chat.msgLay.indexOf(l) >= 0})
+                print('DUP/chat evidence: project=%r history(id,who,matching)=%r widgets=%r' % (
+                    project, summary, widgets), flush=True)
         dup = []
         for t, lst in by.items():
             if len(lst) < 2:
@@ -2133,7 +2162,7 @@ def extra_checks(W, api, native_src):
     # ---- 9) zoom 125% / 150%: is every sidebar item really reachable? ----
     nav_visibility_checks(W)
     page_element_visibility(W, api)
-    text_checks(W)
+    text_checks(W, api)
 
     # ---- 10) tooltips: one row per page, one row per tooltip text --------
     import re as _re3
