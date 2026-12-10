@@ -493,12 +493,17 @@ def runtime_checks(W, api):
 
     add(DEFECT, 'D11', 'رسالة الخطأ مش متكررة في placeholder مع الفقاعة', not dup, 'placeholder=%r' % ph[:70])
     grew = sum(1 for i in range(1, len(seq)) if seq[i] > seq[i - 1]) >= 5
-    # no provider configured means no reply to watch: that is "not measurable", not a defect
-    # no provider configured means no reply to watch: that is "not measurable", not a defect
-    add(DEFECT, 'D03', 'الشات بيبعت streaming (نص جزئي قبل نهاية الرد)', grew,
-        'مزود وهمي محلي بيبعت 8 أجزاء بفاصل 150 مللي · أطوال فقاعة البث بالترتيب: %s · أول جزء عند %s ث · نموات: %d (المطلوب 5)'
-        % (seq[:10], first_at, sum(1 for i in range(1, len(seq)) if seq[i] > seq[i - 1])),
-        warn=(not grew and 'مفيش حساب' in wtext('chat')))
+    # مفيش مزود متظبط في بيت الهارنس = مفيش رد أصلاً، فمفيش حاجة تتقاس: WARN بسبب
+    # مكتوب، مش FAIL. لو فيه مزود والرد مكبرش، يبقى FAIL زي ما هو — الاستثناء مقصور
+    # على الحالة اللي الشاشة نفسها بتقول فيها إن مفيش مزود.
+    _chat_txt = wtext('chat')
+    _no_provider = ('مفيش حساب' in _chat_txt) or ('مفيش مزود' in _chat_txt)
+    _d03_note = ('مزود وهمي محلي بيبعت 8 أجزاء بفاصل 150 مللي · أطوال فقاعة البث بالترتيب: %s · أول جزء عند %s ث · نموات: %d (المطلوب 5)'
+                 % (seq[:10], first_at, sum(1 for i in range(1, len(seq)) if seq[i] > seq[i - 1])))
+    if not grew and _no_provider:
+        _d03_note += ' · مفيش مزود متظبط في بيت الهارنس، فمفيش رد يتدفق: مش قياس، مش عيب'
+    add(DEFECT, 'D03', 'الشات بيبعت streaming (نص جزئي قبل نهاية الرد)', grew, _d03_note,
+        warn=(not grew and _no_provider))
 
     add(REGRESSION, 'R01', 'رسالة «مفيش مزود» في فقاعة عربي واضحة',
         bubble, wtext('chat')[-140:])
@@ -860,8 +865,19 @@ def reach(W, wd, min_sb=MIN_SCROLLBAR):
         W.pump(160)
         ok_now, tl, br = inside()
         if not ok_now:
-            probs.append('مستطيله بره النافذة حتى بعد السكرول (y=%d..%d من %d)'
-                         % (tl.y(), br.y(), w.rect().height()))
+            # ensureWidgetVisible بتحاول توسّط العنصر، وساعات بتقف عند حد السكرول
+            # وهو لسه تحت. المستخدم بيسحب السكرول لآخره، فبنجرب ده كمان.
+            for a in areas:
+                vb1 = a.verticalScrollBar()
+                if vb1.maximum() > vb1.minimum():
+                    vb1.setValue(vb1.maximum())
+                    W.pump(120)
+                    ok_now, tl, br = inside()
+                    if ok_now:
+                        break
+        if not ok_now:
+            probs.append('مستطيله بره النافذة حتى بعد السكرول (x=%d..%d من %d، y=%d..%d من %d)'
+                         % (tl.x(), br.x(), w.rect().width(), tl.y(), br.y(), w.rect().height()))
         for a in areas:
             vb = a.verticalScrollBar()
             if vb.maximum() > vb.minimum():
@@ -1017,7 +1033,11 @@ def page_element_visibility(W):
     W.w.resize(900, 620); W.pump(500)
     expand_sidebar(W)
     for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
-        W.goto(pg, wait=200)
+        # حالة نضيفة لكل صفحة: المسح بيدوس كل الأزرار، وده بيسيب بانلات مفتوحة
+        # وسكرول متغيّر. القياس لازم يبقى من اللي المستخدم بيشوفه أول ما يفتحها.
+        W.goto(pg, wait=250)
+        reset_scroll(W)
+        W.pump(150)
         btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
         bad = []
         for b in btns:
