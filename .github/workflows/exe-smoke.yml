@@ -175,7 +175,11 @@ jobs:
             $navX = $r.Right - 75
             function Nav([int]$y) {
               [void][W]::SetForegroundWindow($h)
-              [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $navX, ($r.Top + $y)
+              # the rect captured at start is stale after a resize: read it again every click
+              $nrr = New-Object W+RECT
+              [void][W]::GetWindowRect($h, [ref]$nrr)
+              $navX = $nrr.Right - 75
+              [Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point $navX, ($nrr.Top + $y)
               Start-Sleep -Milliseconds 250
               [W]::mouse_event(0x0002, 0, 0, 0, 0); [W]::mouse_event(0x0004, 0, 0, 0, 0)
               Start-Sleep -Milliseconds 900
@@ -413,18 +417,31 @@ jobs:
             # الصور اللي فوق بتتاخد من --shot وبتطلع 1024x720 لأن الأب مابيدعمش مقاس.
             # اللي المستخدم بيشوفه على 900x620 هو ده، فبنتنقل في نفس النافذة الحية اللي
             # مفتوحة أصلًا بالمقاس ده، بنضغط صف القايمة من layout-debug-nav.txt، وبنصوّر.
+            # A click is a screen pixel: Nav's x is the sidebar's edge and the dump's y is relative
+            # to the nav list, so both have to come from the live window rect and one learned
+            # offset. Resizing once (not per page) keeps that offset valid, and the row that is
+            # selected right now is painted in the accent colour, so its band anchors the dump
+            # instead of a guess. NavLabel then clicks and proves the content area changed.
             $p900 = @()
-            foreach ($pg in @(@{ key = 'home'; label = 'الرئيسية' },
-                              @{ key = 'project'; label = 'المشروع' },
+            ResizeW 900 620
+            $homeY = RowY 'الرئيسية'
+            $hy = HighlightCenterY
+            if (($null -ne $homeY) -and ($null -ne $hy)) {
+              $script:navOffset = $hy - $homeY
+              "900x620: the open home row sits at y=$hy, so the dump offset is $($script:navOffset)"
+            } else {
+              "900x620: no accent band to anchor on (home y=$homeY, band y=$hy); the offset will be learned by clicking"
+            }
+            Shot 'p900-home'
+            $p900 += (Join-Path $shots 'p900-home.png')
+            foreach ($pg in @(@{ key = 'project'; label = 'المشروع' },
                               @{ key = 'chat'; label = 'الشات' },
                               @{ key = 'run'; label = 'التشغيل' },
                               @{ key = 'quality'; label = 'الجودة' },
                               @{ key = 'marketing'; label = 'التسويق' },
                               @{ key = 'settings'; label = 'الإعدادات' })) {
-              ResizeW 900 620
-              $rowY = RowY $pg.label
-              if ($null -eq $rowY) { throw "layout-debug-nav.txt has no row for $($pg.label)" }
-              Nav $rowY
+              if ($null -eq (RowY $pg.label)) { throw "layout-debug-nav.txt has no row for $($pg.label)" }
+              if (-not (NavLabel $pg.label)) { throw "at 900x620 the row $($pg.label) did not open its page" }
               Shot ("p900-" + $pg.key)
               $p900 += (Join-Path $shots ("p900-" + $pg.key + ".png"))
             }
