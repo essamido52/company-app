@@ -1107,25 +1107,42 @@ def text_checks(W):
             if not l.isVisible() or len(t) < 10 or _env_noise(t):
                 continue
             try:
-                y = l.mapTo(W.w, QPoint(0, 0)).y()
+                pt = l.mapTo(W.w, QPoint(0, 0))
+                g = l.geometry()
+                # the rectangle, not the y: two empty columns side by side share a y and are
+                # not the same text twice on screen
+                rect = QRect(pt.x(), pt.y(), max(1, g.width()), max(1, g.height()))
             except Exception:
-                y = 0
-            items.append((t, l.parentWidget(), y))
+                rect = QRect(0, 0, 1, 1)
+            items.append((t, l.parentWidget(), rect))
         by = {}
-        for t, par, y in items:
-            by.setdefault(t, []).append((par, y))
+        for t, par, rect in items:
+            by.setdefault(t, []).append((par, rect))
         dup = []
         for t, lst in by.items():
             if len(lst) < 2:
                 continue
             pars = [p for p, _ in lst]
-            ys = sorted(y for _, y in lst)
+            rects = [r for _, r in lst]
+            def _overlap(a, b):
+                """how much of the smaller rectangle is covered by the other one"""
+                inter = a.intersected(b)
+                if inter.isEmpty():
+                    return 0.0
+                small = min(a.width() * a.height(), b.width() * b.height()) or 1
+                return (inter.width() * inter.height()) / float(small)
             err_markers = ('⚠', 'خطأ', 'فشل', 'تحذير', 'مش قادر', 'مفيش')
             if any(m in t for m in err_markers) and len({id(p) for p in pars}) == 1:
                 # the same warning twice in the same place: the user sees the same error twice
                 dup.append('رسالة خطأ متكررة «%s» ×%d' % (t[:22], len(lst)))
                 continue
-            stacked = any(b - a <= 8 for a, b in zip(ys, ys[1:]))
+            # stacked means the same text on top of itself: the two rectangles overlap in
+            # BOTH axes. Sharing a y is not enough: three empty columns side by side sit on one
+            # y and are three different places on screen (x = 67, -181, -429).
+            def _x_overlap(a, b):
+                return min(a.right(), b.right()) - max(a.left(), b.left()) > 0
+            stacked = any((abs(a.top() - b.top()) <= 8) and _x_overlap(a, b)
+                          for i, a in enumerate(rects) for b in rects[i + 1:])
             if stacked:
                 dup.append('«%s» ×%d فوق بعض في نفس المكان' % (t[:22], len(lst)))
                 continue
