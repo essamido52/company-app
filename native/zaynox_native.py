@@ -2511,9 +2511,13 @@ class WrapRow(QWidget):
             if vert:
                 self._grid.addWidget(w, i, 0, Qt.AlignRight)
             else:
-                self._grid.addWidget(w, 0, i + 1)
+                self._grid.addWidget(w, 0, i)
+        # 162: العناصر بتترص على حد الصف اليمين (بداية القراءة في RTL)، والفراغ
+        # بيبقى على الشمال. قبل كده كان العكس: الفراغ يمين والعناصر على الشمال،
+        # فلما محتوى الصفحة يبقى أعرض من الـviewport بـ16 بكسل كان أول زرار يطلع
+        # على x=-16 على ويندوز وهو مش شايفه حد.
         for c in range(0, len(self._items) + 2):
-            self._grid.setColumnStretch(c, 1 if (not vert and c == 0) else 0)
+            self._grid.setColumnStretch(c, 1 if (not vert and c == len(vis)) else 0)
 
     def minimumSizeHint(self):
         # الصف لازم يقدر يضيق، وإلا الـlayout بيفرض عليه عرض الأزرار كلها مع بعض
@@ -3648,8 +3652,10 @@ class ModelsPage(QWidget):
         self.extraIn = QLineEdit()
         self.extraIn.hide()
         bl.addWidget(self.extraIn)
-        abrow = QHBoxLayout()
-        abrow.setSpacing(10)
+        # 162: كان QHBoxLayout مع addStretch، فلو المجموع مش داخل الحاوية الزرار
+        # بيتزحزح لبره الشاشة (x=-16 على ويندوز). WrapRow بيدي كل زرار حده الأدنى
+        # من نصه بعد الستايل، ولو مش داخل بيلف بدل ما يخرج.
+        abrow = WrapRow(spacing=10)
         addBtn = QPushButton("ضيف حساب +")
         addBtn.setObjectName("primaryBtn")
         addBtn.clicked.connect(self._add)
@@ -3658,8 +3664,7 @@ class ModelsPage(QWidget):
         testBtn.setObjectName("ghostBtn")
         testBtn.clicked.connect(self._test)
         abrow.addWidget(testBtn)
-        abrow.addStretch(1)
-        bl.addLayout(abrow)
+        bl.addWidget(abrow)
         self.addMsg = QLabel("")
         self.addMsg.setObjectName("projMeta")
         self.addMsg.setWordWrap(True)
@@ -3684,8 +3689,8 @@ class ModelsPage(QWidget):
         # D18: القايمة بتعرض اسم المزود، والـid بيتخزن جوه العنصر نفسه
         self.provBox.currentIndexChanged.connect(lambda _i: self._prov_changed(self.provBox.currentData() or ""))
 
-        row2 = QHBoxLayout()
-        row2.setSpacing(10)
+        # 162: نفس السبب — صف بزرارين وaddStretch كان ممكن يخرج بره الحاوية.
+        row2 = WrapRow(spacing=10)
         discBtn = QPushButton("اكتشف المجاني من OpenRouter")
         discBtn.setObjectName("ghostBtn")
         discBtn.clicked.connect(lambda: self.on_discover and self.on_discover())
@@ -3694,8 +3699,7 @@ class ModelsPage(QWidget):
         chkBtn.setObjectName("ghostBtn")
         chkBtn.clicked.connect(lambda: self.on_check_all and self.on_check_all())
         row2.addWidget(chkBtn)
-        row2.addStretch(1)
-        al.addLayout(row2)
+        al.addWidget(row2)
 
         self._prov_data = []
         self._discover = None
@@ -4448,9 +4452,8 @@ class ModelsPage(QWidget):
             noteIn.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             mrow.addWidget(noteIn, 1)
             cl.addLayout(mrow)
-            actions = QHBoxLayout()
-            actions.setSpacing(6)
-            actions.addStretch(1)
+            # 162: تلات زراير وaddStretch — بقت WrapRow عشان ما تخرجش بره الكارت.
+            actions = WrapRow(spacing=6)
             saveMeta = QPushButton("حفظ")
             saveMeta.setObjectName("ghostBtn")
             saveMeta.clicked.connect(lambda _=False, i=aid, t=tagsIn, n=noteIn, c=cbox: self._save_meta(i, t.text(), c.currentData(), n.text()))
@@ -4464,7 +4467,7 @@ class ModelsPage(QWidget):
             delBtn.setObjectName("ghostBtn")
             delBtn.clicked.connect(lambda _=False, i=aid: self.on_delete and self.on_delete(i))
             actions.addWidget(delBtn)
-            cl.addLayout(actions)
+            cl.addWidget(actions)
             self.bodyLay.addWidget(card)
 
         sec3 = QLabel("نتيجة فحص الموديلات")

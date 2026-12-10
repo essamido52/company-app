@@ -1,8 +1,12 @@
-"""161: وصف هيدر الموديلات سطر واحد بالظبط على 900 و860 و800.
+"""161/162: وصف هيدر الموديلات سطر واحد، وكل زرار في صفحة الموديلات جوه النافذة.
 
-شرط واحد بس، ومفيش أي شرط على الارتفاع: مع wordWrap شغال، معنى إن النص على سطر
-واحد إن عرض النص كله داخل في عرض الليبل. الاتنين بيتقاسوا من نفس الليبل
-(fontMetrics و width)، فمفيش أي خط تاني يقدر يقلب النتيجة.
+الوصف: شرط واحد بس، مفيش أي شرط على الارتفاع — مع wordWrap شغال، معنى إن النص
+على سطر واحد إن عرض النص كله داخل في عرض الليبل، والاتنين بيتقاسوا من نفس
+الليبل (fontMetrics و width).
+
+162: نفس اللي الأوديت بيقيسه على ويندوز لكل زرار ظاهر في الصفحة، مش الهيدر بس:
+x >= 0 و x + width <= عرض النافذة، وكمان width >= minimumWidth. ده بيغطي زرار
+كارت إضافة الحساب اللي كان بيطلع على x=-16.
 """
 import os, sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -50,22 +54,34 @@ def main():
         # النص كله داخل في عرض الليبل = سطر واحد
         if advance > d.width() + 2:
             bad.append(("النص مش داخل في سطر واحد", ww, advance, d.width()))
-        # الزراير تحت الوصف وجوه حدود النافذة
+        # الزراير تحت الوصف
         desc_bottom = d.mapTo(w, d.rect().bottomLeft()).y()
         btns = bar.findChildren(QPushButton)
         if not btns:
             bad.append(("مفيش زراير في الهيدر", ww))
         for b in btns:
             tl = b.mapTo(w, b.rect().topLeft())
-            br = b.mapTo(w, b.rect().bottomRight())
             if tl.y() < desc_bottom:
                 bad.append(("الزرار مش تحت الوصف", b.text(), ww, tl.y(), desc_bottom))
-            # نفس اللي الأوديت بيقيسه على ويندوز: حدود الزرار نفسه جوه النافذة
+        # 162: كل زرار ظاهر في النافذة، مش الهيدر بس. ده نفس اللي الأوديت بيمشيه:
+        # الزرار اللي كان بيطلع على x=-16 هو «ضيف حساب +» في شريط الموديلات،
+        # والمسح من النافذة بيغطي أي مكان بيتبني فيه الصف.
+        pump(app, 20)
+        seen = 0
+        for b in w.findChildren(QPushButton):
+            if not b.isVisible() or b.width() <= 1:
+                continue
+            seen += 1
+            tl = b.mapTo(w, b.rect().topLeft())
+            br = b.mapTo(w, b.rect().bottomRight())
             if tl.x() < 0 or br.x() > w.width():
                 bad.append(("زرار بره النافذة", b.text(), ww, tl.x(), br.x(), w.width()))
             if b.width() < b.minimumWidth():
                 bad.append(("الحاوية أدت الزرار أقل من حدّه الأدنى", b.text(), ww,
                             b.width(), b.minimumWidth()))
+            print("    %r x=%d x+w=%d w=%d min=%d" % (b.text(), tl.x(), br.x() + 1,
+                                                      b.width(), b.minimumWidth()))
+        print("  %dx%d: زراير ظاهرة اتقاست = %d" % (ww, hh, seen))
     w.close()
     if bad:
         print("FAIL:", bad)
