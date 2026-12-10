@@ -542,6 +542,24 @@ PROVIDER_AR = {
 }
 
 
+def split_check(cb, head, rest, lay):
+    """مربع اختيار بنص قصير وسطر شرح ملفوف تحته.
+
+    نص الـQCheckBox مش بيلف، فالنص الطويل كان بيوسّع صفحة الإعدادات كلها
+    (613px مقابل 540 متاحة عند 900×620) ويطلع الأزرار بره الشمال. هنا الشرح
+    بيروح لـQLabel بيلف، والمربع نفسه بيفضل صغير.
+    """
+    cb.setText(head)
+    note = QLabel(rest)
+    note.setObjectName("projMeta")
+    note.setWordWrap(True)
+    note.setMinimumWidth(1)
+    note.setContentsMargins(26, 0, 0, 0)
+    lay.addWidget(cb)
+    lay.addWidget(note)
+    return note
+
+
 def provider_name(pid):
     """اسم المزود اللي المستخدم يشوفه، ولو مش معروف بنكتبه بحرف كبير من غير ما نخترع اسماً."""
     p = str(pid or "").strip()
@@ -3012,6 +3030,14 @@ class PlanPage(QWidget):
                 w.hide()
                 w.deleteLater()
         items = getattr(self, "_items", []) or []
+        if not items:
+            # لوحة فاضية: رسالة واحدة بدل ما تترسم مرة في كل عمود فوق بعض
+            ep = QLabel("مفيش مهام هنا")
+            ep.setObjectName("projMeta")
+            ep.setWordWrap(True)
+            ep.setMinimumWidth(1)
+            self.boardLay.addWidget(ep)
+            return
         cols = (("مستنية", ("pending",), "warn"), ("شغالة", ("running",), "ok"),
                 ("خلصت", ("accepted", "done"), "ok"), ("فشلت", ("failed", "error", "skipped", "stopped"), "err"))
         for title, states, kind in cols:
@@ -6144,13 +6170,14 @@ class SettingsPage(QWidget):
         self.repoIn = QLineEdit()
         self.repoIn.setPlaceholderText("owner/repo")
         self.repoIn.setLayoutDirection(Qt.LeftToRight)
-        self.repoIn.setMinimumWidth(320)
-        self.repoIn.setMaximumWidth(420)
-        rrow.addWidget(self.repoIn)
-        rrow.addStretch(1)
+        # الخانة بتاخد العرض المتاح زي خانة الـwebhook: قبل كده كان ليها عرض
+        # ثابت أقصى، فقيمة زي essamido52/company-app كانت بتتقص لـ«d'app»
+        self.repoIn.setMinimumWidth(120)
+        rrow.addWidget(self.repoIn, 1)
         l2.addLayout(rrow)
-        self.autoChk = QCheckBox("حدّث تلقائي (شغال من الأول، وبيثبّت فورا لو مفيش مشروع شغال)")
-        l2.addWidget(self.autoChk)
+        self.autoChk = QCheckBox()
+        split_check(self.autoChk, "حدّث تلقائي",
+                    "(شغال من الأول، وبيثبّت فورا لو مفيش مشروع شغال)", l2)
         erow = QHBoxLayout()
         erow.setSpacing(8)
         elbl = QLabel("بيفحص كل:")
@@ -6278,10 +6305,11 @@ class SettingsPage(QWidget):
         h6 = QLabel("وضع الشرح المبسّط")
         h6.setObjectName("cardTitle")
         l6.addWidget(h6)
-        self.simpleChk = QCheckBox("اشرح بعامية مصرية بسيطة: جمل قصيرة، والمصطلح التقني يتشرح في سطر، وخطوة واحدة في الآخر")
+        self.simpleChk = QCheckBox()
         self.simpleChk.setToolTip("بيأثر على ردود الشات بس. المواصفات والخطة والكود زي ما هما.")
         self.simpleChk.toggled.connect(lambda on: self.on_simple and self.on_simple(bool(on)))
-        l6.addWidget(self.simpleChk)
+        split_check(self.simpleChk, "اشرح بعامية مصرية بسيطة",
+                    "جمل قصيرة، والمصطلح التقني يتشرح في سطر، وخطوة واحدة في الآخر.", l6)
         self.simpleNote = QLabel("")
         self.simpleNote.setObjectName("projMeta")
         self.simpleNote.setWordWrap(True)
@@ -6299,10 +6327,11 @@ class SettingsPage(QWidget):
         h9 = QLabel("التحسين وقت الفراغ")
         h9.setObjectName("cardTitle")
         l9.addWidget(h9)
-        self.idleSetChk = QCheckBox("بيقترح تحسينات في وقت الفراغ، وكل دفعة محتاجة موافقتك")
+        self.idleSetChk = QCheckBox()
         self.idleSetChk.setToolTip("مقفول افتراضيًا. الاقتراحات والفرق والموافقة والتراجع في صفحة «التشغيل».")
         self.idleSetChk.toggled.connect(lambda on: self.on_idle_switch and self.on_idle_switch(bool(on)))
-        l9.addWidget(self.idleSetChk)
+        split_check(self.idleSetChk, "بيقترح تحسينات في وقت الفراغ",
+                    "وكل دفعة محتاجة موافقتك", l9)
         self.idleSetNote = QLabel("مقفول افتراضيًا: مفيش اقتراحات ولا تطبيق دلوقتي. "
                                   "المشاريع المسموحة والميزانية اليومية في صفحة «التشغيل» › وقت الفراغ.")
         self.idleSetNote.setObjectName("projMeta")
@@ -6320,10 +6349,12 @@ class SettingsPage(QWidget):
         h5 = QLabel("الخصوصية والكاش")
         h5.setObjectName("cardTitle")
         l5.addWidget(h5)
-        self.piiChk = QCheckBox("حجب البيانات الشخصية قبل الإرسال للمزود (إيميلات، كروت، تليفونات، عناوين IP)")
-        l5.addWidget(self.piiChk)
-        self.cacheChk = QCheckBox("الكاش الدلالي (اختياري): ردود الأسئلة المتكررة بتتجاوب محلي من غير استهلاك حد المزود")
-        l5.addWidget(self.cacheChk)
+        self.piiChk = QCheckBox()
+        split_check(self.piiChk, "حجب البيانات الشخصية قبل الإرسال للمزود",
+                    "(إيميلات، كروت، تليفونات، عناوين IP)", l5)
+        self.cacheChk = QCheckBox()
+        split_check(self.cacheChk, "الكاش الدلالي (اختياري)",
+                    "ردود الأسئلة المتكررة بتتجاوب محلي من غير استهلاك حد المزود.", l5)
         d5 = QLabel("الكاش الدلالي بيتخزن على جهازك بس، وبيقارن الأسئلة المتشابهة (٩٢٪ تشابه أو أكتر). الافتراضي: مقفول، إنت اللي تشغله.")
         d5.setObjectName("projMeta")
         d5.setWordWrap(True)
@@ -8011,6 +8042,11 @@ class MainWindow(QMainWindow):
         self.score = ScorePage()
         self.res = ResultsPage()
         self.sett = SettingsPage()
+        # حقول الإعدادات بتقصر بدل ما تدفع الصف بره الصفحة (زرار «احفظ» و«اعمل نسخة»
+        # و«شيل» كانوا بيطلعوا بره الشاشة عند 900×620 لأن الصف أوسع من المتاح)
+        for _le in self.sett.findChildren(QLineEdit):
+            _le.setMinimumWidth(60)
+            _le.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.status = StatusPage()
         self.friends = FriendsPage()
         self.feat = FeaturePage()
