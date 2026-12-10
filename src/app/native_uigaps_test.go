@@ -117,13 +117,28 @@ func TestErrorsHaveOneFixedPlaceAndNeverAPlaceholder(t *testing.T) {
 	if start < 0 {
 		t.Fatal("_on_send_done مش موجودة في الواجهة")
 	}
-	end := start + 900
-	if end > len(src) {
-		end = len(src)
+	// 158: بنقرا جسم الدالة نفسها (من سطر التعريف لحد أول سطر بمسافة أقل)، مش
+	// عدد حروف ثابت بعدها. عدد الحروف بيتغيّر مع نهايات السطور (CRLF على ويندوز)
+	// فالتست كان بيفشل هناك من غير أي عيب في البرنامج.
+	lines := strings.Split(strings.ReplaceAll(src[start:], "\r\n", "\n"), "\n")
+	var body strings.Builder
+	body.WriteString(lines[0])
+	for _, ln := range lines[1:] {
+		if strings.TrimSpace(ln) == "" {
+			body.WriteString("\n")
+			continue
+		}
+		if indent := len(ln) - len(strings.TrimLeft(ln, " \t")); indent <= 4 {
+			break // أول سطر بره الدالة
+		}
+		body.WriteString("\n")
+		body.WriteString(ln)
 	}
-	body := src[start:end]
-	if !strings.Contains(body, "self.chat.clear_error()") {
+	if !strings.Contains(body.String(), "self.chat.clear_error()") {
 		t.Fatal("لازم يسيب الفقاعة هي اللي تقول خطأ الموديل، من غير تكرار")
+	}
+	if !strings.Contains(body.String(), "self.chat.show_error(") {
+		t.Fatal("ومسار الفشل لازم يعرض السبب في مكانه الثابت")
 	}
 }
 

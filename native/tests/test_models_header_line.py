@@ -45,10 +45,20 @@ def main():
             return 1
         d = desc[0]
         one = QFontMetrics(d.font()).horizontalAdvance(d.text())
-        # 157: ارتفاع السطر المتوقع من خط الوصف نفسه (lineSpacing) مش من ارتفاع
-        # سطر العنوان: الوصف خطه أصغر، فسطر واحد عنده 19 مش 14، والشرط القديم كان
-        # بيفشّل سطر واحد سليم على خطوط الرانر.
-        line_h = QFontMetrics(d.font()).lineSpacing()
+        # 158: ارتفاع السطر الواحد بيتقاس بمرجع بنفس الستايل ونفس النص في نفس
+        # الصفحة (نفس القواعد بتاعة الخط)، مش بفونت تاني ولا بعدد حروف. على خطوط
+        # الرانر الويدجت بيرسم السطر 19 بينما القياس من برّه كان بيرجّع 14، فالشرط
+        # القديم كان بيفشّل سطر واحد سليم.
+        ref = QLabel(d.text())
+        ref.setObjectName(d.objectName())
+        ref.setParent(pg)
+        ref.setWordWrap(False)
+        ref.ensurePolished()   # الستايل بيتطبق، والخط بيبقى هو اللي هيتعرض
+        line_h = ref.sizeHint().height()
+        ref.hide()
+        ref.setParent(None)
+        ref.deleteLater()
+        pump(app, 3)
         print("%dx%d: desc w=%d h=%d oneline=%d lineh=%d bar=%d win=%d" %
               (ww, hh, d.width(), d.height(), one, line_h, bar.width(), w.width()))
         if d.width() < one:
@@ -57,7 +67,7 @@ def main():
             bad.append(("الوصف بقى أكتر من سطرين", ww, d.height(), line_h))
         if d.height() > line_h + 3:
             bad.append(("الوصف مش سطر واحد", ww, d.height(), line_h))
-        if d.height() >= line_h * 2 - 2:
+        if d.height() >= line_h * 2 - 3:
             bad.append(("الوصف بقى سطرين", ww, d.height(), line_h))
         # 156: سطر الزراير تحت الوصف دايمًا، وكل زرار جوه حدود النافذة
         desc_bottom = d.mapTo(w, d.rect().bottomLeft()).y()
