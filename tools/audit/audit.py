@@ -591,12 +591,48 @@ def runtime_checks(W, api):
     add(DEFECT, 'D15', '«احفظ وافحص دلوقتي» بيرجع تأكيد أو خطأ ظاهر ويفضل على الشاشة',
         ('اتحفظ' in st) or ('خطأ' in st) or ('آخر نسخة' in st), st[-140:])
 
-    # D18 provider combo readable
-    W.goto('models')
-    combos = [c for c in W.page('models').findChildren(QComboBox) if c.isVisible() and c.count()]
-    items = [combos[0].itemText(i) for i in range(combos[0].count())] if combos else []
+    # D18 provider combo readable — measured with the demo account in place: the combo fills
+    # from the accounts, so reading it on an empty machine says nothing about the page.
+    _accs18 = (api('GET', '/api/status') or {}).get('accounts') or []
+    _fix18 = ''
+    if not _accs18:
+        _r18 = api('POST', '/api/account/add', {'Provider': 'custom', 'Label': 'audit D18',
+                                               'Key': 'audit-d18-fixture',
+                                               'Extra': {'base_url': 'http://127.0.0.1:9'}})
+        _fix18 = (_r18 or {}).get('id', '')
+    W.goto('models', wait=250)
+    if _fix18:
+        W.w.refresh(sync=True)
+    W.pump(250)
+    # the provider list is the add-account card's own combo, not any combo on the page
+    _opened18 = ''
+    _box18 = getattr(W.page('models'), 'provBox', None)
+    if _box18 is None or not _box18.isVisible() or not _box18.count():
+        _btn18 = None
+        for _b in W.page('models').findChildren(QPushButton):
+            if _b.isVisible() and (_b.text() or '').strip() == 'ضيف حساب +':
+                _btn18 = _b
+                break
+        if _btn18 is not None:
+            from PySide6.QtCore import Qt as _Qt18
+            from PySide6.QtTest import QTest as _QTest18
+            _QTest18.mouseClick(_btn18, _Qt18.LeftButton)
+            W.pump(450)
+            _opened18 = 'فتحت كارت الحساب بزرار «ضيف حساب +»'
+            _box18 = getattr(W.page('models'), 'provBox', _box18)
+    items = []
+    if _box18 is not None:
+        items = [_box18.itemText(i) for i in range(_box18.count())]
+    _vis18 = bool(_box18 is not None and _box18.isVisible())
+    _ids18 = [i for i in items if re.fullmatch(r'[a-z0-9_-]+', i or '')]
+    print('D18: provBox=%r visible=%r items=%r %s' %
+          (_box18 is not None, _vis18, items[:6], _opened18), flush=True)
+    if _fix18:
+        api('POST', '/api/account/delete?id=' + _fix18)
     add(DEFECT, 'D18', 'قايمة المزودين بأسماء مفهومة مش ids',
-        bool(items) and not any(re.fullmatch(r'[a-z0-9_-]+', i or '') for i in items), str(items[:4]))
+        _vis18 and bool(items) and not _ids18,
+        'قايمة المزودين: ظاهر=%r، %d اسم، %r، ids=%r، %s'
+        % (_vis18, len(items), items[:6], _ids18[:4], _opened18))
 
     # D22 page subtitles not clipped
     clipped = []
@@ -2145,10 +2181,10 @@ def text_checks(W, api):
                 rect = QRect(pt.x(), pt.y(), max(1, g.width()), max(1, g.height()))
             except Exception:
                 rect = QRect(0, 0, 1, 1)
-            items.append((t, l.parentWidget(), rect))
+            items.append((t, l, l.parentWidget(), rect))
         by = {}
-        for t, par, rect in items:
-            by.setdefault(t, []).append((par, rect))
+        for t, lb, par, rect in items:
+            by.setdefault(t, []).append((lb, par, rect))
         if pg == 'chat':
             prefix = 'مفيش مزود متظبط لسه'
             warnings = [l for l in page.findChildren(QLabel) if l.isVisible() and l.text().startswith(prefix)]
@@ -2169,12 +2205,55 @@ def text_checks(W, api):
                                     'is_direct_msg_layout_child': chat.msgLay.indexOf(l) >= 0})
                 print('DUP/chat evidence: project=%r history(id,who,matching)=%r widgets=%r' % (
                     project, summary, widgets), flush=True)
+        def _path(p):
+            names = []
+            q = p
+            while q is not None and len(names) < 3:
+                names.append(type(q).__name__ + '.' + (q.objectName() or '-'))
+                q = q.parentWidget()
+            return '>'.join(names)
+
+        def _is_bubble(lb):
+            """a label that is a chat message, not static page text"""
+            ch = getattr(W.w, 'chat', None)
+            if ch is None:
+                return False
+            if lb is getattr(ch, '_streamLab', None):
+                return True
+            holders = set()
+            lay = getattr(ch, 'msgLay', None)
+            try:
+                for i in range(lay.count() if lay is not None else 0):
+                    it = lay.itemAt(i)
+                    wd = it.widget() if it is not None else None
+                    if wd is not None:
+                        holders.add(id(wd))
+            except Exception:
+                return False
+            q = lb
+            while q is not None and q is not page:
+                if id(q) in holders:
+                    return True
+                q = q.parentWidget()
+            return False
+
         dup = []
         for t, lst in by.items():
             if len(lst) < 2:
                 continue
-            pars = [p for p, _ in lst]
-            rects = [r for _, r in lst]
+            if pg == 'chat':
+                # two model replies with the same words are two bubbles, not a repeated label
+                bub = [(lb, par) for lb, par, _ in lst if _is_bubble(lb)]
+                if bub:
+                    print('DUP/chat bubbles (مش عيب): «%s» ×%d → %s' %
+                          (t[:40], len(bub),
+                           ' vs '.join('«%s»@%s' % (lb.text().strip()[:40], _path(par))
+                                       for lb, par in bub[:4])), flush=True)
+                lst = [(lb, par, rect) for lb, par, rect in lst if not _is_bubble(lb)]
+                if len(lst) < 2:
+                    continue
+            pars = [p for _, p, _ in lst]
+            rects = [r for _, _, r in lst]
             def _overlap(a, b):
                 """how much of the smaller rectangle is covered by the other one"""
                 inter = a.intersected(b)
@@ -2201,14 +2280,7 @@ def text_checks(W, api):
             grams = {id(p.parentWidget()) for p in pars}
             if len(classes) == 1 and len(grams) == 1:
                 continue      # one copy per row of a repeated list (cards, rows): normal
-            def _path(p):
-                names = []
-                q = p
-                while q is not None and len(names) < 3:
-                    names.append(type(q).__name__ + '.' + (q.objectName() or '-'))
-                    q = q.parentWidget()
-                return '>'.join(names)
-            where = ['%s@%d,%d' % (_path(p), r.x(), r.y()) for p, r in lst]
+            where = ['%s@%d,%d' % (_path(p), r.x(), r.y()) for _, p, r in lst]
             dup.append('«%s» ×%d في عناصر مختلفة: %s' % (t[:22], len(lst), ' vs '.join(where[:4])))
         add(COVERAGE, 'DUP/%s' % pg, 'مفيش نص ثابت مكرر في صفحة %s' % pg, not dup,
             ('؛ '.join(dup[:3])) if dup else '')
