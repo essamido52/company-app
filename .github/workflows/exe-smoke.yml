@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '48555721971'
+      SMOKE_RUN_ID: '48563156788'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -426,33 +426,35 @@ jobs:
             # الصور اللي فوق بتتاخد من --shot وبتطلع 1024x720 لأن الأب مابيدعمش مقاس.
             # اللي المستخدم بيشوفه على 900x620 هو ده، فبنتنقل في نفس النافذة الحية اللي
             # مفتوحة أصلًا بالمقاس ده، بنضغط صف القايمة من layout-debug-nav.txt، وبنصوّر.
-            # A click is a screen pixel: Nav's x is the sidebar's edge and the dump's y is relative
-            # to the nav list, so both have to come from the live window rect and one learned
-            # offset. Resizing once (not per page) keeps that offset valid, and the row that is
-            # selected right now is painted in the accent colour, so its band anchors the dump
-            # instead of a guess. NavLabel then clicks and proves the content area changed.
+            # 900x620: the app renders each page itself at that size (--shot --size), so no click
+            # can land on the wrong row and no resize can leave a page in a stale state. The
+            # render is required to exit 0, say which page it wrote, and leave a real picture.
             $p900 = @()
-            ResizeW 900 620
-            $homeY = RowY 'الرئيسية'
-            $hy = HighlightCenterY
-            if (($null -ne $homeY) -and ($null -ne $hy)) {
-              $script:navOffset = $hy - $homeY
-              "900x620: the open home row sits at y=$hy, so the dump offset is $($script:navOffset)"
-            } else {
-              "900x620: no accent band to anchor on (home y=$homeY, band y=$hy); the offset will be learned by clicking"
-            }
-            Shot 'p900-home'
-            $p900 += (Join-Path $shots 'p900-home.png')
-            foreach ($pg in @(@{ key = 'project'; label = 'المشروع' },
-                              @{ key = 'chat'; label = 'الشات' },
-                              @{ key = 'run'; label = 'التشغيل' },
-                              @{ key = 'quality'; label = 'الجودة' },
-                              @{ key = 'marketing'; label = 'التسويق' },
-                              @{ key = 'settings'; label = 'الإعدادات' })) {
-              if ($null -eq (RowY $pg.label)) { throw "layout-debug-nav.txt has no row for $($pg.label)" }
-              if (-not (NavLabel $pg.label)) { throw "at 900x620 the row $($pg.label) did not open its page" }
-              Shot ("p900-" + $pg.key)
-              $p900 += (Join-Path $shots ("p900-" + $pg.key + ".png"))
+            foreach ($pg in @(@{ key = 'home'; name = 'home' },
+                              @{ key = 'project'; name = 'project' },
+                              @{ key = 'chat'; name = 'chat' },
+                              @{ key = 'run'; name = 'run' },
+                              @{ key = 'quality'; name = 'quality' },
+                              @{ key = 'marketing'; name = 'marketing' },
+                              @{ key = 'settings'; name = 'settings' })) {
+              $outf = Join-Path $shots ("p900-" + $pg.name + ".png")
+              if (Test-Path $outf) { Remove-Item $outf -Force }
+              $o9 = Join-Path $env:RUNNER_TEMP ("p900-" + $pg.name + ".out")
+              $e9 = Join-Path $env:RUNNER_TEMP ("p900-" + $pg.name + ".err")
+              $p9 = Start-Process -FilePath $exe -ArgumentList @('--shot', $outf, '--size', '900x620', '--page', $pg.key) -WorkingDirectory (Split-Path $exe) -PassThru -RedirectStandardOutput $o9 -RedirectStandardError $e9
+              $null = $p9.WaitForExit(180000)
+              $out9 = if (Test-Path $o9) { ((Get-Content $o9 -Raw) -replace '\s+', ' ') } else { 'no stdout' }
+              $err9 = if (Test-Path $e9) { ((Get-Content $e9 -Raw) -replace '\s+', ' ') } else { 'no stderr' }
+              if (-not $p9.HasExited) {
+                try { & taskkill.exe /T /F /PID $($p9.Id) | Out-Null } catch { }
+                throw "the $($pg.name) page at 900x620 never finished (180s): stdout $out9; stderr $err9"
+              }
+              $rc9 = $p9.ExitCode
+              if ($rc9 -eq 4) { throw "PAGE_RENDER_TIMEOUT: the $($pg.name) page at 900x620 hit the render deadline: $err9" }
+              if ($rc9 -ne 0) { throw "the $($pg.name) page at 900x620 exited $rc9: stderr $err9; stdout $out9" }
+              if (-not (Test-Path $outf)) { throw "the $($pg.name) page at 900x620 exited 0 but wrote no picture: stdout $out9" }
+              "page $($pg.name) at 900x620: exit 0, $((Get-Item $outf).Length) bytes, $out9"
+              $p900 += $outf
             }
             foreach ($n in @('layout-debug.txt','layout-debug-nav.txt')) {
               foreach ($dir in @($home2, $env:RUNNER_TEMP, $env:LOCALAPPDATA, (Split-Path $exe), (Join-Path $home2 'logs'), (Join-Path $home2 'debug'))) {
@@ -508,8 +510,13 @@ jobs:
             $p900Hashes = @()
             foreach ($f in $p900) {
               if (-not (Test-Path $f)) { throw "missing 900x620 page picture $f" }
+              $img9 = [System.Drawing.Image]::FromFile($f)
+              try {
+                if ($img9.Width -ne 900 -or $img9.Height -ne 620) { throw "900x620_NOT_PROVEN: $(Split-Path $f -Leaf) is $($img9.Width)x$($img9.Height)" }
+              } finally { $img9.Dispose() }
               $p900Hashes += ShotFacts $f
             }
+            "PAGES_900_SIZE_OK: all seven pictures are exactly 900x620"
             if (($p900Hashes | Select-Object -Unique).Count -ne 7) { throw "PAGES_900_NOT_PROVEN: only $(($p900Hashes | Select-Object -Unique).Count) of the 7 pages differ at 900x620" }
             "PAGES_900_DISTINCT_OK: 7 pages at 900x620, 7 different pictures"
             # DPAPI: the same call the window's «احفظ» makes, so the encrypted store is proven, not assumed
@@ -567,11 +574,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 75
     env:
-      SMOKE_RUN_ID: '48555721971'
+      SMOKE_RUN_ID: '48563156788'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-144b'
-      TESTVER: 'native-win-144b-test'
+      ORIGVER: 'native-win-144c'
+      TESTVER: 'native-win-144c-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
