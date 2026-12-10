@@ -12,7 +12,10 @@ on:
 jobs:
   audit:
     name: audit
-    runs-on: ubuntu-latest
+    # الصورة الافتراضية بقت 26.04 (resolute) ومالهاش libegl1 ولا libegl1-mesa،
+    # والـ libEGL.so.1 مش موجود فيها خالص، فالنافذة مش بتقوم والاختبارات كلها
+    # بتفشل بـ ImportError. بنثبّت على 24.04 اللي كانت شغالة.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -28,14 +31,13 @@ jobs:
       - name: Install Qt runtime libs for the offscreen window
         run: |
           sudo apt-get update
-          # أسماء الحزم بتتغير مع صورة الرَنَّر (libegl1 مش موجود على 26.04)،
-          # والبايثون بتاع PySide6 شايل مكتبات Qt معاه. فبنجرب الاسمين وبعدها
-          # بنكمّل: لو مكتبة ناقصة فعلًا، الهارنس نفسه هو اللي هيفشل ويقول.
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 \
-            || sudo apt-get install -y --no-install-recommends \
-                 libegl1-mesa libgl1-mesa-glx libxkbcommon0 libdbus-1-3 libfontconfig1 \
-            || echo 'WARN: some Qt runtime libs are missing on this image; PySide6 wheels carry their own'
+          # بنجرب كل اسم لوحده: لو اسم اتشال من الصورة، الباقي يكمّل، والتحقق
+          # اللي بعده هو اللي بيقول لو مكتبة ناقصة فعلًا.
+          for p in libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libegl-mesa0 libglx-mesa0; do
+            sudo apt-get install -y --no-install-recommends "$p" || echo "WARN: no package $p on this image"
+          done
+          echo '--- GLVND libs on this image ---'
+          ldconfig -p | grep -E 'libEGL\.so|libGL\.so' || echo 'WARN: no libEGL/libGL in the linker cache'
 
       - name: Install PySide6 (the harness drives the real window)
         run: |
