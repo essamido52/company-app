@@ -27,6 +27,7 @@ PAGES = None      # --pages a,b,c : only sweep these pages (keeps a single call 
 SKIP_COVERAGE = False
 HOME_DIR = ''    # COMPANYAPP_HOME بتاع الرن، عشان صفوف الـ24 تقدر تزرع مشروع
 DLGS = []   # dialogs that opened during a click (filled by the modal interceptor)
+WHERE = ['', '']   # الصفحة والعنصر اللي بيتقاسوا دلوقتي، عشان أي X00 يقول مكانه
 
 
 def add(kind, cid, title, ok, note='', warn=False):
@@ -661,6 +662,7 @@ def runtime_checks(W, api):
     from PySide6.QtTest import QTest
     crash = []
     for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
+        WHERE[0] = pg
         W.goto(pg, wait=250)
         n_btn = len(W.buttons(pg))
         for i in range(n_btn):
@@ -793,6 +795,8 @@ def parity_checks(W, api, native_src):
     def row(num, title, fn, kind=REGRESSION):
         if only and str(num) not in only:
             return
+        WHERE[0] = 'Q%s' % num
+        WHERE[1] = title
         try:
             ok, note = fn()
         except Exception as e:
@@ -1821,12 +1825,14 @@ def page_element_visibility(W):
     for pg in [p for p in W.w.pages.keys() if PAGES is None or p in PAGES]:
         # حالة نضيفة لكل صفحة: المسح بيدوس كل الأزرار، وده بيسيب بانلات مفتوحة
         # وسكرول متغيّر. القياس لازم يبقى من اللي المستخدم بيشوفه أول ما يفتحها.
+        WHERE[0] = pg
         W.goto(pg, wait=250)
         reset_scroll(W)
         W.pump(150)
         btns = [b for b in W.page(pg).findChildren(QPushButton) if b.isVisible()]
         bad = []
         for b in btns:
+            WHERE[1] = (b.text() or '').strip()[:24]
             ok, note, _ = reach(W, b)
             if not ok:
                 bad.append('%s (%s)' % ((b.text() or '').strip()[:20], note))
@@ -2110,7 +2116,10 @@ def main():
         extra_checks(W, api, native_src)
         parity_checks(W, api, native_src)
     except Exception:
-        add(DEFECT, 'X00', 'الهارنس نفسه اشتغل لآخره', False, traceback.format_exc()[-400:])
+        tb = traceback.format_exc()
+        where = 'الصفحة=%r العنصر=%r' % (WHERE[0], WHERE[1])
+        add(DEFECT, 'X00', 'الهارنس نفسه اشتغل لآخره', False,
+            where + '\n' + tb[-3000:])
     finally:
         proc.terminate()
         try:
