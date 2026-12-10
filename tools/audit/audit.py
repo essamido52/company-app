@@ -2097,24 +2097,31 @@ def page_element_visibility(W, api):
         if pg == 'models' and fixture_ok and not any(b.text().strip() == 'ضيف حساب +' for b in btns):
             bad.append('زر ضيف حساب + مش موجود مع الحساب التجريبي')
         for b in btns:
-            WHERE[1] = (b.text() or '').strip()[:24]
+            # 161: the page can rebuild itself mid-sweep (a kit button installs something and
+            # the row is recreated), and then the C++ button is gone: read its label once, up
+            # front, so the error path never touches a deleted widget.
+            try:
+                _bt = (b.text() or '').strip()
+            except Exception:
+                _bt = ''
+            WHERE[1] = _bt[:24]
             try:
                 ok, note, _ = reach(W, b)
             except Exception as _e18:
                 # one widget that cannot be measured must not end the whole sweep: record it
                 # with the real error and keep going, so the rest of the page is still judged
-                add(COVERAGE, 'V/%s/%s' % (pg, (b.text() or '').strip()[:18]),
-                    'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg),
+                add(COVERAGE, 'V/%s/%s' % (pg, _bt[:18] or 'عنصر محذوف'),
+                    'زرار «%s» مرئي على 900×620 في صفحة %s' % (_bt[:18] or 'عنصر محذوف', pg),
                     False, 'استثناء أثناء القياس: %s' % repr(_e18)[:160], warn=True)
                 continue
             if not ok:
-                entry = '%s (%s)' % ((b.text() or '').strip()[:20], note)
+                entry = '%s (%s)' % (_bt[:20], note)
                 bad.append(entry)
                 font_dep = 'السكرول بار' not in note
                 if not font_dep:
                     hard.append(entry)
-                add(COVERAGE, 'V/%s/%s' % (pg, (b.text() or '').strip()[:18]),
-                    'زرار «%s» مرئي على 900×620 في صفحة %s' % ((b.text() or '').strip()[:18], pg), False, note,
+                add(COVERAGE, 'V/%s/%s' % (pg, _bt[:18] or 'عنصر محذوف'),
+                    'زرار «%s» مرئي على 900×620 في صفحة %s' % (_bt[:18] or 'عنصر محذوف', pg), False, note,
                     warn=font_dep)
         note = ('%d زرار؛ حساب تجريبي مؤكد من /api/status=%s' % (len(btns), fixture_ok)
                 if pg == 'models' else '%d زرار' % len(btns))
