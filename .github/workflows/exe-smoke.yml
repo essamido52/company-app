@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '48572466797'
+      SMOKE_RUN_ID: '48579944991'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -620,11 +620,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 75
     env:
-      SMOKE_RUN_ID: '48572466797'
+      SMOKE_RUN_ID: '48579944991'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-144d'
-      TESTVER: 'native-win-144d-test'
+      ORIGVER: 'native-win-144e'
+      TESTVER: 'native-win-144e-test'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
