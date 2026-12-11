@@ -786,6 +786,158 @@ jobs:
             try { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; "stopped pid $($p.Id)" } } catch { "stop failed: $($_.Exception.Message)" }
           }
 
+      - name: Real usage on the published asset (open, new project, ask, answer, console count)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'app\Zaynox\Zaynox.exe'
+          if (-not (Test-Path $exe)) { throw 'the downloaded asset has no Zaynox.exe' }
+          $env:COMPANYAPP_HOME = Join-Path $env:RUNNER_TEMP 'usage-home'
+          $null = New-Item -ItemType Directory -Force $env:COMPANYAPP_HOME
+          Remove-Item Env:COMPANYAPP_PORT -ErrorAction SilentlyContinue
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public class UWin {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
+            public static string[] Consoles() {
+              var list = new List<string>();
+              EnumWindows((h,l) => {
+                if (!IsWindowVisible(h)) return true;
+                var sb = new StringBuilder(256); GetClassName(h, sb, 256); var cls = sb.ToString();
+                if (cls.IndexOf("ConsoleWindowClass") >= 0 || cls.IndexOf("CASCADIA_HOSTING_WINDOW_CLASS") >= 0 || cls.IndexOf("PseudoConsoleWindow") >= 0) {
+                  uint pid; GetWindowThreadProcessId(h, out pid); string pn = "";
+                  try { pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch {}
+                  list.Add(cls + "/" + pn);
+                }
+                return true;
+              }, IntPtr.Zero);
+              return list.ToArray();
+            }
+          }
+          '@
+          $base = @{}
+          foreach ($c in [UWin]::Consoles()) { $base[$c] = 1 + [int]$base[$c] }
+          "console windows before the app started: $($base.Count) $($base.Keys -join '; ')"
+          $rows = New-Object System.Collections.Generic.List[string]
+          $p = $null
+          try {
+            $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+            $sw = [Diagnostics.Stopwatch]::StartNew(); $h = [IntPtr]::Zero
+            do {
+              Start-Sleep -Milliseconds 400
+              $p.Refresh()
+              if ($p.HasExited) { throw "the app exited before it showed a window (code $($p.ExitCode))" }
+              $h = $p.MainWindowHandle
+            } while ($h -eq [IntPtr]::Zero -and $sw.Elapsed.TotalSeconds -lt 120)
+            if ($h -eq [IntPtr]::Zero) { throw 'the app showed no window in 120s' }
+            [void][UWin]::SetWindowPos($h, [IntPtr]::Zero, 10, 10, 900, 620, 0x0004)
+            [void][UWin]::ShowWindow($h, 9)
+            [void][UWin]::SetForegroundWindow($h)
+            Start-Sleep -Milliseconds 1500
+            $root = [Windows.Automation.AutomationElement]::FromHandle($h)
+            $cond = [Windows.Automation.Condition]::TrueCondition
+            $snap = { try { @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) } catch { @() } }
+            $onScreen = { param($el) try { $c = $el.Current; if ($c.IsOffscreen) { return $false }; if ($c.BoundingRectangle.Width -le 0) { return $false }; return $true } catch { return $false } }
+            $texts = { @((& $snap) | Where-Object { & $onScreen $_ } | ForEach-Object { try { $_.Current.Name } catch { '' } } | Where-Object { $_ }) }
+            $findId = { param($suffix) @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.AutomationId -like ('*' + $suffix) } catch { $false } }) | Select-Object -First 1 }
+            $press = {
+              param($el)
+              if (-not $el) { return $false }
+              foreach ($pat in @($el.GetSupportedPatterns())) {
+                if ($pat -eq [Windows.Automation.InvokePattern]::Pattern) { $el.GetCurrentPattern($pat).Invoke(); return $true }
+                if ($pat -eq [Windows.Automation.SelectionItemPattern]::Pattern) { $el.GetCurrentPattern($pat).Select(); return $true }
+              }
+              try {
+                $r = $el.Current.BoundingRectangle
+                if ($r.Width -le 0) { return $false }
+                [void][UWin]::SetCursorPos([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
+                Start-Sleep -Milliseconds 120
+                [UWin]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+                [UWin]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+                return $true
+              } catch { return $false }
+            }
+            $rows.Add("| U/open | PASS | window handle=$h; client 900x620; title='$($p.MainWindowTitle)' |")
+
+            # 1) new project from the home page, the way the owner does it
+            $newBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match 'مشروع جديد' } catch { $false } }) | Select-Object -First 1
+            $clicked = & $press $newBtn
+            Start-Sleep -Milliseconds 2000
+            $projName = 'usage-145'
+            [System.Windows.Forms.SendKeys]::SendWait($projName)
+            Start-Sleep -Milliseconds 500
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Milliseconds 3000
+            $afterProject = (& $texts) -join ' | '
+            $created = $afterProject -match [regex]::Escape($projName)
+            $rows.Add("| U/new-project | $(if ($created) {'PASS'} else {'FAIL'}) | button-found=$([bool]$newBtn); pressed=$clicked; typed='$projName'; project-on-screen=$created |")
+            if (-not $created) { "visible after new project: $afterProject" }
+
+            # 2) the chat, then ask for something simple with no key at all
+            $chatNav = & $findId '.nav-chat'
+            if ($chatNav) { [void](& $press $chatNav); Start-Sleep -Milliseconds 2500 }
+            $composer = & $findId '.composer.composerInput'
+            $sendBtn = & $findId '.composer.sendBtn'
+            $rows.Add("| U/chat-open | $(if ($composer -and $sendBtn) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer); send-button=$([bool]$sendBtn) |")
+            if ($composer) {
+              $composer.SetFocus()
+              Start-Sleep -Milliseconds 400
+              $ask = 'write a python function that prints hello'
+              [System.Windows.Forms.SendKeys]::SendWait($ask)
+              Start-Sleep -Milliseconds 600
+              [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+              $rows.Add("| U/ask-sent | PASS | typed='$ask' and pressed Enter |")
+              $clock = [Diagnostics.Stopwatch]::StartNew()
+              $answer = ''
+              do {
+                Start-Sleep -Seconds 3
+                $answer = (& $texts) -join ' | '
+              } until (($answer -notmatch [regex]::Escape($ask)) -or $clock.Elapsed.TotalSeconds -ge 120)
+              $trim = if ($answer.Length -gt 700) { $answer.Substring(0, 700) } else { $answer }
+              $noKey = $answer -match 'مفيش مفتاح|مفيش مزود'
+              $hasCode = $answer -match 'def |print\(|```'
+              $rows.Add("| U/answer | $(if ($answer -and -not $noKey) {'PASS'} else {'FAIL'}) | waited=$([int]$clock.Elapsed.TotalSeconds)s; no-key-message=$noKey; text='$trim' |")
+              $rows.Add("| U/code-in-answer | $(if ($hasCode) {'PASS'} else {'FAIL'}) | code-detected=$hasCode |")
+            } else {
+              $vis = (& $texts) -join ' | '
+              if ($vis.Length -gt 400) { $vis = $vis.Substring(0, 400) }
+              $rows.Add("| U/ask-sent | FAIL | no composer input on the chat page; visible='$vis' |")
+            }
+
+            # 3) console windows that appeared since the app started
+            $now = [UWin]::Consoles()
+            $counts = @{}
+            $newOnes = @()
+            foreach ($c in $now) {
+              $counts[$c] = 1 + [int]$counts[$c]
+              if ($counts[$c] -gt [int]$base[$c]) { $newOnes += $c }
+            }
+            $rows.Add("| U/console-windows | $(if ($newOnes.Count -eq 0) {'PASS'} else {'FAIL'}) | new console windows since the app started=$($newOnes.Count) $($newOnes -join '; ') |")
+          } catch {
+            $rows.Add("| U/error | FAIL | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+          } finally {
+            if ($p -and -not $p.HasExited) { try { & taskkill.exe /T /F /PID $p.Id | Out-Null } catch { } }
+          }
+          $pass = @($rows | Where-Object { $_ -match '\| PASS \|' }).Count
+          $fail = @($rows | Where-Object { $_ -match '\| FAIL \|' }).Count
+          $table = @('## تشغيل حقيقي على الأصل المنشور', "release: $env:RELEASE_TAG; run: $env:GITHUB_RUN_ID", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray() + @('', "steps passed: $pass of $($rows.Count); failed: $fail")
+          $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'usage-proof.md')
+          $table | ForEach-Object { Write-Host $_ }
+          if ($fail -gt 0) { throw "$fail of $($rows.Count) real-usage steps failed - see the rows above" }
+
       - name: Upload the screenshots and the logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -799,6 +951,7 @@ jobs:
             ${{ runner.temp }}/p900*.out
             ${{ runner.temp }}/p900*.err
             ${{ runner.temp }}/published-audit-results.json
+            ${{ runner.temp }}/usage-proof.md
           if-no-files-found: warn
 
   # The update path the owner actually uses: a staged bundle next to the install, the app
