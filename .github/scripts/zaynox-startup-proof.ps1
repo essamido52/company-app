@@ -24,6 +24,7 @@ try {
       [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
       [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, int e);
       [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+      [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
       public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
       [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
       [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
@@ -61,6 +62,10 @@ try {
   $clock = [Diagnostics.Stopwatch]::StartNew()
   # نوافذ الكونسول اللي موجودة قبل ما البرنامج يبدأ (بتاعة الرانر نفسه) مش بتتحسب:
   # بناخد خط أساس، والصف بيعدّ اللي ظهر بعد كده بس.
+  # أي نسخة Zaynox قديمة من خطوة قبل كده لازم تتقفل: CopyFromScreen بيصوّر اللي فوق
+  # في المكان ده، فنسخة تانية بتقعد في نفس الإحداثيات بتفسد الصورة.
+  Get-Process -Name Zaynox, zaynox-backend -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 700
   $cwBase = @([ProofWindow]::ConsoleWindows([IntPtr]::Zero))
   $cwBaseBy = @{}
   foreach ($e0 in $cwBase) { $cwBaseBy[$e0] = 1 + [int]$cwBaseBy[$e0] }
@@ -125,6 +130,13 @@ try {
     return (@((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen -and $_.Current.Name -match ("^\s*" + [regex]::Escape($label) + "\s*$") } catch { $false } }) | Select-Object -First 1)
   }
   function Snapshot([string]$label) {
+    # نتأكد إن نافذتنا هي اللي في المقدمة قبل أي تصوير، وإلا الصورة تطلع لنافذة تانية
+    for ($fg = 1; $fg -le 6; $fg++) {
+      if ([ProofWindow]::GetForegroundWindow() -eq $h) { break }
+      [void][ProofWindow]::SetForegroundWindow($h)
+      Start-Sleep -Milliseconds 400
+    }
+    $fgOk = ([ProofWindow]::GetForegroundWindow() -eq $h)
     # العنوان بيتقرا كل مرة: النافذة ممكن تكون اتحركت أو اترجعت، والصورة تتطلع بيضا.
     $o2 = New-Object ProofWindow+Point
     try { [void][ProofWindow]::ClientToScreen($h, [ref]$o2) } catch { $o2 = $origin }
@@ -134,7 +146,7 @@ try {
       $g.CopyFromScreen($o2.X, $o2.Y, 0, 0, $bmp.Size)
       $bmp.Save((Join-Path $shots "$label.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $g.Dispose(); $bmp.Dispose() }
-    Write-Host ("STARTUP {0} t={1}ms client={2}x{3} apiPort={4} version={5}" -f $label, $clock.ElapsedMilliseconds, $cw, $ch, $apiPort, $apiVersion)
+    Write-Host ("STARTUP {0} t={1}ms client={2}x{3} apiPort={4} version={5} foreground-is-app={6}" -f $label, $clock.ElapsedMilliseconds, $cw, $ch, $apiPort, $apiVersion, $fgOk)
   }
   $sidebarVersion = ''
   $cwStart = @(); $cwAfter = @()
@@ -225,7 +237,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z')) {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z','native-win-144aa')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -271,8 +283,19 @@ try {
       $d = & $dumpUia 'nav-missing'
       $rows.Add("| setup | UNMEASURED | nav-settings not found in the UIA tree; $(@($d).Count) elements dumped to uia-dump-nav-missing.txt |")
     } elseif (-not (& $clickSafe $sett)) {
-      $navOk = $false
-      $rows.Add("| setup | UNMEASURED | nav-settings found (id='$($sett.Current.AutomationId)') but offered no select/invoke pattern |")
+      # العنصر موجود في الشجرة بس من غير باترن ومن غير مستطيل. الصف معروف مكانه في
+      # السايدبار (عرضها ثابت 288)، فبندوس عليه زي المستخدم بالظبط، وبنأكد إن صفحة
+      # الإعدادات فتحت (مربع البحث عن مزود) قبل ما نعتبره نجح.
+      $rx = $cw - 85
+      $ry = [int]([Math]::Round(369.0 * $ch / 620.0))
+      [void][ProofWindow]::SetCursorPos($origin.X + $rx, $origin.Y + $ry)
+      Start-Sleep -Milliseconds 150
+      [ProofWindow]::mouse_event(0x0002, 0, 0, 0, 0)
+      [ProofWindow]::mouse_event(0x0004, 0, 0, 0, 0)
+      Start-Sleep -Milliseconds 1200
+      $opened = (& $find '^البحث عن مزود') | Select-Object -First 1
+      $navOk = [bool]$opened
+      $rows.Add("| setup | $(if ($navOk) {'PASS'} else {'UNMEASURED'}) | nav-settings had no pattern; clicked its sidebar row at client x=$rx y=$ry; settings-search-box=$([bool]$opened) |")
     }
     $searchBox = $null; $wide = @{}; $barButtons = @()
     if ($navOk) {
@@ -467,7 +490,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z')) { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z','native-win-144aa')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
