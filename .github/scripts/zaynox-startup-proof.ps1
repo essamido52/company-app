@@ -237,7 +237,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z','native-win-144aa','native-win-144ab')) {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z','native-win-144aa','native-win-144ab','native-win-144ac')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -419,15 +419,17 @@ try {
     }
     # الصفحة نفسها: صفحات البرنامج التانية فيها Edit كمان، فلو اتكتب في واحد منهم
     # الرسالة مش بتتبعت والشات مابيفتحش. علامة صفحة الشات هي زرار الإرسال أو زرار اختيار مشروع.
-    $onChat = [bool](& $find '^(ابعث|اختار مشروع)$')
+    $onChat = [bool](@((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen -and $_.Current.AutomationId -like '*.composer.sendBtn' } catch { $false } }) | Select-Object -First 1)
     if (-not $onChat) {
       $chatNav3 = & $findNav 'chat' 'الشات'
       if ($chatNav3) { [void](& $clickSafe $chatNav3); Start-Sleep -Milliseconds 2000 }
-      $onChat = [bool](& $find '^(ابعث|اختار مشروع)$')
+      $onChat = [bool](@((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen -and $_.Current.AutomationId -like '*.composer.sendBtn' } catch { $false } }) | Select-Object -First 1)
       $composer = @((& $allEls) | Where-Object { try { (-not $_.Current.IsOffscreen) -and ($_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Document) -and $_.Current.BoundingRectangle.Width -gt 40 } catch { $false } }) | Select-Object -First 1
     }
     if (-not $onChat) { throw 'the chat page did not open (no send button), so nothing was typed' }
-    if (-not $composer) { throw 'no editable composer on the chat page' }
+    # مربع الكتابة هو اللي الـid بتاعه composerInput؛ أي Edit تاني في الصفحة (البحث في المحادثة) مش هو.
+    $composer = @((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen -and $_.Current.AutomationId -like '*.composer.composerInput' } catch { $false } }) | Select-Object -First 1
+    if (-not $composer) { throw 'no composer input (composerInput) on the chat page' }
     $composer.SetFocus()
     Start-Sleep -Milliseconds 400
     [System.Windows.Forms.SendKeys]::SendWait('smoke test without an account{ENTER}')
@@ -470,7 +472,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z','native-win-144aa','native-win-144ab')) { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y','native-win-144z','native-win-144aa','native-win-144ab','native-win-144ac')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
