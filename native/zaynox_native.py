@@ -7275,7 +7275,9 @@ class OpsPage(QWidget):
             parts.append("مفيش تشغيل شغال دلوقتي — أي أحداث تحت من تشغيل سابق")
         _sticky = getattr(self, "_stickyState", "")
         if _sticky:
-            self._stickyState = ""
+            # 165: رسالة الفشل تفضل لحد ما المستخدم يعمل حاجة، مش تختفي مع أول إعادة رسم
+            if not getattr(self, "_stickyKeep", False):
+                self._stickyState = ""
             self.stateLbl.setText(_sticky)
         else:
             self.stateLbl.setText(" · ".join(parts))
@@ -10521,6 +10523,15 @@ class MainWindow(QMainWindow):
                         continue
                     if not isinstance(obj, dict):
                         continue
+                    # 165: المزود المجاني بيستنى 46 ثانية بين الطلبات، والانتظار ده كان
+                    # ساكت على الشاشة (المستخدم شاف 94 ثانية والمزود رد في 247ms).
+                    if obj.get("wait"):
+                        wd = obj.get("wait") if isinstance(obj.get("wait"), dict) else {}
+                        note = str(wd.get("note") or "").strip()
+                        if note:
+                            # مش خطأ ومش نجاح: سطر عادي بيقول إيه اللي بيستنى
+                            self.chat.show_note(note)
+                        continue
                     if obj.get("choices"):
                         piece = ((obj["choices"][0].get("delta") or {}).get("content") or "")
                         if piece:
@@ -10793,12 +10804,29 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
         r = api("/api/run/" + action, {"Project": self.current_project}, timeout=30)
         if r is None or r.get("error"):
-            self.ops.stateLbl.setText(api_fail_text("/api/run/" + action, next_step="دوس تاني، ولو كرر افتح صفحة الحالة."))
+            # 165: السيرفر بيرجّع سبب واضح (مفيش مواصفات / موافقة / خطة)، وكان بيضيع:
+            # الشاشة كانت بتكتب سطر عام وبعدها إعادة الرسم بتمسحه، فالمستخدم شاف سكوت
+            # والزرار كأنه مابيعملش حاجة.
+            _act = {"start": "التشغيل", "pause": "الوقف المؤقت", "resume": "الكمّل",
+                    "stop": "الوقف", "stopall": "وقف كل حاجة"}.get(action, "الأمر")
+            if r is None:
+                # الرد نفسه ضاع: السبب اللي سجله api()، واسم الأمر بالعربي مش اسم المسار
+                why = (LAST_ERROR.get("text") or "").strip() or "السيرفر مردّش بسبب واضح"
+                step = next_step_for(LAST_ERROR.get("status"), why)
+                msg = _act + " فشل: " + why
+                if step and "الخطوة الجاية" not in why:
+                    msg += " — الخطوة الجاية: " + step
+            else:
+                msg = fail_text(r, "/api/run/" + action, _act)
+            self.ops.stateLbl.setText(msg)
+            self.ops._stickyState = msg
+            self.ops._stickyKeep = True
         else:
             note = str((r or {}).get("message") or (r or {}).get("note") or "").strip()
             msg = said + (" " + note if note else "")
             self.ops.stateLbl.setText(msg)
             self.ops._stickyState = msg
+            self.ops._stickyKeep = False
         self._last_refresh_sig = None
         self.refresh()
 

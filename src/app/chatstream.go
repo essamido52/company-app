@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -107,6 +108,32 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 			writeErr(w, 400, "اكتب حاجة الأول")
 			return
 		}
+		// 165: the free provider makes the owner wait 46 s between replies (its documented
+		// one-request-per-45-s rule), and the wait happens before the model is even called.
+		// The owner saw 94 s, 19 s and 86 s on screen while the provider answered in 247 ms:
+		// the time went into this queue, and nothing said so. The wait is now sent as its own
+		// event before it starts, so the screen can name it.
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		r = r.WithContext(withPollWaitReporter(r.Context(), func(sec int, why string) {
+			note := ""
+			switch why {
+			case "queue":
+				note = "المزود المجاني بيسمح بطلب واحد في المرة، وفيه طلب تاني شغال عليه. مستنيين دورنا."
+			default:
+				if sec > 0 {
+					note = "المزود المجاني بيسمح بطلب كل ٤٦ ثانية. فاضل " + strconv.Itoa(sec) + " ثانية وبنبعت."
+				} else {
+					note = "المزود المجاني بيسمح بطلب كل ٤٦ ثانية. مستنيين الفاصل."
+				}
+			}
+			fmt.Fprintf(w, "data: %s\n\n", mustJSON(map[string]any{
+				"wait": map[string]any{"sec": sec, "why": why, "note": note},
+			}))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+		}))
 		g.addChat(in.Project, "user", in.Text)
 		msgs := append([]Msg{{"system", interviewerSystem}}, g.chatHistory(in.Project, 30)...)
 		if len(msgs) > 1 {

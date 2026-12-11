@@ -111,6 +111,30 @@ func pollNextReset(now time.Time) time.Time {
 	return time.Date(u.Year(), u.Month(), u.Day()+1, 0, 0, 0, 0, time.UTC)
 }
 
+// pollWaitReporter tells the caller what the free provider is making it wait for, before
+// the wait starts. The chat stream puts one in the request context so the owner sees
+// "waiting for the free slot: 46 s" instead of a silent screen for a minute.
+type pollWaitReporter func(sec int, why string)
+
+type pollWaitKeyType struct{}
+
+var pollWaitKey = pollWaitKeyType{}
+
+// withPollWaitReporter attaches a reporter to a request context.
+func withPollWaitReporter(ctx context.Context, f pollWaitReporter) context.Context {
+	if f == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, pollWaitKey, f)
+}
+
+func pollWaitReporterFrom(ctx context.Context) pollWaitReporter {
+	if f, ok := ctx.Value(pollWaitKey).(pollWaitReporter); ok {
+		return f
+	}
+	return nil
+}
+
 // pollAcquire waits for the single slot and the 46 s gap, then spends one of the 100
 // daily replies. The returned func frees the slot and must be called once the response
 // has been read.
@@ -128,6 +152,12 @@ func (g *Gateway) pollAcquire(ctx context.Context) (rel func(), waited time.Dura
 	slot := ps.slot
 	ps.mu.Unlock()
 	maxWait := time.Duration(pollMaxWaitSec) * time.Second
+	if len(slot) > 0 {
+		// another request holds the single free slot: say so instead of waiting silently
+		if rep := pollWaitReporterFrom(ctx); rep != nil {
+			rep(0, "queue")
+		}
+	}
 	select {
 	case slot <- struct{}{}:
 	case <-ctx.Done():
@@ -150,6 +180,9 @@ func (g *Gateway) pollAcquire(ctx context.Context) (rel func(), waited time.Dura
 		if wait > maxWait {
 			release()
 			return nil, 0, errPollBusy
+		}
+		if rep := pollWaitReporterFrom(ctx); rep != nil {
+			rep(int((wait+time.Second-1)/time.Second), "gap")
 		}
 		if err := pollSleep(ctx, wait); err != nil {
 			release()

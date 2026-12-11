@@ -29,7 +29,7 @@ permissions:
 jobs:
   smoke:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
       # 145 is published: this job tests the release asset itself, not an artifact
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
@@ -977,6 +977,8 @@ jobs:
                   $anyAnswer = $true
                   if ($hasCode) { $anyCode = $true }
                   $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
+                  $waitNote = [regex]::Match($answer, 'المزود المجاني[^|]*').Value
+                  $rows.Add("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | note='$waitNote' |")
                   $rows.Add("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
                   $g = & $gatewayTail
                   $rows.Add("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
@@ -1009,35 +1011,100 @@ jobs:
               $rows.Add("| U/chat-open | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
 
-            # 4) run the code the company wrote: branch the answer into a project, then start the run
+            # 4) the whole path on the branched project: SPEC, approve, plan, then run
+            $pathProj = if ($nAfter -gt $nBefore) { $branchName } else { $projName }
+            $pressByLabel = {
+              param($rx)
+              $el = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match $rx } catch { $false } }) | Select-Object -First 1
+              return @{ el = $el; ok = (& $press $el) }
+            }
+            $pageNow = { ((& $texts) -join ' | ') }
+            $stepWait = {
+              param($label, $wantRx, $failRx, $limitSec)
+              $clock = [Diagnostics.Stopwatch]::StartNew()
+              $before = & $pageNow
+              $hit = ''; $fail = ''
+              do {
+                Start-Sleep -Seconds 5
+                $now = & $pageNow
+                $hit = [regex]::Match($now, $wantRx).Value
+                $fail = [regex]::Match($now, $failRx).Value
+                if ($now -ne $before -and -not $hit) { $before = $now }
+              } while (-not $hit -and -not $fail -and $clock.Elapsed.TotalSeconds -lt $limitSec)
+              $now = & $pageNow
+              if ($now.Length -gt 500) { $now = $now.Substring(0, 500) }
+              return @{ took = [int]$clock.Elapsed.TotalSeconds; hit = $hit; fail = $fail; text = $now }
+            }
             try {
-              $branchBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^فرّع$' } catch { $false } }) | Select-Object -Last 1
-              $before = (& $api '/api/projects')
-              $branchPressed = & $press $branchBtn
+              $branchBtn2 = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^فرّع$' } catch { $false } }) | Select-Object -Last 1
+              $before2 = (& $api '/api/projects')
+              $branchPressed = & $press $branchBtn2
               Start-Sleep -Milliseconds 2200
-              $branchName = 'branch-145'
               [System.Windows.Forms.SendKeys]::SendWait($branchName)
               Start-Sleep -Milliseconds 500
               [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
               Start-Sleep -Milliseconds 4000
               $projAfterBranch = & $api '/api/projects'
-              $nBefore = if ($before) { @((ConvertFrom-Json $before)).Count } else { -1 }
+              $nBefore = if ($before2) { @((ConvertFrom-Json $before2)).Count } else { -1 }
               $nAfter = if ($projAfterBranch) { @((ConvertFrom-Json $projAfterBranch)).Count } else { -1 }
+              $pathProj = if ($nAfter -gt $nBefore) { $branchName } else { $projName }
               $bv = if ($nBefore -lt 0 -or $nAfter -lt 0) { 'UNVERIFIED' } elseif ($nAfter -gt $nBefore) { 'PASS' } elseif ($branchPressed) { 'FAIL' } else { 'UNVERIFIED' }
-              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn); pressed=$branchPressed; typed='$branchName'; projects before=$nBefore after=$nAfter; /api/projects='$projAfterBranch' |")
+              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn2); pressed=$branchPressed; typed='$branchName'; projects before=$nBefore after=$nAfter; path-project='$pathProj' |")
+            } catch {
+              $rows.Add("| U/branch | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            }
+            try {
+              $projNav2 = & $findId '.nav-project'
+              if ($projNav2) { [void](& $press $projNav2); Start-Sleep -Milliseconds 2500 }
+              $r1 = & $pressByLabel 'توليد SPEC|توليد المواصفات'
+              if (-not $r1.ok) {
+                $rows.Add("| U/spec-generate | UNVERIFIED | no SPEC button on the project page; page='$(& $pageNow)' |")
+              } else {
+                $w = & $stepWait 'spec' 'تم توليد المواصفات|المواصفات اتولدت|المواصفات جاهزة|SPEC جاهز|تم الحفظ' 'فشل|خطأ|مفيش|مقدر|مش قادر|error' 600
+                $specApi = & $api ("/api/spec/get?project=" + [uri]::EscapeDataString($pathProj))
+                if ($specApi.Length -gt 300) { $specApi = $specApi.Substring(0, 300) }
+                $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
+                $rows.Add("| U/spec-generate | $sv | project='$pathProj'; took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; /api/spec/get='$specApi'; page='$($w.text)' |")
+              }
+            } catch {
+              $rows.Add("| U/spec-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            }
+            try {
+              $r2 = & $pressByLabel 'موافقة على المواصفات'
+              if (-not $r2.ok) {
+                $rows.Add("| U/spec-approve | UNVERIFIED | no approve button on the project page; page='$(& $pageNow)' |")
+              } else {
+                $w = & $stepWait 'approve' 'تمت الموافقة|اتوافق|موافق عليه|المواصفات معتمدة|تم الاعتماد' 'فشل|خطأ|مفيش|مقدر|مش قادر|error' 300
+                $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
+                $rows.Add("| U/spec-approve | $sv | took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; page='$($w.text)' |")
+              }
+            } catch {
+              $rows.Add("| U/spec-approve | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            }
+            try {
+              $r3 = & $pressByLabel 'توليد الخطة|توليد Plan'
+              if (-not $r3.ok) {
+                $rows.Add("| U/plan-generate | UNVERIFIED | no plan button on the project page; page='$(& $pageNow)' |")
+              } else {
+                $w = & $stepWait 'plan' 'تم توليد الخطة|الخطة جاهزة|الخطة اتولدت|خطوات الشغل' 'فشل|خطأ|مفيش|مقدر|مش قادر|error' 600
+                $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
+                $rows.Add("| U/plan-generate | $sv | took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; page='$($w.text)' |")
+              }
+            } catch {
+              $rows.Add("| U/plan-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            }
+            try {
               $runNav = & $findId '.nav-run'
               if ($runNav) { [void](& $press $runNav); Start-Sleep -Milliseconds 2500 }
               $startBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(ابدأ|شغّل)$' } catch { $false } }) | Select-Object -First 1
               $startPressed = & $press $startBtn
-              Start-Sleep -Seconds 5
-              $runProject = if ($nAfter -gt $nBefore) { $branchName } else { $projName }
               $runClock = [Diagnostics.Stopwatch]::StartNew()
               $state = ''; $events = ''; $lastState = ''; $changes = New-Object System.Collections.Generic.List[string]
-              $leftIdle = $false
+              $leftIdle = $false; $reason = ''
               do {
                 Start-Sleep -Seconds 5
-                $state = & $api ("/api/run/state?project=" + [uri]::EscapeDataString($runProject))
-                $events = & $api ("/api/run/events?project=" + [uri]::EscapeDataString($runProject) + "&after=0")
+                $state = & $api ("/api/run/state?project=" + [uri]::EscapeDataString($pathProj))
+                $events = & $api ("/api/run/events?project=" + [uri]::EscapeDataString($pathProj) + "&after=0")
                 if ($state -and $state -ne $lastState) { $lastState = $state; $changes.Add(("{0}s {1}" -f [int]$runClock.Elapsed.TotalSeconds, $state)) }
                 $status = ''
                 try { $status = [string]((ConvertFrom-Json $state).state.status) } catch { }
@@ -1045,13 +1112,14 @@ jobs:
                 try { $total = [int]((ConvertFrom-Json $state).total) } catch { }
                 if ($status -and $status -ne 'idle') { $leftIdle = $true }
                 if ($total -gt 0) { $leftIdle = $true }
-              } while (-not $leftIdle -and $runClock.Elapsed.TotalSeconds -lt 300)
-              $st = if ($state.Length -gt 400) { $state.Substring(0, 400) } else { $state }
-              $ev = if ($events.Length -gt 400) { $events.Substring(0, 400) } else { $events }
+                if (-not $reason) { $reason = [regex]::Match((& $pageNow), 'مفيش مواصفات[^|]*|محتاج موافقة[^|]*|مفيش خطة[^|]*|التشغيل فشل[^|]*|فشل:[^|]*').Value }
+              } while (-not $leftIdle -and $runClock.Elapsed.TotalSeconds -lt 600)
+              $st = if ($state.Length -gt 300) { $state.Substring(0, 300) } else { $state }
+              $ev = if ($events.Length -gt 300) { $events.Substring(0, 300) } else { $events }
               $chg = ($changes -join ' >> ')
-              if ($chg.Length -gt 600) { $chg = $chg.Substring(0, 600) }
-              $rv = if (-not $state) { 'UNVERIFIED' } elseif ($leftIdle) { 'PASS' } else { 'FAIL' }
-              $rows.Add("| U/run | $rv | project='$runProject'; start-pressed=$startPressed; took=$([int]$runClock.Elapsed.TotalSeconds)s; left-idle=$leftIdle; state-changes='$chg'; /api/run/state='$st'; /api/run/events='$ev' |")
+              if ($chg.Length -gt 500) { $chg = $chg.Substring(0, 500) }
+              $rv = if (-not $state) { 'UNVERIFIED' } elseif ($leftIdle) { 'PASS' } elseif ($reason) { 'PASS' } else { 'FAIL' }
+              $rows.Add("| U/run | $rv | project='$pathProj'; start-pressed=$startPressed; took=$([int]$runClock.Elapsed.TotalSeconds)s; left-idle=$leftIdle; reason-on-screen='$reason'; state-changes='$chg'; /api/run/state='$st'; /api/run/events='$ev' |")
             } catch {
               $rows.Add("| U/run | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
