@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -77,5 +79,30 @@ func TestZ165ChatStreamNamesTheFreeProviderWait(t *testing.T) {
 	// announced before the answer, not after it
 	if d := strings.Index(out, "event: done"); d >= 0 && d < i {
 		t.Fatalf("the wait arrived after the reply: %q", out)
+	}
+}
+
+// 166: the owner waited 91 s before the model was called on a machine whose call log showed
+// nothing before it. The chat path now times its own steps and records them, so the next run
+// names the step instead of leaving it to guesswork.
+func TestZ166ChatPathRecordsItsOwnStepTimings(t *testing.T) {
+	g := testGW(t)
+	g.P.Root = t.TempDir()
+	mux := http.NewServeMux()
+	g.registerChatStream(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chat/stream",
+		strings.NewReader(`{"Project":"p166","Text":"سلام"}`)))
+	body, err := os.ReadFile(filepath.Join(g.P.Logs(), "update.log"))
+	if err != nil {
+		t.Fatalf("the run log must exist: %v", err)
+	}
+	if !strings.Contains(string(body), "chat prep:") {
+		t.Fatalf("the chat path must record where its time goes: %s", body)
+	}
+	for _, want := range []string{"db=", "history=", "context=", "poll_inflight=", "total="} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("the timing line must carry %q: %s", want, body)
+		}
 	}
 }

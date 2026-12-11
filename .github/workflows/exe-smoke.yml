@@ -853,6 +853,18 @@ jobs:
             try { return (Invoke-WebRequest -Uri ("http://127.0.0.1:$port" + $path) -UseBasicParsing -TimeoutSec 15).Content } catch { return '' }
           }
           $rows = New-Object System.Collections.Generic.List[string]
+          $prepTail = {
+            $found = @()
+            foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
+              if ($root -and (Test-Path $root)) { $found += @(Get-ChildItem -Path $root -Recurse -Filter 'update.log' -File -ErrorAction SilentlyContinue) }
+            }
+            $found = @($found | Sort-Object LastWriteTime -Descending)
+            if ($found.Count -eq 0) { return @{ file = ''; line = '' } }
+            $l = @(Get-Content $found[0].FullName -Tail 60 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'chat prep:' } | Select-Object -Last 1)
+            $one = ($l -join '')
+            if ($one.Length -gt 400) { $one = $one.Substring(0, 400) }
+            return @{ file = $found[0].FullName; line = $one }
+          }
           $gatewayTail = {
             $found = @()
             foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
@@ -1002,6 +1014,8 @@ jobs:
                 $nl = ($newLines -join ' ;; ')
                 if ($nl.Length -gt 500) { $nl = $nl.Substring(0, 500) }
                 $rows.Add("| U/calls/try-$try | PASS | send-at=$($sendAt.ToString('HH:mm:ss'))Z; jsonl-lines before=$linesBefore after=$linesAfter calls=$($linesAfter - $linesBefore); new-lines='$nl'; last-line='$lastCall'; waited-on-screen=$([int]$clock.Elapsed.TotalSeconds)s |")
+                $pp = & $prepTail
+                $rows.Add("| U/prep/try-$try | $(if ($pp.line) {'PASS'} else {'UNVERIFIED'}) | seen-after=$([int]$clock.Elapsed.TotalSeconds)s; file='$($pp.file)'; line='$($pp.line)' |")
                 $hasCode = $answer -match 'def |print\(|```'
                 if ($answer) {
                   $anyAnswer = $true

@@ -134,8 +134,15 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 				f.Flush()
 			}
 		}))
+		// 166: on the owner's Windows run the first message waited 91 s before the model
+		// was called at all, with nothing in the call log. Each step between the button and
+		// the provider is timed here, so the next run says which one it was instead of
+		// leaving it to guesswork.
+		t0 := time.Now()
 		g.addChat(in.Project, "user", in.Text)
+		t1 := time.Now()
 		msgs := append([]Msg{{"system", interviewerSystem}}, g.chatHistory(in.Project, 30)...)
+		t2 := time.Now()
 		if len(msgs) > 1 {
 			msgs[len(msgs)-1].Content = in.Text
 		}
@@ -162,6 +169,10 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 		if mt := g.stepMaxTokens(); mt > 0 {
 			body["max_tokens"] = mt
 		}
+		t3 := time.Now()
+		g.updateLog(fmt.Sprintf("chat prep: db=%dms history=%dms context=%dms poll_inflight=%d total=%dms",
+			t1.Sub(t0).Milliseconds(), t2.Sub(t1).Milliseconds(), t3.Sub(t2).Milliseconds(),
+			pollInFlightNow(), time.Since(t0).Milliseconds()))
 		b, _ := json.Marshal(body)
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()

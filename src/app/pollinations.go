@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -65,6 +66,13 @@ type pollState struct {
 }
 
 func isPollinationsProvider(p Provider) bool { return p.ID == pollProviderID }
+
+// pollInFlight counts the requests holding the free provider's single slot right now.
+// 166: the owner waited 91 s before the model was even called on a machine where the log
+// showed no earlier request, so the answer to "who holds the slot" has to be readable.
+var pollInFlight int64
+
+func pollInFlightNow() int64 { return atomic.LoadInt64(&pollInFlight) }
 
 func pollAnon() Account {
 	return Account{ID: pollAnonAccount, Provider: pollProviderID, Label: "بدون حساب (مجهول)", Enabled: true}
@@ -165,7 +173,9 @@ func (g *Gateway) pollAcquire(ctx context.Context) (rel func(), waited time.Dura
 	case <-time.After(maxWait):
 		return nil, 0, errPollBusy
 	}
+	atomic.AddInt64(&pollInFlight, 1)
 	release := func() {
+		atomic.AddInt64(&pollInFlight, -1)
 		ps.mu.Lock()
 		ps.lastStart = g.now() // the 45 s gap counts from the end of a call, not its start
 		writeJSON(g.pollFile(), pollSaved{Day: ps.day, Used: ps.used, LastStart: ps.lastStart.UnixNano()})
