@@ -59,6 +59,24 @@ try {
   $preferred = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
   $listener.Stop()
   $clock = [Diagnostics.Stopwatch]::StartNew()
+  # نوافذ الكونسول اللي موجودة قبل ما البرنامج يبدأ (بتاعة الرانر نفسه) مش بتتحسب:
+  # بناخد خط أساس، والصف بيعدّ اللي ظهر بعد كده بس.
+  $cwBase = @([ProofWindow]::ConsoleWindows([IntPtr]::Zero))
+  $cwBaseBy = @{}
+  foreach ($e0 in $cwBase) { $cwBaseBy[$e0] = 1 + [int]$cwBaseBy[$e0] }
+  # نافذة جديدة = عددها بقى أكتر من عددها في خط الأساس (مش مجرد اسم مش متكرر، لأن
+  # نافذة تانية بنفس الكلاس/العملية لازم تتحسب).
+  $newConsoles = {
+    param($list)
+    $seen = @{}
+    $new = @()
+    foreach ($e1 in $list) {
+      $seen[$e1] = 1 + [int]$seen[$e1]
+      if ($seen[$e1] -gt [int]$cwBaseBy[$e1]) { $new += $e1 }
+    }
+    return $new
+  }
+  Write-Host ("console windows before the app started: {0} {1}" -f $cwBase.Count, ($cwBase -join '; '))
   $p = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--port', "$preferred")
   do {
     Start-Sleep -Milliseconds 300
@@ -85,7 +103,7 @@ try {
   # كل عناصر الشجرة مرة واحدة. التنقل بالـid اللاتيني اللي البرنامج نفسه بيحطه لكل
   # صف في القايمة (nav-<slug>) أوثق من النص العربي، ولما نفشل بنكتب الشجرة كلها
   # في uia-dump-<label>.txt بدل ما نرمي استثناء من غير ما نعرف إيه اللي ظاهر.
-  $allEls = { @($root.FindAll($scope, $cond)) }
+  $allEls = { try { @($root.FindAll($scope, $cond)) } catch { @() } }
   $dumpUia = {
     param([string]$label)
     $lines = @()
@@ -204,7 +222,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w')) {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -213,7 +231,7 @@ try {
     $rows.Add("| B/sidebar-version | $versionCheck | ZIP=$ExpectedVersion; API=$apiVersion; sidebar='$sidebarVersion'; expected='زينوكس — المحرك $ExpectedVersion' |")
     if ($versionCheck -ne 'PASS') { throw "Sidebar/API version did not match $ExpectedVersion" }
     # W: مفيش نافذة كونسول تطلع للمستخدم أثناء البداية
-    $cwStart = @([ProofWindow]::ConsoleWindows($h))
+    $cwStart = @(& $newConsoles @([ProofWindow]::ConsoleWindows($h)))
     $rows.Add("| W/console-windows/startup | $(if ($cwStart.Count -eq 0) {'PASS'} else {'FAIL'}) | visible console windows during startup=$($cwStart.Count) $($cwStart -join '; ') |")
     $find = { param($rx) @($root.FindAll($scope, $cond) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match $rx }) }
     # كليك بالباترن بس: الكليك بالإحداثيات داس قبل كده على زرار اختبار الاتصال في الإعدادات
@@ -378,7 +396,7 @@ try {
     Start-Sleep -Milliseconds 900
     Snapshot 'chat-failed-request'
     # W: ولا نافذة كونسول بعد ما اتعمل طلب حقيقي (فحص الاتصال بيشغّل ping)
-    $cwAfter = @([ProofWindow]::ConsoleWindows($h))
+    $cwAfter = @(& $newConsoles @([ProofWindow]::ConsoleWindows($h)))
     $rows.Add("| W/console-windows/after-request | $(if ($cwAfter.Count -eq 0) {'PASS'} else {'FAIL'}) | visible console windows after a real request=$($cwAfter.Count) $($cwAfter -join '; ') |")
     $verdict = if ($errText) { 'PASS' } else { 'UNMEASURED' }
     $rows.Add("| C/chat-failed-request | $verdict | sent a message with no account; nodes naming the failure: '$($errText -replace '\s+', ' ')' |")
@@ -396,6 +414,8 @@ try {
     $rl = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $rl.Start(); $rport = ([Net.IPEndPoint]$rl.LocalEndpoint).Port; $rl.Stop()
     $ro = Join-Path $env:RUNNER_TEMP 'render.out'; $re = Join-Path $env:RUNNER_TEMP 'render.err'
+    $env:COMPANYAPP_HOME = Join-Path $env:RUNNER_TEMP 'uia-render-home'
+    $null = New-Item -ItemType Directory -Force $env:COMPANYAPP_HOME
     $rp = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--pages', 'home,models', '--shot-dir', $rdir, '--size', '900x620', '--port', "$rport") -RedirectStandardOutput $ro -RedirectStandardError $re
     $null = $rp.WaitForExit(240000)
     if (-not $rp.HasExited) { & taskkill.exe /T /F /PID $rp.Id | Out-Null }
@@ -428,7 +448,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w')) { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
