@@ -24,6 +24,32 @@ try {
       [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
       [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, int e);
       [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+      public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+      [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
+      [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+      [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder sb, int max);
+      [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+      // أي نافذة كونسول ظاهرة مش نافذة البرنامج نفسه: ping/cmd/powershell/conhost.
+      // المستخدم مش المفروض يشوف نافذة سودة تطلع لوحدها أثناء البداية ولا أثناء أي فحص.
+      public static string[] ConsoleWindows(IntPtr appHwnd) {
+          var list = new System.Collections.Generic.List<string>();
+          EnumWindows((h, l) => {
+              if (h == appHwnd || !IsWindowVisible(h)) { return true; }
+              var sb = new System.Text.StringBuilder(256);
+              GetClassName(h, sb, 256);
+              var cls = sb.ToString();
+              if (cls.IndexOf("ConsoleWindowClass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                  cls.IndexOf("CASCADIA_HOSTING_WINDOW_CLASS", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                  cls.IndexOf("PseudoConsoleWindow", StringComparison.OrdinalIgnoreCase) >= 0) {
+                  uint pid; GetWindowThreadProcessId(h, out pid);
+                  string pn = "";
+                  try { pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+                  list.Add(cls + "/" + pn);
+              }
+              return true;
+          }, IntPtr.Zero);
+          return list.ToArray();
+      }
   }
 "@
   $http = [System.Net.Http.HttpClient]::new()
@@ -177,7 +203,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u')) {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -185,6 +211,9 @@ try {
     $versionCheck = if ($didReady -and $apiVersion -ceq $ExpectedVersion -and $sidebarOk) { 'PASS' } else { 'FAIL' }
     $rows.Add("| B/sidebar-version | $versionCheck | ZIP=$ExpectedVersion; API=$apiVersion; sidebar='$sidebarVersion'; expected='زينوكس — المحرك $ExpectedVersion' |")
     if ($versionCheck -ne 'PASS') { throw "Sidebar/API version did not match $ExpectedVersion" }
+    # W: مفيش نافذة كونسول تطلع للمستخدم أثناء البداية
+    $cwStart = @([ProofWindow]::ConsoleWindows($h))
+    $rows.Add("| W/console-windows/startup | $(if ($cwStart.Count -eq 0) {'PASS'} else {'FAIL'}) | visible console windows during startup=$($cwStart.Count) $($cwStart -join '; ') |")
     $find = { param($rx) @($root.FindAll($scope, $cond) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match $rx }) }
     # كليك بالباترن بس: الكليك بالإحداثيات داس قبل كده على زرار اختبار الاتصال في الإعدادات
     # وفتح كونسول فوق البرنامج، فالصورة طلعت مش صالحة.
@@ -347,6 +376,9 @@ try {
     [void][ProofWindow]::SetForegroundWindow($h)
     Start-Sleep -Milliseconds 900
     Snapshot 'chat-failed-request'
+    # W: ولا نافذة كونسول بعد ما اتعمل طلب حقيقي (فحص الاتصال بيشغّل ping)
+    $cwAfter = @([ProofWindow]::ConsoleWindows($h))
+    $rows.Add("| W/console-windows/after-request | $(if ($cwAfter.Count -eq 0) {'PASS'} else {'FAIL'}) | visible console windows after a real request=$($cwAfter.Count) $($cwAfter -join '; ') |")
     $verdict = if ($errText) { 'PASS' } else { 'UNMEASURED' }
     $rows.Add("| C/chat-failed-request | $verdict | sent a message with no account; nodes naming the failure: '$($errText -replace '\s+', ' ')' |")
   } catch {
@@ -392,7 +424,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u')) { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
