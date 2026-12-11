@@ -116,6 +116,7 @@ try {
     Write-Host ("STARTUP {0} t={1}ms client={2}x{3} apiPort={4} version={5}" -f $label, $clock.ElapsedMilliseconds, $cw, $ch, $apiPort, $apiVersion)
   }
   $sidebarVersion = ''
+  $cwStart = @(); $cwAfter = @()
   $apiPort = 0; $apiVersion = ''; $apiAt = 0; $uiAt = 0
   $did2 = $false; $did10 = $false; $didReady = $false; $didReadyPlus3 = $false
   $lo = $preferred; $hi = [Math]::Min(65535, $preferred + 9)
@@ -417,6 +418,9 @@ try {
   } catch {
     $rows.Add("| R/pages | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
   }
+  # W: الصف بيوقف التشغيل فعلًا. نافذة كونسول ظاهرة للمستخدم = فشل، مش سطر في تقرير.
+  $cwAll = @($cwStart) + @($cwAfter)
+  if ($cwAll.Count -gt 0) { throw "a console window is visible to the user: $($cwAll -join '; ')" }
 } catch {
   foreach ($id in @('V/home-UIA', 'D17-UIA')) {
     if (-not ($rows | Where-Object { $_.StartsWith("| $id |") })) {
