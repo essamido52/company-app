@@ -10505,6 +10505,10 @@ class MainWindow(QMainWindow):
                                               "Accept": "text/event-stream"})
         reply = ""
         got_any = False
+        # 168: الطلب بيتسجل بوقته هنا (عميل)، والمحرك بيسجل وصوله في update.log.
+        # الفجوة بين نهاية رد وبداية الطلب اللي بعده كانت 92 ثانية ومحدش عارف فين،
+        # والسطرين دول بيقولوا: الفجوة عند العميل ولا عند المحرك.
+        logline("chat send at " + time.strftime("%H:%M:%S") + "." + ("%03d" % (int(time.time() * 1000) % 1000)))
         try:
             _left = 90.0
             if deadline is not None:
@@ -10967,8 +10971,15 @@ class MainWindow(QMainWindow):
         self._refresh_busy = True
         proj = self.current_project
         if sync:
-            self._apply_refresh(self._fetch(proj))
+            _t0 = time.monotonic()
+            _data = self._fetch(proj)
+            _t1 = time.monotonic()
+            self._apply_refresh(_data)
+            _t2 = time.monotonic()
             _fit_sections(self)
+            _t3 = time.monotonic()
+            logline("refresh: fetch=%dms apply=%dms fit=%dms" %
+                    ((_t1 - _t0) * 1000, (_t2 - _t1) * 1000, (_t3 - _t2) * 1000))
             self._refresh_busy = False
         else:
             def work():
@@ -11013,11 +11024,15 @@ class MainWindow(QMainWindow):
 
     def _on_refresh_data(self, data):
         """الرندر وبعده ضبط ارتفاعات الأقسام."""
+        # 168: نفس قياس المسار المتزامن، لأن ده المسار اللي البرنامج بيشتغل بيه فعلاً
+        _t0 = time.monotonic()
         self._apply_refresh(data)
+        _t1 = time.monotonic()
         try:
             QTimer.singleShot(0, lambda: _fit_sections(self))
         except Exception:
             pass
+        logline("refresh(ui): apply=%dms" % ((_t1 - _t0) * 1000))
 
     def _apply_refresh(self, data):
         try:
