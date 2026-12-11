@@ -34,7 +34,7 @@ jobs:
       # 145 is published: this job tests the release asset itself, not an artifact
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
       # 146 is not published yet: test the artifact of the run that built it (same bytes a release would carry)
-      SMOKE_RUN_ID: '48852312582'
+      SMOKE_RUN_ID: '48862381531'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
