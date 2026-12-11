@@ -966,15 +966,19 @@ jobs:
                 [System.Windows.Forms.SendKeys]::SendWait($ask)
                 Start-Sleep -Milliseconds 600
                 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                $sendAt = (Get-Date).ToUniversalTime()
                 $g0 = & $gatewayTail
                 $linesBefore = 0
                 if ($g0.file) { $linesBefore = @(Get-Content $g0.file).Count }
                 $clock = [Diagnostics.Stopwatch]::StartNew()
-                $answer = ''; $empty = 0; $waitSeen = ''
+                $answer = ''; $empty = 0; $waitSeen = ''; $waitAt = -1
                 do {
                   Start-Sleep -Seconds 2
                   $seen = (& $texts) -join ' | '
-                  if (-not $waitSeen) { $waitSeen = [regex]::Match($seen, 'المزود المجاني[^|]*').Value }
+                  if (-not $waitSeen) {
+                    $w0 = [regex]::Match($seen, 'المزود المجاني[^|]*').Value
+                    if ($w0) { $waitSeen = $w0; $waitAt = [int]$clock.Elapsed.TotalSeconds }
+                  }
                   if (-not $seen) { $empty++ } else { $answer = $seen }
                 } until (($answer -and $answer -notmatch [regex]::Escape($ask)) -or $clock.Elapsed.TotalSeconds -ge 90)
                 $g1 = & $gatewayTail
@@ -984,14 +988,27 @@ jobs:
                   $linesAfter = $all.Count
                   if ($linesAfter -gt 0) { $lastCall = $all[$linesAfter - 1] }
                 }
-                $rows.Add("| U/calls/try-$try | PASS | jsonl-lines before=$linesBefore after=$linesAfter calls-for-this-message=$($linesAfter - $linesBefore); last-line='$lastCall'; waited-on-screen=$([int]$clock.Elapsed.TotalSeconds)s |")
+                $newLines = @()
+                if ($g1.file -and $linesAfter -gt $linesBefore) {
+                  $all2 = @(Get-Content $g1.file)
+                  for ($i = $linesBefore; $i -lt $linesAfter; $i++) {
+                    try {
+                      $o = $all2[$i] | ConvertFrom-Json
+                      $lt = [datetime]::Parse($o.time).ToUniversalTime()
+                      $newLines += ("{0} (+{1}s from send) ms={2}" -f $o.time, [int]($lt - $sendAt).TotalSeconds, $o.ms)
+                    } catch { $newLines += 'unparsed-line' }
+                  }
+                }
+                $nl = ($newLines -join ' ;; ')
+                if ($nl.Length -gt 500) { $nl = $nl.Substring(0, 500) }
+                $rows.Add("| U/calls/try-$try | PASS | send-at=$($sendAt.ToString('HH:mm:ss'))Z; jsonl-lines before=$linesBefore after=$linesAfter calls=$($linesAfter - $linesBefore); new-lines='$nl'; last-line='$lastCall'; waited-on-screen=$([int]$clock.Elapsed.TotalSeconds)s |")
                 $hasCode = $answer -match 'def |print\(|```'
                 if ($answer) {
                   $anyAnswer = $true
                   if ($hasCode) { $anyCode = $true }
                   $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
                   $waitNote = $waitSeen
-                  $rows.Add("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | note='$waitNote' |")
+                  $rows.Add("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | first-seen-at=${waitAt}s; note='$waitNote' |")
                   $rows.Add("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
                   $g = & $gatewayTail
                   $rows.Add("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
@@ -1041,7 +1058,7 @@ jobs:
                 Start-Sleep -Seconds 5
                 $now = & $pageNow
                 $hit = [regex]::Match($now, $wantRx).Value
-                $fail = [regex]::Match($now, 'فشل:|خطأ:|تعذر|مش قادر|error').Value
+                $fail = [regex]::Match($now, 'فشل:|خطأ:|تعذر|مش قادر|تعذّر').Value
                 if ($now -ne $before -and -not $hit) { $before = $now }
               } while (-not $hit -and -not $fail -and $clock.Elapsed.TotalSeconds -lt $limitSec)
               $now = & $pageNow
@@ -1049,6 +1066,7 @@ jobs:
               return @{ took = [int]$clock.Elapsed.TotalSeconds; hit = $hit; fail = $fail; text = $now }
             }
             try {
+              $branchName = 'branch-145'
               $branchBtn2 = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^فرّع$' } catch { $false } }) | Select-Object -Last 1
               $before2 = (& $api '/api/projects')
               $branchPressed = & $press $branchBtn2

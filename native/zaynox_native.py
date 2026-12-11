@@ -8479,6 +8479,8 @@ class MainWindow(QMainWindow):
     # بتتجمد طول ما الموديل شغال (لحد 300 ثانية) وأي كليك ما بيعملش حاجة.
     sendDone = Signal(object)
     chatDelta = Signal(str)
+    # 166: انتظار المزود المجاني بيتبعت من خيط القراءة، فلازم يعدي بإشارة لخيط الواجهة
+    chatWait = Signal(object)
     planDone = Signal(object)
     # فشل أي نداء بيترجع لخيط الواجهة بالإشارة دي، مش يتنفذ على خيط العامل.
     apiError = Signal(str)
@@ -8610,6 +8612,7 @@ class MainWindow(QMainWindow):
         global API_ERROR_HANDLER
         self.apiError.connect(self.on_api_error)
         self.chatDelta.connect(self._on_chat_delta)
+        self.chatWait.connect(self._on_chat_wait)
         API_ERROR_HANDLER = self.apiError.emit
         # أزرار الديالوج الافتراضية عربي (OK/Cancel) في كل ديالوج، من مكان واحد
         self._arDialogs = ArabicDialogs(self)
@@ -10480,9 +10483,12 @@ class MainWindow(QMainWindow):
                     return
                 el = time.monotonic() - getattr(self, "_send_t0", time.monotonic())
                 if el >= 20 and getattr(self, "_sending", False):
-                    self.chat.show_error(
-                        "الرد واخد وقت أطول من المتوقع. بنستنى لحد ٩٠ ثانية وبعدها بنوقف.",
-                        "info")
+                    # 166: لو فيه سبب معروف للانتظار (فاصل المزود المجاني) مانمسحهوش
+                    # بسطر عام — السبب أهم من التقدير.
+                    if not getattr(self, "_waitNote", None):
+                        self.chat.show_error(
+                            "الرد واخد وقت أطول من المتوقع. بنستنى لحد ٩٠ ثانية وبعدها بنوقف.",
+                            "info")
                     return
                 QTimer.singleShot(5000, check)
             except Exception:
@@ -10529,8 +10535,9 @@ class MainWindow(QMainWindow):
                         wd = obj.get("wait") if isinstance(obj.get("wait"), dict) else {}
                         note = str(wd.get("note") or "").strip()
                         if note:
-                            # مش خطأ ومش نجاح: سطر عادي بيقول إيه اللي بيستنى
-                            self.chat.show_note(note)
+                            # مش خطأ ومش نجاح: سطر عادي بيقول إيه اللي بيستنى.
+                            # بالإشارة لأننا على خيط القراءة مش خيط الواجهة.
+                            self.chatWait.emit((note, int(wd.get("sec") or 0)))
                         continue
                     if obj.get("choices"):
                         piece = ((obj["choices"][0].get("delta") or {}).get("content") or "")
@@ -10570,10 +10577,58 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    # 166: سطر الانتظار بيفضل حي طول ما بنستنى، وبيرجع يقول كام ثانية فاضلة.
+    # قبل كده كان بيظهر مرة واحدة وبعد 20 ثانية سطر «واخد وقت أطول» بيمسحه،
+    # فالمستخدم اللي بيبص على الشاشة بعد شوية مايشوفش السبب.
+    def _on_chat_wait(self, payload):
+        try:
+            note, sec = payload if isinstance(payload, tuple) else (str(payload or ""), 0)
+        except Exception:
+            note, sec = (str(payload or ""), 0)
+        note = str(note or "").strip()
+        if not note:
+            return
+        try:
+            self._waitNote = (note, time.monotonic() + max(0, int(sec or 0)), int(sec or 0))
+            self.chat.show_note(note)
+            if getattr(self, "_waitTimer", None) is None:
+                self._waitTimer = QTimer(self)
+                self._waitTimer.timeout.connect(self._tick_chat_wait)
+            self._waitTimer.start(1000)
+        except Exception:
+            pass
+
+    def _tick_chat_wait(self):
+        wn = getattr(self, "_waitNote", None)
+        if not wn:
+            if getattr(self, "_waitTimer", None) is not None:
+                self._waitTimer.stop()
+            return
+        note, deadline, sec0 = wn
+        try:
+            if not sec0:
+                return  # طابور: الرسالة نفسها كفاية
+            left = int(round(deadline - time.monotonic()))
+            if left > 1:
+                self.chat.show_note("المزود المجاني بيسمح بطلب كل ٤٦ ثانية. فاضل " + str(left) + " ثانية وبنبعت.")
+            else:
+                self.chat.show_note("المزود المجاني: بنبعت الطلب دلوقتي.")
+        except Exception:
+            pass
+
+    def _clear_chat_wait(self):
+        self._waitNote = None
+        if getattr(self, "_waitTimer", None) is not None:
+            try:
+                self._waitTimer.stop()
+            except Exception:
+                pass
+
     def _on_send_done(self, payload):
         """بيتنفذ على خيط الواجهة بعد ما الرد يوصل."""
         r, err = payload if isinstance(payload, tuple) else (payload, None)
         self._sending = False
+        self._clear_chat_wait()
         self.chat.clear_pending()
         self.chat.stream_end()
         if r is None:

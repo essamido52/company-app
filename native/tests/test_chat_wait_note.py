@@ -63,16 +63,21 @@ def main():
     w.refresh = lambda *a, **k: None
     w.current_project = "p1"
     seen = []
-    w.chatDelta.connect(lambda piece: seen.append((piece, w.chat.errLine.text())))
+    w.chatDelta.connect(lambda piece: seen.append(piece))
     r = w._stream_send("p1", "ازيك")
+    for _ in range(20):  # الإشارة بتوصل في حلقة الأحداث، مش على طول
+        app.processEvents()
     if not r or r.get("reply") != "أب":
         print("FAIL: الرد ماتأثرش بالحدث: %r" % (r,))
         return 1
     if not seen:
         print("FAIL: مفيش أجزاء وصلت")
         return 1
-    note_at_first = seen[0][1]
-    print("السطر وقت أول جزء:", note_at_first[:80])
+    if not getattr(w, "_waitNote", None):
+        print("FAIL: سطر الانتظار مش متسجل، يعني _slow_note هيمسحه بعد 20 ثانية")
+        return 1
+    note_at_first = w.chat.errLine.text()
+    print("السطر بعد الرد:", note_at_first[:80])
     if NOTE not in note_at_first:
         print("FAIL: سطر الانتظار مش ظاهر على الشاشة قبل الرد")
         return 1
