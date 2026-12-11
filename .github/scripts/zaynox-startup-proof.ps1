@@ -23,6 +23,7 @@ try {
       [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int mode);
       [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
       [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, int e);
+      [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   }
 "@
   $http = [System.Net.Http.HttpClient]::new()
@@ -176,7 +177,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t')) {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -197,6 +198,19 @@ try {
         if ($pat -eq [Windows.Automation.SelectionItemPattern]::Pattern) { $el.GetCurrentPattern($pat).Select(); return $true }
         if ($pat -eq [Windows.Automation.InvokePattern]::Pattern) { $el.GetCurrentPattern($pat).Invoke(); return $true }
       }
+      # مفيش باترن على العنصر: ندوس في نصّه هو بالظبط (ده الصف اللي المستخدم بيدوس عليه)،
+      # مش في أي مكان تاني في الشاشة.
+      try {
+        $r0 = $el.Current.BoundingRectangle
+        if ($r0.Width -gt 0 -and $r0.Height -gt 0) {
+          $cx = [int]($r0.Left + $r0.Width / 2); $cy = [int]($r0.Top + $r0.Height / 2)
+          [void][ProofWindow]::SetCursorPos($cx, $cy)
+          Start-Sleep -Milliseconds 120
+          [ProofWindow]::mouse_event(0x0002, 0, 0, 0, 0)
+          [ProofWindow]::mouse_event(0x0004, 0, 0, 0, 0)
+          return $true
+        }
+      } catch { }
       return $false
     }
     [void][ProofWindow]::SetForegroundWindow($h)
@@ -327,6 +341,11 @@ try {
       $errText = (@($vis | Where-Object { $_ -match 'مفتاح|حساب|فشل|خطأ|مزود' }) -join ' / ')
     } until ($errText -or $sent.Elapsed.TotalSeconds -ge 40)
     Start-Sleep -Seconds 1
+    # نافذة الكونسول بتاعة أي فحص بيشغّله البرنامج (زي ping) بتقعد فوق وتفسد الصورة،
+    # فبنرفع نافذة البرنامج تاني قبل التصوير.
+    [void][ProofWindow]::ShowWindow($h, 9)
+    [void][ProofWindow]::SetForegroundWindow($h)
+    Start-Sleep -Milliseconds 900
     Snapshot 'chat-failed-request'
     $verdict = if ($errText) { 'PASS' } else { 'UNMEASURED' }
     $rows.Add("| C/chat-failed-request | $verdict | sent a message with no account; nodes naming the failure: '$($errText -replace '\s+', ' ')' |")
@@ -358,6 +377,11 @@ try {
       }
       $rows.Add("| R/$nm2 | $(if ($ok2) {'PASS'} else {'FAIL'}) | render-$nm2.png $sz2 $bytes2 bytes |")
     }
+    if (-not (Test-Path (Join-Path $shots 'render-models.png'))) {
+      $eo = if ((Test-Path $ro) -and ((Get-Item $ro).Length -gt 0)) { ((Get-Content $ro -Raw) -replace '\s+', ' ').Substring(0, [Math]::Min(300, ((Get-Content $ro -Raw) -replace '\s+', ' ').Length)) } else { 'empty' }
+      $ee = if ((Test-Path $re) -and ((Get-Item $re).Length -gt 0)) { ((Get-Content $re -Raw) -replace '\s+', ' ').Substring(0, [Math]::Min(300, ((Get-Content $re -Raw) -replace '\s+', ' ').Length)) } else { 'empty' }
+      $rows.Add("| R/diag | UNMEASURED | exit=$(if ($rp.HasExited) { $rp.ExitCode } else { 'killed' }); stdout: $eo; stderr: $ee |")
+    }
   } catch {
     $rows.Add("| R/pages | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
   }
@@ -368,7 +392,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t')) { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
