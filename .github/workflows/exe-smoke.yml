@@ -854,7 +854,7 @@ jobs:
             try { return (Invoke-WebRequest -Uri ("http://127.0.0.1:$port" + $path) -UseBasicParsing -TimeoutSec 15).Content } catch { return '' }
           }
           $rows = New-Object System.Collections.Generic.List[string]
-          $add = { param($t) & $add ($t); Write-Host $t }
+          $add = { param($t) $rows.Add($t); Write-Host $t }
           $prepTail = {
             $found = @()
             foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
