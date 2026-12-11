@@ -31,8 +31,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     env:
-      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-74' }}
-      SMOKE_RUN_ID: '48579944991'
+      # 145 is published: this job tests the release asset itself, not an artifact
+      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
+      SMOKE_RUN_ID: '0'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -84,6 +85,28 @@ jobs:
           if (-not (Test-Path $exe)) { Get-ChildItem -Recurse $app | Select-Object -First 40 | ForEach-Object { $_.FullName }; throw "Zaynox.exe is not where the bundle says it is" }
           "exe: $exe ($((Get-Item $exe).Length) bytes)"
           "internal files: " + (Get-ChildItem -Recurse (Join-Path $app 'Zaynox\_internal') -File | Measure-Object).Count
+
+      - name: The audit inside the downloaded asset (--audit-in-process)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'app\Zaynox\Zaynox.exe'
+          if (-not (Test-Path $exe)) { throw 'the downloaded asset has no Zaynox.exe to audit' }
+          "audited exe: $exe"
+          "audited exe sha256: $((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
+          $out = Join-Path $env:RUNNER_TEMP 'published-audit-results.json'
+          if (Test-Path $out) { Remove-Item $out -Force }
+          $env:COMPANYAPP_HOME = Join-Path $env:RUNNER_TEMP 'published-audit-home'
+          $null = New-Item -ItemType Directory -Force $env:COMPANYAPP_HOME
+          $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--audit-in-process', '--audit-out', ('"' + $out + '"'))
+          if (-not $proc.WaitForExit(300000)) { & taskkill.exe /T /F /PID $proc.Id | Out-Null; throw 'the audit inside the published asset exceeded 300s' }
+          $code = $proc.ExitCode
+          "published audit exit=$code"
+          if (-not (Test-Path $out)) { throw 'the audit inside the published asset wrote no results.json' }
+          $r = Get-Content $out -Raw | ConvertFrom-Json
+          "PUBLISHED_AUDIT frozen=$($r.frozen) total=$($r.total) pass=$($r.pass) fail=$($r.fail) exe=$($r.exe)"
+          foreach ($row in @($r.rows | Where-Object { $_.status -ne 'PASS' })) { "NON-PASS $($row.id) $($row.status) $($row.note)" }
+          if ($code -ne 0 -or $r.fail -ne 0 -or $r.total -ne 54 -or $r.pass -ne 54) { throw "the audit inside the published asset is not clean: exit=$code total=$($r.total) pass=$($r.pass) fail=$($r.fail)" }
 
       - name: UI Automation proof on the packaged exe
         shell: pwsh
@@ -775,6 +798,7 @@ jobs:
             ${{ runner.temp }}/zxhome/*.log
             ${{ runner.temp }}/p900*.out
             ${{ runner.temp }}/p900*.err
+            ${{ runner.temp }}/published-audit-results.json
           if-no-files-found: warn
 
   # The update path the owner actually uses: a staged bundle next to the install, the app
