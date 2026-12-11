@@ -852,6 +852,18 @@ jobs:
             try { return (Invoke-WebRequest -Uri ("http://127.0.0.1:$port" + $path) -UseBasicParsing -TimeoutSec 15).Content } catch { return '' }
           }
           $rows = New-Object System.Collections.Generic.List[string]
+          $gatewayTail = {
+            $found = @()
+            foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
+              if ($root -and (Test-Path $root)) { $found += @(Get-ChildItem -Path $root -Recurse -Filter 'gateway-*.jsonl' -File -ErrorAction SilentlyContinue) }
+            }
+            $found = @($found | Sort-Object LastWriteTime -Descending)
+            if ($found.Count -eq 0) { return @{ file = ''; lines = '' } }
+            $lines = @(Get-Content $found[0].FullName -Tail 10 -ErrorAction SilentlyContinue)
+            $joined = ($lines -join ' ;; ')
+            if ($joined.Length -gt 1200) { $joined = $joined.Substring(0, 1200) }
+            return @{ file = $found[0].FullName; lines = $joined }
+          }
           $p = $null
           $projName = 'usage-145'
           try {
@@ -966,9 +978,13 @@ jobs:
                   if ($hasCode) { $anyCode = $true }
                   $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
                   $rows.Add("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
+                  $g = & $gatewayTail
+                  $rows.Add("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
                 } else {
                   $bubble = @((& $texts) | Where-Object { $_.Length -ge 15 -and $_ -match 'فشل|خطأ|مفتاح|مزود|مقدر' }) -join ' / '
                   $rows.Add("| U/answer/try-$try | UNVERIFIED | ask='$ask'; waited $([int]$clock.Elapsed.TotalSeconds)s; the screen text was empty in $empty of the polls; error-bubble='$bubble' |")
+                  $g = & $gatewayTail
+                  $rows.Add("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
                 }
               }
               $rows.Add("| U/code-in-answer | $(if ($anyCode) {'PASS'} elseif ($anyAnswer) {'FAIL'} else {'UNVERIFIED'}) | any-answer=$anyAnswer; any-code=$anyCode |")
@@ -998,23 +1014,44 @@ jobs:
               $branchBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^فرّع$' } catch { $false } }) | Select-Object -Last 1
               $before = (& $api '/api/projects')
               $branchPressed = & $press $branchBtn
+              Start-Sleep -Milliseconds 2200
+              $branchName = 'branch-145'
+              [System.Windows.Forms.SendKeys]::SendWait($branchName)
+              Start-Sleep -Milliseconds 500
+              [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
               Start-Sleep -Milliseconds 4000
               $projAfterBranch = & $api '/api/projects'
               $nBefore = if ($before) { @((ConvertFrom-Json $before)).Count } else { -1 }
               $nAfter = if ($projAfterBranch) { @((ConvertFrom-Json $projAfterBranch)).Count } else { -1 }
               $bv = if ($nBefore -lt 0 -or $nAfter -lt 0) { 'UNVERIFIED' } elseif ($nAfter -gt $nBefore) { 'PASS' } elseif ($branchPressed) { 'FAIL' } else { 'UNVERIFIED' }
-              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn); pressed=$branchPressed; projects before=$nBefore after=$nAfter; /api/projects='$projAfterBranch' |")
+              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn); pressed=$branchPressed; typed='$branchName'; projects before=$nBefore after=$nAfter; /api/projects='$projAfterBranch' |")
               $runNav = & $findId '.nav-run'
               if ($runNav) { [void](& $press $runNav); Start-Sleep -Milliseconds 2500 }
               $startBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(ابدأ|شغّل)$' } catch { $false } }) | Select-Object -First 1
               $startPressed = & $press $startBtn
               Start-Sleep -Seconds 5
-              $state = & $api ("/api/run/state?project=" + [uri]::EscapeDataString($projName))
-              $events = & $api ("/api/run/events?project=" + [uri]::EscapeDataString($projName) + "&after=0")
-              $st = if ($state.Length -gt 300) { $state.Substring(0, 300) } else { $state }
-              $ev = if ($events.Length -gt 300) { $events.Substring(0, 300) } else { $events }
-              $rv = if (-not ($state -or $events)) { 'UNVERIFIED' } elseif ($startPressed -or $branchPressed) { 'PASS' } else { 'UNVERIFIED' }
-              $rows.Add("| U/run | $rv | run-nav=$([bool]$runNav); start-button=$([bool]$startBtn); pressed=$startPressed; /api/run/state='$st'; /api/run/events='$ev' |")
+              $runProject = if ($nAfter -gt $nBefore) { $branchName } else { $projName }
+              $runClock = [Diagnostics.Stopwatch]::StartNew()
+              $state = ''; $events = ''; $lastState = ''; $changes = New-Object System.Collections.Generic.List[string]
+              $leftIdle = $false
+              do {
+                Start-Sleep -Seconds 5
+                $state = & $api ("/api/run/state?project=" + [uri]::EscapeDataString($runProject))
+                $events = & $api ("/api/run/events?project=" + [uri]::EscapeDataString($runProject) + "&after=0")
+                if ($state -and $state -ne $lastState) { $lastState = $state; $changes.Add(("{0}s {1}" -f [int]$runClock.Elapsed.TotalSeconds, $state)) }
+                $status = ''
+                try { $status = [string]((ConvertFrom-Json $state).state.status) } catch { }
+                $total = 0
+                try { $total = [int]((ConvertFrom-Json $state).total) } catch { }
+                if ($status -and $status -ne 'idle') { $leftIdle = $true }
+                if ($total -gt 0) { $leftIdle = $true }
+              } while (-not $leftIdle -and $runClock.Elapsed.TotalSeconds -lt 300)
+              $st = if ($state.Length -gt 400) { $state.Substring(0, 400) } else { $state }
+              $ev = if ($events.Length -gt 400) { $events.Substring(0, 400) } else { $events }
+              $chg = ($changes -join ' >> ')
+              if ($chg.Length -gt 600) { $chg = $chg.Substring(0, 600) }
+              $rv = if (-not $state) { 'UNVERIFIED' } elseif ($leftIdle) { 'PASS' } else { 'FAIL' }
+              $rows.Add("| U/run | $rv | project='$runProject'; start-pressed=$startPressed; took=$([int]$runClock.Elapsed.TotalSeconds)s; left-idle=$leftIdle; state-changes='$chg'; /api/run/state='$st'; /api/run/events='$ev' |")
             } catch {
               $rows.Add("| U/run | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
@@ -1055,6 +1092,7 @@ jobs:
             ${{ runner.temp }}/p900*.err
             ${{ runner.temp }}/published-audit-results.json
             ${{ runner.temp }}/usage-proof.md
+            ${{ runner.temp }}/usage-home/**
           if-no-files-found: warn
 
   # The update path the owner actually uses: a staged bundle next to the install, the app
