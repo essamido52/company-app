@@ -5,13 +5,12 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"os/exec"
 	"strings"
 )
 
 // machineFingerprint binds a Rafeeq approval to one PC: Windows MachineGuid.
 func machineFingerprint() string {
-	out, err := exec.Command("reg", "query", `HKLM\SOFTWARE\Microsoft\Cryptography`, "/v", "MachineGuid").Output()
+	out, err := hiddenCommand("reg", "query", `HKLM\SOFTWARE\Microsoft\Cryptography`, "/v", "MachineGuid").Output()
 	if err != nil {
 		return "unknown"
 	}

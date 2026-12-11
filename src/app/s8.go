@@ -40,15 +40,15 @@ var openFolderFn = func(dir string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		cmd = exec.Command("explorer", dir)
+		cmd = hiddenCommand("explorer", dir)
 	case "darwin":
-		cmd = exec.Command("open", dir)
+		cmd = hiddenCommand("open", dir)
 	default:
 		p, err := lookPathFn("xdg-open")
 		if err != nil {
 			return err
 		}
-		cmd = exec.Command(p, dir)
+		cmd = hiddenCommand(p, dir)
 	}
 	hideWindow(cmd)
 	return cmd.Start()

@@ -85,7 +85,7 @@ func openDesktop(u string) {
 		return
 	}
 	if pick, ok := shellCommand(u); ok {
-		cmd := exec.Command(pick.Name, pick.Args...)
+		cmd := hiddenCommand(pick.Name, pick.Args...)
 		hideWindow(cmd)
 		if cmd.Start() == nil {
 			return
@@ -104,7 +104,7 @@ type wslStatus struct {
 }
 
 var wslRunFn = func(name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
+	cmd := hiddenCommand(name, args...)
 	hideWindow(cmd)
 	return cmd.Output()
 }
@@ -194,7 +194,7 @@ func (g *Gateway) registerDesktop(mux *http.ServeMux) {
 		}
 		// Mo pressed the button himself: that press is the approval. The command
 		// still needs admin rights and a restart, which the UI says up front.
-		cmd := exec.Command("wsl.exe", "--install", "-d", "Ubuntu")
+		cmd := hiddenCommand("wsl.exe", "--install", "-d", "Ubuntu")
 		hideWindow(cmd)
 		if err := cmd.Start(); err != nil {
 			writeErr(w, 500, "مقدرتش أبدأ التثبيت: "+err.Error())

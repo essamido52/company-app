@@ -15,7 +15,7 @@ func hideWindow(cmd *exec.Cmd) {}
 // swapSpawn on a system without cmd.exe: the helper is a .bat, so this reports the honest
 // error instead of pretending an install happened.
 func swapSpawn(script string) error {
-	c := exec.Command("cmd", "/c", script)
+	c := hiddenCommand("cmd", "/c", script)
 	c.Dir = filepath.Dir(script)
 	return c.Start()
 }

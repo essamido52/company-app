@@ -536,7 +536,7 @@ func (m *Memory) RestoreBackup(project, dir, path, stamp string) error {
 func gitAvailable() bool { _, err := exec.LookPath("git"); return err == nil }
 
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-c", "user.name=Company App", "-c", "user.email=app@local", "-c", "core.autocrlf=false"}, args...)...)
+	cmd := hiddenCommand("git", append([]string{"-c", "user.name=Company App", "-c", "user.email=app@local", "-c", "core.autocrlf=false"}, args...)...)
 	cmd.Dir = dir
 	hideWindow(cmd)
 	out, err := cmd.CombinedOutput()

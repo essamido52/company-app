@@ -149,7 +149,7 @@ func scRunPluginTool(ctx context.Context, t scPluginTool, extra []string, timeou
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, t.Command, args...)
+	cmd := hiddenCommandContext(runCtx, t.Command, args...)
 	hideWindow(cmd)
 	start := time.Now()
 	out, err := cmd.CombinedOutput()

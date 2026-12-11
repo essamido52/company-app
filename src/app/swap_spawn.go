@@ -14,6 +14,10 @@ const (
 	swapFlagDetachedProcess  = 0x00000008 // DETACHED_PROCESS: no console of its own
 	swapFlagNewProcessGroup  = 0x00000200 // CREATE_NEW_PROCESS_GROUP
 	swapFlagBreakawayFromJob = 0x01000000 // CREATE_BREAKAWAY_FROM_JOB
+	// 163: CREATE_NO_WINDOW gives the helper a console that exists but is never shown.
+	// DETACHED_PROCESS gives it no console at all, so every console tool the script runs
+	// (ping, powershell, taskkill) allocates its own window in front of the owner.
+	swapFlagNoWindow = 0x08000000
 )
 
 type swapStartAttempt struct {

@@ -79,7 +79,7 @@ func scRunLogged(ctx context.Context, dir, logDir string, timeout time.Duration,
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, name, args...)
+	cmd := hiddenCommandContext(runCtx, name, args...)
 	cmd.Dir = dir
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out

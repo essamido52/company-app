@@ -403,10 +403,39 @@ def win_toast(title, msg):
         # -EncodedCommand carries the Arabic as UTF-16 base64: a plain -Command line goes
         # through the Windows locale codec and mangles it
         enc = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
-        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
-                         creationflags=0x08000000)
+        popen_hidden(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc])
     except Exception:
         pass
+
+# 163: مفيش نافذة كونسول على ويندوز. أي عملية بتتشغل من البرنامج بتمر من هنا:
+# CREATE_NO_WINDOW على ويندوز، وSW_HIDE في startupinfo كخط تاني. نافذة سودة بتطلع
+# في وش المستخدم معناها عنده إن البرنامج بيهنج، حتى لو العملية سليمة.
+CREATE_NO_WINDOW = 0x08000000
+
+
+def _hidden_kwargs(extra=None):
+    kw = dict(extra or {})
+    if os.name == "nt":
+        kw["creationflags"] = int(kw.get("creationflags") or 0) | CREATE_NO_WINDOW
+        try:
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0  # SW_HIDE
+            kw["startupinfo"] = si
+        except Exception:
+            pass
+    return kw
+
+
+def popen_hidden(args, **kw):
+    """subprocess.Popen من غير نافذة كونسول."""
+    return subprocess.Popen(args, **_hidden_kwargs(kw))
+
+
+def run_hidden(args, **kw):
+    """subprocess.run من غير نافذة كونسول."""
+    return subprocess.run(args, **_hidden_kwargs(kw))
+
 
 def logline(msg):
     try:
@@ -837,8 +866,8 @@ def swap_helper_alive():
         ps = ("$ErrorActionPreference='SilentlyContinue'; $n=0; "
               "foreach ($x in @(Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\")) "
               "{ if ($x.CommandLine -like '*Zaynox-swap.bat*') { $n++ } }; $n")
-        out = subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
-                              "-Command", ps], capture_output=True, text=True, timeout=20)
+        out = run_hidden(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
+                          "-Command", ps], capture_output=True, text=True, timeout=20)
         return int((out.stdout or "0").strip() or "0") > 0
     except Exception as e:
         logline("helper liveness check failed: " + str(e))
@@ -982,8 +1011,8 @@ def kill_install_backends():
             if os.name == "nt":
                 ps = ("$ErrorActionPreference='SilentlyContinue'; "
                       "Stop-Process -Id %d -Force; 'ok'" % int(pid))
-                subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
-                                "-Command", ps], capture_output=True, text=True, timeout=20)
+                run_hidden(["powershell", "-NoProfile", "-WindowStyle", "Hidden",
+                            "-Command", ps], capture_output=True, text=True, timeout=20)
             else:
                 os.kill(int(pid), signal.SIGTERM)
             n += 1
@@ -1085,7 +1114,7 @@ def backend_start_sync(bp, preferred):
                 env["COMPANYAPP_NO_AUTOUPDATE"] = "1"
             if expected:
                 env["COMPANYAPP_SHELL_VERSION"] = expected
-            proc = subprocess.Popen([bp], env=env, stdout=logf, stderr=subprocess.STDOUT)
+            proc = popen_hidden([bp], env=env, stdout=logf, stderr=subprocess.STDOUT)
         except OSError as e:
             logline("launch failed on " + p + ": " + str(e))
             continue

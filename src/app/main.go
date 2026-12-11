@@ -1298,7 +1298,7 @@ func bundledRuntime(u string) bool {
 	}
 	profile := filepath.Join(dir, "data", "window")
 	args := []string{"--app=" + u, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,TranslateUI", "--disable-session-crashed-bubble"}
-	cmd := exec.Command(rt, args...)
+	cmd := hiddenCommand(rt, args...)
 	// snapshot chromium has no Google API keys: keep its infobar out of the app window
 	cmd.Env = append(os.Environ(), "GOOGLE_API_KEY=no", "GOOGLE_DEFAULT_CLIENT_ID=no", "GOOGLE_DEFAULT_CLIENT_SECRET=no")
 	if err := cmd.Start(); err != nil {
@@ -1345,7 +1345,7 @@ func openBrowser(u string) {
 		for _, exe := range []string{"brave.exe", "chrome.exe", "msedge.exe", "vivaldi.exe", "opera.exe", "chromium.exe"} {
 			for _, hive := range []string{"HKLM", "HKCU"} {
 				key := hive + `\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\` + exe
-				if out, err := exec.Command("reg", "query", key, "/ve").Output(); err == nil {
+				if out, err := hiddenCommand("reg", "query", key, "/ve").Output(); err == nil {
 					for _, ln := range strings.Split(string(out), "\n") {
 						ln = strings.TrimSpace(ln)
 						if i := strings.Index(ln, `REG_SZ`); i >= 0 {
@@ -1364,12 +1364,12 @@ func openBrowser(u string) {
 			cands = append(cands, []string{p, appURL, "--user-data-dir=" + profile, "--no-first-run", "--disable-features=Translate"})
 		}
 	} else if runtime.GOOS == "darwin" {
-		if err := exec.Command("open", "-na", "Google Chrome", "--args", appURL).Start(); err == nil {
+		if err := hiddenCommand("open", "-na", "Google Chrome", "--args", appURL).Start(); err == nil {
 			launchLog("app window via open -na 'Google Chrome'")
 			return
 		}
 		launchLog("chrome app mode unavailable, falling back to default browser")
-		exec.Command("open", u).Start()
+		hiddenCommand("open", u).Start()
 		return
 	} else {
 		for _, c := range []string{"brave-browser", "brave", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "vivaldi", "opera"} {
@@ -1386,7 +1386,7 @@ func openBrowser(u string) {
 				continue
 			}
 		}
-		if err := exec.Command(p, c[1:]...).Start(); err == nil {
+		if err := hiddenCommand(p, c[1:]...).Start(); err == nil {
 			launchLog("app window via: " + p)
 			return
 		} else {
@@ -1395,11 +1395,11 @@ func openBrowser(u string) {
 	}
 	if isWin {
 		launchLog("no chrome-family browser found, falling back to default browser (rundll32)")
-		exec.Command("rundll32", "url.dll,FileProtocolHandler", u).Start()
+		hiddenCommand("rundll32", "url.dll,FileProtocolHandler", u).Start()
 		return
 	}
 	launchLog("no chrome-family browser found, falling back to xdg-open")
-	exec.Command("xdg-open", u).Start()
+	hiddenCommand("xdg-open", u).Start()
 }
 
 // maybeMigrateExe moves an install from the pre-rebrand CompanyApp(.exe) to
@@ -1445,7 +1445,7 @@ func maybeMigrateExe() {
 	if err := os.WriteFile(dst, b, 0o755); err != nil {
 		return
 	}
-	cmd := exec.Command(dst, os.Args[1:]...)
+	cmd := hiddenCommand(dst, os.Args[1:]...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	cmd.Dir = dir
 	cmd.Env = os.Environ()

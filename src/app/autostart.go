@@ -6,7 +6,6 @@ package app
 import (
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
 )
@@ -19,7 +18,7 @@ const scAutostartName = "Zaynox"
 var scAutostartOS = runtime.GOOS
 
 var scAutostartExec = func(name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
+	cmd := hiddenCommand(name, args...)
 	hideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err

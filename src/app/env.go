@@ -81,7 +81,7 @@ func EnvAction(name string) (string, error) {
 		if _, err := exec.LookPath("winget"); err != nil {
 			return "", fmt.Errorf("winget مش موجود على الجهاز ده، نزل Python من python.org")
 		}
-		cmd := exec.Command("winget", "install", "-e", "--id", "Python.Python.3.12",
+		cmd := hiddenCommand("winget", "install", "-e", "--id", "Python.Python.3.12",
 			"--accept-source-agreements", "--accept-package-agreements", "--silent", "--disable-interactivity")
 		if err := cmd.Start(); err != nil {
 			return "", err
@@ -95,7 +95,7 @@ func EnvAction(name string) (string, error) {
 		if _, err := os.Stat(p); err != nil {
 			return "", fmt.Errorf("مش لاقي Docker Desktop في المكان المعتاد، شغّله من قائمة Start")
 		}
-		if err := exec.Command("cmd", "/c", "start", "", p).Start(); err != nil {
+		if err := hiddenCommand("cmd", "/c", "start", "", p).Start(); err != nil {
 			return "", err
 		}
 		return "بشغّل Docker Desktop، بياخد دقيقة يجهز وهيظهر هنا لوحده", nil

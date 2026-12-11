@@ -41,7 +41,7 @@ type speechProbe struct {
 
 // psRun runs a PowerShell script and returns its stdout. Windows only.
 func psRun(ctx context.Context, script string) (string, error) {
-	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
+	cmd := hiddenCommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }

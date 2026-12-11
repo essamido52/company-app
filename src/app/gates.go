@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -185,7 +184,7 @@ func run(dir string, timeout time.Duration, name string, args ...string) (string
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := hiddenCommandContext(ctx, bin, args...)
 	hideWindow(cmd)
 	cmd.Dir = dir
 	var buf bytes.Buffer

@@ -39,7 +39,7 @@ func scPlatformNotify(title, body string) (bool, string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", scToastScript(title, body))
+	cmd := hiddenCommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", scToastScript(title, body))
 	hideWindow(cmd)
 	if err := cmd.Run(); err != nil {
 		return false, "إشعار ويندوز ماظهرش (" + redact(err.Error()) + ")، الإشعار بيتسجل في سجل التشغيل."

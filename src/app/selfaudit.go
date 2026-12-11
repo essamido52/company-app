@@ -102,7 +102,7 @@ func auditChecks(dir string) []auditCheck {
 		{"go vet ./...", []string{"vet", "./..."}},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-		cmd := exec.CommandContext(ctx, "go", c.args...)
+		cmd := hiddenCommandContext(ctx, "go", c.args...)
 		cmd.Dir = dir
 		start := time.Now()
 		b, err := cmd.CombinedOutput()

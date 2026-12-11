@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -1198,7 +1197,7 @@ func (g *Gateway) ApplyUpdate(info UpdateInfo, exePath string) error {
 		return err
 	}
 	// the new binary must start and report the expected version before we replace anything
-	vc := exec.Command(tmp, "--version")
+	vc := hiddenCommand(tmp, "--version")
 	hideWindow(vc)
 	out, err := vc.Output()
 	if err != nil || !strings.Contains(string(out), info.Latest) {
@@ -1321,7 +1320,7 @@ func (g *Gateway) setUpdateState(s string) {
 
 // spawnDetachedFn / exitFn are vars so tests can observe without a real swap.
 // The swap helper MUST go through cmd.exe: a .bat is not a Win32 image, so
-// exec.Command(script) cannot start it on Windows — that failure used to be
+// hiddenCommand(script) cannot start it on Windows — that failure used to be
 // swallowed and the process exited anyway, stranding the staged update.
 var spawnDetachedFn = swapSpawn
 
@@ -2060,7 +2059,7 @@ func restartLog(msg string) {
 
 // restartFn starts the new exe detached (it waits for our port to free up), and only exits if it really started.
 var restartFn = func(exePath string) {
-	cmd := exec.Command(exePath)
+	cmd := hiddenCommand(exePath)
 	cmd.Dir = filepath.Dir(exePath)
 	cmd.Env = append(os.Environ(), "COMPANYAPP_NOBROWSER=1", "COMPANYAPP_RESTARTED=1")
 	detach(cmd)

@@ -11,7 +11,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -57,7 +56,7 @@ func speakToWAV(ctx context.Context, v ttsVoice, text string) ([]byte, error) {
 	out := filepath.Join(dir, "speech.wav")
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, v.name, v.args(text, out)...)
+	cmd := hiddenCommandContext(ctx, v.name, v.args(text, out)...)
 	if v.name == "sapi" {
 		cmd.Stdin = strings.NewReader(text)
 	}

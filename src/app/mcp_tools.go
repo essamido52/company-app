@@ -20,7 +20,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -263,7 +262,7 @@ func mcpRemoteCall(ctx context.Context, url, tool string, args map[string]any) (
 func mcpStdioCall(ctx context.Context, ref mcpToolRef, args map[string]any) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, mcpCallTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, mcpCommand(ref.Command), ref.Args...)
+	cmd := hiddenCommandContext(ctx, mcpCommand(ref.Command), ref.Args...)
 	e := os.Environ()
 	for k, v := range ref.Env {
 		e = append(e, k+"="+v)

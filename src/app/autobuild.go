@@ -11,7 +11,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -68,7 +67,7 @@ func buildOnly(root string) autoBuildOut {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := hiddenCommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = root
 	b, err := cmd.CombinedOutput()
 	out.Ms = time.Since(start).Milliseconds()

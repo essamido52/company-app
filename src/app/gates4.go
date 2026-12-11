@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -141,7 +140,7 @@ func gateBoot(dir string, files []srcFile) GateResult {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", entry)
+	cmd := hiddenCommandContext(ctx, "node", entry)
 	hideWindow(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PORT="+fmt.Sprint(port), "HOST=127.0.0.1")

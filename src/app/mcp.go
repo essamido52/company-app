@@ -15,7 +15,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -160,7 +159,7 @@ type mcpServerDef struct {
 func mcpQuery(command string, args []string, env map[string]string, timeout time.Duration) ([]mcpTool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, mcpCommand(command), args...)
+	cmd := hiddenCommandContext(ctx, mcpCommand(command), args...)
 	e := os.Environ()
 	for k, v := range env {
 		e = append(e, k+"="+v)

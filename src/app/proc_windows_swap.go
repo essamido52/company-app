@@ -25,22 +25,35 @@ func swapCmdExe() string {
 // as well, never to a pipe: a pipe dies with this process and takes the helper's stderr
 // with it.
 func swapSpawn(script string) error {
-	return swapSpawnChain(func(flags uint32) error {
-		c := exec.Command(swapCmdExe())
-		c.SysProcAttr = &syscall.SysProcAttr{
-			CmdLine:       swapCmdLine(script),
-			HideWindow:    true,
-			CreationFlags: flags,
-		}
-		c.Dir = filepath.Dir(script)
-		out, oerr := os.OpenFile(script+".out.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-		if oerr == nil {
-			c.Stdout, c.Stderr = out, out
-		}
-		err := c.Start()
-		if out != nil {
-			out.Close() // the child holds its own handle now
-		}
-		return err
-	}, swapSpawnLog)
+	// 163: the first try gives the helper a hidden console (CREATE_NO_WINDOW) instead of
+	// no console at all. A helper with no console makes every console tool inside the
+	// script open its own window: the owner saw a black window titled
+	// "ping -n 2 127.0.0.1" sitting over the program. With a console that is only hidden,
+	// ping, powershell and taskkill inherit it and nothing appears on screen.
+	if err := swapStart(script, swapFlagNoWindow|swapFlagNewProcessGroup); err == nil {
+		return nil
+	} else if swapSpawnLog != nil {
+		swapSpawnLog("swap helper hidden-console start failed: " + err.Error())
+	}
+	return swapSpawnChain(func(flags uint32) error { return swapStart(script, flags) }, swapSpawnLog)
+}
+
+// swapStart starts the helper once with the given creation flags.
+func swapStart(script string, flags uint32) error {
+	c := exec.Command(swapCmdExe())
+	c.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine:       swapCmdLine(script),
+		HideWindow:    true,
+		CreationFlags: flags,
+	}
+	c.Dir = filepath.Dir(script)
+	out, oerr := os.OpenFile(script+".out.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if oerr == nil {
+		c.Stdout, c.Stderr = out, out
+	}
+	err := c.Start()
+	if out != nil {
+		out.Close() // the child holds its own handle now
+	}
+	return err
 }

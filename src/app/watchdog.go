@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,7 +23,7 @@ var watchTimeout = 60 * time.Second
 
 // startFn launches an exe detached; replaceable in tests.
 var startFn = func(exe string) error {
-	cmd := exec.Command(exe)
+	cmd := hiddenCommand(exe)
 	cmd.Dir = filepath.Dir(exe)
 	cmd.Env = append(os.Environ(), "COMPANYAPP_NOBROWSER=1", "COMPANYAPP_RESTARTED=1")
 	detach(cmd)
@@ -86,7 +85,7 @@ func spawnWatcher(exe string) {
 	if v := os.Getenv("COMPANYAPP_HOME"); v != "" {
 		root = v
 	}
-	cmd := exec.Command(prev, "--watch", listenAddr, restartExpect, exe, filepath.Join(root, "data"))
+	cmd := hiddenCommand(prev, "--watch", listenAddr, restartExpect, exe, filepath.Join(root, "data"))
 	cmd.Dir = filepath.Dir(exe)
 	detach(cmd)
 	if err := cmd.Start(); err != nil {

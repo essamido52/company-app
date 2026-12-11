@@ -118,7 +118,7 @@ func (g *Gateway) registerInstallers(mux *http.ServeMux) {
 			}
 			// Mo clicked the button: that click is the approval. Admin prompts
 			// come from the OS itself (winget UAC / sudo), never hidden.
-			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd := hiddenCommand(argv[0], argv[1:]...)
 			hideWindow(cmd)
 			if err := cmd.Start(); err != nil {
 				writeErr(w, 500, "التثبيت مبدأش: "+err.Error())

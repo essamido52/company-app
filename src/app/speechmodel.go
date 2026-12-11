@@ -18,7 +18,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -299,7 +298,7 @@ func runWhisperCLI(ctx context.Context, cli, model string, wav []byte) (string, 
 		return "", errors.New("مقدرتش أكتب التسجيل على القرص")
 	}
 	args := []string{"-m", model, "-f", in, "-l", "ar", "-nt", "-np"}
-	cmd := exec.CommandContext(ctx, cli, args...)
+	cmd := hiddenCommandContext(ctx, cli, args...)
 	cmd.Dir = dir // الملفات المؤقتة بتاعت whisper تفضل جوه مجلد مؤقت
 	var out, errb strings.Builder
 	cmd.Stdout = &out
