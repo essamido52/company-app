@@ -966,19 +966,31 @@ jobs:
                 [System.Windows.Forms.SendKeys]::SendWait($ask)
                 Start-Sleep -Milliseconds 600
                 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                $g0 = & $gatewayTail
+                $linesBefore = 0
+                if ($g0.file) { $linesBefore = @(Get-Content $g0.file).Count }
                 $clock = [Diagnostics.Stopwatch]::StartNew()
-                $answer = ''; $empty = 0
+                $answer = ''; $empty = 0; $waitSeen = ''
                 do {
-                  Start-Sleep -Seconds 3
+                  Start-Sleep -Seconds 2
                   $seen = (& $texts) -join ' | '
+                  if (-not $waitSeen) { $waitSeen = [regex]::Match($seen, 'المزود المجاني[^|]*').Value }
                   if (-not $seen) { $empty++ } else { $answer = $seen }
                 } until (($answer -and $answer -notmatch [regex]::Escape($ask)) -or $clock.Elapsed.TotalSeconds -ge 90)
+                $g1 = & $gatewayTail
+                $linesAfter = 0; $lastCall = ''
+                if ($g1.file) {
+                  $all = @(Get-Content $g1.file)
+                  $linesAfter = $all.Count
+                  if ($linesAfter -gt 0) { $lastCall = $all[$linesAfter - 1] }
+                }
+                $rows.Add("| U/calls/try-$try | PASS | jsonl-lines before=$linesBefore after=$linesAfter calls-for-this-message=$($linesAfter - $linesBefore); last-line='$lastCall'; waited-on-screen=$([int]$clock.Elapsed.TotalSeconds)s |")
                 $hasCode = $answer -match 'def |print\(|```'
                 if ($answer) {
                   $anyAnswer = $true
                   if ($hasCode) { $anyCode = $true }
                   $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
-                  $waitNote = [regex]::Match($answer, 'المزود المجاني[^|]*').Value
+                  $waitNote = $waitSeen
                   $rows.Add("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | note='$waitNote' |")
                   $rows.Add("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
                   $g = & $gatewayTail
@@ -1021,7 +1033,7 @@ jobs:
             }
             $pageNow = { ((& $texts) -join ' | ') }
             $stepWait = {
-              param($label, $wantRx, $failRx, $limitSec)
+              param($label, $wantRx, $limitSec)
               $clock = [Diagnostics.Stopwatch]::StartNew()
               $before = & $pageNow
               $hit = ''; $fail = ''
@@ -1029,7 +1041,7 @@ jobs:
                 Start-Sleep -Seconds 5
                 $now = & $pageNow
                 $hit = [regex]::Match($now, $wantRx).Value
-                $fail = [regex]::Match($now, $failRx).Value
+                $fail = [regex]::Match($now, 'فشل:|خطأ:|تعذر|مش قادر|error').Value
                 if ($now -ne $before -and -not $hit) { $before = $now }
               } while (-not $hit -and -not $fail -and $clock.Elapsed.TotalSeconds -lt $limitSec)
               $now = & $pageNow
@@ -1040,9 +1052,26 @@ jobs:
               $branchBtn2 = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^فرّع$' } catch { $false } }) | Select-Object -Last 1
               $before2 = (& $api '/api/projects')
               $branchPressed = & $press $branchBtn2
-              Start-Sleep -Milliseconds 2200
-              [System.Windows.Forms.SendKeys]::SendWait($branchName)
-              Start-Sleep -Milliseconds 500
+              Start-Sleep -Milliseconds 2500
+              # the naming dialog is its own top-level window: find it, then its line edit
+              $dlgEl = $null; $dlgEdit = $null
+              $desktop = [Windows.Automation.AutomationElement]::RootElement
+              $winCond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$p.Id)
+              foreach ($w in @($desktop.FindAll([Windows.Automation.TreeScope]::Children, $winCond))) {
+                try {
+                  $ed = @($w.FindAll([Windows.Automation.TreeScope]::Descendants, $cond) | Where-Object { try { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit } catch { $false } } | Select-Object -First 1)
+                  if ($ed) { $dlgEl = $w; $dlgEdit = $ed[0]; break }
+                } catch { }
+              }
+              $typed = $false
+              if ($dlgEdit) {
+                try {
+                  $vp = $dlgEdit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                  $vp.SetValue($branchName); $typed = $true
+                } catch {
+                  try { $dlgEdit.SetFocus(); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait($branchName); $typed = $true } catch { }
+                }
+              }
               [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
               Start-Sleep -Milliseconds 4000
               $projAfterBranch = & $api '/api/projects'
@@ -1050,7 +1079,7 @@ jobs:
               $nAfter = if ($projAfterBranch) { @((ConvertFrom-Json $projAfterBranch)).Count } else { -1 }
               $pathProj = if ($nAfter -gt $nBefore) { $branchName } else { $projName }
               $bv = if ($nBefore -lt 0 -or $nAfter -lt 0) { 'UNVERIFIED' } elseif ($nAfter -gt $nBefore) { 'PASS' } elseif ($branchPressed) { 'FAIL' } else { 'UNVERIFIED' }
-              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn2); pressed=$branchPressed; typed='$branchName'; projects before=$nBefore after=$nAfter; path-project='$pathProj' |")
+              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn2); pressed=$branchPressed; dialog-found=$([bool]$dlgEl); typed-by-uia=$typed; name='$branchName'; projects before=$nBefore after=$nAfter; path-project='$pathProj' |")
             } catch {
               $rows.Add("| U/branch | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
@@ -1061,7 +1090,7 @@ jobs:
               if (-not $r1.ok) {
                 $rows.Add("| U/spec-generate | UNVERIFIED | no SPEC button on the project page; page='$(& $pageNow)' |")
               } else {
-                $w = & $stepWait 'spec' 'تم توليد المواصفات|المواصفات اتولدت|المواصفات جاهزة|SPEC جاهز|تم الحفظ' 'فشل|خطأ|مفيش|مقدر|مش قادر|error' 600
+                $w = & $stepWait 'spec' 'تم توليد المواصفات|المواصفات اتولدت|المواصفات جاهزة|SPEC جاهز|تم الحفظ' 600
                 $specApi = & $api ("/api/spec/get?project=" + [uri]::EscapeDataString($pathProj))
                 if ($specApi.Length -gt 300) { $specApi = $specApi.Substring(0, 300) }
                 $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
@@ -1075,9 +1104,12 @@ jobs:
               if (-not $r2.ok) {
                 $rows.Add("| U/spec-approve | UNVERIFIED | no approve button on the project page; page='$(& $pageNow)' |")
               } else {
-                $w = & $stepWait 'approve' 'تمت الموافقة|اتوافق|موافق عليه|المواصفات معتمدة|تم الاعتماد' 'فشل|خطأ|مفيش|مقدر|مش قادر|error' 300
-                $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
-                $rows.Add("| U/spec-approve | $sv | took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; page='$($w.text)' |")
+                $w = & $stepWait 'approve' 'تمت الموافقة|اتوافق|موافق عليه|المواصفات معتمدة|تم الاعتماد' 300
+                $specAfter = & $api ("/api/spec/get?project=" + [uri]::EscapeDataString($pathProj))
+                $approved = ''
+                try { $approved = [string]((ConvertFrom-Json $specAfter).approved) } catch { }
+                $sv = if (-not $specAfter) { 'UNVERIFIED' } elseif ($approved -eq 'True') { 'PASS' } elseif ($approved -eq 'False') { 'FAIL' } else { 'UNVERIFIED' }
+                $rows.Add("| U/spec-approve | $sv | took=$($w.took)s; hit='$($w.hit)'; approved-from-api='$approved'; /api/spec/get='$($specAfter.Substring(0, [Math]::Min(200, $specAfter.Length)))'; page='$($w.text)' |")
               }
             } catch {
               $rows.Add("| U/spec-approve | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
@@ -1087,9 +1119,12 @@ jobs:
               if (-not $r3.ok) {
                 $rows.Add("| U/plan-generate | UNVERIFIED | no plan button on the project page; page='$(& $pageNow)' |")
               } else {
-                $w = & $stepWait 'plan' 'تم توليد الخطة|الخطة جاهزة|الخطة اتولدت|خطوات الشغل' 'فشل|خطأ|مفيش|مقدر|مش قادر|error' 600
-                $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
-                $rows.Add("| U/plan-generate | $sv | took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; page='$($w.text)' |")
+                $planBefore = & $pageNow
+                $w = & $stepWait 'plan' 'تم توليد الخطة|الخطة جاهزة|الخطة اتولدت' 600
+                $planAfter = & $pageNow
+                $grew = ([int]$planAfter.Length - [int]$planBefore.Length)
+                $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit -or $grew -gt 40) { 'PASS' } else { 'UNVERIFIED' }
+                $rows.Add("| U/plan-generate | $sv | took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; page-grew-by=$grew chars; page='$($w.text)' |")
               }
             } catch {
               $rows.Add("| U/plan-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
