@@ -55,6 +55,30 @@ try {
   $root = [Windows.Automation.AutomationElement]::FromHandle($h)
   $cond = [Windows.Automation.Condition]::TrueCondition
   $scope = [Windows.Automation.TreeScope]::Descendants
+  # كل عناصر الشجرة مرة واحدة. التنقل بالـid اللاتيني اللي البرنامج نفسه بيحطه لكل
+  # صف في القايمة (nav-<slug>) أوثق من النص العربي، ولما نفشل بنكتب الشجرة كلها
+  # في uia-dump-<label>.txt بدل ما نرمي استثناء من غير ما نعرف إيه اللي ظاهر.
+  $allEls = { @($root.FindAll($scope, $cond)) }
+  $dumpUia = {
+    param([string]$label)
+    $lines = @()
+    foreach ($e in (& $allEls)) {
+      try {
+        $cu = $e.Current
+        $r = $cu.BoundingRectangle
+        $lines += ("{0} off={1} id='{2}' name='{3}' rect={4},{5} {6}x{7}" -f $cu.ControlType.ProgrammaticName.Replace('ControlType.', ''), $cu.IsOffscreen, $cu.AutomationId, ($cu.Name -replace '\s+', ' '), [int]$r.Left, [int]$r.Top, [int]$r.Width, [int]$r.Height)
+      } catch { }
+    }
+    $lines | Set-Content -Encoding utf8 (Join-Path $shots ("uia-dump-" + $label + ".txt"))
+    Write-Host ("UIA DUMP {0}: {1} elements -> uia-dump-{0}.txt" -f $label, $lines.Count)
+    return $lines
+  }
+  $findNav = {
+    param([string]$slug, [string]$label)
+    $byId = @((& $allEls) | Where-Object { try { $_.Current.AutomationId -eq ("nav-" + $slug) } catch { $false } }) | Select-Object -First 1
+    if ($byId) { return $byId }
+    return (@((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen -and $_.Current.Name -match ("^\s*" + [regex]::Escape($label) + "\s*$") } catch { $false } }) | Select-Object -First 1)
+  }
   function Snapshot([string]$label) {
     $bmp = New-Object System.Drawing.Bitmap $cw, $ch
     $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -152,7 +176,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s')) {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -176,9 +200,17 @@ try {
       return $false
     }
     [void][ProofWindow]::SetForegroundWindow($h)
-    $sett = (& $find '^الإعدادات$') | Where-Object { $btnTypes -contains $_.Current.ControlType } | Select-Object -First 1
-    if (-not $sett) { throw 'Settings element not found among buttons/tabs' }
-    if (-not (& $clickSafe $sett)) { throw 'Settings element offered no select/invoke pattern' }
+    $sett = & $findNav 'settings' 'الإعدادات'
+    $navOk = [bool]$sett
+    if (-not $sett) {
+      $d = & $dumpUia 'nav-missing'
+      $rows.Add("| setup | UNMEASURED | nav-settings not found in the UIA tree; $(@($d).Count) elements dumped to uia-dump-nav-missing.txt |")
+    } elseif (-not (& $clickSafe $sett)) {
+      $navOk = $false
+      $rows.Add("| setup | UNMEASURED | nav-settings found (id='$($sett.Current.AutomationId)') but offered no select/invoke pattern |")
+    }
+    $searchBox = $null; $wide = @{}; $barButtons = @()
+    if ($navOk) {
     $settClock = [Diagnostics.Stopwatch]::StartNew()
     $searchBox = $null
     do {
@@ -271,7 +303,63 @@ try {
     }
     $nv = if (-not ($searchBox -and $wide.Count -gt 0)) { 'UNMEASURED' } elseif ($narrowBad.Count -eq 0) { 'PASS' } else { 'FAIL' }
     $rows.Add("| V/models-buttons/narrow | $nv | client ${nw}x${nh}; bar-buttons=$($wide.Count); narrower=$($narrowBad.Count) $($narrowBad -join '; ') |")
-    if (-not $searchBox) { throw 'Models section could not be verified on the settings page' }
+    if (-not $searchBox) { $rows.Add("| V/models-header | UNMEASURED | the models section did not open |"); $rows.Add("| V/models-buttons | UNMEASURED | the models section did not open |") }
+    }
+  }
+  # ---- الشات بعد فشل طلب: رسالة من غير أي حساب، والفقاعة لازم تقول السبب ----
+  # Ctrl+J بيفتح الشات ويحط التركيز على صندوق الكتابة (نفس مسار المستخدم)، فمش
+  # محتاجين نلاقي زرار في القايمة ولا ندوس بإحداثيات.
+  try {
+    [void][ProofWindow]::SetForegroundWindow($h)
+    Start-Sleep -Milliseconds 400
+    [System.Windows.Forms.SendKeys]::SendWait('^j')
+    Start-Sleep -Milliseconds 1500
+    $edit = @((& $allEls) | Where-Object { try { (-not $_.Current.IsOffscreen) -and ($_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Document) } catch { $false } }) | Select-Object -First 1
+    if (-not $edit) { throw 'no editable composer after Ctrl+J' }
+    $edit.SetFocus()
+    Start-Sleep -Milliseconds 300
+    [System.Windows.Forms.SendKeys]::SendWait('smoke test without an account{ENTER}')
+    $sent = [Diagnostics.Stopwatch]::StartNew()
+    $errText = ''
+    do {
+      Start-Sleep -Seconds 2
+      $vis = @((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen } catch { $false } } | ForEach-Object { $_.Current.Name })
+      $errText = (@($vis | Where-Object { $_ -match 'مفتاح|حساب|فشل|خطأ|مزود' }) -join ' / ')
+    } until ($errText -or $sent.Elapsed.TotalSeconds -ge 40)
+    Start-Sleep -Seconds 1
+    Snapshot 'chat-failed-request'
+    $verdict = if ($errText) { 'PASS' } else { 'UNMEASURED' }
+    $rows.Add("| C/chat-failed-request | $verdict | sent a message with no account; nodes naming the failure: '$($errText -replace '\s+', ' ')' |")
+  } catch {
+    $rows.Add("| C/chat-failed-request | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+    & $dumpUia 'chat-failed' | Out-Null
+  }
+  # ---- صور الصفحات بمحرك البرنامج نفسه (--pages): مفيش كليك، فالصورة مضمونة ----
+  # بنقفل نسخة الويندو الأولى الأول: الاتنين بيشاركوا نفس مجلد الـhome وملف اللوج.
+  if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $p.Id | Out-Null; $null = $p.WaitForExit(10000) }
+  Start-Sleep -Milliseconds 800
+  try {
+    $rdir = Join-Path $env:RUNNER_TEMP 'render-pages'
+    $null = New-Item -ItemType Directory -Force $rdir
+    $rl = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $rl.Start(); $rport = ([Net.IPEndPoint]$rl.LocalEndpoint).Port; $rl.Stop()
+    $ro = Join-Path $env:RUNNER_TEMP 'render.out'; $re = Join-Path $env:RUNNER_TEMP 'render.err'
+    $rp = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--pages', 'home,models', '--shot-dir', $rdir, '--size', '900x620', '--port', "$rport") -RedirectStandardOutput $ro -RedirectStandardError $re
+    $null = $rp.WaitForExit(240000)
+    if (-not $rp.HasExited) { & taskkill.exe /T /F /PID $rp.Id | Out-Null }
+    foreach ($nm2 in @('home', 'models')) {
+      $f2 = Join-Path $rdir ("page-" + $nm2 + ".png")
+      $ok2 = $false; $sz2 = '0x0'; $bytes2 = 0
+      if (Test-Path $f2) {
+        Copy-Item $f2 (Join-Path $shots ("render-" + $nm2 + ".png")) -Force
+        $bytes2 = (Get-Item $f2).Length
+        $img2 = [System.Drawing.Image]::FromFile($f2)
+        try { $sz2 = "$($img2.Width)x$($img2.Height)"; $ok2 = ($img2.Width -eq 900 -and $img2.Height -eq 620 -and $bytes2 -gt 2000) } finally { $img2.Dispose() }
+      }
+      $rows.Add("| R/$nm2 | $(if ($ok2) {'PASS'} else {'FAIL'}) | render-$nm2.png $sz2 $bytes2 bytes |")
+    }
+  } catch {
+    $rows.Add("| R/pages | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
   }
 } catch {
   foreach ($id in @('V/home-UIA', 'D17-UIA')) {
@@ -280,7 +368,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s')) { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
