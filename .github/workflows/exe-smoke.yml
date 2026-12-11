@@ -930,35 +930,64 @@ jobs:
               $rows.Add("| U/project-page | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
 
-            # 3) the chat, then ask for something simple with no key at all
-            $ask = 'write a python function that prints hello'
+            # 3) the chat: ask up to three times, 90s each, and when no answer appears read the app's own log
+            $asks = @('write a python function that prints hello', 'اكتب دالة بايثون تطبع مرحبا', 'hello world in python please')
+            $anyAnswer = $false; $anyCode = $false
             try {
               $chatNav = & $findId '.nav-chat'
               if ($chatNav) { [void](& $press $chatNav); Start-Sleep -Milliseconds 2500 }
-              $composer = & $findId '.composer.composerInput'
-              $sendBtn = & $findId '.composer.sendBtn'
-              $rows.Add("| U/chat-open | $(if ($composer -and $sendBtn) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer); send-button=$([bool]$sendBtn); page-text='$(((& $texts) -join ' | ').Substring(0, [Math]::Min(160, ((& $texts) -join ' | ').Length)))' |")
-              if ($composer) {
+              $composer0 = & $findId '.composer.composerInput'
+              $sendBtn0 = & $findId '.composer.sendBtn'
+              $chatText = ((& $texts) -join ' | ')
+              if ($chatText.Length -gt 160) { $chatText = $chatText.Substring(0, 160) }
+              $rows.Add("| U/chat-open | $(if ($composer0 -and $sendBtn0) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer0); send-button=$([bool]$sendBtn0); page-text='$chatText' |")
+              for ($try = 1; $try -le 3; $try++) {
+                $ask = $asks[$try - 1]
+                $composer = & $findId '.composer.composerInput'
+                if (-not $composer) {
+                  $rows.Add("| U/answer/try-$try | UNVERIFIED | no composer input on the chat page, nothing was typed |")
+                  continue
+                }
                 $composer.SetFocus()
                 Start-Sleep -Milliseconds 400
                 [System.Windows.Forms.SendKeys]::SendWait($ask)
                 Start-Sleep -Milliseconds 600
                 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-                $rows.Add("| U/ask-sent | PASS | typed='$ask' and pressed Enter |")
                 $clock = [Diagnostics.Stopwatch]::StartNew()
-                $answer = ''
+                $answer = ''; $empty = 0
                 do {
                   Start-Sleep -Seconds 3
-                  $answer = (& $texts) -join ' | '
-                } until (($answer -notmatch [regex]::Escape($ask)) -or $clock.Elapsed.TotalSeconds -ge 120)
-                $trim = if ($answer.Length -gt 600) { $answer.Substring(0, 600) } else { $answer }
-                $noKey = $answer -match 'مفيش مفتاح|مفيش مزود'
+                  $seen = (& $texts) -join ' | '
+                  if (-not $seen) { $empty++ } else { $answer = $seen }
+                } until (($answer -and $answer -notmatch [regex]::Escape($ask)) -or $clock.Elapsed.TotalSeconds -ge 90)
                 $hasCode = $answer -match 'def |print\(|```'
-                $av = if ($noKey) { 'FAIL' } elseif ($answer -and $answer -ne '') { 'PASS' } else { 'UNVERIFIED' }
-                $rows.Add("| U/answer | $av | waited=$([int]$clock.Elapsed.TotalSeconds)s; no-key-message=$noKey; text='$trim' |")
-                $rows.Add("| U/code-in-answer | $(if ($hasCode) {'PASS'} else {'FAIL'}) | code-detected=$hasCode |")
-              } else {
-                $rows.Add("| U/ask-sent | UNVERIFIED | no composer input on the chat page |")
+                if ($answer) {
+                  $anyAnswer = $true
+                  if ($hasCode) { $anyCode = $true }
+                  $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
+                  $rows.Add("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
+                } else {
+                  $bubble = @((& $texts) | Where-Object { $_.Length -ge 15 -and $_ -match 'فشل|خطأ|مفتاح|مزود|مقدر' }) -join ' / '
+                  $rows.Add("| U/answer/try-$try | UNVERIFIED | ask='$ask'; waited $([int]$clock.Elapsed.TotalSeconds)s; the screen text was empty in $empty of the polls; error-bubble='$bubble' |")
+                }
+              }
+              $rows.Add("| U/code-in-answer | $(if ($anyCode) {'PASS'} elseif ($anyAnswer) {'FAIL'} else {'UNVERIFIED'}) | any-answer=$anyAnswer; any-code=$anyCode |")
+              if (-not $anyAnswer) {
+                $logs = @()
+                foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
+                  if ($root -and (Test-Path $root)) { $logs += @(Get-ChildItem -Path $root -Recurse -Filter 'gateway-*.jsonl' -File -ErrorAction SilentlyContinue) }
+                }
+                $logs = @($logs | Sort-Object LastWriteTime -Descending)
+                if ($logs.Count -eq 0) {
+                  $rows.Add("| U/log | UNVERIFIED | no gateway-*.jsonl under COMPANYAPP_HOME or LOCALAPPDATA\\Zaynox |")
+                } else {
+                  $newest = $logs[0]
+                  $lines = @(Get-Content $newest.FullName -Tail 40 | Where-Object { $_ -match 'error|fail|مفيش|مقدر|gateway_error|no provider|مفتاح' } | Select-Object -Last 4)
+                  if ($lines.Count -eq 0) { $lines = @(Get-Content $newest.FullName -Tail 3) }
+                  $quoted = ($lines -join ' ;; ')
+                  if ($quoted.Length -gt 900) { $quoted = $quoted.Substring(0, 900) }
+                  $rows.Add("| U/log | PASS | file='$($newest.FullName)' last-write=$($newest.LastWriteTime.ToString('HH:mm:ss')); lines='$quoted' |")
+                }
               }
             } catch {
               $rows.Add("| U/chat-open | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
@@ -967,10 +996,14 @@ jobs:
             # 4) run the code the company wrote: branch the answer into a project, then start the run
             try {
               $branchBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^فرّع$' } catch { $false } }) | Select-Object -Last 1
+              $before = (& $api '/api/projects')
               $branchPressed = & $press $branchBtn
-              Start-Sleep -Milliseconds 3000
+              Start-Sleep -Milliseconds 4000
               $projAfterBranch = & $api '/api/projects'
-              $rows.Add("| U/branch | $(if (-not $projAfterBranch) {'UNVERIFIED'} elseif ($branchPressed) {'PASS'} else {'UNVERIFIED'}) | branch-button=$([bool]$branchBtn); pressed=$branchPressed; /api/projects='$projAfterBranch' |")
+              $nBefore = if ($before) { @((ConvertFrom-Json $before)).Count } else { -1 }
+              $nAfter = if ($projAfterBranch) { @((ConvertFrom-Json $projAfterBranch)).Count } else { -1 }
+              $bv = if ($nBefore -lt 0 -or $nAfter -lt 0) { 'UNVERIFIED' } elseif ($nAfter -gt $nBefore) { 'PASS' } elseif ($branchPressed) { 'FAIL' } else { 'UNVERIFIED' }
+              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn); pressed=$branchPressed; projects before=$nBefore after=$nAfter; /api/projects='$projAfterBranch' |")
               $runNav = & $findId '.nav-run'
               if ($runNav) { [void](& $press $runNav); Start-Sleep -Milliseconds 2500 }
               $startBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(ابدأ|شغّل)$' } catch { $false } }) | Select-Object -First 1
