@@ -125,10 +125,13 @@ try {
     return (@((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen -and $_.Current.Name -match ("^\s*" + [regex]::Escape($label) + "\s*$") } catch { $false } }) | Select-Object -First 1)
   }
   function Snapshot([string]$label) {
+    # العنوان بيتقرا كل مرة: النافذة ممكن تكون اتحركت أو اترجعت، والصورة تتطلع بيضا.
+    $o2 = New-Object ProofWindow+Point
+    try { [void][ProofWindow]::ClientToScreen($h, [ref]$o2) } catch { $o2 = $origin }
     $bmp = New-Object System.Drawing.Bitmap $cw, $ch
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     try {
-      $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
+      $g.CopyFromScreen($o2.X, $o2.Y, 0, 0, $bmp.Size)
       $bmp.Save((Join-Path $shots "$label.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $g.Dispose(); $bmp.Dispose() }
     Write-Host ("STARTUP {0} t={1}ms client={2}x{3} apiPort={4} version={5}" -f $label, $clock.ElapsedMilliseconds, $cw, $ch, $apiPort, $apiVersion)
@@ -222,7 +225,7 @@ try {
     $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, $bmp.Size)
     $bmp.Save((Join-Path $shots 'uia-home-client.png'), [System.Drawing.Imaging.ImageFormat]::Png)
   } finally { $g.Dispose(); $bmp.Dispose() }
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x')) {
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y')) {
     $names = @($root.FindAll($scope, $cond) | ForEach-Object { $_.Current.Name })
     $sidebarVersion = @($names | Where-Object { $_ -match 'زينوكس|Zaynox' }) -join "; "
     $wantSidebar = '^زينوكس\s*[—–-]\s*المحرك\s*' + [regex]::Escape($ExpectedVersion) + '$'
@@ -369,72 +372,88 @@ try {
     }
   }
   # ---- الشات بعد فشل طلب: رسالة من غير أي حساب، والفقاعة لازم تقول السبب ----
-  # Ctrl+J بيفتح الشات ويحط التركيز على صندوق الكتابة (نفس مسار المستخدم)، فمش
-  # محتاجين نلاقي زرار في القايمة ولا ندوس بإحداثيات.
+  # Ctrl+J بيفتح الشات ويحط التركيز على صندوق الكتابة (نفس مسار المستخدم)، ولو
+  # مافتحش بنجرب تاني وبعدها بندوس على صف الشات نفسه.
   try {
-    [void][ProofWindow]::SetForegroundWindow($h)
+    $composer = $null
+    for ($try = 1; $try -le 3 -and -not $composer; $try++) {
+      [void][ProofWindow]::ShowWindow($h, 9)
+      [void][ProofWindow]::SetForegroundWindow($h)
+      Start-Sleep -Milliseconds 600
+      [System.Windows.Forms.SendKeys]::SendWait('^j')
+      Start-Sleep -Milliseconds 2000
+      $composer = @((& $allEls) | Where-Object { try { (-not $_.Current.IsOffscreen) -and ($_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Document) -and $_.Current.BoundingRectangle.Width -gt 40 } catch { $false } }) | Select-Object -First 1
+      if (-not $composer) {
+        $chatNav = & $findNav 'chat' 'الشات'
+        if ($chatNav) { [void](& $clickSafe $chatNav); Start-Sleep -Milliseconds 2000 }
+        $composer = @((& $allEls) | Where-Object { try { (-not $_.Current.IsOffscreen) -and ($_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Document) -and $_.Current.BoundingRectangle.Width -gt 40 } catch { $false } }) | Select-Object -First 1
+      }
+    }
+    if (-not $composer) { throw 'no editable composer after Ctrl+J and the chat row' }
+    $composer.SetFocus()
     Start-Sleep -Milliseconds 400
-    [System.Windows.Forms.SendKeys]::SendWait('^j')
-    Start-Sleep -Milliseconds 1500
-    $edit = @((& $allEls) | Where-Object { try { (-not $_.Current.IsOffscreen) -and ($_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -or $_.Current.ControlType -eq [Windows.Automation.ControlType]::Document) } catch { $false } }) | Select-Object -First 1
-    if (-not $edit) { throw 'no editable composer after Ctrl+J' }
-    $edit.SetFocus()
-    Start-Sleep -Milliseconds 300
     [System.Windows.Forms.SendKeys]::SendWait('smoke test without an account{ENTER}')
     $sent = [Diagnostics.Stopwatch]::StartNew()
-    $errText = ''
+    $errText = ''; $visText = ''
     do {
       Start-Sleep -Seconds 2
-      $vis = @((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen } catch { $false } } | ForEach-Object { $_.Current.Name })
+      $vis = @((& $allEls) | Where-Object { try { -not $_.Current.IsOffscreen } catch { $false } } | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+      $visText = (@($vis) -join ' | ')
       $errText = (@($vis | Where-Object { $_ -match 'مفتاح|حساب|فشل|خطأ|مزود' }) -join ' / ')
-    } until ($errText -or $sent.Elapsed.TotalSeconds -ge 40)
+    } until ($errText -or $sent.Elapsed.TotalSeconds -ge 60)
     Start-Sleep -Seconds 1
-    # نافذة الكونسول بتاعة أي فحص بيشغّله البرنامج (زي ping) بتقعد فوق وتفسد الصورة،
-    # فبنرفع نافذة البرنامج تاني قبل التصوير.
     [void][ProofWindow]::ShowWindow($h, 9)
     [void][ProofWindow]::SetForegroundWindow($h)
-    Start-Sleep -Milliseconds 900
+    Start-Sleep -Milliseconds 1200
     Snapshot 'chat-failed-request'
-    # W: ولا نافذة كونسول بعد ما اتعمل طلب حقيقي (فحص الاتصال بيشغّل ping)
+    if ($visText.Length -gt 500) { $visText = $visText.Substring(0, 500) }
+    $verdict = if ($errText) { 'PASS' } else { 'UNMEASURED' }
+    $rows.Add("| C/chat-failed-request | $verdict | sent a message with no account; failure text: '$($errText -replace '\s+', ' ')' |")
+    $rows.Add("| C/chat-page-text | UNMEASURED | visible text: '$visText' |")
     $cwAfter = @(& $newConsoles @([ProofWindow]::ConsoleWindows($h)))
     $rows.Add("| W/console-windows/after-request | $(if ($cwAfter.Count -eq 0) {'PASS'} else {'FAIL'}) | visible console windows after a real request=$($cwAfter.Count) $($cwAfter -join '; ') |")
-    $verdict = if ($errText) { 'PASS' } else { 'UNMEASURED' }
-    $rows.Add("| C/chat-failed-request | $verdict | sent a message with no account; nodes naming the failure: '$($errText -replace '\s+', ' ')' |")
   } catch {
     $rows.Add("| C/chat-failed-request | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
     & $dumpUia 'chat-failed' | Out-Null
+    $cwAfter = @(& $newConsoles @([ProofWindow]::ConsoleWindows($h)))
+    $rows.Add("| W/console-windows/after-request | $(if ($cwAfter.Count -eq 0) {'PASS'} else {'FAIL'}) | visible console windows after a real request=$($cwAfter.Count) $($cwAfter -join '; ') |")
   }
-  # ---- صور الصفحات بمحرك البرنامج نفسه (--pages): مفيش كليك، فالصورة مضمونة ----
-  # بنقفل نسخة الويندو الأولى الأول: الاتنين بيشاركوا نفس مجلد الـhome وملف اللوج.
+  # ---- صور الصفحات بمحرك البرنامج نفسه: --shot --page، نفس النداء اللي السموك
+  # بيستخدمه وبيطلع منه صور على الرانر. صفحة واحدة في كل نداء، ومفيش كليك.
+  # بنقفل نسخة الويندو الأولى الأول: الاتنين بيشاركوا نفس مجلد الـhome.
   if ($p -and -not $p.HasExited) { & taskkill.exe /T /F /PID $p.Id | Out-Null; $null = $p.WaitForExit(10000) }
   Start-Sleep -Milliseconds 800
-  try {
-    $rdir = Join-Path $env:RUNNER_TEMP 'render-pages'
-    $null = New-Item -ItemType Directory -Force $rdir
+  $renderOne = {
+    param([string]$pageKey, [string]$outName)
+    $outF = Join-Path $shots $outName
+    if (Test-Path $outF) { Remove-Item $outF -Force }
     $rl = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $rl.Start(); $rport = ([Net.IPEndPoint]$rl.LocalEndpoint).Port; $rl.Stop()
-    $ro = Join-Path $env:RUNNER_TEMP 'render.out'; $re = Join-Path $env:RUNNER_TEMP 'render.err'
-    $env:COMPANYAPP_HOME = Join-Path $env:RUNNER_TEMP 'uia-render-home'
-    $null = New-Item -ItemType Directory -Force $env:COMPANYAPP_HOME
-    $rp = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--pages', 'home,models', '--shot-dir', $rdir, '--size', '900x620', '--port', "$rport") -RedirectStandardOutput $ro -RedirectStandardError $re
-    $null = $rp.WaitForExit(240000)
+    $ro = Join-Path $env:RUNNER_TEMP ("render-" + $pageKey + ".out")
+    $re = Join-Path $env:RUNNER_TEMP ("render-" + $pageKey + ".err")
+    $rp = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--shot', $outF, '--page', $pageKey, '--size', '900x620', '--port', "$rport") -RedirectStandardOutput $ro -RedirectStandardError $re
+    $dl = (Get-Date).AddSeconds(150)
+    while ((Get-Date) -lt $dl) {
+      Start-Sleep -Milliseconds 500
+      if ((Test-Path $outF) -and ((Get-Item $outF).Length -gt 2000)) { break }
+    }
+    try { $rp.Refresh() } catch { }
+    $code = if ($rp.HasExited) { $rp.ExitCode } else { 'killed' }
     if (-not $rp.HasExited) { & taskkill.exe /T /F /PID $rp.Id | Out-Null }
-    foreach ($nm2 in @('home', 'models')) {
-      $f2 = Join-Path $rdir ("page-" + $nm2 + ".png")
-      $ok2 = $false; $sz2 = '0x0'; $bytes2 = 0
-      if (Test-Path $f2) {
-        Copy-Item $f2 (Join-Path $shots ("render-" + $nm2 + ".png")) -Force
-        $bytes2 = (Get-Item $f2).Length
-        $img2 = [System.Drawing.Image]::FromFile($f2)
-        try { $sz2 = "$($img2.Width)x$($img2.Height)"; $ok2 = ($img2.Width -eq 900 -and $img2.Height -eq 620 -and $bytes2 -gt 2000) } finally { $img2.Dispose() }
-      }
-      $rows.Add("| R/$nm2 | $(if ($ok2) {'PASS'} else {'FAIL'}) | render-$nm2.png $sz2 $bytes2 bytes |")
+    $bytes = if (Test-Path $outF) { (Get-Item $outF).Length } else { 0 }
+    $ok = $false; $sz = '0x0'
+    if ($bytes -gt 2000) {
+      try { $img = [System.Drawing.Image]::FromFile($outF); $sz = "$($img.Width)x$($img.Height)"; $ok = ($img.Width -eq 900 -and $img.Height -eq 620); $img.Dispose() } catch { }
     }
-    if (-not (Test-Path (Join-Path $shots 'render-models.png'))) {
-      $eo = if ((Test-Path $ro) -and ((Get-Item $ro).Length -gt 0)) { ((Get-Content $ro -Raw) -replace '\s+', ' ').Substring(0, [Math]::Min(300, ((Get-Content $ro -Raw) -replace '\s+', ' ').Length)) } else { 'empty' }
-      $ee = if ((Test-Path $re) -and ((Get-Item $re).Length -gt 0)) { ((Get-Content $re -Raw) -replace '\s+', ' ').Substring(0, [Math]::Min(300, ((Get-Content $re -Raw) -replace '\s+', ' ').Length)) } else { 'empty' }
-      $rows.Add("| R/diag | UNMEASURED | exit=$(if ($rp.HasExited) { $rp.ExitCode } else { 'killed' }); stdout: $eo; stderr: $ee |")
-    }
+    $eo = if ((Test-Path $ro) -and ((Get-Item $ro).Length -gt 0)) { (Get-Content $ro -Raw) -replace '\s+', ' ' } else { 'empty' }
+    $ee = if ((Test-Path $re) -and ((Get-Item $re).Length -gt 0)) { (Get-Content $re -Raw) -replace '\s+', ' ' } else { 'empty' }
+    if ($eo.Length -gt 200) { $eo = $eo.Substring(0, 200) }
+    if ($ee.Length -gt 200) { $ee = $ee.Substring(0, 200) }
+    $rows.Add("| R/$pageKey | $(if ($ok) {'PASS'} else {'FAIL'}) | $outName $sz $bytes bytes; exit=$code; stdout: $eo; stderr: $ee |")
+  }
+  try {
+    & $renderOne 'models' 'render-models.png'
+    & $renderOne 'chat' 'render-chat.png'
   } catch {
     $rows.Add("| R/pages | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
   }
@@ -448,7 +467,7 @@ try {
     }
   }
   $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
-  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x')) { throw }
+  if ($ExpectedVersion -in @('native-win-144j','native-win-144k','native-win-144l','native-win-144m','native-win-144n','native-win-144o','native-win-144p','native-win-144q','native-win-144s','native-win-144t','native-win-144u','native-win-144v','native-win-144w','native-win-144x','native-win-144y')) { throw }
 } finally {
   $table = @('## على الأرتيفاكت', "Artifact run: $env:GITHUB_RUN_ID; version: $ExpectedVersion", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
   $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
