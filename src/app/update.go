@@ -197,6 +197,10 @@ func (g *Gateway) saveUpdateCfg(c UpdateConfig) error {
 var semRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)`)
 
 // newer reports whether a is a higher version than b.
+//
+// 164: only names that really carry vX.Y.Z are compared. A name with no numbers at all
+// ("", "native-win-x", a branch name) is never newer than anything, in either direction:
+// an unreadable tag must not look like an upgrade and must not crash the check.
 func newer(a, b string) bool {
 	ma, mb := semRe.FindStringSubmatch(a), semRe.FindStringSubmatch(b)
 	if ma == nil || mb == nil {
@@ -567,6 +571,24 @@ type ghRelease struct {
 // HINT that native-win-N may exist (1:1 pairing, except winbuild-6 which has no release).
 func atomWinbuildHints(b []byte) []int { return atomTagNums(b, "winbuild-") }
 
+// tagSuffixNum reads the release number out of a tag suffix. The number is the FIRST run
+// of digits, and anything after it is a re-release suffix that does not change the number:
+// "144q" -> 144, "144ab" -> 144, "145" -> 145, "144" -> 144. A suffix with no digits at
+// all is not a number, so the caller treats it as unknown instead of guessing.
+func tagSuffixNum(s string) (int, bool) {
+	m := tagNumRe.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+var tagNumRe = regexp.MustCompile(`(\d+)`)
+
 // atomTagNums reads the release tags in the atom feed that start with prefix, highest first.
 func atomTagNums(b []byte, prefix string) []int {
 	var feed struct {
@@ -588,8 +610,8 @@ func atomTagNums(b []byte, prefix string) []int {
 			if i < 0 {
 				continue
 			}
-			n, err := strconv.Atoi(l.Href[i+len(marker):])
-			if err == nil && !seen[n] {
+			n, ok := tagSuffixNum(l.Href[i+len(marker):])
+			if ok && !seen[n] {
 				seen[n] = true
 				nums = append(nums, n)
 			}
@@ -599,19 +621,81 @@ func atomTagNums(b []byte, prefix string) []int {
 	return nums
 }
 
+// atomTagNames is atomTagNums for callers that need the tag as published: the number
+// orders them, but the name is what the API and the download URLs are asked for. A
+// re-release tag ("native-win-144q") only exists under its own name, so rebuilding it as
+// "native-win-144" from the number is a 404 — that is the bug this returns the name for.
+func atomTagNames(b []byte, prefix string) []string {
+	var feed struct {
+		Entries []struct {
+			Links []struct {
+				Href string `xml:"href,attr"`
+			} `xml:"link"`
+		} `xml:"entry"`
+	}
+	if err := xml.Unmarshal(b, &feed); err != nil {
+		return nil
+	}
+	type named struct {
+		tag string
+		num int
+	}
+	seen := map[string]bool{}
+	var all []named
+	marker := "/releases/tag/" + prefix
+	for _, e := range feed.Entries {
+		for _, l := range e.Links {
+			i := strings.LastIndex(l.Href, marker)
+			if i < 0 {
+				continue
+			}
+			suffix := l.Href[i+len(marker):]
+			if k := strings.IndexAny(suffix, "/?#"); k >= 0 {
+				suffix = suffix[:k]
+			}
+			if suffix == "" || seen[prefix+suffix] {
+				continue
+			}
+			n, ok := tagSuffixNum(suffix)
+			if !ok {
+				continue
+			}
+			seen[prefix+suffix] = true
+			all = append(all, named{prefix + suffix, n})
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].num > all[j].num })
+	out := make([]string, 0, len(all))
+	for _, a := range all {
+		out = append(out, a.tag)
+	}
+	return out
+}
+
 // atomNativeNewest is the highest native-win-N the feed lists. The feed is a static page on
 // the web CDN, so this poll spends no API quota: it is the whole point of the frequent path.
 func (g *Gateway) atomNativeNewest(cfg UpdateConfig) (int, error) {
+	_, n, err := g.atomNativeNewestTag(cfg)
+	return n, err
+}
+
+// atomNativeNewestTag is atomNativeNewest with the tag exactly as published, because a
+// re-release is only reachable under its own name (native-win-144q, not native-win-144).
+func (g *Gateway) atomNativeNewestTag(cfg UpdateConfig) (string, int, error) {
 	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
 	b, err := httpGetTimeout(url, 4<<20, updFeedTimeout)
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
-	nums := atomTagNums(b, "native-win-")
-	if len(nums) == 0 {
-		return 0, errReleasesUnknown // an empty feed is "we do not know", not "no release"
+	tags := atomTagNames(b, "native-win-")
+	if len(tags) == 0 {
+		return "", 0, errReleasesUnknown // an empty feed is "we do not know", not "no release"
 	}
-	return nums[0], nil
+	n, ok := nativeTagNum(tags[0])
+	if !ok {
+		return "", 0, errReleasesUnknown
+	}
+	return tags[0], n, nil
 }
 
 // apiReleaseByTag asks the API about ONE release. This only runs when the feed shows a tag
@@ -646,7 +730,7 @@ func (g *Gateway) apiReleaseByTag(cfg UpdateConfig, tag string) (ghRelease, erro
 // URLs with HEAD probes instead, which is free as well. ok=false means the feed itself
 // failed, so the caller uses the API path and its 15-minute floor.
 func (g *Gateway) checkUpdateFeed(cfg UpdateConfig, info UpdateInfo, allowAPI bool) (UpdateInfo, bool) {
-	newest, err := g.atomNativeNewest(cfg)
+	newestTag, newest, err := g.atomNativeNewestTag(cfg)
 	if err != nil {
 		return info, false
 	}
@@ -655,7 +739,9 @@ func (g *Gateway) checkUpdateFeed(cfg UpdateConfig, info UpdateInfo, allowAPI bo
 	if cur, ok := nativeTagNum(Version); ok && newest <= cur {
 		return info, true // nothing newer than what runs here: no API call, no quota spent
 	}
-	tag := "native-win-" + strconv.Itoa(newest)
+	// 164: the tag as published. Rebuilding it from the number turned native-win-144q into
+	// native-win-144, and the API and the download then answered 404 for a release that exists.
+	tag := newestTag
 	// the same tag we resolved a moment ago: reuse that answer instead of asking again
 	g.mu.Lock()
 	last, at := g.lastUpdate, g.lastCheckAt
@@ -691,28 +777,44 @@ func (g *Gateway) checkUpdateFeed(cfg UpdateConfig, info UpdateInfo, allowAPI bo
 // offers a 404 link.
 func (g *Gateway) fetchReleasesAtom(cfg UpdateConfig) ([]ghRelease, error) {
 	url := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases.atom"
-	cands := map[int]bool{}
+	// 164: the tags the feed publishes come first, with their real names (a re-release is
+	// native-win-144q, and only that name answers). The synthesised native-win-N candidates
+	// from the winbuild hints and from current+1..current+6 stay as the fallback they were.
+	var tags []string
+	seenTag := map[string]bool{}
+	addTag := func(t string) {
+		if t == "" || seenTag[t] {
+			return
+		}
+		if _, ok := nativeTagNum(t); !ok {
+			return
+		}
+		seenTag[t] = true
+		tags = append(tags, t)
+	}
 	if b, err := httpGetTimeout(url, 4<<20, updFeedTimeout); err == nil {
+		for _, t := range atomTagNames(b, "native-win-") {
+			addTag(t)
+		}
 		for _, n := range atomWinbuildHints(b) {
-			cands[n] = true
+			addTag("native-win-" + strconv.Itoa(n))
 		}
 	}
 	if cur, ok := nativeTagNum(Version); ok {
 		for m := cur + 1; m <= cur+6; m++ {
-			cands[m] = true
+			addTag("native-win-" + strconv.Itoa(m))
 		}
 	}
-	if len(cands) == 0 {
+	if len(tags) == 0 {
 		return nil, errReleasesUnknown
 	}
-	nums := make([]int, 0, len(cands))
-	for n := range cands {
-		nums = append(nums, n)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(nums)))
+	sort.SliceStable(tags, func(i, j int) bool {
+		ni, _ := nativeTagNum(tags[i])
+		nj, _ := nativeTagNum(tags[j])
+		return ni > nj
+	})
 	base := strings.TrimSuffix(cfg.WebBase, "/") + "/" + cfg.Repo + "/releases/download/"
-	for _, n := range nums {
-		tag := "native-win-" + strconv.Itoa(n)
+	for _, tag := range tags {
 		var rel ghRelease
 		okAll := true
 		for _, name := range assetNames() {
@@ -935,14 +1037,15 @@ func tagBetter(a, b string) bool {
 	return newer(a, b)
 }
 
-// nativeTagNum extracts N from a native-win-N tag.
+// nativeTagNum extracts N from a native-win-N tag, including a re-release suffix:
+// native-win-144q -> 144, native-win-145 -> 145, native-win-144 -> 144. A tag with no
+// digits is not a number (ok=false), so it is never treated as newer than anything.
 func nativeTagNum(tag string) (int, bool) {
 	const p = "native-win-"
 	if !strings.HasPrefix(tag, p) {
 		return 0, false
 	}
-	n, err := strconv.Atoi(strings.TrimPrefix(tag, p))
-	return n, err == nil
+	return tagSuffixNum(strings.TrimPrefix(tag, p))
 }
 
 func (g *Gateway) checkUpdateNet() (info UpdateInfo) {
