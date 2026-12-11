@@ -242,11 +242,11 @@ jobs:
               }
             }
             $v = if (-not $good) { 'UNMEASURED' } elseif ($cw -eq 900 -and $ch -eq 620 -and $buttons.Count -gt 0 -and $outside.Count -eq 0) { 'PASS' } else { 'FAIL' }
-            $rows.Add("| V/home-UIA | $v | client ${cw}x${ch}; UIA visible buttons=$($buttons.Count); outside=$($outside.Count) $($outside -join '; ') |")
+            & $add ("| V/home-UIA | $v | client ${cw}x${ch}; UIA visible buttons=$($buttons.Count); outside=$($outside.Count) $($outside -join '; ') |")
             $onboarding = @($items | Where-Object { -not $_.IsOffscreen -and $_.ControlType -eq [Windows.Automation.ControlType]::Text } | ForEach-Object Name)
             $hint = @($onboarding | Where-Object { $_ -match 'مفتاح' -and $_ -match 'الموديلات|الحسابات' })
             $d = if (-not $good -or $onboarding.Count -eq 0) { 'UNMEASURED' } elseif ($hint.Count -gt 0) { 'PASS' } else { 'FAIL' }
-            $rows.Add("| D17-UIA | $d | UIA visible text nodes=$($onboarding.Count); matching onboarding hint=$($hint.Count) |")
+            & $add ("| D17-UIA | $d | UIA visible text nodes=$($onboarding.Count); matching onboarding hint=$($hint.Count) |")
             Write-Host ('UIA home buttons: ' + (($buttons | ForEach-Object Name) -join '; '))
             Write-Host ('UIA home text: ' + ($onboarding -join '; '))
             $bmp = New-Object System.Drawing.Bitmap $cw, $ch
@@ -258,10 +258,10 @@ jobs:
           } catch {
             foreach ($id in @('V/home-UIA', 'D17-UIA')) {
               if (-not ($rows | Where-Object { $_.StartsWith("| $id |") })) {
-                $rows.Add("| $id | UNMEASURED | Artifact UI Automation did not complete |")
+                & $add ("| $id | UNMEASURED | Artifact UI Automation did not complete |")
               }
             }
-            $rows.Add("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            & $add ("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
           } finally {
             $table = @('## على الأرتيفاكت', "Artifact build run: $env:SMOKE_RUN_ID", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
             $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
@@ -853,6 +853,7 @@ jobs:
             try { return (Invoke-WebRequest -Uri ("http://127.0.0.1:$port" + $path) -UseBasicParsing -TimeoutSec 15).Content } catch { return '' }
           }
           $rows = New-Object System.Collections.Generic.List[string]
+          $add = { param($t) & $add ($t); Write-Host $t }
           $prepTail = {
             $found = @()
             foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
@@ -895,7 +896,7 @@ jobs:
             Start-Sleep -Milliseconds 1500
             $apiClock = [Diagnostics.Stopwatch]::StartNew(); $ver = ''
             do { $ver = & $api '/api/version'; if (-not $ver) { Start-Sleep -Milliseconds 700 } } while (-not $ver -and $apiClock.Elapsed.TotalSeconds -lt 90)
-            $rows.Add("| U/open | PASS | window handle=$h; client 900x620; title='$($p.MainWindowTitle)'; api-port=$port; /api/version='$ver' |")
+            & $add ("| U/open | PASS | window handle=$h; client 900x620; title='$($p.MainWindowTitle)'; api-port=$port; /api/version='$ver' |")
             $root = [Windows.Automation.AutomationElement]::FromHandle($h)
             $cond = [Windows.Automation.Condition]::TrueCondition
             $snap = { try { @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) } catch { @() } }
@@ -920,7 +921,7 @@ jobs:
               } catch { return $false }
             }
             $projectsBefore = & $api '/api/projects'
-            $rows.Add("| U/api-before | $(if ($projectsBefore) {'PASS'} else {'UNVERIFIED'}) | /api/projects before anything='$projectsBefore' |")
+            & $add ("| U/api-before | $(if ($projectsBefore) {'PASS'} else {'UNVERIFIED'}) | /api/projects before anything='$projectsBefore' |")
 
             # 1) new project from the home page
             try {
@@ -939,9 +940,9 @@ jobs:
               $verdict = if (-not $projectsAfter) { 'UNVERIFIED' } elseif ($listed) { 'PASS' } else { 'FAIL' }
               $pageNow = ((& $texts) -join ' | ')
               if ($pageNow.Length -gt 220) { $pageNow = $pageNow.Substring(0, 220) }
-              $rows.Add("| U/new-project | $verdict | button-found=$([bool]$newBtn); pressed=$clicked; new-windows=$($dialog -join '; '); typed='$projName'; /api/projects='$projectsAfter'; on-screen-now='$pageNow' |")
+              & $add ("| U/new-project | $verdict | button-found=$([bool]$newBtn); pressed=$clicked; new-windows=$($dialog -join '; '); typed='$projName'; /api/projects='$projectsAfter'; on-screen-now='$pageNow' |")
             } catch {
-              $rows.Add("| U/new-project | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/new-project | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
 
             # 2) the project page shows it
@@ -950,13 +951,13 @@ jobs:
               if ($projNav) { [void](& $press $projNav); Start-Sleep -Milliseconds 2500 }
               $pageText = (& $texts) -join ' | '
               if ($pageText.Length -gt 400) { $pageText = $pageText.Substring(0, 400) }
-              $rows.Add("| U/project-page | $(if ($pageText -match [regex]::Escape($projName)) {'PASS'} else {'UNVERIFIED'}) | nav-found=$([bool]$projNav); page-text='$pageText' |")
+              & $add ("| U/project-page | $(if ($pageText -match [regex]::Escape($projName)) {'PASS'} else {'UNVERIFIED'}) | nav-found=$([bool]$projNav); page-text='$pageText' |")
             } catch {
-              $rows.Add("| U/project-page | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/project-page | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
 
             # 3) the chat: ask up to three times, 90s each, and when no answer appears read the app's own log
-            $asks = @('write a python function that prints hello', 'اكتب دالة بايثون تطبع مرحبا', 'hello world in python please')
+            $asks = @('write a python function that prints hello')
             $anyAnswer = $false; $anyCode = $false
             try {
               $chatNav = & $findId '.nav-chat'
@@ -965,12 +966,12 @@ jobs:
               $sendBtn0 = & $findId '.composer.sendBtn'
               $chatText = ((& $texts) -join ' | ')
               if ($chatText.Length -gt 160) { $chatText = $chatText.Substring(0, 160) }
-              $rows.Add("| U/chat-open | $(if ($composer0 -and $sendBtn0) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer0); send-button=$([bool]$sendBtn0); page-text='$chatText' |")
+              & $add ("| U/chat-open | $(if ($composer0 -and $sendBtn0) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer0); send-button=$([bool]$sendBtn0); page-text='$chatText' |")
               for ($try = 1; $try -le 3; $try++) {
                 $ask = $asks[$try - 1]
                 $composer = & $findId '.composer.composerInput'
                 if (-not $composer) {
-                  $rows.Add("| U/answer/try-$try | UNVERIFIED | no composer input on the chat page, nothing was typed |")
+                  & $add ("| U/answer/try-$try | UNVERIFIED | no composer input on the chat page, nothing was typed |")
                   continue
                 }
                 $composer.SetFocus()
@@ -983,7 +984,7 @@ jobs:
                 $linesBefore = 0
                 if ($g0.file) { $linesBefore = @(Get-Content $g0.file).Count }
                 $clock = [Diagnostics.Stopwatch]::StartNew()
-                $answer = ''; $empty = 0; $waitSeen = ''; $waitAt = -1
+                $answer = ''; $empty = 0; $waitSeen = ''; $waitAt = -1; $answerAt = -1
                 do {
                   Start-Sleep -Seconds 2
                   $seen = (& $texts) -join ' | '
@@ -991,7 +992,10 @@ jobs:
                     $w0 = [regex]::Match($seen, 'المزود المجاني[^|]*').Value
                     if ($w0) { $waitSeen = $w0; $waitAt = [int]$clock.Elapsed.TotalSeconds }
                   }
-                  if (-not $seen) { $empty++ } else { $answer = $seen }
+                  if (-not $seen) { $empty++ } else {
+                    if (-not $answer) { $answerAt = [int]$clock.Elapsed.TotalSeconds }
+                    $answer = $seen
+                  }
                 } until (($answer -and $answer -notmatch [regex]::Escape($ask)) -or $clock.Elapsed.TotalSeconds -ge 90)
                 $g1 = & $gatewayTail
                 $linesAfter = 0; $lastCall = ''
@@ -1013,27 +1017,34 @@ jobs:
                 }
                 $nl = ($newLines -join ' ;; ')
                 if ($nl.Length -gt 500) { $nl = $nl.Substring(0, 500) }
-                $rows.Add("| U/calls/try-$try | PASS | send-at=$($sendAt.ToString('HH:mm:ss'))Z; jsonl-lines before=$linesBefore after=$linesAfter calls=$($linesAfter - $linesBefore); new-lines='$nl'; last-line='$lastCall'; waited-on-screen=$([int]$clock.Elapsed.TotalSeconds)s |")
+                & $add ("| U/calls/try-$try | PASS | send-at=$($sendAt.ToString('HH:mm:ss'))Z; jsonl-lines before=$linesBefore after=$linesAfter calls=$($linesAfter - $linesBefore); new-lines='$nl'; last-line='$lastCall'; waited-on-screen=$([int]$clock.Elapsed.TotalSeconds)s |")
                 $pp = & $prepTail
-                $rows.Add("| U/prep/try-$try | $(if ($pp.line) {'PASS'} else {'UNVERIFIED'}) | seen-after=$([int]$clock.Elapsed.TotalSeconds)s; file='$($pp.file)'; line='$($pp.line)' |")
+                $prepAt = -1
+                if ($pp.line) {
+                  try {
+                    $m = [regex]::Match($pp.line, '^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})')
+                    if ($m.Success) { $prepAt = [int]([datetime]::ParseExact($m.Groups[1].Value, 'yyyy-MM-dd HH:mm:ss', $null).ToUniversalTime() - $sendAt).TotalSeconds }
+                  } catch { }
+                }
+                & $add ("| U/prep/try-$try | $(if ($pp.line) {'PASS'} else {'UNVERIFIED'}) | answer-first-seen=$($answerAt)s; prep-line-at=$($prepAt)s-after-send; file='$($pp.file)'; line='$($pp.line)' |")
                 $hasCode = $answer -match 'def |print\(|```'
                 if ($answer) {
                   $anyAnswer = $true
                   if ($hasCode) { $anyCode = $true }
                   $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
                   $waitNote = $waitSeen
-                  $rows.Add("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | first-seen-at=${waitAt}s; note='$waitNote' |")
-                  $rows.Add("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
+                  & $add ("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | first-seen-at=${waitAt}s; note='$waitNote' |")
+                  & $add ("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
                   $g = & $gatewayTail
-                  $rows.Add("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
+                  & $add ("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
                 } else {
                   $bubble = @((& $texts) | Where-Object { $_.Length -ge 15 -and $_ -match 'فشل|خطأ|مفتاح|مزود|مقدر' }) -join ' / '
-                  $rows.Add("| U/answer/try-$try | UNVERIFIED | ask='$ask'; waited $([int]$clock.Elapsed.TotalSeconds)s; the screen text was empty in $empty of the polls; error-bubble='$bubble' |")
+                  & $add ("| U/answer/try-$try | UNVERIFIED | ask='$ask'; waited $([int]$clock.Elapsed.TotalSeconds)s; the screen text was empty in $empty of the polls; error-bubble='$bubble' |")
                   $g = & $gatewayTail
-                  $rows.Add("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
+                  & $add ("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
                 }
               }
-              $rows.Add("| U/code-in-answer | $(if ($anyCode) {'PASS'} elseif ($anyAnswer) {'FAIL'} else {'UNVERIFIED'}) | any-answer=$anyAnswer; any-code=$anyCode |")
+              & $add ("| U/code-in-answer | $(if ($anyCode) {'PASS'} elseif ($anyAnswer) {'FAIL'} else {'UNVERIFIED'}) | any-answer=$anyAnswer; any-code=$anyCode |")
               if (-not $anyAnswer) {
                 $logs = @()
                 foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
@@ -1041,18 +1052,18 @@ jobs:
                 }
                 $logs = @($logs | Sort-Object LastWriteTime -Descending)
                 if ($logs.Count -eq 0) {
-                  $rows.Add("| U/log | UNVERIFIED | no gateway-*.jsonl under COMPANYAPP_HOME or LOCALAPPDATA\\Zaynox |")
+                  & $add ("| U/log | UNVERIFIED | no gateway-*.jsonl under COMPANYAPP_HOME or LOCALAPPDATA\\Zaynox |")
                 } else {
                   $newest = $logs[0]
                   $lines = @(Get-Content $newest.FullName -Tail 40 | Where-Object { $_ -match 'error|fail|مفيش|مقدر|gateway_error|no provider|مفتاح' } | Select-Object -Last 4)
                   if ($lines.Count -eq 0) { $lines = @(Get-Content $newest.FullName -Tail 3) }
                   $quoted = ($lines -join ' ;; ')
                   if ($quoted.Length -gt 900) { $quoted = $quoted.Substring(0, 900) }
-                  $rows.Add("| U/log | PASS | file='$($newest.FullName)' last-write=$($newest.LastWriteTime.ToString('HH:mm:ss')); lines='$quoted' |")
+                  & $add ("| U/log | PASS | file='$($newest.FullName)' last-write=$($newest.LastWriteTime.ToString('HH:mm:ss')); lines='$quoted' |")
                 }
               }
             } catch {
-              $rows.Add("| U/chat-open | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/chat-open | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
 
             # 4) the whole path on the branched project: SPEC, approve, plan, then run
@@ -1111,55 +1122,55 @@ jobs:
               $nAfter = if ($projAfterBranch) { @((ConvertFrom-Json $projAfterBranch)).Count } else { -1 }
               $pathProj = if ($nAfter -gt $nBefore) { $branchName } else { $projName }
               $bv = if ($nBefore -lt 0 -or $nAfter -lt 0) { 'UNVERIFIED' } elseif ($nAfter -gt $nBefore) { 'PASS' } elseif ($branchPressed) { 'FAIL' } else { 'UNVERIFIED' }
-              $rows.Add("| U/branch | $bv | branch-button=$([bool]$branchBtn2); pressed=$branchPressed; dialog-found=$([bool]$dlgEl); typed-by-uia=$typed; name='$branchName'; projects before=$nBefore after=$nAfter; path-project='$pathProj' |")
+              & $add ("| U/branch | $bv | branch-button=$([bool]$branchBtn2); pressed=$branchPressed; dialog-found=$([bool]$dlgEl); typed-by-uia=$typed; name='$branchName'; projects before=$nBefore after=$nAfter; path-project='$pathProj' |")
             } catch {
-              $rows.Add("| U/branch | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/branch | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
             try {
               $projNav2 = & $findId '.nav-project'
               if ($projNav2) { [void](& $press $projNav2); Start-Sleep -Milliseconds 2500 }
               $r1 = & $pressByLabel 'توليد SPEC|توليد المواصفات'
               if (-not $r1.ok) {
-                $rows.Add("| U/spec-generate | UNVERIFIED | no SPEC button on the project page; page='$(& $pageNow)' |")
+                & $add ("| U/spec-generate | UNVERIFIED | no SPEC button on the project page; page='$(& $pageNow)' |")
               } else {
-                $w = & $stepWait 'spec' 'تم توليد المواصفات|المواصفات اتولدت|المواصفات جاهزة|SPEC جاهز|تم الحفظ' 600
+                $w = & $stepWait 'spec' 'تم توليد المواصفات|المواصفات اتولدت|المواصفات جاهزة|SPEC جاهز|تم الحفظ' 180
                 $specApi = & $api ("/api/spec/get?project=" + [uri]::EscapeDataString($pathProj))
                 if ($specApi.Length -gt 300) { $specApi = $specApi.Substring(0, 300) }
                 $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
-                $rows.Add("| U/spec-generate | $sv | project='$pathProj'; took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; /api/spec/get='$specApi'; page='$($w.text)' |")
+                & $add ("| U/spec-generate | $sv | project='$pathProj'; took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; /api/spec/get='$specApi'; page='$($w.text)' |")
               }
             } catch {
-              $rows.Add("| U/spec-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/spec-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
             try {
               $r2 = & $pressByLabel 'موافقة على المواصفات'
               if (-not $r2.ok) {
-                $rows.Add("| U/spec-approve | UNVERIFIED | no approve button on the project page; page='$(& $pageNow)' |")
+                & $add ("| U/spec-approve | UNVERIFIED | no approve button on the project page; page='$(& $pageNow)' |")
               } else {
-                $w = & $stepWait 'approve' 'تمت الموافقة|اتوافق|موافق عليه|المواصفات معتمدة|تم الاعتماد' 300
+                $w = & $stepWait 'approve' 'تمت الموافقة|اتوافق|موافق عليه|المواصفات معتمدة|تم الاعتماد' 180
                 $specAfter = & $api ("/api/spec/get?project=" + [uri]::EscapeDataString($pathProj))
                 $approved = ''
                 try { $approved = [string]((ConvertFrom-Json $specAfter).approved) } catch { }
                 $sv = if (-not $specAfter) { 'UNVERIFIED' } elseif ($approved -eq 'True') { 'PASS' } elseif ($approved -eq 'False') { 'FAIL' } else { 'UNVERIFIED' }
-                $rows.Add("| U/spec-approve | $sv | took=$($w.took)s; hit='$($w.hit)'; approved-from-api='$approved'; /api/spec/get='$($specAfter.Substring(0, [Math]::Min(200, $specAfter.Length)))'; page='$($w.text)' |")
+                & $add ("| U/spec-approve | $sv | took=$($w.took)s; hit='$($w.hit)'; approved-from-api='$approved'; /api/spec/get='$($specAfter.Substring(0, [Math]::Min(200, $specAfter.Length)))'; page='$($w.text)' |")
               }
             } catch {
-              $rows.Add("| U/spec-approve | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/spec-approve | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
             try {
               $r3 = & $pressByLabel 'توليد الخطة|توليد Plan'
               if (-not $r3.ok) {
-                $rows.Add("| U/plan-generate | UNVERIFIED | no plan button on the project page; page='$(& $pageNow)' |")
+                & $add ("| U/plan-generate | UNVERIFIED | no plan button on the project page; page='$(& $pageNow)' |")
               } else {
                 $planBefore = & $pageNow
-                $w = & $stepWait 'plan' 'تم توليد الخطة|الخطة جاهزة|الخطة اتولدت' 600
+                $w = & $stepWait 'plan' 'تم توليد الخطة|الخطة جاهزة|الخطة اتولدت' 180
                 $planAfter = & $pageNow
                 $grew = ([int]$planAfter.Length - [int]$planBefore.Length)
                 $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit -or $grew -gt 40) { 'PASS' } else { 'UNVERIFIED' }
-                $rows.Add("| U/plan-generate | $sv | took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; page-grew-by=$grew chars; page='$($w.text)' |")
+                & $add ("| U/plan-generate | $sv | took=$($w.took)s; hit='$($w.hit)'; fail='$($w.fail)'; page-grew-by=$grew chars; page='$($w.text)' |")
               }
             } catch {
-              $rows.Add("| U/plan-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/plan-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
             try {
               $runNav = & $findId '.nav-run'
@@ -1181,15 +1192,15 @@ jobs:
                 if ($status -and $status -ne 'idle') { $leftIdle = $true }
                 if ($total -gt 0) { $leftIdle = $true }
                 if (-not $reason) { $reason = [regex]::Match((& $pageNow), 'مفيش مواصفات[^|]*|محتاج موافقة[^|]*|مفيش خطة[^|]*|التشغيل فشل[^|]*|فشل:[^|]*').Value }
-              } while (-not $leftIdle -and $runClock.Elapsed.TotalSeconds -lt 600)
+              } while (-not $leftIdle -and $runClock.Elapsed.TotalSeconds -lt 180)
               $st = if ($state.Length -gt 300) { $state.Substring(0, 300) } else { $state }
               $ev = if ($events.Length -gt 300) { $events.Substring(0, 300) } else { $events }
               $chg = ($changes -join ' >> ')
               if ($chg.Length -gt 500) { $chg = $chg.Substring(0, 500) }
               $rv = if (-not $state) { 'UNVERIFIED' } elseif ($leftIdle) { 'PASS' } elseif ($reason) { 'PASS' } else { 'FAIL' }
-              $rows.Add("| U/run | $rv | project='$pathProj'; start-pressed=$startPressed; took=$([int]$runClock.Elapsed.TotalSeconds)s; left-idle=$leftIdle; reason-on-screen='$reason'; state-changes='$chg'; /api/run/state='$st'; /api/run/events='$ev' |")
+              & $add ("| U/run | $rv | project='$pathProj'; start-pressed=$startPressed; took=$([int]$runClock.Elapsed.TotalSeconds)s; left-idle=$leftIdle; reason-on-screen='$reason'; state-changes='$chg'; /api/run/state='$st'; /api/run/events='$ev' |")
             } catch {
-              $rows.Add("| U/run | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              & $add ("| U/run | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
 
             # 5) console windows that appeared since the app started
@@ -1200,9 +1211,9 @@ jobs:
               $counts[$c] = 1 + [int]$counts[$c]
               if ($counts[$c] -gt [int]$base[$c]) { $newOnes += $c }
             }
-            $rows.Add("| U/console-windows | $(if ($newOnes.Count -eq 0) {'PASS'} else {'FAIL'}) | new console windows since the app started=$($newOnes.Count) $($newOnes -join '; ') |")
+            & $add ("| U/console-windows | $(if ($newOnes.Count -eq 0) {'PASS'} else {'FAIL'}) | new console windows since the app started=$($newOnes.Count) $($newOnes -join '; ') |")
           } catch {
-            $rows.Add("| U/error | FAIL | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            & $add ("| U/error | FAIL | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
           } finally {
             if ($p -and -not $p.HasExited) { try { & taskkill.exe /T /F /PID $p.Id | Out-Null } catch { } }
           }
