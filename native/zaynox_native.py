@@ -437,6 +437,10 @@ def run_hidden(args, **kw):
     return subprocess.run(args, **_hidden_kwargs(kw))
 
 
+# 171: إيه اللي خيط الواجهة بيعمله دلوقتي — بيتكتب في سطر التجميد عشان نعرف مين مسك الخيط.
+CURRENT_STEP = ""
+
+
 def logline(msg):
     try:
         with open(LOGPATH, "a", encoding="utf-8") as f:
@@ -8615,6 +8619,7 @@ class MainWindow(QMainWindow):
         self.chatWait.connect(self._on_chat_wait)
         # 170: نبضة على خيط الواجهة. لو اتأخرت أكتر من ثانية، يبقى فيه حاجة ماسكة الخيط،
         # والسطر بيقول كام بالظبط — بدل ما نقول «الواجهة متجمدة» من غير رقم.
+        self._install_render_timing()
         self._ui_beat = time.monotonic()
         self._ui_beat_timer = QTimer(self)
         self._ui_beat_timer.timeout.connect(self._on_ui_beat)
@@ -10595,12 +10600,44 @@ class MainWindow(QMainWindow):
     # 166: سطر الانتظار بيفضل حي طول ما بنستنى، وبيرجع يقول كام ثانية فاضلة.
     # قبل كده كان بيظهر مرة واحدة وبعد 20 ثانية سطر «واخد وقت أطول» بيمسحه،
     # فالمستخدم اللي بيبص على الشاشة بعد شوية مايشوفش السبب.
+    def _install_render_timing(self):
+        """171: كل صفحة بتسجل وقت رسمها، والصفحات البطيئة بتتكتب في اللوج بالاسم.
+
+        أول رسم في جلسة جديدة كان بياخد 83 ثانية على ويندوز (كل الودجتس بتتبني أول مرة)،
+        وأول ما نعرف أنهي صفحة هي اللي بتاخد الوقت ده نقدر نعالجها هي بالتحديد.
+        """
+        global CURRENT_STEP
+        for name, pg in list(getattr(self, "pages", {}).items()):
+            orig = getattr(pg, "render", None)
+            if orig is None or getattr(orig, "_timed", False):
+                continue
+
+            def make(orig=orig, name=name):
+                def wrapped(*a, **k):
+                    global CURRENT_STEP
+                    t0 = time.monotonic()
+                    prev = CURRENT_STEP
+                    CURRENT_STEP = "رسم " + name
+                    try:
+                        return orig(*a, **k)
+                    finally:
+                        dt = (time.monotonic() - t0) * 1000
+                        CURRENT_STEP = prev
+                        if dt > 250:
+                            logline("render slow: %s %dms" % (name, int(dt)))
+                wrapped._timed = True
+                return wrapped
+            try:
+                pg.render = make()
+            except Exception:
+                pass
+
     def _on_ui_beat(self):
         now = time.monotonic()
         gap = now - getattr(self, "_ui_beat", now)
         self._ui_beat = now
         if gap > 1.2:
-            logline("ui freeze: %dms (خيط الواجهة كان مشغول)" % int(gap * 1000))
+            logline("ui freeze: %dms (خيط الواجهة كان مشغول: %s)" % (int(gap * 1000), CURRENT_STEP or "مش معروف"))
 
     def _on_chat_wait(self, payload):
         try:
@@ -11318,7 +11355,12 @@ class MainWindow(QMainWindow):
             self.spec.projBox.setCurrentText(want)
         self.spec.projBox.blockSignals(False)
         msgs = _X("/api/chat/history?project=" + self.current_project) if self.current_project else []
-        self.chat.render(msgs or [], online)
+        # 171: بيت طويل = آلاف الفقاعات أول رسم. آخر 300 رسالة كفاية للعرض،
+        # والقديم بيوصل من البحث.
+        _msgs = list(msgs or [])
+        if len(_msgs) > 300:
+            _msgs = _msgs[-300:]
+        self.chat.render(_msgs, online)
         spec_data = _X("/api/spec/get?project=" + self.current_project) if self.current_project else {}
         self.spec.render(spec_data or {}, self.current_project)
         self.fill_proj(self.plan.projBox, names)

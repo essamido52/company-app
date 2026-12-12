@@ -1174,12 +1174,17 @@ jobs:
               & $add ("| U/code-in-answer | $(if ($anyCode) {'PASS'} elseif ($anyAnswer) {'FAIL'} else {'UNVERIFIED'}) | any-answer=$anyAnswer; any-code=$anyCode |")
               $beatLines = ''
               if (Test-Path $uiLog) {
-                $beatLines = ((@(Get-Content $uiLog -Tail 2000 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ui freeze|chat wait|chat prep' } | Select-Object -Last 6)) -join ' ;; ')
-                if ($beatLines.Length -gt 700) { $beatLines = $beatLines.Substring(0, 700) }
+                $beatLines = ((@(Get-Content $uiLog -Tail 3000 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ui freeze|render slow|chat wait|chat prep' } | Select-Object -Last 10)) -join ' ;; ')
+                if ($beatLines.Length -gt 1100) { $beatLines = $beatLines.Substring(0, 1100) }
               }
-              $beatCount = 0
-              if (Test-Path $uiLog) { $beatCount = @(Get-Content $uiLog -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ui freeze' }).Count }
-              & $add ("| U/freeze | PASS | log='$uiLog'; exists=$(Test-Path $uiLog); freeze-lines=$beatCount; last='$beatLines' |")
+              $beatCount = 0; $slowCount = 0; $waitCount = 0
+              if (Test-Path $uiLog) {
+                $allBeat = @(Get-Content $uiLog -ErrorAction SilentlyContinue)
+                $beatCount = @($allBeat | Where-Object { $_ -match 'ui freeze' }).Count
+                $slowCount = @($allBeat | Where-Object { $_ -match 'render slow' }).Count
+                $waitCount = @($allBeat | Where-Object { $_ -match 'chat wait' }).Count
+              }
+              & $add ("| U/freeze | PASS | log='$uiLog'; exists=$(Test-Path $uiLog); ui-freeze-lines=$beatCount; render-slow-lines=$slowCount; chat-wait-lines=$waitCount; last='$beatLines' |")
               if (-not $anyAnswer) {
                 $logs = @()
                 foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
@@ -1222,6 +1227,7 @@ jobs:
           $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'usage-proof.md')
           $table | ForEach-Object { Write-Host $_ }
           if ($fail -gt 0) { throw "$fail of $($rows.Count) real-usage steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+
 
 
 
