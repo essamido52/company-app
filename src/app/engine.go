@@ -494,7 +494,8 @@ const builderSystem = `أنت مهندس بناء في شركة برمجيات. 
 البرنامج هو اللي بيشغّل البناء والاختبارات بعد ردك. متكتبش ملف نتايج أو سجل تشغيل من عندك، ومتقولش إنك مش قادر تشغّل حاجة.`
 
 const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكود فعلا بينفذ النقطة ومعيار القبول من المواصفات، من غير TODO ولا محاكاة ولا قيم وهمية، والمنطق صح.
-أول سطر في ردك لازم يكون VERDICT: PASS أو VERDICT: FAIL. لو FAIL اكتب بعده الأخطاء بالتحديد (ملف وسبب).`
+أول سطر في ردك لازم يكون VERDICT: PASS أو VERDICT: FAIL. لو FAIL اكتب بعده الأخطاء بالتحديد (ملف وسبب).
+قاعدة مهمة: لو المواصفات سايبة قرار مفتوح (إصدار لغة، اسم موديول أو حزمة، منفذ، اسم ملف) والكود اختار قيمة افتراضية معقولة، ده مش سبب فشل. اكتب سطر NOTES: افتراضي: <القيمة> — المواصفات ماسيبتوش، وكمّل بـVERDICT: PASS. الفشل هو تناقض أو نقص بيمنع التشغيل، مش اختيار افتراضي في حاجة المواصفات ماحسمتهاش.`
 
 // finalReport is the single line the owner reads at the end of a run, built from what the
 // database recorded: accepted = passed the gates, failed = gave up after MaxTry.
@@ -1214,7 +1215,10 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			e.emit(project, "error", "الفحوصات", "", it.Num, err.Error())
 			return false
 		}
-		failed, ftxt := summarize(rs)
+		// 178: الفحوصات اللي بتفترض وجود تستات (تشغيل الاختبارات، النسخة النظيفة، التكامل)
+		// مش شغل النقطة، شغلها الفحص النهائي. قبل كده كانت بتفشّل النقطة اللي لسه
+		// هتكتب التستات، وده اللي خلى نقطة main.go تفشل.
+		failed, ftxt := itemFailedGates(rs)
 		passed := PassedIDs(rs)
 		e.emit(project, "gate", "الفحوصات", "", it.Num, fmt.Sprintf("عدّى %d فحص، فشل %d", len(passed), len(failed)))
 		// 177: سطر لكل فحص: اسمه وحكمه، ولو فشل الأمر وكود الخروج وأول ١٠ أسطر من المخرج.
@@ -1290,7 +1294,16 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			continue
 		}
 		e.emit(project, "review", "المراجع", e.State(project).Model, it.Num, "وافق")
-		if err := e.g.Mem.Accept(project, it.Num, passed, e.MinPass); err != nil {
+		if dn := defaultsNote(rv); dn != "" { // 178: القرار المفتوح بيتكتب افتراضي، مش يختفي
+			e.emit(project, "info", "المراجع", "", it.Num, "افتراضي مقبول: "+dn)
+		}
+		// 178: نفس مطابقة النقطة بتتطبق هنا كمان. نقطة هدفها ملف إعداد واحد مش
+		// معقول نطلب منها ٣ فحوصات، والقاعدة القديمة كانت بترفضها بعد ما كل حاجة عدت.
+		needPass := e.MinPass
+		if !anyCodeFile(files) {
+			needPass = 1
+		}
+		if err := e.g.Mem.Accept(project, it.Num, passed, needPass); err != nil {
 			e.emit(project, "error", "النظام", "", it.Num, err.Error())
 			return false
 		}

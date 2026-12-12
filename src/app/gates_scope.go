@@ -208,3 +208,38 @@ func failText(cmdline, out string, err error) string {
 	}
 	return cmdline + " — " + code + "\n" + headLines(out, 10)
 }
+
+// itemFailedGates is the item-level failure list: a check that failed only because the
+// project has no tests yet is not this item's failure, it is the final check's business.
+func itemFailedGates(rs []GateResult) (ids []string, text string) {
+	var b strings.Builder
+	for _, r := range rs {
+		if !r.Applicable || r.Passed || noTestsOnly(r) {
+			continue
+		}
+		ids = append(ids, r.ID)
+		b.WriteString("فحص فشل: " + r.Name + "\n")
+		for i, f := range r.Findings {
+			if i >= 8 {
+				break
+			}
+			b.WriteString("  - " + f.Msg + "\n")
+		}
+		if r.Note != "" {
+			b.WriteString("  " + r.Note + "\n")
+		}
+	}
+	return ids, b.String()
+}
+
+// defaultsNote keeps the reviewer's line about a value it accepted as a default, so a
+// decision the spec left open is written in the log instead of disappearing.
+func defaultsNote(review string) string {
+	for _, ln := range strings.Split(review, "\n") {
+		l := strings.TrimSpace(ln)
+		if strings.HasPrefix(strings.ToUpper(l), "NOTES:") {
+			return strings.TrimSpace(l[len("NOTES:"):])
+		}
+	}
+	return ""
+}
