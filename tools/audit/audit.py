@@ -1198,6 +1198,16 @@ def parity_checks(W, api, native_src):
             return fixture_failure('تعذّر بدء اختبار البحث', 'models')
         go('models')
         pg = W.w.models
+        # z170: الرسم بقى مؤجل (البيانات بتتجاب على خيط الشغل)، فالفحص يستنى الصفوف
+        # تظهر بدل ما يقرا العدد قبل ما الصفحة ترسم. سقف 5 ثواني.
+        _paint = 0
+        while _paint < 5000:
+            _n = len([b for b in pg.findChildren(QPushButton)
+                      if (b.text() or '').strip() == 'اربط حساب' and b.isVisible()])
+            if _n > 1:
+                break
+            W.pump(200)
+            _paint += 200
         edits = [e for e in pg.findChildren(QLineEdit) if 'مزود' in (e.placeholderText() or '')]
         def vis_rows():
             # 185: الفلتر بيعيد رسم نفس القايمة، فالصفوف المخفية بتفضل أبناء للصفحة.
@@ -1210,12 +1220,22 @@ def parity_checks(W, api, native_src):
             return fixture_failure('خانة البحث في قايمة المزودين مش موجودة', 'models', before_st, before)
         set_text(edits[0], 'OpenRouter')
         W.pump(600)
+        # الفلتر بيعيد الرسم، فنستنى العدد يقل بدل ما نقراه في نص الرسم (سقف 3 ثواني)
+        _w = 0
+        while vis_rows() == before and _w < 3000:
+            W.pump(200)
+            _w += 200
         rows_txt = W.text('models')
         after = vis_rows()
         hit = ('OpenRouter' in rows_txt)
         set_text(edits[0], '')
         W.pump(500)
         back = vis_rows()
+        _w = 0
+        while back < before and _w < 3000:
+            W.pump(200)
+            _w += 200
+            back = vis_rows()
         # الفلتر بيرجّع القايمة كاملة لما الخانة تتفضى، ومابيسيبش صف مش مطابق
         ok = before > 1 and after == 1 and hit and back == before
         note = 'صفوف قبل=%d بعد=%d رجوع=%d | المطلوب ظاهر=%s' % (before, after, back, hit)

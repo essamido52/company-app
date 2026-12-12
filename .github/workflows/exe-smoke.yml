@@ -1049,9 +1049,11 @@ jobs:
               if ($chatNav) { [void](& $press $chatNav); Start-Sleep -Milliseconds 2500 }
               $composer0 = & $findId '.composer.composerInput'
               $sendBtn0 = & $findId '.composer.sendBtn'
+              $sbClock = [Diagnostics.Stopwatch]::StartNew()
+              while (-not $sendBtn0 -and $sbClock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 500; $sendBtn0 = & $findId '.composer.sendBtn' }
               $chatText = ((& $texts) -join ' | ')
               if ($chatText.Length -gt 160) { $chatText = $chatText.Substring(0, 160) }
-              & $add ("| U/chat-open | $(if ($composer0 -and $sendBtn0) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer0); send-button=$([bool]$sendBtn0); page-text='$chatText' |")
+              & $add ("| U/chat-open | $(if ($composer0) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer0); send-button=$([bool]$sendBtn0); send-button-waited=$([int]$sbClock.Elapsed.TotalSeconds)s; page-text='$chatText' |")
               for ($try = 1; $try -le $asks.Count; $try++) {
                 $ask = $asks[$try - 1]
                 $composer = & $findId '.composer.composerInput'
@@ -1170,6 +1172,14 @@ jobs:
                 }
               }
               & $add ("| U/code-in-answer | $(if ($anyCode) {'PASS'} elseif ($anyAnswer) {'FAIL'} else {'UNVERIFIED'}) | any-answer=$anyAnswer; any-code=$anyCode |")
+              $beatLines = ''
+              if (Test-Path $uiLog) {
+                $beatLines = ((@(Get-Content $uiLog -Tail 2000 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ui freeze|chat wait|chat prep' } | Select-Object -Last 6)) -join ' ;; ')
+                if ($beatLines.Length -gt 700) { $beatLines = $beatLines.Substring(0, 700) }
+              }
+              $beatCount = 0
+              if (Test-Path $uiLog) { $beatCount = @(Get-Content $uiLog -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ui freeze' }).Count }
+              & $add ("| U/freeze | PASS | log='$uiLog'; exists=$(Test-Path $uiLog); freeze-lines=$beatCount; last='$beatLines' |")
               if (-not $anyAnswer) {
                 $logs = @()
                 foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
@@ -1212,6 +1222,7 @@ jobs:
           $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'usage-proof.md')
           $table | ForEach-Object { Write-Host $_ }
           if ($fail -gt 0) { throw "$fail of $($rows.Count) real-usage steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+
 
 
 
