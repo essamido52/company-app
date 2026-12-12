@@ -1104,10 +1104,10 @@ jobs:
                     if ($w0) { $waitSeen = $w0; $waitAt = [int]$clock.Elapsed.TotalSeconds }
                   }
                   if (-not $seen) { $empty++ } else {
-                    if (-not $answer) { $answerAt = [int]$clock.Elapsed.TotalSeconds }
                     $answer = $seen
+                    if ($answerAt -lt 0 -and $seen -match '```|def \w+\(|print\(') { $answerAt = [int]$clock.Elapsed.TotalSeconds }
                   }
-                } until (($answer -and $answer -notmatch [regex]::Escape($ask)) -or $clock.Elapsed.TotalSeconds -ge 90)
+                } while ($answerAt -lt 0 -and $clock.Elapsed.TotalSeconds -lt 90)
                 $g1 = & $gatewayTail
                 $linesAfter = 0; $lastCall = ''
                 if ($g1.file) {
@@ -1165,7 +1165,7 @@ jobs:
                   $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
                   $waitNote = $waitSeen
                   & $add ("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | first-seen-at=${waitAt}s; note='$waitNote' |")
-                  & $add ("| U/answer/try-$try | PASS | ask='$ask'; answered in $([int]$clock.Elapsed.TotalSeconds)s; code=$hasCode; text='$trim' |")
+                  & $add ("| U/answer/try-$try | PASS | ask='$ask'; answer-visible-at=${answerAt}s; first-refresh-at-gap=$gap-s; code=$hasCode; text='$trim' |")
                   $g = & $gatewayTail
                   & $add ("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
                 } else {
@@ -1233,6 +1233,7 @@ jobs:
           $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'usage-proof.md')
           $table | ForEach-Object { Write-Host $_ }
           if ($fail -gt 0) { throw "$fail of $($rows.Count) real-usage steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+
 
 
 

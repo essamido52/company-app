@@ -240,10 +240,28 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 			return
 		}
 		g.addChat(in.Project, "company", reply)
-		hints := chatHints(g.P.Root+"/projects/"+in.Project, in.Text, reply)
+		// 173: بناء الاقتراحات بيقرا ملفات المشروع، وعلى مشروع كبير (ويندوز) خد 83 ثانية
+		// والرد كان جاهز ومبعت — بس الستريم فضل مفتوح لحد ما يخلص، فالواجهة مااعتبرتش
+		// الرد خلص غير بعد 83 ثانية. الاقتراحات بقت بميزانية 1.5 ثانية: اللي يخلص
+		// في الوقت ده بيتبعت، والباقي بيتساب — الرد نفسه مايستناش ملفات المشروع.
+		hints := []chatHint{}
+		_hdone := make(chan []chatHint, 1)
+		go func() {
+			defer func() { recover() }()
+			_hdone <- chatHintsFn(g.P.Root+"/projects/"+in.Project, in.Text, reply)
+		}()
+		select {
+		case hints = <-_hdone:
+		case <-time.After(1500 * time.Millisecond):
+			g.updateLog("chat hints: skipped after 1500ms (the reply was already sent)")
+		}
 		fmt.Fprintf(w, "\nevent: done\ndata: %s\n\n", mustJSON(map[string]any{"reply": reply, "hints": hints}))
 	})
 }
+
+// chatHintsFn is replaceable so a test can prove a slow suggestion pass never holds the
+// reply: the owner waited 83 s for a reply the model had already answered.
+var chatHintsFn = chatHints
 
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)

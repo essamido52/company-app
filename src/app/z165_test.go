@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,5 +105,46 @@ func TestZ166ChatPathRecordsItsOwnStepTimings(t *testing.T) {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("the timing line must carry %q: %s", want, body)
 		}
+	}
+}
+
+// 173: the reply was ready in 210 ms but the UI only finished at 83 s, because the
+// suggestion pass (which reads project files) ran before the stream closed. The reply must
+// not wait for it.
+func TestZ173SlowSuggestionsDoNotHoldTheReply(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		f, _ := w.(http.Flusher)
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"تم\"}}]}\n\n")
+		if f != nil {
+			f.Flush()
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	g := testGW(t)
+	g.P.Root = t.TempDir()
+	setup(g, []Provider{{ID: "p", BaseURL: srv.URL, Enabled: true}},
+		[]Account{{ID: "a1", Provider: "p", Key: "k", Enabled: true}},
+		map[string][]string{"p": {"gpt-4o"}})
+	old := chatHintsFn
+	chatHintsFn = func(dir, userText, reply string) []chatHint {
+		time.Sleep(3 * time.Second) // a big project folder on Windows took 83 s
+		return nil
+	}
+	t.Cleanup(func() { chatHintsFn = old })
+	mux := http.NewServeMux()
+	g.registerChatStream(mux)
+	t0 := time.Now()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chat/stream",
+		strings.NewReader(`{"Project":"p173","Text":"سلام"}`)))
+	took := time.Since(t0)
+	if took > 2500*time.Millisecond {
+		t.Fatalf("the reply waited for the suggestions: %v", took)
+	}
+	if !strings.Contains(rec.Body.String(), "event: done") {
+		t.Fatalf("the reply must still finish: %q", rec.Body.String())
 	}
 }

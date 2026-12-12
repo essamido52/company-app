@@ -10577,6 +10577,9 @@ class MainWindow(QMainWindow):
                         if len(cand) >= len(reply):
                             reply = cand
                         got_any = True
+                        # 173: الرد كامل عندنا — مانستناش قفل الاتصال. قبل كده كان
+                        # بيستنى لحد ما السيرفر يقفل، والرد كان جاهز من زمان.
+                        break
                     elif obj.get("error"):
                         # 156: نص الخطأ النضيف اللي السيرفر بعته (مفيش JSON خام)
                         return {"error": str(obj.get("error") or "").strip()}
