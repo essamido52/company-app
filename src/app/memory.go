@@ -80,7 +80,22 @@ func OpenMemory(root string) (*Memory, error) {
 	return &Memory{DB: db, Root: root}, nil
 }
 
-func (m *Memory) Close() error { return m.DB.Close() }
+func (m *Memory) Close() error {
+	if !m.ready() {
+		return nil
+	}
+	return m.DB.Close()
+}
+
+// ready reports whether this store can actually be used. 169: the program crashed with a
+// nil pointer because a Memory existed while its database did not, and every caller only
+// checked the Memory for nil. A store without a database answers "nothing" instead of
+// taking the whole program down.
+func (m *Memory) ready() bool { return m != nil && m.DB != nil }
+
+// errNoDB is what a store without a database answers: an error the caller already handles,
+// never a panic on a background goroutine.
+var errNoDB = errors.New("قاعدة البيانات مش مفتوحة")
 
 func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
@@ -104,6 +119,10 @@ var headRe = regexp.MustCompile(`^(#{1,6})\s+(.*\S)\s*$`)
 // numbered line is one item, and keeps its full text. Headings give phase (level 1-2) and step.
 // Re-importing keeps the status of items whose text did not change and resets changed ones.
 func (m *Memory) ImportPlan(project, md string) (added, kept, changed int, err error) {
+	if !m.ready() {
+		return 0, 0, 0, errNoDB
+	}
+
 	md = mergeNonCodePlan(md) // a plan item that asks for no code would stop the run
 	tx, err := m.DB.Begin()
 	if err != nil {
@@ -158,6 +177,10 @@ var validStatus = map[string]bool{"pending": true, "implemented": true, "checked
 
 // SetStatus moves an item between states. "accepted" can only be set by Accept(), never here.
 func (m *Memory) SetStatus(project string, num int, status string) error {
+	if !m.ready() {
+		return errNoDB
+	}
+
 	if !validStatus[status] || status == "accepted" {
 		return fmt.Errorf("حالة غير مسموحة: %s", status)
 	}
@@ -202,6 +225,10 @@ func (m *Memory) Accept(project string, num int, passed []string, requiredGates 
 }
 
 func (m *Memory) Ledger(project string) ([]PlanItem, error) {
+	if !m.ready() {
+		return nil, errNoDB
+	}
+
 	rows, err := m.DB.Query(`SELECT num,phase,step,text,status,gates_passed FROM plan_items WHERE project=? ORDER BY num`, project)
 	if err != nil {
 		return nil, err
@@ -220,6 +247,10 @@ func (m *Memory) Ledger(project string) ([]PlanItem, error) {
 
 // NextItems returns the first n items that are not accepted yet (what to work on / resume at).
 func (m *Memory) NextItems(project string, n int) ([]PlanItem, error) {
+	if !m.ready() {
+		return nil, errNoDB
+	}
+
 	all, err := m.Ledger(project)
 	if err != nil {
 		return nil, err
@@ -238,6 +269,10 @@ func (m *Memory) NextItems(project string, n int) ([]PlanItem, error) {
 
 // Progress returns accepted and total counts.
 func (m *Memory) Progress(project string) (accepted, total int, err error) {
+	if !m.ready() {
+		return 0, 0, errNoDB
+	}
+
 	err = m.DB.QueryRow(`SELECT COALESCE(SUM(status='accepted'),0), COUNT(*) FROM plan_items WHERE project=?`, project).Scan(&accepted, &total)
 	return
 }
@@ -603,6 +638,10 @@ type Lesson struct {
 
 // AddLesson stores a general lesson. A lesson with the same signature is updated, not duplicated.
 func (m *Memory) AddLesson(l Lesson) (int64, error) {
+	if !m.ready() {
+		return 0, errNoDB
+	}
+
 	if strings.TrimSpace(l.Cause) == "" {
 		return 0, errors.New("السبب مطلوب")
 	}
@@ -681,6 +720,10 @@ func (m *Memory) AppendItem(project, phase, text string) (int, error) {
 }
 
 func (m *Memory) Lessons(limit int) ([]Lesson, error) {
+	if !m.ready() {
+		return nil, errNoDB
+	}
+
 	rows, err := m.DB.Query(`SELECT id,COALESCE(category,''),cause,COALESCE(signature,''),COALESCE(fix,''),COALESCE(rule,''),uses FROM lessons ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err

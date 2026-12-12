@@ -48,6 +48,10 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func (g *Gateway) chatHistory(project string, n int) []Msg {
+	if !g.Mem.ready() {
+		return nil
+	}
+
 	rows, err := g.Mem.DB.Query(`SELECT who,text FROM (SELECT id,who,text FROM chat_msgs WHERE project=? ORDER BY id DESC LIMIT ?) ORDER BY id`, project, n)
 	if err != nil {
 		return nil
@@ -67,6 +71,10 @@ func (g *Gateway) chatHistory(project string, n int) []Msg {
 }
 
 func (g *Gateway) addChat(project, who, text string) {
+	if !g.Mem.ready() {
+		return
+	}
+
 	g.Mem.DB.Exec(`INSERT INTO chat_msgs(project,ts,who,text) VALUES(?,?,?,?)`, project, time.Now().Format(time.RFC3339), who, text)
 }
 

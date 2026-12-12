@@ -929,6 +929,15 @@ jobs:
             try { return (Invoke-WebRequest -Uri ("http://127.0.0.1:$port" + $path) -UseBasicParsing -TimeoutSec 15).Content } catch { return '' }
           }
           $rows = New-Object System.Collections.Generic.List[string]
+          $uiLog = Join-Path (Split-Path $exe) 'zaynox-native.log'
+          $uiTail = {
+            param($pattern, $count)
+            if (-not (Test-Path $uiLog)) { return '' }
+            $l = @(Get-Content $uiLog -Tail 400 -ErrorAction SilentlyContinue | Where-Object { $_ -match $pattern } | Select-Object -Last $count)
+            $one = ($l -join ' ;; ')
+            if ($one.Length -gt 600) { $one = $one.Substring(0, 600) }
+            return $one
+          }
           $add = { param($t) $rows.Add($t); Write-Host $t }
           $prepTail = {
             $found = @()
@@ -1094,6 +1103,9 @@ jobs:
                 $nl = ($newLines -join ' ;; ')
                 if ($nl.Length -gt 500) { $nl = $nl.Substring(0, 500) }
                 & $add ("| U/calls/try-$try | PASS | send-at=$($sendAt.ToString('HH:mm:ss'))Z; jsonl-lines before=$linesBefore after=$linesAfter calls=$($linesAfter - $linesBefore); new-lines='$nl'; last-line='$lastCall'; waited-on-screen=$([int]$clock.Elapsed.TotalSeconds)s |")
+                $sendLines = & $uiTail 'chat send at' 1
+                $refreshLines = & $uiTail 'refresh\(ui\)' 3
+                & $add ("| U/ui-log/try-$try | $(if ($sendLines) {'PASS'} else {'UNVERIFIED'}) | 'chat-send-at'='$sendLines'; 'refresh-ui'='$refreshLines'; stream-idle-at=$([int]$clock.Elapsed.TotalSeconds)s |")
                 $pp = & $prepTail
                 $prepAt = -1
                 if ($pp.line) {
@@ -1209,7 +1221,7 @@ jobs:
               if (-not $r1.ok) {
                 & $add ("| U/spec-generate | UNVERIFIED | no SPEC button on the project page; page='$(& $pageNow)' |")
               } else {
-                $w = & $stepWait 'spec' 'تم توليد المواصفات|المواصفات اتولدت|المواصفات جاهزة|SPEC جاهز|تم الحفظ' 180
+                $w = & $stepWait 'spec' 'تم توليد المواصفات|المواصفات اتولدت|المواصفات جاهزة|SPEC جاهز|تم الحفظ' 120
                 $specApi = & $api ("/api/spec/get?project=" + [uri]::EscapeDataString($pathProj))
                 if ($specApi.Length -gt 300) { $specApi = $specApi.Substring(0, 300) }
                 $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit) { 'PASS' } else { 'UNVERIFIED' }
@@ -1223,7 +1235,7 @@ jobs:
               if (-not $r2.ok) {
                 & $add ("| U/spec-approve | UNVERIFIED | no approve button on the project page; page='$(& $pageNow)' |")
               } else {
-                $w = & $stepWait 'approve' 'تمت الموافقة|اتوافق|موافق عليه|المواصفات معتمدة|تم الاعتماد' 180
+                $w = & $stepWait 'approve' 'تمت الموافقة|اتوافق|موافق عليه|المواصفات معتمدة|تم الاعتماد' 120
                 $specAfter = & $api ("/api/spec/get?project=" + [uri]::EscapeDataString($pathProj))
                 $approved = ''
                 try { $approved = [string]((ConvertFrom-Json $specAfter).approved) } catch { }
@@ -1239,7 +1251,7 @@ jobs:
                 & $add ("| U/plan-generate | UNVERIFIED | no plan button on the project page; page='$(& $pageNow)' |")
               } else {
                 $planBefore = & $pageNow
-                $w = & $stepWait 'plan' 'تم توليد الخطة|الخطة جاهزة|الخطة اتولدت' 180
+                $w = & $stepWait 'plan' 'تم توليد الخطة|الخطة جاهزة|الخطة اتولدت' 120
                 $planAfter = & $pageNow
                 $grew = ([int]$planAfter.Length - [int]$planBefore.Length)
                 $sv = if ($w.fail) { 'FAIL' } elseif ($w.hit -or $grew -gt 40) { 'PASS' } else { 'UNVERIFIED' }
@@ -1268,7 +1280,7 @@ jobs:
                 if ($status -and $status -ne 'idle') { $leftIdle = $true }
                 if ($total -gt 0) { $leftIdle = $true }
                 if (-not $reason) { $reason = [regex]::Match((& $pageNow), 'مفيش مواصفات[^|]*|محتاج موافقة[^|]*|مفيش خطة[^|]*|التشغيل فشل[^|]*|فشل:[^|]*').Value }
-              } while (-not $leftIdle -and $runClock.Elapsed.TotalSeconds -lt 180)
+              } while (-not $leftIdle -and $runClock.Elapsed.TotalSeconds -lt 120)
               $st = if ($state.Length -gt 300) { $state.Substring(0, 300) } else { $state }
               $ev = if ($events.Length -gt 300) { $events.Substring(0, 300) } else { $events }
               $chg = ($changes -join ' >> ')

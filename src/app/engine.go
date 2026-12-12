@@ -350,13 +350,18 @@ func (g *Gateway) engine() *Engine {
 func (e *Engine) projDir(p string) string { return filepath.Join(e.g.P.Root, "projects", p) }
 
 func (e *Engine) emit(project, kind, role, model string, item int, text string) {
-	if e.g.Mem == nil {
+	if !e.g.Mem.ready() {
+		// 169: Mem موجود وقاعدته مش مفتوحة كان بيعمل panic هنا من goroutine البناء
+		// التلقائي، فالبرنامج كله بيقع. الحدث بيضيع بدل ما البرنامج يقع.
 		return
 	}
 	e.g.Mem.DB.Exec(`INSERT INTO events(project,ts,kind,role,model,item,text) VALUES(?,?,?,?,?,?,?)`, project, time.Now().Format(time.RFC3339), kind, role, model, item, text)
 }
 
 func (e *Engine) Events(project string, after int64, limit int) ([]Event, error) {
+	if !e.g.Mem.ready() {
+		return []Event{}, nil
+	}
 	rows, err := e.g.Mem.DB.Query(`SELECT id,ts,kind,role,model,item,text FROM events WHERE project=? AND id>? ORDER BY id LIMIT ?`, project, after, limit)
 	if err != nil {
 		return nil, err
@@ -491,7 +496,7 @@ const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكو
 // finalReport is the single line the owner reads at the end of a run, built from what the
 // database recorded: accepted = passed the gates, failed = gave up after MaxTry.
 func (e *Engine) finalReport(project string) string {
-	if e.g.Mem == nil {
+	if !e.g.Mem.ready() {
 		return "خلصنا."
 	}
 	var nPass, nFail int
@@ -942,7 +947,7 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 		if !ok {
 			// a failed item is recorded and the run keeps going. A run that stops in the
 			// middle and waits for a decision reads to the owner as a program that hangs.
-			if e.g.Mem != nil {
+			if e.g.Mem.ready() {
 				e.g.Mem.DB.Exec(`UPDATE plan_items SET status='failed', updated=? WHERE project=? AND num=?`, now(), project, it.Num)
 			}
 			e.emit(project, "error", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" فشلت بعد "+fmt.Sprint(e.MaxTry)+" محاولات. سجّلناها فاشلة وبنكمّل باقي النقط.")
