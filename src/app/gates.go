@@ -224,7 +224,7 @@ func gateBuild(dir string, files []srcFile) GateResult {
 		}
 		g.Applicable = true
 		if err != nil {
-			g.Findings = append(g.Findings, Finding{"", 0, label + " فشل: " + strings.TrimSpace(out)})
+			g.Findings = append(g.Findings, Finding{"", 0, label + " فشل: " + failText(label, out, err)})
 		}
 	}
 	if hasFile(dir, "go.mod") {
@@ -284,7 +284,7 @@ func gateTests(dir string, files []srcFile) GateResult {
 			if ran {
 				g.Applicable = true
 				if err != nil {
-					g.Findings = append(g.Findings, Finding{"", 0, "go test فشل: " + strings.TrimSpace(out)})
+					g.Findings = append(g.Findings, Finding{"", 0, "go test فشل: " + failText("go test ./...", out, err)})
 				}
 			} else {
 				g.Applicable = true
@@ -310,7 +310,7 @@ func gateTests(dir string, files []srcFile) GateResult {
 			if ran {
 				g.Applicable = true
 				if err != nil {
-					g.Findings = append(g.Findings, Finding{"", 0, "pytest فشل: " + strings.TrimSpace(out)})
+					g.Findings = append(g.Findings, Finding{"", 0, "pytest فشل: " + failText("python3 -m pytest -q", out, err)})
 				}
 			} else {
 				g.Applicable = true
@@ -328,7 +328,7 @@ func gateTests(dir string, files []srcFile) GateResult {
 			if ran {
 				g.Applicable = true
 				if err != nil {
-					g.Findings = append(g.Findings, Finding{"", 0, "npm test فشل: " + strings.TrimSpace(out)})
+					g.Findings = append(g.Findings, Finding{"", 0, "npm test فشل: " + failText("npm test --silent", out, err)})
 				}
 			}
 		}

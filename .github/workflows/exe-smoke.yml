@@ -1741,6 +1741,16 @@ jobs:
                 & $add ("| U/crash-files | PASS | file='$($cf.FullName)'; size=$($cf.Length); last-40='$ct' |")
               }
             }
+            # keep the full run events and the final state in the uploaded folder so nothing is truncated
+            $evFile = Join-Path $env:COMPANYAPP_HOME 'run-events.json'
+            $stFile = Join-Path $env:COMPANYAPP_HOME 'run-state.json'
+            $evAll = & $api ("/api/run/events?project=" + [uri]::EscapeDataString($pathProj) + "&after=0")
+            if ($evAll) { $evAll | Set-Content -Encoding utf8 $evFile }
+            $stAll = & $api ("/api/run/state?project=" + [uri]::EscapeDataString($pathProj))
+            if ($stAll) { $stAll | Set-Content -Encoding utf8 $stFile }
+            $evCount = 0
+            if (Test-Path $evFile) { try { $evCount = @((Get-Content $evFile -Raw | ConvertFrom-Json)).Count } catch { $evCount = -1 } }
+            & $add ("| U/run-dump | $(if (Test-Path $evFile) {'PASS'} else {'UNVERIFIED'}) | events-file='$evFile'; events=$evCount; bytes=$((Get-Item $evFile -ErrorAction SilentlyContinue).Length); state-file='$stFile' |")
             # which kind of project the company actually built, and whether the product supports running its tests
             $projDir = Join-Path (Join-Path $env:COMPANYAPP_HOME 'projects') $pathProj
             $kind = 'unknown'; $filesList = ''; $kindNote = ''
@@ -1801,6 +1811,7 @@ jobs:
           $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'path-proof.md')
           $table | ForEach-Object { Write-Host $_ }
           if ($fail -gt 0) { throw "$fail of $($rows.Count) path steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+
 
 
 

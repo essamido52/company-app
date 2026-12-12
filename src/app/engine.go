@@ -947,6 +947,17 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 			return
 		}
 		if len(items) == 0 {
+			// 177: الفحوصات الكاملة (بناء + اختبارات + تكامل) على المشروع كله هنا،
+			// مش على كل نقطة. التشغيل بيفضل «خلص» لأن النقط خلصت (ز١٣١)، لكن لو فحص
+			// فشل الحالة بتقولها في نصها وفي سطر خطأ صريح، مش بتسكت.
+			if ferr := e.finalChecks(project, dir); ferr != nil {
+				msg := "النقط خلصت، لكن الفحص النهائي على المشروع فشل: " + ferr.Error()
+				r.set(func(s *RunState) { s.Status = "done"; s.Text = msg })
+				e.emit(project, "error", "الفحوصات", "", 0, msg)
+				e.emit(project, "done", "النظام", "", 0, e.finalReport(project))
+				e.g.fireDoneWebhook(project)
+				return
+			}
 			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
 			// one line, from the recorded state only: a passed item is 'accepted' (only the
 			// gates can set it), a failed one is 'failed'. Never a second, contradicting line.
@@ -1068,8 +1079,13 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				same, lastSig = 0, sig
 			}
 			if same >= 1 {
-				prompt += "\n\nتنبيه: نفس الخطأ اتكرر " + fmt.Sprint(same+1) + " مرات. الطريقة اللي بتجربها مش شغالة. غيّر الأسلوب بالكامل وماتكررش نفس الحل."
-				e.emit(project, "info", "الشركة", "", it.Num, "نفس الخطأ اتكرر، بطلب من الموديل يغيّر الأسلوب")
+				// 177: نفس الرفض مرتين ورا بعض معناه إن المحاولات العمياء مش هتضيف حاجة.
+				// بنوقف النقطة بسبب مكتوب بدل ما نكمل لحد ٥ محاولات بنفس النتيجة.
+				e.emit(project, "error", "الفحوصات", "", it.Num,
+					fmt.Sprintf("النقطة %d اتوقفت: نفس سبب الرفض اتكرر مرتين (%s). مش هعيد نفس المحاولة تاني؛ النقطة محتاجة تعديل في الخطة أو قرار منك.",
+						it.Num, firstLine(strings.TrimSpace(sig))))
+				e.g.fireCheckFail(project, it.Num, feedback)
+				return false
 			}
 			hist = append(hist, stuckStep{Action: "attempt", Target: it.Text, Error: sig})
 			if v := detectStuck(hist); v.Verdict == "stuck" && attempt >= 3 {
@@ -1201,9 +1217,30 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		failed, ftxt := summarize(rs)
 		passed := PassedIDs(rs)
 		e.emit(project, "gate", "الفحوصات", "", it.Num, fmt.Sprintf("عدّى %d فحص، فشل %d", len(passed), len(failed)))
-		if verr := VerifyRequiredGates(dir, rs); verr != nil {
-			// one central rule: no acceptance for code that was never built and tested.
-			// MinPass is a counter, not a guarantee, and a missing tool is never a pass.
+		// 177: سطر لكل فحص: اسمه وحكمه، ولو فشل الأمر وكود الخروج وأول ١٠ أسطر من المخرج.
+		for _, r := range rs {
+			if !r.Applicable {
+				continue
+			}
+			line := "فحص " + r.Name + ": "
+			if r.Passed {
+				line += "عدّى"
+				if r.Note != "" {
+					line += " (" + firstLine(r.Note) + ")"
+				}
+				e.emit(project, "info", "الفحوصات", "", it.Num, line)
+				continue
+			}
+			why := ""
+			if len(r.Findings) > 0 {
+				why = fmt.Sprint(r.Findings[0].Msg)
+			}
+			e.emit(project, "error", "الفحوصات", "", it.Num, line+"فشل — "+firstLines(why, 10))
+		}
+		// 177: القاعدة على مستوى النقطة بقت مطابقة لهدفها: أي فحص اتطبّق وفشل بيرفض،
+		// والبناء مطلوب لو النقطة كتبت كود. الاختبارات بتتطبق على المشروع في آخر التشغيل،
+		// مش على النقطة اللي لسه هتكتبها. قبل كده كانت نقطة هدفها go.mod مستحيلة.
+		if verr := VerifyItemGates(dir, rs, files); verr != nil {
 			if firstFail == nil {
 				firstFail = rs
 			}
@@ -1212,14 +1249,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			e.g.fireCheckFail(project, it.Num, feedback)
 			continue
 		}
-		if len(failed) > 0 || len(passed) < e.MinPass {
+		if len(failed) > 0 {
 			if firstFail == nil {
 				firstFail = rs
 			}
 			feedback = ftxt
-			if len(passed) < e.MinPass && len(failed) == 0 {
-				feedback = "عدد الفحوصات اللي اتطبقت قليل (" + fmt.Sprint(len(passed)) + "). لازم يبقى فيه كود وبناء واختبارات حقيقية."
-			}
 			e.emit(project, "error", "الفحوصات", "", it.Num, strings.TrimSpace(feedback))
 			e.g.fireCheckFail(project, it.Num, feedback)
 			continue

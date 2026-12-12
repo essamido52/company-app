@@ -1,0 +1,210 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// 177: المطابقة بين هدف النقطة والفحوصات.
+//
+// القاعدة القديمة كانت «أي نقطة لازم تعدّي ٣ فحوصات على الأقل»، وده بيخلّي نقطة
+// هدفها ملف واحد (go.mod) مستحيلة النجاح، وبيطلب اختبارات من النقطة اللي لسه
+// هتكتب الاختبارات. القاعدة الجديدة:
+//   - في النقطة: أي فحص اتطبّق وفشل بيرفض. والبناء مطلوب لو النقطة كتبت كود
+//     والمشروع بيتَبني أصلًا. الاختبارات مش مطلوبة على مستوى النقطة.
+//   - في آخر التشغيل: الفحوصات الكاملة (بناء + اختبارات + تكامل) بتتطبق على
+//     المشروع كله، واللي مش موجود منها بيتقال صريح.
+
+// codeExts هي الامتدادات اللي بتعتبر كود حقيقي، مش إعدادات أو مستندات.
+var codeExts = map[string]bool{
+	".go": true, ".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".tsx": true,
+	".jsx": true, ".py": true, ".rs": true, ".java": true, ".cs": true, ".rb": true,
+	".php": true, ".c": true, ".cc": true, ".cpp": true, ".h": true, ".hpp": true,
+	".swift": true, ".kt": true, ".sh": true, ".sql": true,
+}
+
+// isCodeFile reports whether a path is code the checks should build and test.
+func isCodeFile(path string) bool {
+	return codeExts[strings.ToLower(filepath.Ext(path))]
+}
+
+// anyCodeFile reports whether this attempt wrote real code.
+func anyCodeFile(files []fileOut) bool {
+	for _, f := range files {
+		if isCodeFile(f.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBuildable reports whether this project is the kind a build check can run on.
+// It looks at what is on disk now, not only at this reply: the project may already
+// carry code from an earlier item.
+func isBuildable(dir string, files []fileOut) bool {
+	n := map[string]int{}
+	for _, f := range files {
+		n[strings.ToLower(filepath.Ext(f.Path))]++
+	}
+	if hasFile(dir, "go.mod") && (n[".go"] > 0 || dirSourceCount(dir, ".go") > 0) {
+		return true
+	}
+	if hasFile(dir, "package.json") || hasFile(dir, "tsconfig.json") {
+		return true
+	}
+	return n[".py"] > 0 || dirSourceCount(dir, ".py") > 0
+}
+
+// dirSourceCount counts files with an extension in the project folder, shallow walk.
+func dirSourceCount(dir, ext string) int {
+	c := 0
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d == nil || d.IsDir() {
+			if d != nil && d.IsDir() && strings.HasPrefix(d.Name(), ".") && p != dir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.EqualFold(filepath.Ext(p), ext) {
+			c++
+		}
+		return nil
+	})
+	return c
+}
+
+// VerifyItemGates is the rule for one plan item: nothing that ran may have failed,
+// and code has to build. Tests are not demanded here: the item that writes them may
+// be the next one, and the whole project is checked at the end of the run.
+func VerifyItemGates(dir string, rs []GateResult, files []fileOut) error {
+	byID := map[string]GateResult{}
+	for _, r := range rs {
+		byID[r.ID] = r
+	}
+	for _, r := range rs {
+		if r.Applicable && !r.Passed && noTestsOnly(r) {
+			continue // النقطة دي مش مسؤولة عن كتابة الاختبارات: الفحص النهائي هو اللي بيطلبها
+		}
+		if r.Applicable && !r.Passed {
+			why := ""
+			if len(r.Findings) > 0 {
+				why = " — " + firstLine(fmt.Sprint(r.Findings[0].Msg))
+			}
+			return fmt.Errorf("القبول اتوقف: فحص «%s» فشل%s", r.Name, why)
+		}
+	}
+	if !anyCodeFile(files) {
+		return nil // إعدادات/مستندات: الفحص اللي طبق كفاية، والمطلوب إنه يعدي
+	}
+	if !isBuildable(dir, files) {
+		return nil // مشروع لسه مش قابل للبناء (مفيش ملفات كود كفاية)
+	}
+	if b, ok := byID["build"]; ok && b.Applicable && !b.Passed {
+		return errors.New("القبول اتوقف: الكود ماتبناش")
+	}
+	return nil
+}
+
+// VerifyFinalGates is the rule for the end of the run: the whole project, with tests.
+// A project that has no tests at all is told so plainly instead of being failed on a
+// check that has nothing to run.
+func VerifyFinalGates(dir string, rs []GateResult, files []srcFile) (missing []string, err error) {
+	for _, r := range rs {
+		if !r.Applicable || r.Passed {
+			continue
+		}
+		if noTestsOnly(r) {
+			missing = append(missing, r.Name)
+			continue
+		}
+		why := ""
+		if len(r.Findings) > 0 {
+			why = " — " + firstLine(fmt.Sprint(r.Findings[0].Msg))
+		}
+		return missing, fmt.Errorf("الفحص النهائي فشل: «%s»%s", r.Name, why)
+	}
+	return missing, nil
+}
+
+// noTestsOnly reports whether a failing check failed only because the project has no
+// tests to run. That is a fact to say out loud, not a reason to fail the run.
+func noTestsOnly(r GateResult) bool {
+	if len(r.Findings) == 0 {
+		return false
+	}
+	for _, f := range r.Findings {
+		m := fmt.Sprint(f.Msg)
+		if !strings.Contains(m, "مفيش ولا اختبار") && !strings.Contains(m, "مفيش اختبار") {
+			return false
+		}
+	}
+	return true
+}
+
+// finalChecks runs the whole gate set on the finished project and reports it check by
+// check: name, verdict, the command, its exit code, and the first ten lines of output.
+// It returns an error only when a check that has something to run actually failed.
+func (e *Engine) finalChecks(project, dir string) error {
+	e.emit(project, "info", "الفحوصات", "", 0, "بنعمل الفحوصات الكاملة على المشروع بعد ما خلصت النقط")
+	rs, err := e.Gates(dir)
+	if err != nil {
+		return fmt.Errorf("الفحوصات النهائية ماتشغلتش: %v", err)
+	}
+	for _, r := range rs {
+		verdict := "عدّى"
+		switch {
+		case !r.Applicable:
+			continue
+		case r.Passed:
+		case noTestsOnly(r):
+			verdict = "مفيش اختبارات في المشروع"
+		default:
+			verdict = "فشل"
+		}
+		line := "فحص " + r.Name + ": " + verdict
+		if r.Note != "" {
+			line += " (" + firstLine(r.Note) + ")"
+		}
+		kind := "info"
+		if verdict == "فشل" {
+			kind = "error"
+		}
+		e.emit(project, kind, "الفحوصات", "", 0, line)
+	}
+	files := dirSourceFiles(dir)
+	missing, ferr := VerifyFinalGates(dir, rs, files)
+	if ferr != nil {
+		return ferr
+	}
+	if len(missing) > 0 {
+		e.emit(project, "info", "الفحوصات", "", 0, "مفيش اختبارات تتشغل على المشروع: "+strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// headLines keeps the first n lines of a tool's output for the log.
+func headLines(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "(مخرج فاضي)"
+	}
+	ls := strings.Split(s, "\n")
+	if len(ls) > n {
+		ls = append(ls[:n], "…")
+	}
+	return strings.Join(ls, "\n")
+}
+
+// failText is the one shape for a failed check: the exact command, its exit code and
+// the first ten lines it printed. 177: the old shape produced "go test فشل: " with
+// nothing after it, which told the owner and the model nothing at all.
+func failText(cmdline, out string, err error) string {
+	code := "?"
+	if err != nil {
+		code = err.Error()
+	}
+	return cmdline + " — " + code + "\n" + headLines(out, 10)
+}
