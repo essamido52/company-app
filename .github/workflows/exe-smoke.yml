@@ -34,7 +34,7 @@ jobs:
       # 145 is published: this job tests the release asset itself, not an artifact
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
       # 146 is not published yet: test the artifact of the run that built it (same bytes a release would carry)
-      SMOKE_RUN_ID: '48903724349'
+      SMOKE_RUN_ID: '48913295937'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -810,7 +810,7 @@ jobs:
     timeout-minutes: 45
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '48903724349'
+      SMOKE_RUN_ID: '48913295937'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -1233,7 +1233,7 @@ jobs:
     timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '48903724349'
+      SMOKE_RUN_ID: '48913295937'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
