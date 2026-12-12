@@ -34,7 +34,7 @@ jobs:
       # 145 is published: this job tests the release asset itself, not an artifact
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
       # 146 is not published yet: test the artifact of the run that built it (same bytes a release would carry)
-      SMOKE_RUN_ID: '48917177625'
+      SMOKE_RUN_ID: '48920712511'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -810,7 +810,7 @@ jobs:
     timeout-minutes: 45
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '48917177625'
+      SMOKE_RUN_ID: '48920712511'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -1047,13 +1047,17 @@ jobs:
             try {
               $chatNav = & $findId '.nav-chat'
               if ($chatNav) { [void](& $press $chatNav); Start-Sleep -Milliseconds 2500 }
+              $sbClock = [Diagnostics.Stopwatch]::StartNew()
               $composer0 = & $findId '.composer.composerInput'
               $sendBtn0 = & $findId '.composer.sendBtn'
-              $sbClock = [Diagnostics.Stopwatch]::StartNew()
-              while (-not $sendBtn0 -and $sbClock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 500; $sendBtn0 = & $findId '.composer.sendBtn' }
+              while ((-not $composer0 -or -not $sendBtn0) -and $sbClock.Elapsed.TotalSeconds -lt 15) {
+                Start-Sleep -Milliseconds 500
+                if (-not $composer0) { $composer0 = & $findId '.composer.composerInput' }
+                if (-not $sendBtn0) { $sendBtn0 = & $findId '.composer.sendBtn' }
+              }
               $chatText = ((& $texts) -join ' | ')
               if ($chatText.Length -gt 160) { $chatText = $chatText.Substring(0, 160) }
-              & $add ("| U/chat-open | $(if ($composer0) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer0); send-button=$([bool]$sendBtn0); send-button-waited=$([int]$sbClock.Elapsed.TotalSeconds)s; page-text='$chatText' |")
+              & $add ("| U/chat-open | $(if ($composer0) {'PASS'} else {'FAIL'}) | composer=$([bool]$composer0); send-button=$([bool]$sendBtn0); waited=$([int]$sbClock.Elapsed.TotalSeconds)s; page-text='$chatText' |")
               for ($try = 1; $try -le $asks.Count; $try++) {
                 $ask = $asks[$try - 1]
                 $composer = & $findId '.composer.composerInput'
@@ -1235,6 +1239,7 @@ jobs:
 
 
 
+
       - name: Upload the usage proof
         if: always()
         uses: actions/upload-artifact@v4
@@ -1253,7 +1258,7 @@ jobs:
     timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '48917177625'
+      SMOKE_RUN_ID: '48920712511'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
