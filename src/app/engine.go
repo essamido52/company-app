@@ -336,6 +336,8 @@ type Engine struct {
 	runsMu  sync.Mutex
 	last    map[string]RunState
 	resumed map[string]RunState
+	// ItemBeat: الفاصل بين نبضات «النقطة لسه شغالة» (صفر = دقيقة).
+	ItemBeat time.Duration
 }
 
 func (g *Gateway) engine() *Engine {
@@ -956,6 +958,27 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 	}
 }
 
+// itemHeartbeat: سطر كل دقيقة وهو شغال على نقطة، عشان «شغالة» متبقاش صامتة.
+func (e *Engine) itemHeartbeat(project string, num int, stop <-chan struct{}) {
+	every := e.ItemBeat
+	if every <= 0 {
+		every = time.Minute
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	started := time.Now()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			e.emit(project, "info", "النظام", "", num,
+				fmt.Sprintf("النقطة %d لسه شغالة (استنينا %d ثانية، من حد أقصى %d محاولات)",
+					num, int(time.Since(started).Seconds()), e.MaxTry))
+		}
+	}
+}
+
 func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string, it PlanItem) bool {
 	var feedback, lastSig string
 	same := 0
@@ -987,6 +1010,14 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		resumeHint = "\n\nفي شغل محفوظ للنقطة دي من محاولة سابقة (" + cp.TS + "). راجع الملفات اللي موجودة وكمّلها بدل ما تبدأ من الصفر."
 		e.emit(project, "info", "النظام", "", it.Num, "في مسودة محفوظة للنقطة دي، هنكملها بدل ما نبدأ من الأول")
 	}
+	// 174: نقطة واحدة بتاخد: نداء موديل + فحوصات (بناء/اختبار) + مراجعة. على ويندوز أول
+	// نقطة بموديل حقيقي وأداة باردة بتعدي دقايق، والحالة كانت تفضل «شغالة» من غير أي
+	// سطر جديد، فبتبان كأنها معلّقة. النبضة دي بتكتب كل دقيقة إن الشغل لسه ماشي وبياخد قد إيه.
+	stopBeat := make(chan struct{})
+	var beatWG sync.WaitGroup
+	beatWG.Add(1)
+	go func() { defer beatWG.Done(); e.itemHeartbeat(project, it.Num, stopBeat) }()
+	defer func() { close(stopBeat); beatWG.Wait() }()
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
 		r.set(func(s *RunState) { s.Attempt = attempt })
 		role, hint := e.ladderStep(level)
