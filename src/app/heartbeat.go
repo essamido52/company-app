@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -85,7 +86,10 @@ func (g *Gateway) startHeartbeat(every time.Duration) (stop func()) {
 	done := make(chan struct{})
 	start := time.Now()
 	g.writeBeat(start) // one immediately, so the file exists from second zero
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
@@ -97,7 +101,9 @@ func (g *Gateway) startHeartbeat(every time.Duration) (stop func()) {
 			}
 		}
 	}()
-	return func() { close(done) }
+	// 176: stop waits for the writer to return. A test that removed its folder while a
+	// beat was still being written failed on Windows with "file in use", not on Linux.
+	return func() { close(done); wg.Wait() }
 }
 
 // currentBeat is what the API serves: the last beat written, or a fresh one when

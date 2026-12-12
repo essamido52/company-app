@@ -106,7 +106,23 @@ func TestZ175HeartbeatHasPIDAndRunState(t *testing.T) {
 // z175: قاعدة بيانات مقفولة لازم تكون 503 مفهوم، مش مصفوفة فاضية تتقري كأن مفيش أثر.
 func TestZ175EventsWithClosedStoreIsAnErrorNotSilence(t *testing.T) {
 	g := testGW(t)
+	// 176: القفل لازم يتقفل قبل ما نشيل المرجع. لو شلناه من غير Close، sqlite بيفضل
+	// ماسك app.db وويندوز مش بيعرف يمسح مجلد التست بعد كده.
+	if g.Mem != nil && g.Mem.DB != nil {
+		if err := g.Mem.DB.Close(); err != nil {
+			t.Fatalf("قفل المتجر فشل: %v", err)
+		}
+		// دليل إن المقبض اتقفل فعلًا، مش بس إننا شلنا المرجع
+		if err := g.Mem.DB.Ping(); err == nil {
+			t.Fatal("المتجر لسه مفتوح بعد Close")
+		}
+	}
 	g.Mem.DB = nil
+	t.Cleanup(func() {
+		if g.Mem != nil {
+			_ = g.Mem.Close() // لا يضر لو اتقفل: nil-safe، ومقصود إن الترتيب يبقى واضح
+		}
+	})
 	rr := httptest.NewRecorder()
 	g.runEventsJSON(rr, "p", 0)
 	if rr.Code != http.StatusServiceUnavailable {
