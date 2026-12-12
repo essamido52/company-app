@@ -8613,6 +8613,12 @@ class MainWindow(QMainWindow):
         self.apiError.connect(self.on_api_error)
         self.chatDelta.connect(self._on_chat_delta)
         self.chatWait.connect(self._on_chat_wait)
+        # 170: نبضة على خيط الواجهة. لو اتأخرت أكتر من ثانية، يبقى فيه حاجة ماسكة الخيط،
+        # والسطر بيقول كام بالظبط — بدل ما نقول «الواجهة متجمدة» من غير رقم.
+        self._ui_beat = time.monotonic()
+        self._ui_beat_timer = QTimer(self)
+        self._ui_beat_timer.timeout.connect(self._on_ui_beat)
+        self._ui_beat_timer.start(400)
         API_ERROR_HANDLER = self.apiError.emit
         # أزرار الديالوج الافتراضية عربي (OK/Cancel) في كل ديالوج، من مكان واحد
         self._arDialogs = ArabicDialogs(self)
@@ -10217,8 +10223,11 @@ class MainWindow(QMainWindow):
         else:
             self.ops.gwLbl.setText(fail_text(r, "/api/gateway/key", "حفظ المفتاح"))
 
-    def refresh_compress(self):
-        st = api("/api/compress/stats") or {}
+    def refresh_compress(self, st=None):
+        # 170: في مسار الرسم البيانات بتيجي جاهزة من _fetch (خيط الشغل)، والنداء
+        # المباشر بيفضل للحالات اللي بعد إجراء من المستخدم.
+        if st is None:
+            st = api("/api/compress/stats") or {}
         runs = st.get("runs", 0)
         if runs:
             self.ops.cmpLbl.setText("ضغط نتائج الأدوات: %s عملية، اتوفر %s حرف من %s (%s%%)" % (
@@ -10226,8 +10235,9 @@ class MainWindow(QMainWindow):
         else:
             self.ops.cmpLbl.setText("ضغط نتائج الأدوات: لسه مفيش عملية اتسجلت")
 
-    def refresh_skills(self):
-        lib = api("/api/skills/library") or {}
+    def refresh_skills(self, lib=None, inj=None):
+        if lib is None:
+            lib = api("/api/skills/library") or {}
         items = lib.get("items") or []
         colls = sorted({s.get("collection") for s in items if s.get("collection")})
         cur = self.ops.skCollBox.currentText()
@@ -10235,7 +10245,8 @@ class MainWindow(QMainWindow):
         self.ops.skCollBox.addItems(colls or ["(مفيش مهارات)"])
         if cur in colls:
             self.ops.skCollBox.setCurrentText(cur)
-        inj = (api("/api/skills/injected?limit=1") or {}).get("items") or []
+        if inj is None:
+            inj = (api("/api/skills/injected?limit=1") or {}).get("items") or []
         line = "مكتبة المهارات: %d مهارة، %d مفعّلة" % (lib.get("count", 0), lib.get("enabled", 0))
         if inj:
             last = inj[-1]
@@ -10584,6 +10595,13 @@ class MainWindow(QMainWindow):
     # 166: سطر الانتظار بيفضل حي طول ما بنستنى، وبيرجع يقول كام ثانية فاضلة.
     # قبل كده كان بيظهر مرة واحدة وبعد 20 ثانية سطر «واخد وقت أطول» بيمسحه،
     # فالمستخدم اللي بيبص على الشاشة بعد شوية مايشوفش السبب.
+    def _on_ui_beat(self):
+        now = time.monotonic()
+        gap = now - getattr(self, "_ui_beat", now)
+        self._ui_beat = now
+        if gap > 1.2:
+            logline("ui freeze: %dms (خيط الواجهة كان مشغول)" % int(gap * 1000))
+
     def _on_chat_wait(self, payload):
         try:
             note, sec = payload if isinstance(payload, tuple) else (str(payload or ""), 0)
@@ -10968,6 +10986,12 @@ class MainWindow(QMainWindow):
             return
         if self._refresh_busy:
             return
+        # 170: طول ما فيه رسالة في الطريق، الرسم التقيل بيتأجل لبعد الرد. الرسم هو اللي
+        # بيمسك خيط الواجهة، ولما يكون ماسكه وقت الإرسال الضغطة التانية بتستنى.
+        if not sync and getattr(self, "_sending", False) and getattr(self, "_skip_render_while_sending", True):
+            self._render_deferred = True
+            QTimer.singleShot(700, self.refresh)
+            return
         self._refresh_busy = True
         proj = self.current_project
         if sync:
@@ -11020,6 +11044,178 @@ class MainWindow(QMainWindow):
         data["insights"] = api("/api/insights") or {}
         data["decisions"] = api("/api/decisions") or {}
         data["project"] = proj
+
+        # 170: نفس النداءات اللي الرسم محتاجها، بتتجاب هنا على خيط الشغل مش على خيط الواجهة
+        _pre = {}
+        try:
+            _pre["/api/d/productivity?days=14"] = api("/api/d/productivity?days=14")
+        except Exception:
+            pass
+        try:
+            _pre["/api/d/cost-estimate?days=7"] = api("/api/d/cost-estimate?days=7")
+        except Exception:
+            pass
+        try:
+            _pre["/api/lastproject"] = api("/api/lastproject")
+        except Exception:
+            pass
+        try:
+            _pre["/api/chat/history?project=" + self.current_project] = api("/api/chat/history?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/spec/get?project=" + self.current_project] = api("/api/spec/get?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/ledger?project=" + self.current_project] = api("/api/ledger?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/plan/estimate?project=" + self.current_project] = api("/api/plan/estimate?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/status"] = api("/api/status")
+        except Exception:
+            pass
+        try:
+            _pre["/api/accounts/meta"] = api("/api/accounts/meta")
+        except Exception:
+            pass
+        try:
+            _pre["/api/usage/history?days=14"] = api("/api/usage/history?days=14")
+        except Exception:
+            pass
+        try:
+            _pre["/api/models/probe"] = api("/api/models/probe")
+        except Exception:
+            pass
+        try:
+            _pre["/api/suggest"] = api("/api/suggest")
+        except Exception:
+            pass
+        try:
+            _pre["/api/access"] = api("/api/access")
+        except Exception:
+            pass
+        try:
+            _pre["/api/rules/get"] = api("/api/rules/get")
+        except Exception:
+            pass
+        try:
+            _pre["/api/rules/get?scope=project&project=" + self.current_project] = api("/api/rules/get?scope=project&project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/marketing/stats?project=" + self.current_project] = api("/api/marketing/stats?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/marketing/seo?project=" + self.current_project] = api("/api/marketing/seo?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/errors?project=" + self.current_project] = api("/api/errors?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/lessons"] = api("/api/lessons")
+        except Exception:
+            pass
+        try:
+            _pre["/api/skills"] = api("/api/skills")
+        except Exception:
+            pass
+        try:
+            _pre["/api/tools/list"] = api("/api/tools/list")
+        except Exception:
+            pass
+        try:
+            _pre["/api/installers"] = api("/api/installers")
+        except Exception:
+            pass
+        try:
+            _pre["/api/runbook"] = api("/api/runbook")
+        except Exception:
+            pass
+        try:
+            _pre["/api/docs/ar"] = api("/api/docs/ar")
+        except Exception:
+            pass
+        try:
+            _pre["/api/scorecard"] = api("/api/scorecard")
+        except Exception:
+            pass
+        try:
+            _pre["/api/store/stats"] = api("/api/store/stats")
+        except Exception:
+            pass
+        try:
+            _pre["/api/store/list"] = api("/api/store/list")
+        except Exception:
+            pass
+        try:
+            _pre["/api/update/check"] = api("/api/update/check")
+        except Exception:
+            pass
+        try:
+            _pre["/api/linux/status"] = api("/api/linux/status")
+        except Exception:
+            pass
+        try:
+            _pre["/api/settings"] = api("/api/settings")
+        except Exception:
+            pass
+        try:
+            _pre["/api/queue/status"] = api("/api/queue/status")
+        except Exception:
+            pass
+        try:
+            _pre["/api/owner/status"] = api("/api/owner/status")
+        except Exception:
+            pass
+        try:
+            _pre["/api/friends/list"] = api("/api/friends/list")
+        except Exception:
+            pass
+        try:
+            _pre["/api/ops"] = api("/api/ops")
+        except Exception:
+            pass
+        try:
+            _pre["/api/run/state?project=" + self.current_project] = api("/api/run/state?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/run/events?project=" + self.current_project + "&after=0"] = api("/api/run/events?project=" + self.current_project + "&after=0")
+        except Exception:
+            pass
+        try:
+            _pre["/api/run/files?project=" + self.current_project] = api("/api/run/files?project=" + self.current_project)
+        except Exception:
+            pass
+        try:
+            _pre["/api/idle/config"] = api("/api/idle/config")
+        except Exception:
+            pass
+        try:
+            _pre["/api/idle/batches"] = api("/api/idle/batches")
+        except Exception:
+            pass
+        try:
+            _pre["/api/skills/library"] = api("/api/skills/library")
+        except Exception:
+            pass
+        try:
+            _pre["/api/skills/injected?limit=1"] = api("/api/skills/injected?limit=1")
+        except Exception:
+            pass
+        try:
+            _pre["/api/compress/stats"] = api("/api/compress/stats")
+        except Exception:
+            pass
+        data["_pre"] = _pre
         return data
 
     def _on_refresh_data(self, data):
@@ -11035,6 +11231,14 @@ class MainWindow(QMainWindow):
         logline("refresh(ui): apply=%dms" % ((_t1 - _t0) * 1000))
 
     def _apply_refresh(self, data):
+
+        # 170: كل نداءات السيرفر اللي كانت هنا كانت بتتنفذ على خيط الواجهة — 40 نداء،
+        # منهم فحص التحديث اللي بينزل على النت. على ويندوز ده جمّد النافذة 82 ثانية بعد
+        # الإرسال. البيانات بقت بتتجاب في _fetch على خيط تاني، وهنا بتتعرض بس.
+        _pre = data.get("_pre") or {}
+
+        def _X(path):
+            return _pre.get(path)
         try:
             sig = json.dumps(data, sort_keys=True, default=str)
         except Exception:
@@ -11081,11 +11285,11 @@ class MainWindow(QMainWindow):
         self.home.render(projects, online, version)
         self._projects_cache = projects
         try:
-            self.home.render_productivity(api("/api/d/productivity?days=14") or {})
+            self.home.render_productivity(_X("/api/d/productivity?days=14") or {})
         except Exception:
             pass
         try:
-            self.home.render_cost(api("/api/d/cost-estimate?days=7") or {})
+            self.home.render_cost(_X("/api/d/cost-estimate?days=7") or {})
         except Exception:
             pass
         # 37: مستخدم جديد على حساب فاضي لازم يشوف «الموديلات» من غير ما يعرف إن
@@ -11101,7 +11305,7 @@ class MainWindow(QMainWindow):
         self.fill_proj(self.chat.projBox, names)
         # 198: أول ما البرنامج يفتح بيرجع على آخر مشروع اشتغلت عليه
         if not self.current_project and names:
-            lp = (api("/api/lastproject") or {}).get("project") or ""
+            lp = (_X("/api/lastproject") or {}).get("project") or ""
             if lp in names:
                 self.current_project = lp
         want = self.current_project if self.current_project in names else (names[0] if names else "")
@@ -11113,28 +11317,28 @@ class MainWindow(QMainWindow):
         if want:
             self.spec.projBox.setCurrentText(want)
         self.spec.projBox.blockSignals(False)
-        msgs = api("/api/chat/history?project=" + self.current_project) if self.current_project else []
+        msgs = _X("/api/chat/history?project=" + self.current_project) if self.current_project else []
         self.chat.render(msgs or [], online)
-        spec_data = api("/api/spec/get?project=" + self.current_project) if self.current_project else {}
+        spec_data = _X("/api/spec/get?project=" + self.current_project) if self.current_project else {}
         self.spec.render(spec_data or {}, self.current_project)
         self.fill_proj(self.plan.projBox, names)
         if want:
             self.plan.projBox.setCurrentText(want)
         self.plan.projBox.blockSignals(False)
-        ledger = api("/api/ledger?project=" + self.current_project) if self.current_project else []
-        est = api("/api/plan/estimate?project=" + self.current_project) if self.current_project else {}
+        ledger = _X("/api/ledger?project=" + self.current_project) if self.current_project else []
+        est = _X("/api/plan/estimate?project=" + self.current_project) if self.current_project else {}
         self.plan.render(ledger or [], est or {})
         self.chat.render_context(self.current_project, ledger or [], data.get("run_files") or [],
                                  self.gates_result is not None, len(self.gates_result or []))
-        st_models = api("/api/status") or {}
+        st_models = _X("/api/status") or {}
         st_models["_usage_today"] = data.get("usage_today") or {}
-        _meta_all = api("/api/accounts/meta") or {}
+        _meta_all = _X("/api/accounts/meta") or {}
         st_models["_meta"] = _meta_all.get("meta") or {}
         st_models["_meta_colors"] = _meta_all.get("colors") or {}
         st_models["_cooldowns"] = data.get("cooldowns") or {}
-        st_models["_usage_hist"] = api("/api/usage/history?days=14") or {}
-        self.models.render(st_models, api("/api/models/probe") or {}, (api("/api/suggest") or {}).get("items") or [])
-        self.sett.render_access(api("/api/access") or {})
+        st_models["_usage_hist"] = _X("/api/usage/history?days=14") or {}
+        self.models.render(st_models, _X("/api/models/probe") or {}, (_X("/api/suggest") or {}).get("items") or [])
+        self.sett.render_access(_X("/api/access") or {})
         # R01: من غير مزود، الشات بيقولها في فقاعة واضحة
         self._no_accounts = not bool(st_models.get("accounts"))
         # 157: الفقاعة دي وعد إن الشركة بترد. لو الرد الأخير فشل، الوعد غلط،
@@ -11154,51 +11358,52 @@ class MainWindow(QMainWindow):
                 pg.projBox.setCurrentText(want)
             pg.projBox.blockSignals(False)
         self.gates.render(self.gates_result or [], ran=self.gates_result is not None, running=self.gates_running)
-        core_rules = api("/api/rules/get") or {}
-        proj_rules = api("/api/rules/get?scope=project&project=" + self.current_project) if self.current_project else {}
+        core_rules = _X("/api/rules/get") or {}
+        proj_rules = _X("/api/rules/get?scope=project&project=" + self.current_project) if self.current_project else {}
         self.rules.render(core_rules.get("text", ""), (proj_rules or {}).get("text", ""))
         if self.current_project:
-            mkt_stats = api("/api/marketing/stats?project=" + self.current_project)
-            mkt_seo = api("/api/marketing/seo?project=" + self.current_project)
-            errs = api("/api/errors?project=" + self.current_project)
+            mkt_stats = _X("/api/marketing/stats?project=" + self.current_project)
+            mkt_seo = _X("/api/marketing/seo?project=" + self.current_project)
+            errs = _X("/api/errors?project=" + self.current_project)
         else:
             mkt_stats, mkt_seo, errs = None, None, None
         self.mkt.render(mkt_stats, mkt_seo)
-        self.err.render(errs, api("/api/lessons") or [])
-        self.kit.render(api("/api/skills") or {}, (api("/api/tools/list") or {}).get("tools") or [],
-                        (api("/api/installers") or {}).get("installers") or [], api("/api/runbook") or {})
-        self.docs.render(api("/api/docs/ar") or {})
-        self.score.render(api("/api/scorecard") or {})
-        self.res.render(api("/api/store/stats") or {}, api("/api/store/list") or [])
-        self.sett.render(api("/api/update/check") or {}, api("/api/linux/status") or {}, api("/api/settings") or {})
+        self.err.render(errs, _X("/api/lessons") or [])
+        self.kit.render(_X("/api/skills") or {}, (_X("/api/tools/list") or {}).get("tools") or [],
+                        (_X("/api/installers") or {}).get("installers") or [], _X("/api/runbook") or {})
+        self.docs.render(_X("/api/docs/ar") or {})
+        self.score.render(_X("/api/scorecard") or {})
+        self.res.render(_X("/api/store/stats") or {}, _X("/api/store/list") or [])
+        self.sett.render(_X("/api/update/check") or {}, _X("/api/linux/status") or {}, _X("/api/settings") or {})
         sc = data.get("selfcheck") or {}
         if sc.get("items"):
             self._status_report = sc
-        qdata = api("/api/queue/status") or {}
+        qdata = _X("/api/queue/status") or {}
         rep = dict(self._status_report or {})
         if isinstance(qdata, dict) and qdata:
             rep["queue"] = qdata
         self.status.render(rep)
-        owner_status = api("/api/owner/status") or {}
-        self.friends.render(owner_status, (api("/api/friends/list") or {}).get("friends") or [])
-        ops_data = api("/api/ops") or {}
-        run_state = api("/api/run/state?project=" + self.current_project) if self.current_project else {}
-        run_events = api("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
-        run_files = api("/api/run/files?project=" + self.current_project) if self.current_project else []
+        owner_status = _X("/api/owner/status") or {}
+        self.friends.render(owner_status, (_X("/api/friends/list") or {}).get("friends") or [])
+        ops_data = _X("/api/ops") or {}
+        run_state = _X("/api/run/state?project=" + self.current_project) if self.current_project else {}
+        run_events = _X("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
+        run_files = _X("/api/run/files?project=" + self.current_project) if self.current_project else []
         self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {}, data.get("insights") or {}, data.get("decisions") or {})
         # 149: وقت الفراغ — الدفعات المستنية والإعدادات، والمفتاح في الإعدادات من نفس المصدر
-        idle_cur = api("/api/idle/config") or {}
-        self.ops.render_idle(idle_cur, api("/api/idle/batches") or {})
+        idle_cur = _X("/api/idle/config") or {}
+        self.ops.render_idle(idle_cur, _X("/api/idle/batches") or {})
         try:
             self.sett.render_idle_switch(bool((idle_cur.get("config") or {}).get("enabled")))
         except Exception:
             pass
         try:
-            self.refresh_skills()
-            self.refresh_compress()
+            self.refresh_skills((_X("/api/skills/library") or {}),
+                                ((_X("/api/skills/injected?limit=1") or {}).get("items") or []))
+            self.refresh_compress(_X("/api/compress/stats") or {})
         except Exception:
             pass
-        self.owner.render(api("/api/owner/status") or {})
+        self.owner.render(_X("/api/owner/status") or {})
         # سطر الحالة بيرجع بعد أي إعادة رسم: النص مخزّن على الصفحة مش على اللابل
         for _pg, _attr in ((self.rules, "msg"), (self.spec, "actMsg"), (self.models, "addMsg"),
                            (self.sett, "updMsg"), (self.ops, "ghLbl"), (self.ops, "skMsg"),
