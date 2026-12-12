@@ -755,7 +755,7 @@ func (g *Gateway) Handler() http.Handler {
 		g.mu.Unlock()
 		jsonOut(w, map[string]string{"ok": "تم"})
 	})
-	return g.secure(g.clientAuth(mux))
+	return g.recoverHTTP(g.secure(g.clientAuth(mux)))
 }
 
 // jsonOut writes one JSON response. Every list it emits is a real array: a nil
@@ -1511,31 +1511,36 @@ func Main() {
 		time.Sleep(10 * time.Second)
 		os.Exit(1)
 	}
-	go func() {
+	// 175: كل شغل خلفي بيمسك نفسه. panic في أي واحد منهم مكانش يقتل البرنامج،
+	// دلوقتي بيتكتب في data/crash.log والعملية تكمل وترد على الواجهة.
+	g.safeGo("save-state", "", func() {
 		for range time.Tick(15 * time.Second) {
 			g.saveState()
 		}
-	}()
-	go g.autoSetup()                     // zero-click onboarding: detect the local gateway, probe, benchmark
-	go g.mcpRefresh()                    // discover MCP add-ons already on the machine
-	go g.scoutLoop()                     // continuous discovery: new free models and vetted remote add-ons
-	instanceReady := make(chan struct{}) // closed once this process owns the port
-	go g.updateLoop(instanceReady)
-	go func() {
+	})
+	g.safeGo("auto-setup", "", g.autoSetup)   // zero-click onboarding: detect the local gateway, probe, benchmark
+	g.safeGo("mcp-refresh", "", g.mcpRefresh) // discover MCP add-ons already on the machine
+	g.safeGo("scout", "", g.scoutLoop)        // continuous discovery: new free models and vetted remote add-ons
+	instanceReady := make(chan struct{})      // closed once this process owns the port
+	g.safeGo("update-loop", "", func() { g.updateLoop(instanceReady) })
+	g.safeGo("pack-old", "", func() {
 		for {
 			g.PackOld(24 * time.Hour)
 			time.Sleep(6 * time.Hour)
 		}
-	}()
-	go g.cleanupLoop()
-	go g.mhLoop() // A24: read every provider's own model list once a day, read-only
+	})
+	g.safeGo("cleanup", "", g.cleanupLoop)
+	g.safeGo("model-health", "", g.mhLoop) // A24: read every provider's own model list once a day, read-only
 	// A run that was live when the process died continues by itself: nobody has to press
 	// Start. A stopped or blocked run is left alone.
-	go func() {
+	g.notePreviousLife()                           // a previous process that died leaves a time and a point
+	stopBeat := g.startHeartbeat(10 * time.Second) // 175: نبضة كل ١٠ ثواني فيها الـpid والحالة
+	defer stopBeat()
+	g.safeGo("resume", "", func() {
 		time.Sleep(2 * time.Second)
 		g.engine().ResumePending()
-	}()
-	go g.idleLoop()
+	})
+	g.safeGo("idle", "", g.idleLoop)
 	addr := "127.0.0.1:" + port
 	listenAddr = addr
 	ln, err := net.Listen("tcp", addr)

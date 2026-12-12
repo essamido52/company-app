@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -664,7 +665,7 @@ func (e *Engine) Start(project string) error {
 	e.loops.Add(1)
 	go func() {
 		defer e.loops.Done()
-		e.loop(ctx, r, project, string(spec))
+		e.loopSafe(ctx, r, project, string(spec))
 	}()
 	return nil
 }
@@ -824,7 +825,7 @@ func (e *Engine) resumeRun(project string, was RunState) error {
 	e.loops.Add(1)
 	go func() {
 		defer e.loops.Done()
-		e.loop(ctx, r, project, string(spec))
+		e.loopSafe(ctx, r, project, string(spec))
 	}()
 	return nil
 }
@@ -901,6 +902,21 @@ func summarize(rs []GateResult) (failed []string, text string) {
 		}
 	}
 	return failed, b.String()
+}
+
+// loopSafe: أي panic جوه اللوب بيتكتب في data/crash.log، والتشغيل بيتقفل على
+// failed بدل ما يفضل «شغال» والعملية كلها تقع.
+func (e *Engine) loopSafe(ctx context.Context, r *Run, project, spec string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e.g.CrashLog("engine-loop", project, rec, debug.Stack())
+			r.set(func(s *RunState) {
+				s.Status = "failed"
+				s.Text = "التشغيل اتقطع بسبب خطأ داخلي — التفاصيل في data/crash.log"
+			})
+		}
+	}()
+	e.loop(ctx, r, project, spec)
 }
 
 func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {

@@ -365,6 +365,9 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		}
 		a, t, _ := g.Mem.Progress(p)
 		out := map[string]any{"state": e().State(p), "accepted": a, "total": t}
+		// 175: الواجهة لازم تقدر تفرّق بين «الباك-إند حي ومفيش تشغيل» و«الباك-إند مش بيرد».
+		// النبضة دي بتقول الـpid وآخر وقت كتب فيه، فأي رد فاضي يبقى له معنى.
+		out["backend"] = g.currentBeat()
 		if was, ok := e().ResumedInfo(p); ok { // continued by itself after a restart
 			out["resumed_from"] = was
 			out["resumed_note"] = "كمّلنا لوحدنا بعد إعادة التشغيل من غير ما تضغط Start"
@@ -377,12 +380,7 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 			return
 		}
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-		ev, err := e().Events(p, after, 300)
-		if err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		jsonOut(w, ev)
+		g.runEventsJSON(w, p, after)
 	})
 	mux.HandleFunc("/api/run/files", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("project")
@@ -624,4 +622,20 @@ func (g *Gateway) chatHistoryRows(project string) []map[string]any {
 		out = append(out, map[string]any{"id": id, "who": who, "text": text, "ts": ts})
 	}
 	return out
+}
+
+// runEventsJSON answers /api/run/events. 175: a closed store used to answer an
+// empty array, which the screen read as "the run left no trace". A closed store is
+// now a 503 with a sentence, so empty always means empty.
+func (g *Gateway) runEventsJSON(w http.ResponseWriter, project string, after int64) {
+	if !g.Mem.ready() {
+		writeErr(w, 503, "قاعدة البيانات مش مفتوحة — الأحداث مش متاحة دلوقتي، والباك-إند لسه شغال")
+		return
+	}
+	ev, err := g.engine().Events(project, after, 300)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	jsonOut(w, ev)
 }

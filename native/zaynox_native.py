@@ -7254,12 +7254,16 @@ class OpsPage(QWidget):
         self.stopAllBtn.clicked.connect(lambda: self.on_run and self.on_run("stopall"))
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
-    def render(self, ops, now, run_state, events, files, routing=None, insights=None, decisions=None):
+    def render(self, ops, now, run_state, events, files, routing=None, insights=None, decisions=None, backend_down=False):
         st = (run_state or {}).get("state") or {}
         acc = (run_state or {}).get("accepted", 0)
         tot = (run_state or {}).get("total", 0)
         status = st.get("status", "idle")
         ar, kind = self.ST.get(status, self.UNKNOWN)
+        if backend_down:
+            # 175: مفيش رد من الباك-إند ≠ مفيش تشغيل.
+            ar, kind = ("الباك-إند مش بيرد", "err")
+            status = "backend_down"
         if self.statePill is not None:
             self.statePill.hide()
             self.statePill.deleteLater()
@@ -7277,6 +7281,11 @@ class OpsPage(QWidget):
             parts.append("آخر تحديث " + str(st["updated"]))
         if status == "idle":
             parts.append("مفيش تشغيل شغال دلوقتي — أي أحداث تحت من تشغيل سابق")
+        if status == "backend_down":
+            parts.append("مفيش رد من الباك-إند — التشغيل ممكن يكون اتقطع. جرّب تحديث الشاشة")
+        _be = (run_state or {}).get("backend") or {}
+        if isinstance(_be, dict) and _be.get("ts"):
+            parts.append("آخر نبضة من الباك-إند " + str(_be.get("ts")) + " (pid " + str(_be.get("pid")) + ")")
         _sticky = getattr(self, "_stickyState", "")
         if _sticky:
             # 165: رسالة الفشل تفضل لحد ما المستخدم يعمل حاجة، مش تختفي مع أول إعادة رسم
@@ -11440,7 +11449,10 @@ class MainWindow(QMainWindow):
         run_state = _X("/api/run/state?project=" + self.current_project) if self.current_project else {}
         run_events = _X("/api/run/events?project=" + self.current_project + "&after=0") if self.current_project else []
         run_files = _X("/api/run/files?project=" + self.current_project) if self.current_project else []
-        self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {}, data.get("insights") or {}, data.get("decisions") or {})
+        # 175: نداء فشل (None) مش معناها «مفيش تشغيل». قبل كده الشاشة كانت بتعرض
+        # «مستني» و«مفيش تشغيل شغال» والباك-إند ميت، فالتشغيل المقطوع كان بيبان سكوت.
+        backend_down = bool(self.current_project) and run_state is None
+        self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {}, data.get("insights") or {}, data.get("decisions") or {}, backend_down=backend_down)
         # 149: وقت الفراغ — الدفعات المستنية والإعدادات، والمفتاح في الإعدادات من نفس المصدر
         idle_cur = _X("/api/idle/config") or {}
         self.ops.render_idle(idle_cur, _X("/api/idle/batches") or {})

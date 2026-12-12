@@ -197,4 +197,7 @@ type Gateway struct {
 	nfURL           string // test override for the public list address
 	reqMu           sync.Mutex
 	reqLog          []reqRec // the last model calls, for the owner to inspect
+	// 175: آخر نبضة من الباك-إند، عشان الـAPI يقول الوقت والـpid بصدق.
+	beatMu   sync.Mutex
+	lastBeat Beat
 }

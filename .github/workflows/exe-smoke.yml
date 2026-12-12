@@ -1515,7 +1515,7 @@ jobs:
               return @{ took = [int]$clock.Elapsed.TotalSeconds; hit = $hit; fail = $fail; text = $now }
             }
             # 3b) the idea in the chat: the product refuses a SPEC for a project nobody talked about
-            $ideaText = 'موقع صغير لتأجير الدراجات في الاسماعيلية'
+            $ideaText = 'اكتب خدمة Go صغيرة: سيرفر HTTP بيرد على /health بـok، ومعه تست Go يتحقق من الرد'
             try {
               $chatNavP = & $findId '.nav-chat'
               if ($chatNavP) { [void](& $press $chatNavP); Start-Sleep -Milliseconds 2500 }
@@ -1672,14 +1672,14 @@ jobs:
             do {
               $st = ''; $status = 0
               try {
-                $resp = Invoke-WebRequest -Uri ("http://127.0.0.1:$port/api/run/state") -UseBasicParsing -TimeoutSec 20
+                $resp = Invoke-WebRequest -Uri ("http://127.0.0.1:$port/api/run/state?project=" + [uri]::EscapeDataString($pathProj)) -UseBasicParsing -TimeoutSec 20
                 $status = [int]$resp.StatusCode
                 $st = [string]$resp.Content
               } catch {
                 $probeErr = ($_.Exception.Message -replace '[|\r\n]', ' ')
               }
               $ev = ''
-              try { $ev = (& $api '/api/run/events') } catch { }
+              try { $ev = (& $api ("/api/run/events?project=" + [uri]::EscapeDataString($pathProj) + "&after=0")) } catch { }
               $polls++
               $alive = -not $p.HasExited
               $lastStatus = $status
@@ -1741,6 +1741,17 @@ jobs:
                 & $add ("| U/crash-files | PASS | file='$($cf.FullName)'; size=$($cf.Length); last-40='$ct' |")
               }
             }
+            # which kind of project the company actually built, and whether the product supports running its tests
+            $projDir = Join-Path (Join-Path $env:COMPANYAPP_HOME 'projects') $pathProj
+            $kind = 'unknown'; $filesList = ''; $kindNote = ''
+            if (Test-Path $projDir) {
+              $hasGo = Test-Path (Join-Path $projDir 'go.mod')
+              $hasNode = Test-Path (Join-Path $projDir 'package.json')
+              if ($hasGo) { $kind = 'go' } elseif ($hasNode) { $kind = 'node'; $kindNote = 'Node — مش في المسار المدعوم' } else { $kind = 'other' }
+              $filesList = ((@(Get-ChildItem -Path $projDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 40 | ForEach-Object { $_.FullName.Replace($projDir, '') + ' ' + $_.Length })) -join ' ;; ')
+              if ($filesList.Length -gt 900) { $filesList = $filesList.Substring(0, 900) }
+            }
+            & $add ("| U/project-kind | $(if ($kind -eq 'go') {'PASS'} else {'UNVERIFIED'}) | kind=$kind; note='$kindNote'; dir='$projDir'; files='$filesList' |")
             # the build and test output the program itself produced
             $runLogs = @()
             if (Test-Path $env:COMPANYAPP_HOME) {
@@ -1779,6 +1790,8 @@ jobs:
           $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'path-proof.md')
           $table | ForEach-Object { Write-Host $_ }
           if ($fail -gt 0) { throw "$fail of $($rows.Count) path steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+
+
 
 
 

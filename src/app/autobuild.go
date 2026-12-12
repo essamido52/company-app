@@ -98,7 +98,8 @@ func (g *Gateway) autoBuildStep(project string) {
 	if !g.getSettings().AutoBuild {
 		return
 	}
-	go func() {
+	// 175: البناء التلقائي كان بيشتغل في جوروتين عريان: panic فيه كان بيقتل البرنامج كله.
+	g.safeGo("auto-build", project, func() {
 		out := g.autoBuildNow(project)
 		if g.Eng == nil {
 			return
@@ -112,7 +113,7 @@ func (g *Gateway) autoBuildStep(project string) {
 			return
 		}
 		g.Eng.emit(project, "error", "البناء التلقائي", "", 0, "البناء فشل بعد ما الشغل خلص: "+firstLine(out.Output))
-	}()
+	})
 }
 
 func firstLine(s string) string {
