@@ -10525,6 +10525,9 @@ class MainWindow(QMainWindow):
         # الفجوة بين نهاية رد وبداية الطلب اللي بعده كانت 92 ثانية ومحدش عارف فين،
         # والسطرين دول بيقولوا: الفجوة عند العميل ولا عند المحرك.
         logline("chat send at " + time.strftime("%H:%M:%S") + "." + ("%03d" % (int(time.time() * 1000) % 1000)))
+        # 172: كل قفزة في الطريق ليها وقت: أول جزء وصل للواجهة، ونهاية الستريم
+        _t_first = None
+        _t_start = time.monotonic()
         try:
             _left = 90.0
             if deadline is not None:
@@ -10559,6 +10562,9 @@ class MainWindow(QMainWindow):
                             # بالإشارة لأننا على خيط القراءة مش خيط الواجهة.
                             self.chatWait.emit((note, int(wd.get("sec") or 0)))
                         continue
+                    if _t_first is None and (obj.get("choices") or obj.get("reply")):
+                        _t_first = time.monotonic() - _t_start
+                        logline("chat stream ui: first_piece=%dms" % int(_t_first * 1000))
                     if obj.get("choices"):
                         piece = ((obj["choices"][0].get("delta") or {}).get("content") or "")
                         if piece:

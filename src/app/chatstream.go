@@ -20,9 +20,12 @@ import (
 
 type streamTap struct {
 	http.ResponseWriter
-	buf    bytes.Buffer
-	status int
-	hold   bool
+	buf     bytes.Buffer
+	status  int
+	hold    bool
+	mark    time.Time // when the handler started, for the timing line
+	firstMs int64     // when the first piece of the reply was written to the client
+	lastMs  int64
 }
 
 func (s *streamTap) WriteHeader(code int) {
@@ -40,6 +43,12 @@ func (s *streamTap) WriteHeader(code int) {
 }
 
 func (s *streamTap) Write(p []byte) (int, error) {
+	if !s.mark.IsZero() && len(p) > 0 {
+		if s.firstMs == 0 {
+			s.firstMs = time.Since(s.mark).Milliseconds()
+		}
+		s.lastMs = time.Since(s.mark).Milliseconds()
+	}
 	s.buf.Write(p)
 	if s.hold {
 		return len(p), nil
@@ -178,8 +187,13 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 		defer cancel()
 		req := httptest.NewRequest("POST", "http://127.0.0.1/v1/chat/completions", bytes.NewReader(b)).WithContext(ctx)
 		req.Header.Set("X-Project", in.Project)
+		// 172: الرد بيوصل للواجهة بعد 83 ثانية والمحرك بيقول النداء 359 مللي. الأرقام
+		// دي بتقول كل قفزة في الطريق: أول جزء اتكتب للعميل، آخر جزء، رجوع البروكسي،
+		// وكتابة حدث النهاية — من غير أي تخمين.
 		tap := &streamTap{ResponseWriter: w}
+		tap.mark = time.Now()
 		g.Proxy(tap, req)
+		proxyDone := time.Since(t0)
 		code := tap.status
 		if code == 0 {
 			code = 200
@@ -196,6 +210,8 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 			fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]string{"error": msg}))
 			return
 		}
+		g.updateLog(fmt.Sprintf("chat stream: first_delta=%dms last_delta=%dms proxy=%dms bytes=%d",
+			tap.firstMs, tap.lastMs, proxyDone.Milliseconds(), len(tap.buf.Bytes())))
 		reply := strings.TrimSpace(assembleOpenAIStream(tap.buf.Bytes()))
 		// 154/156: مزود المستخدم فشل ومزود بديل رد — السطر بيتبعت delta جوه الستريم
 		// قبل الحدث الأخير، فالمستخدم يشوفه في نفس لحظة الرد مش بعد ما التوكنز تخلص.
