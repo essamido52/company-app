@@ -1046,6 +1046,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	beatWG.Add(1)
 	go func() { defer beatWG.Done(); e.itemHeartbeat(project, it.Num, stopBeat) }()
 	defer func() { close(stopBeat); beatWG.Wait() }()
+	formatTried := false // 179: محاولة تصحيح واحدة للصيغة، بعدها النقطة تتوقف بسبب واضح
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
 		r.set(func(s *RunState) { s.Attempt = attempt })
 		role, hint := e.ladderStep(level)
@@ -1167,9 +1168,24 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		}
 		builderModel := e.State(project).Model
 		files := parseFiles(out)
+		if len(files) == 0 && !formatTried {
+			// 179: محاولة تصحيح واحدة صريحة قبل ما نرفض. قبل كده كان الطلب بيتكرر
+			// بنفس الشكل وبيتوقف على «ردك مفيهوش ملفات» مرتين من غير فرصة تانية.
+			formatTried = true
+			e.emit(project, "info", role, "", it.Num, "الرد مش بالصيغة: ببعت طلب تصحيح واحد بصيغة الملفات بس")
+			fix, ferr := e.call(ctx, r, project, role, hint, it.Num, []Msg{
+				{"system", builderSystem},
+				{"user", "ردك السابق مفيهوش ملفات بالصيغة المطلوبة. ابعت الملفات بس بالشكل ده بالظبط، من غير أي كلام قبلها أو بعدها:\n=== FILE: المسار ===\nالمحتوى الكامل\n=== END ==="},
+			})
+			if ferr == nil {
+				if f2 := parseFiles(fix); len(f2) > 0 {
+					out, files = fix, f2
+				}
+			}
+		}
 		if len(files) == 0 {
 			feedback = "ردك مفيهوش ولا ملف بالشكل المطلوب (=== FILE: path === ... === END ===)."
-			e.emit(project, "error", role, e.State(project).Model, it.Num, "رد الموديل مش بالشكل المطلوب، بعيد الطلب.")
+			e.emit(project, "error", role, e.State(project).Model, it.Num, "رد الموديل مش بالشكل المطلوب بعد محاولة تصحيح واحدة، وقفنا النقطة.")
 			continue
 		}
 		var wrote []string
@@ -1208,6 +1224,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		if bad != "" {
 			feedback = bad
 			continue
+		}
+		if br := buildRoot(dir); br != dir {
+			if rel, rerr := filepath.Rel(dir, br); rerr == nil && rel != "." {
+				e.emit(project, "info", "الفحوصات", "", it.Num, "المشروع في "+filepath.ToSlash(rel)+"، والفحوصات بتشتغل جواه")
+			}
 		}
 		e.ensureTools(project, dir, it.Num) // Go and friends: install what is missing first
 		rs, err := e.Gates(dir)
@@ -1301,7 +1322,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		// معقول نطلب منها ٣ فحوصات، والقاعدة القديمة كانت بترفضها بعد ما كل حاجة عدت.
 		needPass := e.MinPass
 		if !anyCodeFile(files) {
-			needPass = 1
+			// 179: نقطة هدفها ملف إعدادات بطبيعتها مالهاش فحص. تتقبل لما كل اللي
+			// اتطبّق عدّى (صفر فشل)، مش تتطلب فحص ناجح واحد.
+			needPass = 0
 		}
 		if err := e.g.Mem.Accept(project, it.Num, passed, needPass); err != nil {
 			e.emit(project, "error", "النظام", "", it.Num, err.Error())

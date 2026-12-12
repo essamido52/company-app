@@ -197,9 +197,12 @@ func (m *Memory) SetStatus(project string, num int, status string) error {
 // Accept marks an item done only when the program passes the list of gates that passed
 // and at least requiredGates of them. A model saying "done" never reaches here.
 func (m *Memory) Accept(project string, num int, passed []string, requiredGates int) error {
-	if requiredGates < 1 {
+	if requiredGates < 0 {
 		requiredGates = 1
 	}
+	// 179: صفر معناها «النقطة دي مالهاش فحص بطبيعتها» (ملف إعدادات زي go.mod)،
+	// والقاعدة القديمة كانت بترفعها لواحد فبتخلّي النقطة مستحيلة. أي قيمة سالبة
+	// (أو مفيش قيمة) لسه بتتعامل كـ١، عشان مفيش نقطة كود تتقبل من غير فحص.
 	uniq := map[string]bool{}
 	for _, g := range passed {
 		if g = strings.TrimSpace(g); g != "" {

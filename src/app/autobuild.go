@@ -57,6 +57,7 @@ func buildKind(root string) (kind string, args []string) {
 // buildOnly compiles the project in place and returns the compiler's own words.
 func buildOnly(root string) autoBuildOut {
 	out := autoBuildOut{At: time.Now().Format(time.RFC3339)}
+	root = buildRoot(root) // 179: المشروع ممكن يكون في مجلد فرعي
 	kind, argv := buildKind(root)
 	if kind == "" {
 		out.Note = "مفيش حاجة أعرف أبنيها في المشروع ده: مفيش go.mod ولا ملفات Python."

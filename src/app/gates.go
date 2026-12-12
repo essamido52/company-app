@@ -380,6 +380,8 @@ var allGates = []func(dir string, files, nonTest []srcFile) GateResult{
 func GateCount() int { return len(allGates) }
 
 func RunGates(dir string) ([]GateResult, error) {
+	// 179: الفحوصات بتشتغل في المكان اللي فيه ملف المشروع، ولو المشروع كله في مجلد فرعي.
+	dir = buildRoot(dir)
 	files, err := loadSources(dir)
 	if err != nil {
 		return nil, err
