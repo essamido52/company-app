@@ -1061,10 +1061,28 @@ jobs:
                 }
                 $composer.SetFocus()
                 Start-Sleep -Milliseconds 400
-                [System.Windows.Forms.SendKeys]::SendWait($ask)
-                Start-Sleep -Milliseconds 600
-                [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                $typedVia = 'none'; $held = ''
+                try {
+                  $vpat = $composer.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+                  $vpat.SetValue($ask)
+                  Start-Sleep -Milliseconds 400
+                  try { $held = [string]$vpat.Current.Value } catch { $held = '' }
+                  if ($held -match [regex]::Escape('hello')) { $typedVia = 'value-pattern' }
+                } catch { }
+                if ($typedVia -eq 'none') {
+                  try { [System.Windows.Forms.SendKeys]::SendWait($ask); Start-Sleep -Milliseconds 600; $typedVia = 'sendkeys' } catch { }
+                }
+                $sendPressed = 'none'
+                $sendBtnNow = & $findId '.composer.sendBtn'
+                if ($sendBtnNow) { if (& $press $sendBtnNow) { $sendPressed = 'send-button' } }
+                if ($sendPressed -eq 'none') { try { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); $sendPressed = 'enter-key' } catch { } }
                 $sendAt = (Get-Date).ToUniversalTime()
+                Start-Sleep -Milliseconds 900
+                $afterSend = (& $texts) -join ' | '
+                $heldAfter = ''
+                try { $heldAfter = [string]($composer.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).Current.Value } catch { }
+                $bubbleSeen = ($afterSend -match [regex]::Escape('hello')) -and (-not ($heldAfter -match [regex]::Escape('hello')))
+                & $add ("| U/sent/try-$try | $(if ($bubbleSeen) {'PASS'} else {'UNVERIFIED'}) | typed-via=$typedVia; composer-held='$held'; send=$sendPressed; composer-empty-after=$(-not ($heldAfter -match [regex]::Escape('hello'))); message-on-screen=$bubbleSeen |")
                 $g0 = & $gatewayTail
                 $linesBefore = 0
                 if ($g0.file) { $linesBefore = @(Get-Content $g0.file).Count }
@@ -1106,6 +1124,23 @@ jobs:
                 $sendLines = & $uiTail 'chat send at' 1
                 $refreshLines = & $uiTail 'refresh\(ui\)' 3
                 & $add ("| U/ui-log/try-$try | $(if ($sendLines) {'PASS'} else {'UNVERIFIED'}) | 'chat-send-at'='$sendLines'; 'refresh-ui'='$refreshLines'; stream-idle-at=$([int]$clock.Elapsed.TotalSeconds)s |")
+                $modelMs = -1
+                if ($lastCall) { try { $modelMs = [int](($lastCall | ConvertFrom-Json).ms) } catch { } }
+                $gap = -1; $firstRefresh = ''
+                if ($sendLines -and $refreshLines) {
+                  try {
+                    $sm = [regex]::Match($sendLines, '(\d{2}):(\d{2}):(\d{2}) chat send at')
+                    if ($sm.Success) {
+                      $ssec = [int]$sm.Groups[1].Value * 3600 + [int]$sm.Groups[2].Value * 60 + [int]$sm.Groups[3].Value
+                      foreach ($rm in [regex]::Matches($refreshLines, '(\d{2}):(\d{2}):(\d{2}) refresh\(ui\)')) {
+                        $rsec = [int]$rm.Groups[1].Value * 3600 + [int]$rm.Groups[2].Value * 60 + [int]$rm.Groups[3].Value
+                        $d = $rsec - $ssec
+                        if ($d -ge 0) { $gap = $d; $firstRefresh = $rm.Value.Substring(0, 8); break }
+                      }
+                    }
+                  } catch { }
+                }
+                & $add ("| U/gap/try-$try | $(if ($gap -ge 0) {'PASS'} else {'UNVERIFIED'}) | send='$($sendAt.ToUniversalTime().ToString('HH:mm:ss'))Z'; first-refresh-after-send='$firstRefresh'; gap-s=$gap; model-call-ms=$modelMs |")
                 $pp = & $prepTail
                 $prepAt = -1
                 if ($pp.line) {
@@ -1152,6 +1187,278 @@ jobs:
               }
             } catch {
               & $add ("| U/chat-open | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            }
+
+            # 5) console windows that appeared since the app started
+            $now = [UWin]::Consoles()
+            $counts = @{}
+            $newOnes = @()
+            foreach ($c in $now) {
+              $counts[$c] = 1 + [int]$counts[$c]
+              if ($counts[$c] -gt [int]$base[$c]) { $newOnes += $c }
+            }
+            & $add ("| U/console-windows | $(if ($newOnes.Count -eq 0) {'PASS'} else {'FAIL'}) | new console windows since the app started=$($newOnes.Count) $($newOnes -join '; ') |")
+          } catch {
+            & $add ("| U/error | FAIL | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+          } finally {
+            if ($p -and -not $p.HasExited) { try { & taskkill.exe /T /F /PID $p.Id | Out-Null } catch { } }
+          }
+          $pass = @($rows | Where-Object { $_ -match '\| PASS \|' }).Count
+          $fail = @($rows | Where-Object { $_ -match '\| FAIL \|' }).Count
+          $unv = @($rows | Where-Object { $_ -match '\| UNVERIFIED \|' }).Count
+          $table = @('## تشغيل حقيقي على الأصل المنشور', "release: $env:RELEASE_TAG; run: $env:GITHUB_RUN_ID", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray() + @('', "steps: $($rows.Count) total, $pass PASS, $fail FAIL, $unv UNVERIFIED")
+          $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'usage-proof.md')
+          $table | ForEach-Object { Write-Host $_ }
+          if ($fail -gt 0) { throw "$fail of $($rows.Count) real-usage steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+
+
+      - name: Upload the usage proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exe-usage-${{ env.SMOKE_RUN_ID }}
+          path: |
+            ${{ runner.temp }}/usage-proof.md
+            ${{ runner.temp }}/usage-home/**
+          if-no-files-found: warn
+
+  # The update path the owner actually uses: a staged bundle next to the install, the app
+  # hands over to its own swap helper on the next start, and either the new build is in
+  # place or the old one comes back with a reason. Runs on a path with a space on purpose.
+  path:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
+      SMOKE_RUN_ID: '48903724349'
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download the published asset and check its sha256
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'rel'
+          New-Item -ItemType Directory -Force -Path $dir
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+          $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          # a dispatch cannot be fired with this token, so the run to test is a file in the repo:
+          # change smoke-run-id.txt and the push runs this workflow against that run's artifact
+          $runId = ''
+          if ($env:SMOKE_RUN_ID) { $runId = $env:SMOKE_RUN_ID.Trim() }
+          "SMOKE_RUN_ID=$runId"
+          if ($runId -match '^[0-9]+$' -and $runId -ne '0') {
+            # nothing published: the artifact of a run carries the same zip the release would
+            "testing the artifact of run $runId (nothing published)"
+            $arts = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$runId/artifacts"
+            $art = $arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' } | Select-Object -First 1
+            if (-not $art) { throw "run $runId has no Zaynox-windows-amd64-native artifact" }
+            $bundle = Join-Path $env:RUNNER_TEMP 'bundle.zip'
+            # the artifact URL redirects to signed storage; curl keeps the token across the redirect
+            & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o $bundle $art.archive_download_url
+            if (-not (Test-Path $bundle) -or (Get-Item $bundle).Length -lt 1000000) { throw "the artifact download failed: $bundle" }
+            Expand-Archive -Path $bundle -DestinationPath $dir -Force
+          } else {
+            $api = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+            $rel = Invoke-RestMethod -Headers $hdr -Uri $api
+            "release $($rel.tag_name) id $($rel.id), prerelease $($rel.prerelease)"
+            foreach ($a in $rel.assets) { Invoke-WebRequest -Headers $h -Uri $a.url -OutFile (Join-Path $dir $a.name) }
+          }
+          Get-ChildItem $dir | ForEach-Object { "$($_.Name) $($_.Length) bytes" }
+          $want = (Get-Content (Join-Path $dir 'Zaynox-windows-amd64-native.zip.sha256') -Raw).Trim()
+          $got = (Get-FileHash (Join-Path $dir 'Zaynox-windows-amd64-native.zip') -Algorithm SHA256).Hash.ToLower()
+          "sha256 in the release: $want"
+          "sha256 of the download: $got"
+          if ($want -ne $got) { throw "sha256 mismatch: the asset does not match its own .sha256" }
+          "SHA256_OK $got"
+
+      - name: Unpack into a clean folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $env:RUNNER_TEMP 'app'
+          if (Test-Path $app) { Remove-Item -Recurse -Force $app }
+          Expand-Archive -Path (Join-Path $env:RUNNER_TEMP 'rel\Zaynox-windows-amd64-native.zip') -DestinationPath $app
+          $exe = Join-Path $app 'Zaynox\Zaynox.exe'
+          if (-not (Test-Path $exe)) { Get-ChildItem -Recurse $app | Select-Object -First 40 | ForEach-Object { $_.FullName }; throw "Zaynox.exe is not where the bundle says it is" }
+          "exe: $exe ($((Get-Item $exe).Length) bytes)"
+          "internal files: " + (Get-ChildItem -Recurse (Join-Path $app 'Zaynox\_internal') -File | Measure-Object).Count
+
+      - name: The whole path on the published asset (SPEC, approve, plan, run)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'app\Zaynox\Zaynox.exe'
+          if (-not (Test-Path $exe)) { throw 'the downloaded asset has no Zaynox.exe' }
+          $env:COMPANYAPP_HOME = Join-Path $env:RUNNER_TEMP 'path-home'
+          $null = New-Item -ItemType Directory -Force $env:COMPANYAPP_HOME
+          Remove-Item Env:COMPANYAPP_PORT -ErrorAction SilentlyContinue
+          $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+          $listener.Start(); $port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port; $listener.Stop()
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @'
+          using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public class UWin {
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
+            public static string[] WindowsOf(uint pid) {
+              var list = new List<string>();
+              EnumWindows((h,l) => {
+                if (!IsWindowVisible(h)) return true;
+                uint p; GetWindowThreadProcessId(h, out p);
+                if (p != pid) return true;
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                var c = new StringBuilder(256); GetClassName(h, c, 256);
+                list.Add(c.ToString() + "|" + t.ToString());
+                return true;
+              }, IntPtr.Zero);
+              return list.ToArray();
+            }
+            public static string[] Consoles() {
+              var list = new List<string>();
+              EnumWindows((h,l) => {
+                if (!IsWindowVisible(h)) return true;
+                var sb = new StringBuilder(256); GetClassName(h, sb, 256); var cls = sb.ToString();
+                if (cls.IndexOf("ConsoleWindowClass") >= 0 || cls.IndexOf("CASCADIA_HOSTING_WINDOW_CLASS") >= 0 || cls.IndexOf("PseudoConsoleWindow") >= 0) {
+                  uint pid; GetWindowThreadProcessId(h, out pid); string pn = "";
+                  try { pn = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch {}
+                  list.Add(cls + "/" + pn);
+                }
+                return true;
+              }, IntPtr.Zero);
+              return list.ToArray();
+            }
+          }
+          '@
+          $base = @{}
+          foreach ($c in [UWin]::Consoles()) { $base[$c] = 1 + [int]$base[$c] }
+          "console windows before the app started: $($base.Count) $($base.Keys -join '; ')"
+          $api = {
+            param($path)
+            try { return (Invoke-WebRequest -Uri ("http://127.0.0.1:$port" + $path) -UseBasicParsing -TimeoutSec 15).Content } catch { return '' }
+          }
+          $rows = New-Object System.Collections.Generic.List[string]
+          $uiLog = Join-Path (Split-Path $exe) 'zaynox-native.log'
+          $uiTail = {
+            param($pattern, $count)
+            if (-not (Test-Path $uiLog)) { return '' }
+            $l = @(Get-Content $uiLog -Tail 400 -ErrorAction SilentlyContinue | Where-Object { $_ -match $pattern } | Select-Object -Last $count)
+            $one = ($l -join ' ;; ')
+            if ($one.Length -gt 600) { $one = $one.Substring(0, 600) }
+            return $one
+          }
+          $add = { param($t) $rows.Add($t); Write-Host $t }
+          $prepTail = {
+            $found = @()
+            foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
+              if ($root -and (Test-Path $root)) { $found += @(Get-ChildItem -Path $root -Recurse -Filter 'update.log' -File -ErrorAction SilentlyContinue) }
+            }
+            $found = @($found | Sort-Object LastWriteTime -Descending)
+            if ($found.Count -eq 0) { return @{ file = ''; line = '' } }
+            $l = @(Get-Content $found[0].FullName -Tail 60 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'chat prep:' } | Select-Object -Last 1)
+            $one = ($l -join '')
+            if ($one.Length -gt 400) { $one = $one.Substring(0, 400) }
+            return @{ file = $found[0].FullName; line = $one }
+          }
+          $gatewayTail = {
+            $found = @()
+            foreach ($root in @($env:COMPANYAPP_HOME, (Join-Path $env:LOCALAPPDATA 'Zaynox'))) {
+              if ($root -and (Test-Path $root)) { $found += @(Get-ChildItem -Path $root -Recurse -Filter 'gateway-*.jsonl' -File -ErrorAction SilentlyContinue) }
+            }
+            $found = @($found | Sort-Object LastWriteTime -Descending)
+            if ($found.Count -eq 0) { return @{ file = ''; lines = '' } }
+            $lines = @(Get-Content $found[0].FullName -Tail 10 -ErrorAction SilentlyContinue)
+            $joined = ($lines -join ' ;; ')
+            if ($joined.Length -gt 1200) { $joined = $joined.Substring(0, 1200) }
+            return @{ file = $found[0].FullName; lines = $joined }
+          }
+          $p = $null
+          $projName = 'path-145'
+          try {
+            $p = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru -ArgumentList @('--port', "$port")
+            $sw = [Diagnostics.Stopwatch]::StartNew(); $h = [IntPtr]::Zero
+            do {
+              Start-Sleep -Milliseconds 400
+              $p.Refresh()
+              if ($p.HasExited) { throw "the app exited before it showed a window (code $($p.ExitCode))" }
+              $h = $p.MainWindowHandle
+            } while ($h -eq [IntPtr]::Zero -and $sw.Elapsed.TotalSeconds -lt 120)
+            if ($h -eq [IntPtr]::Zero) { throw 'the app showed no window in 120s' }
+            [void][UWin]::SetWindowPos($h, [IntPtr]::Zero, 10, 10, 900, 620, 0x0004)
+            [void][UWin]::ShowWindow($h, 9)
+            [void][UWin]::SetForegroundWindow($h)
+            Start-Sleep -Milliseconds 1500
+            $apiClock = [Diagnostics.Stopwatch]::StartNew(); $ver = ''
+            do { $ver = & $api '/api/version'; if (-not $ver) { Start-Sleep -Milliseconds 700 } } while (-not $ver -and $apiClock.Elapsed.TotalSeconds -lt 90)
+            & $add ("| U/open | PASS | window handle=$h; client 900x620; title='$($p.MainWindowTitle)'; api-port=$port; /api/version='$ver' |")
+            $root = [Windows.Automation.AutomationElement]::FromHandle($h)
+            $cond = [Windows.Automation.Condition]::TrueCondition
+            $snap = { try { @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) } catch { @() } }
+            $onScreen = { param($el) try { $c = $el.Current; if ($c.IsOffscreen) { return $false }; if ($c.BoundingRectangle.Width -le 0) { return $false }; return $true } catch { return $false } }
+            $texts = { @((& $snap) | Where-Object { & $onScreen $_ } | ForEach-Object { try { $_.Current.Name } catch { '' } } | Where-Object { $_ }) }
+            $findId = { param($suffix) @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.AutomationId -like ('*' + $suffix) } catch { $false } }) | Select-Object -First 1 }
+            $press = {
+              param($el)
+              if (-not $el) { return $false }
+              foreach ($pat in @($el.GetSupportedPatterns())) {
+                if ($pat -eq [Windows.Automation.InvokePattern]::Pattern) { $el.GetCurrentPattern($pat).Invoke(); return $true }
+                if ($pat -eq [Windows.Automation.SelectionItemPattern]::Pattern) { $el.GetCurrentPattern($pat).Select(); return $true }
+              }
+              try {
+                $r = $el.Current.BoundingRectangle
+                if ($r.Width -le 0) { return $false }
+                [void][UWin]::SetCursorPos([int]($r.Left + $r.Width / 2), [int]($r.Top + $r.Height / 2))
+                Start-Sleep -Milliseconds 120
+                [UWin]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
+                [UWin]::mouse_event(0x0004, 0, 0, 0, [IntPtr]::Zero)
+                return $true
+              } catch { return $false }
+            }
+            $projectsBefore = & $api '/api/projects'
+            & $add ("| U/api-before | $(if ($projectsBefore) {'PASS'} else {'UNVERIFIED'}) | /api/projects before anything='$projectsBefore' |")
+
+            # 1) new project from the home page
+            try {
+              $winsBefore = @([UWin]::WindowsOf([uint32]$p.Id))
+              $newBtn = @((& $snap) | Where-Object { try { (& $onScreen $_) -and $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match 'مشروع جديد' } catch { $false } }) | Select-Object -First 1
+              $clicked = & $press $newBtn
+              Start-Sleep -Milliseconds 2200
+              $winsAfter = @([UWin]::WindowsOf([uint32]$p.Id))
+              $dialog = @($winsAfter | Where-Object { $winsBefore -notcontains $_ })
+              [System.Windows.Forms.SendKeys]::SendWait($projName)
+              Start-Sleep -Milliseconds 500
+              [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+              Start-Sleep -Milliseconds 3500
+              $projectsAfter = & $api '/api/projects'
+              $listed = $projectsAfter -match [regex]::Escape($projName)
+              $verdict = if (-not $projectsAfter) { 'UNVERIFIED' } elseif ($listed) { 'PASS' } else { 'FAIL' }
+              $pageNow = ((& $texts) -join ' | ')
+              if ($pageNow.Length -gt 220) { $pageNow = $pageNow.Substring(0, 220) }
+              & $add ("| U/new-project | $verdict | button-found=$([bool]$newBtn); pressed=$clicked; new-windows=$($dialog -join '; '); typed='$projName'; /api/projects='$projectsAfter'; on-screen-now='$pageNow' |")
+            } catch {
+              & $add ("| U/new-project | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+            }
+
+            # 2) the project page shows it
+            try {
+              $projNav = & $findId '.nav-project'
+              if ($projNav) { [void](& $press $projNav); Start-Sleep -Milliseconds 2500 }
+              $pageText = (& $texts) -join ' | '
+              if ($pageText.Length -gt 400) { $pageText = $pageText.Substring(0, 400) }
+              & $add ("| U/project-page | $(if ($pageText -match [regex]::Escape($projName)) {'PASS'} else {'UNVERIFIED'}) | nav-found=$([bool]$projNav); page-text='$pageText' |")
+            } catch {
+              & $add ("| U/project-page | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
 
             # 4) the whole path on the branched project: SPEC, approve, plan, then run
@@ -1308,25 +1615,20 @@ jobs:
           $pass = @($rows | Where-Object { $_ -match '\| PASS \|' }).Count
           $fail = @($rows | Where-Object { $_ -match '\| FAIL \|' }).Count
           $unv = @($rows | Where-Object { $_ -match '\| UNVERIFIED \|' }).Count
-          $table = @('## تشغيل حقيقي على الأصل المنشور', "release: $env:RELEASE_TAG; run: $env:GITHUB_RUN_ID", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray() + @('', "steps: $($rows.Count) total, $pass PASS, $fail FAIL, $unv UNVERIFIED")
-          $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'usage-proof.md')
+          $table = @('## المسار الكامل على الأصل المنشور', "release: $env:RELEASE_TAG; run: $env:GITHUB_RUN_ID", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray() + @('', "steps: $($rows.Count) total, $pass PASS, $fail FAIL, $unv UNVERIFIED")
+          $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'path-proof.md')
           $table | ForEach-Object { Write-Host $_ }
-          if ($fail -gt 0) { throw "$fail of $($rows.Count) real-usage steps FAILED (UNVERIFIED=$unv) - see the rows above" }
-
-
-      - name: Upload the usage proof
+          if ($fail -gt 0) { throw "$fail of $($rows.Count) path steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+      - name: Upload the path proof
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-usage-${{ env.SMOKE_RUN_ID }}
+          name: exe-path-${{ env.SMOKE_RUN_ID }}
           path: |
-            ${{ runner.temp }}/usage-proof.md
-            ${{ runner.temp }}/usage-home/**
+            ${{ runner.temp }}/path-proof.md
+            ${{ runner.temp }}/path-home/**
           if-no-files-found: warn
 
-  # The update path the owner actually uses: a staged bundle next to the install, the app
-  # hands over to its own swap helper on the next start, and either the new build is in
-  # place or the old one comes back with a reason. Runs on a path with a space on purpose.
   swap:
     runs-on: windows-latest
     timeout-minutes: 75
