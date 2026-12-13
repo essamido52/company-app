@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-from PySide6.QtCore import QPoint, Qt, QTimer, QSize, QObject, Signal, QEvent
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, QSize, QObject, Signal, QEvent
 from PySide6.QtGui import (
     QFont, QFontMetrics, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
     QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
@@ -3614,25 +3614,10 @@ class ModelsPage(QWidget):
         hl.setSpacing(4)
         hl.addWidget(t)
         hl.addWidget(s)
-        # 193: البحث عن مزودين وموديلات مجانية جديدة — في نفس الشاشة، بنفس الستايل.
-        # الزر والنتيجة في الهيدر اللي بيتبني مرة واحدة، فإعادة الرسم ماتمسحهمش.
-        # 194: صف للزر لوحده، والنتيجة سطر كامل تحته — الزر كان بيتزاحم مع النص
-        # في نفس السطر ويطلع في نص الصفحة.
-        dRow = QHBoxLayout()
-        dRow.setSpacing(10)
-        self.discBtn = QPushButton("ابحث عن مزودين وموديلات مجانية")
-        self.discBtn.setObjectName("ghostBtn")
-        self.discBtn.setToolTip("بيقرا كتالوج عام، ويجرب كل موديل مجاني عند المزودين اللي عندك مفاتيحهم، ومابيضيفش غير اللي بيرد")
-        self.discBtn.clicked.connect(self._discover_free)
-        dRow.addWidget(self.discBtn)
-        dRow.addStretch(1)
-        hl.addLayout(dRow)
-        self.discLbl = QLabel("لسه مفيش بحث. الزر بيدور على موديلات مجانية جديدة عند المزودين اللي عندك.")
-        self.discLbl.setObjectName("projMeta")
-        self.discLbl.setWordWrap(True)
-        self.discLbl.setMinimumWidth(1)
-        self.discLbl.setVisible(False)   # مابيظهرش غير لما يبقى فيه نتيجة
-        hl.addWidget(self.discLbl)
+        # 195: الزر والنتيجة مابقوش في الهيدر. الهيدر مابيتحسبش ارتفاعه تاني بعد
+        # ما النتيجة تكبر، فالنص كان بيترسم فوق قسم المزودين. بقوا كارت جوه جسم
+        # الصفحة فوق المزودين، والكارت نفسه بيفضل موجود عبر الرندر والنص محفوظ
+        # في حالة الصفحة (self._discTxt).
         lay.addWidget(head)
 
         self.scroll = QScrollArea()
@@ -3648,6 +3633,9 @@ class ModelsPage(QWidget):
         self.bodyLay = QVBoxLayout(body)
         self.bodyLay.setContentsMargins(30, 0, 30, 0)
         self.bodyLay.setSpacing(14)
+        self._discTxt = ""
+        self._discBusy = False
+        self.bodyLay.addWidget(self._make_disc_card())
         # 38: الصفحة مايصحّش تبقى مساحة فاضية قبل أول رد من المحرك
         load = QFrame()
         load.setObjectName("card")
@@ -4075,11 +4063,95 @@ class ModelsPage(QWidget):
         lay.addWidget(w)
         return w
 
+    def _make_disc_card(self):
+        """195: كارت الاكتشاف: عنوان، ثم صف للزر لوحده، ثم سطر النتيجة كامل العرض.
+
+        الكارت بيتبني مرة واحدة ويفضل عبر إعادة الرسم، فالنص مش بيضيع مع أي
+        تحديث ولا بيرسم فوق قسم المزودين.
+        """
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setSpacing(8)
+        t = QLabel("اكتشاف المجاني")
+        t.setObjectName("section")
+        cl.addWidget(t)
+        dRow = QHBoxLayout()
+        dRow.setSpacing(10)
+        self.discBtn = QPushButton("ابحث عن مزودين وموديلات مجانية")
+        self.discBtn.setObjectName("ghostBtn")
+        self.discBtn.setToolTip("بيقرا كتالوج عام، ويجرب كل موديل مجاني عند المزودين اللي عندك مفاتيحهم، ومابيضيفش غير اللي بيرد")
+        self.discBtn.clicked.connect(self._discover_free)
+        dRow.addWidget(self.discBtn)
+        dRow.addStretch(1)
+        cl.addLayout(dRow)
+        self.discLbl = QLabel(self._discTxt or "لسه مفيش بحث. الزر بيدور على موديلات مجانية جديدة عند المزودين اللي عندك.")
+        self.discLbl.setObjectName("projMeta")
+        self.discLbl.setWordWrap(True)
+        self.discLbl.setMinimumWidth(1)
+        self.discLbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        self.discLbl.setVisible(bool(self._discTxt))
+        cl.addWidget(self.discLbl)
+        self.discCard = card
+        return card
+
+    def _disc_fit(self):
+        """195: ارتفاع سطر النتيجة بيتحسب من النص نفسه ومن عرض الكارت.
+
+        QLabel بـwordWrap جوه كارت في سكرول مابيديش ارتفاعه الحقيقي قبل ما
+        يتعرض، فالنص كان بيترسم بره الكارت فوق القسم اللي تحته.
+        """
+        lbl = getattr(self, "discLbl", None)
+        if lbl is None:
+            return
+        if not self._discTxt:
+            lbl.setMinimumHeight(0)
+            return
+        w = lbl.width() or (getattr(self, "discCard", None).width() - 40 if getattr(self, "discCard", None) else 0) or 600
+        w = max(120, int(w))
+        try:
+            br = lbl.fontMetrics().boundingRect(QRect(0, 0, w, 10000), int(Qt.TextWordWrap), self._discTxt)
+            lbl.setMinimumHeight(int(br.height()) + 4)
+        except Exception:
+            lbl.setMinimumHeight(0)
+        # الكارت لازم يعيد حساب ارتفاعه قبل أي رسم، وإلا النص بيطلع بره حدوده
+        try:
+            lbl.updateGeometry()
+            card = getattr(self, "discCard", None)
+            if card is not None and card.layout() is not None:
+                card.layout().activate()
+                card.updateGeometry()
+            body = self.scroll.widget() if getattr(self, "scroll", None) is not None else None
+            if body is not None:
+                body.updateGeometry()
+            self.bodyLay.activate()
+        except Exception:
+            pass
+
+    def _disc_set(self, txt, busy=None):
+        """النص بيتحفظ في حالة الصفحة قبل أي رسم، فالرندر يقدر يعيده زي ما هو."""
+        self._discTxt = txt or ""
+        if busy is not None:
+            self._discBusy = bool(busy)
+        lbl = getattr(self, "discLbl", None)
+        if lbl is not None:
+            lbl.setText(self._discTxt or "لسه مفيش بحث. الزر بيدور على موديلات مجانية جديدة عند المزودين اللي عندك.")
+            lbl.setVisible(bool(self._discTxt))
+            lbl.updateGeometry()
+        btn = getattr(self, "discBtn", None)
+        if btn is not None:
+            btn.setEnabled(not self._discBusy)
+        self._disc_fit()
+        try:
+            QTimer.singleShot(0, self._disc_fit)
+        except Exception:
+            pass
+
     def _discover_free(self):
         """193: بيشغّل الاكتشاف ويعرض النتيجة بشكل مفهوم. النداء على خيط تاني عشان
         الشاشة ماتتجمّدش، والكتابة في اللابل بترجع على خيط الواجهة."""
-        self.discBtn.setEnabled(False)
-        self.discLbl.setText("بيدور على موديلات مجانية جديدة ويجرب كل واحد…")
+        self._disc_set("بيدور على موديلات مجانية جديدة ويجرب كل واحد…", busy=True)
 
         def work():
             res = api("/api/models/discover-free", payload={}, timeout=180) or {}
@@ -4104,20 +4176,9 @@ class ModelsPage(QWidget):
         threading.Thread(target=work, daemon=True).start()
 
     def _on_disc_done(self, txt):
-        # 194: النص كان بيرسم فوق قسم المزودين لأن ارتفاع الهيدر مابيتحسبش تاني بعد
-        # ما اللابل بيكبر. بنعيد حساب الارتفاع وبنطلب من الصفحة تعيد ضبط أقسامها.
-        self.discLbl.setText(txt)
-        self.discLbl.setVisible(True)
-        self.discBtn.setEnabled(True)
-        self.discLbl.updateGeometry()
-        self.discLbl.adjustSize()
-        if self.layout() is not None:
-            self.layout().activate()
-        self.updateGeometry()
-        try:
-            _fit_sections(self.window())
-        except Exception:
-            pass
+        # 195: النتيجة بتتحفظ في حالة الصفحة والكارت بيعيد رسمها، فمفيش أي
+        # قياس ارتفاع يدوي ولا تراكب مع قسم المزودين.
+        self._disc_set(txt, busy=False)
 
     def _toggle_add(self):
         self._add_touched = True
@@ -4201,9 +4262,13 @@ class ModelsPage(QWidget):
             self.suggest_data = suggest
         # 185: الفلتر محلي على نفس البيانات المعروضة، مفيش مسار جديد
         self._lastData = (data, probe, suggest)
+        disc = getattr(self, "discCard", None)
         while self.bodyLay.count():
             it = self.bodyLay.takeAt(0)
             w = it.widget()
+            if w is not None and w is disc:
+                # كارت الاكتشاف بيفضل: بيتشال من اللستة بس مش بيتمسح
+                continue
             if w:
                 w.hide()
                 w.setParent(None)
@@ -4219,6 +4284,13 @@ class ModelsPage(QWidget):
                         sw.deleteLater()
 
         self._variant_containers()
+        if disc is not None:
+            self.bodyLay.addWidget(disc)
+            disc.show()
+            try:
+                QTimer.singleShot(0, self._disc_fit)
+            except Exception:
+                pass
         provs = data.get("providers", [])
         accs = data.get("accounts", [])
         if not accs:
