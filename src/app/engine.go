@@ -1047,6 +1047,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	go func() { defer beatWG.Done(); e.itemHeartbeat(project, it.Num, stopBeat) }()
 	defer func() { close(stopBeat); beatWG.Wait() }()
 	formatTried := false // 179: محاولة تصحيح واحدة للصيغة، بعدها النقطة تتوقف بسبب واضح
+	lastReason := ""
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
 		r.set(func(s *RunState) { s.Attempt = attempt })
 		role, hint := e.ladderStep(level)
@@ -1074,6 +1075,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			prompt += "\n\n" + tp
 		}
 		if feedback != "" {
+			lastReason = feedback
 			sig := trunc(feedback, 80)
 			if sig == lastSig {
 				same++
@@ -1090,7 +1092,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				return false
 			}
 			hist = append(hist, stuckStep{Action: "attempt", Target: it.Text, Error: sig})
-			if v := detectStuck(hist); v.Verdict == "stuck" && attempt >= 3 {
+			// 180: الرفض اللي بيتغير كل مرة مش حلقة: النقطة بتكمل لحد سقف المحاولات
+			// وبعدها تتوقف بسبب مكتوب. اللي بيوقف بدري هو تكرار نفس الخطأ بالظبط.
+			if v := detectStuck(hist); v.Verdict == "stuck" && v.Kind == "error" && attempt >= 3 {
 				e.emit(project, "error", "الشركة", "", it.Num, "حلقة متكررة: "+v.Reason+" ("+v.Suggestion+")")
 				e.g.fireCheckFail(project, it.Num, v.Reason)
 				return false
@@ -1186,6 +1190,13 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		if len(files) == 0 {
 			feedback = "ردك مفيهوش ولا ملف بالشكل المطلوب (=== FILE: path === ... === END ===)."
 			e.emit(project, "error", role, e.State(project).Model, it.Num, "رد الموديل مش بالشكل المطلوب بعد محاولة تصحيح واحدة، وقفنا النقطة.")
+			if formatTried {
+				// 180: التصحيح جرب مرة وفشل: مفيش فايدة من لفّة تانية بنفس الرد.
+				e.emit(project, "error", "الفحوصات", "", it.Num,
+					fmt.Sprintf("النقطة %d اتوقفت: ردين ورا بعض من غير صيغة الملفات (=== FILE: path === ... === END ===). محتاجة قرار أو تعديل في الخطة.", it.Num))
+				e.g.fireCheckFail(project, it.Num, feedback)
+				return false
+			}
 			continue
 		}
 		var wrote []string
@@ -1210,6 +1221,13 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				bad += "مرفوض (" + f.Path + "): " + why + "\n"
 				e.emit(project, "info", role, "", it.Num, why)
 				continue
+			}
+			// 180: تنظيف الحروف غير القياسية قبل الكتابة، مش بعد ما الفحص يرفض الملف
+			if fixed, notes := asciiFix(f.Path, f.Content); fixed != f.Content {
+				f.Content = fixed
+				for _, n := range notes {
+					e.emit(project, "info", role, "", it.Num, "تنظيف قبل الكتابة — "+n)
+				}
 			}
 			e.g.Mem.BackupBeforeWrite(project, dir, f.Path)
 			os.MkdirAll(filepath.Dir(full), 0o755)
@@ -1367,6 +1385,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		}
 		e.emit(project, "done", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" اتقبلت ✓")
 		return true
+	}
+	// 180: سقف المحاولات الإجمالي بيتقال بسببه، مش بس «فشلت».
+	if lastReason != "" {
+		e.emit(project, "error", "الفحوصات", "", it.Num,
+			fmt.Sprintf("النقطة %d اتوقفت بعد %d محاولات. آخر سبب رفض: %s", it.Num, e.MaxTry, firstLine(strings.TrimSpace(lastReason))))
 	}
 	return false
 }
