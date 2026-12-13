@@ -228,3 +228,115 @@ func gateFailureDigest(rs []GateResult) string {
 	}
 	return ""
 }
+
+// ---------------------------------------------------------------- 199: شكل تستات الحالة السلبية
+
+// 199: الموديل كتب تستات «المفروض تفشل» بتنادي نفس دالة التأكيد اللي جواها t.Errorf،
+// فبدل ما تثبت إن التحقق شغال، هي اللي فشّلت go test:
+//
+//	--- FAIL: TestHealthHandlerRejectsUnexpectedStatus/assertion: status = 503, want 200
+//
+// القاعدة: التحقق بيرجع error، والتست بيتأكد إنه مش nil. أي t.Errorf/Fatalf جوه
+// حالة سلبية من غير فحص للـerror هو الغلط اللي بيترفض.
+var (
+	goAnyFuncRe     = regexp.MustCompile(`(?m)^func\s+(\w+)\s*\(`)
+	negCaseNameRe   = regexp.MustCompile(`(?i)(reject|invalid|fail|bad|error|negative|unexpected|wrong|mismatch)`)
+	assertFailRe    = regexp.MustCompile(`\bt\.(Errorf|Error|Fatalf|Fatal)\s*\(`)
+	errCheckedRe    = regexp.MustCompile(`err\s*(!=\s*nil|==\s*nil)|errors\.Is\(|wantErr`)
+	handlerDeclRe   = regexp.MustCompile(`(?m)^func\s+(\w*[Hh]andler\w*)\s*\(`)
+	goTestFileTail  = "_test.go"
+	noErrCheckIssue = "تست الحالة السلبية بيفشّل go test بنفسه بدل ما يثبت إن التحقق شغال.\n" +
+		"القاعدة: دالة التحقق ترجّع error، والتست بيتأكد إنه مش nil. ممنوع t.Errorf أو t.Fatalf جوه الحالة السلبية."
+)
+
+// negativeCaseStyleProblem returns why a reply's tests are shaped wrong, or "".
+func negativeCaseStyleProblem(files []fileOut) string {
+	for _, f := range files {
+		if !strings.HasSuffix(strings.ToLower(f.Path), goTestFileTail) {
+			continue
+		}
+		helpers, tests := splitGoFuncs(f.Content)
+		for _, tn := range tests.order {
+			if !strings.HasPrefix(tn, "Test") || !negCaseNameRe.MatchString(tn) {
+				continue
+			}
+			body := tests.body[tn]
+			if errCheckedRe.MatchString(body) {
+				continue
+			}
+			fails := assertFailRe.MatchString(body)
+			if !fails {
+				// دالة مساعدة بتستخدم t.Errorf وبتتنادى من الحالة السلبية: نفس الغلط
+				for hn, hb := range helpers {
+					if strings.Contains(body, hn+"(") && assertFailRe.MatchString(hb) {
+						fails = true
+						break
+					}
+				}
+			}
+			if !fails {
+				continue
+			}
+			return "مرفوض (" + f.Path + "): " + tn + " — " + noErrCheckIssue
+		}
+	}
+	return ""
+}
+
+type goFuncSet struct {
+	order []string
+	body  map[string]string
+}
+
+// splitGoFuncs slices a Go file into its top-level functions: helpers and tests.
+func splitGoFuncs(src string) (helpers map[string]string, tests goFuncSet) {
+	tests.body = map[string]string{}
+	helpers = map[string]string{}
+	locs := goAnyFuncRe.FindAllStringSubmatchIndex(src, -1)
+	for i, m := range locs {
+		name := src[m[2]:m[3]]
+		end := len(src)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		body := src[m[0]:end]
+		if strings.HasPrefix(name, "Test") {
+			tests.order = append(tests.order, name)
+			tests.body[name] = body
+			continue
+		}
+		helpers[name] = body
+	}
+	return helpers, tests
+}
+
+// handlerCopyProblem flags a test that defines its own version of a handler the real
+// project code already declares: the test then passes even when main.go is broken.
+func handlerCopyProblem(files []fileOut) string {
+	real := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(strings.ToLower(f.Path), goTestFileTail) {
+			continue
+		}
+		for _, m := range handlerDeclRe.FindAllStringSubmatch(f.Content, -1) {
+			real[strings.ToLower(m[1])] = true
+		}
+	}
+	if len(real) == 0 {
+		return ""
+	}
+	for _, f := range files {
+		if !strings.HasSuffix(strings.ToLower(f.Path), goTestFileTail) {
+			continue
+		}
+		for _, m := range handlerDeclRe.FindAllStringSubmatch(f.Content, -1) {
+			name := strings.ToLower(m[1])
+			for rn := range real {
+				if name == rn || name == "test"+rn || name == "fake"+rn || name == "stub"+rn || name == "mock"+rn {
+					return "مرفوض (" + f.Path + "): التست بيعرّف معالج بنفسه (" + m[1] + ") بدل ما يستدعي المعالج الحقيقي اللي main.go بيسجّله"
+				}
+			}
+		}
+	}
+	return ""
+}
