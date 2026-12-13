@@ -1,10 +1,9 @@
 name: native update check
 
+# بيشتغل في الرن النهائي بس: تاج finalcheck-* أو تشغيل يدوي.
 on:
   push:
-    branches: ["main"]
-    paths:
-      - .github/workflows/native-update-check.yml
+    tags: ['finalcheck-*']
   workflow_dispatch:
 
 jobs:

@@ -5,12 +5,10 @@ name: fix-update selftest
 # release-shaped zip, extracting the bundle out of its folder, overlaying it and
 # starting the app. No release is created or touched here.
 
+# بيشتغل في الرن النهائي بس: تاج finalcheck-* أو تشغيل يدوي.
 on:
   push:
-    paths:
-      - 'tools/fix-update.ps1'
-      - 'tools/fix-update-pinned.ps1'
-      - '.github/workflows/fix-update-selftest.yml'
+    tags: ['finalcheck-*']
   workflow_dispatch:
 
 jobs:

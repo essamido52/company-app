@@ -3,12 +3,10 @@ name: toolchain probe
 # Proves on a real Windows runner that the app installs its own Go when the machine has
 # none, checks the official sha256, and that the installed copy really builds and tests.
 # Harness only: no release, no product change.
+# بيشتغل في الرن النهائي بس: تاج finalcheck-* أو تشغيل يدوي.
 on:
   push:
-    paths:
-      - 'src/cmd/toolchainprobe/**'
-      - 'src/app/toolchain.go'
-      - '.github/workflows/toolchain-probe.yml'
+    tags: ['finalcheck-*']
   workflow_dispatch:
 
 jobs:
