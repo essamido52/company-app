@@ -4141,6 +4141,10 @@ class ModelsPage(QWidget):
         self._clear_bg(w)
         t = QLabel(title)
         t.setObjectName("section")
+        # عنوان القسم بيتلف بدل ما يوسّع الصفحة: النص الطويل كان بيفرض حد أدنى
+        # على عرض الكارت، فالصفحة تطلع أوسع من النافذة والزرار يقع بره الشاشة.
+        t.setWordWrap(True)
+        t.setMinimumWidth(1)
         lay.addWidget(t)
         if sub:
             d = QLabel(sub)
@@ -4874,22 +4878,31 @@ class ModelsPage(QWidget):
         if accs:
             bb = QFrame()
             bb.setObjectName("card")
-            bbl = QHBoxLayout(bb)
+            # 150: العنوان والزرين في صف واحد كانوا بيفرضوا 426 بكسل على الكارت،
+            # فصفحة الإعدادات تطلع أوسع من النافذة على 800. الزرين بقوا في صف
+            # بيلف لوحده تحت العنوان.
+            bbl = QVBoxLayout(bb)
             bbl.setContentsMargins(18, 10, 18, 10)
-            bbl.setSpacing(8)
+            bbl.setSpacing(6)
+            _brow = QHBoxLayout()
+            _brow.setSpacing(8)
             bt = QLabel("تشغيل أو تعطيل مجموعة")
             bt.setObjectName("cardTitle")
-            bbl.addWidget(bt)
+            _brow.addWidget(bt)
             self._bulkCnt = QLabel("مفيش حساب متحدد")
             self._bulkCnt.setObjectName("projMeta")
             self._bulkCnt.setWordWrap(True)
             self._bulkCnt.setMinimumWidth(1)
-            bbl.addWidget(self._bulkCnt, 1)
+            _brow.addWidget(self._bulkCnt, 1)
+            bbl.addLayout(_brow)
+            _bbtns = WrapRow(spacing=8)
+            _bbtns.setAttribute(Qt.WA_TranslucentBackground, True)
             for _en, _lbl in ((True, "فعّل المختار"), (False, "وقّف المختار")):
                 _b = QPushButton(_lbl)
                 _b.setObjectName("ghostBtn")
                 _b.clicked.connect(lambda _=False, e=_en: self._bulk(e))
-                bbl.addWidget(_b)
+                _bbtns.addWidget(_b)
+            bbl.addWidget(_bbtns)
             self._add_block(bb, "accounts")
         if not accs:
             a = QLabel("لسه مفيش حسابات — ضيف مفتاح API تحت")
@@ -5091,13 +5104,18 @@ class ModelsPage(QWidget):
                 bar = QFrame()
                 bar.setFixedHeight(14)
                 bar.setStyleSheet("QFrame{background:#4a7dff;border-radius:3px;}")
-                bar.setFixedWidth(max(3, int(240 * (int(d.get("requests") or 0) / _mx))))
+                # 150: البار 240 + عمود التاريخ 86 + عمود الأرقام كانوا بيفرضوا
+                # 544 بكسل على الكارت، فالصفحة تطلع أوسع من النافذة على 800.
+                bar.setFixedWidth(max(3, int(120 * (int(d.get("requests") or 0) / _mx))))
                 row.addWidget(bar)
                 row.addStretch(1)
                 cnt = QLabel("%d طلب · %d فشل · %d مللي" % (int(d.get("requests") or 0),
                                                             int(d.get("failures") or 0),
                                                             int(d.get("avg_ms") or 0)))
                 cnt.setObjectName("projMeta")
+                cnt.setWordWrap(True)
+                cnt.setMinimumWidth(1)
+                cnt.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 row.addWidget(cnt)
                 hl.addLayout(row)
             weeks = hist.get("weeks") or []
@@ -5257,6 +5275,8 @@ class ModelsPage(QWidget):
         if sug:
             secS = QLabel("اقتراحات مزودين وأدوات (اتكشفت من الكتالوجات الرسمية وجهازك)")
             secS.setObjectName("section")
+            secS.setWordWrap(True)
+            secS.setMinimumWidth(1)
             self.bodyLay.addWidget(secS)
             scard = QFrame()
             scard.setObjectName("card")
@@ -7113,6 +7133,226 @@ class ResultsPage(QWidget):
         self.viewCard.show()
 
 
+CAP = [0, 17, 32, 53, 78, 106, 134, 154, 192, 230, 271]
+TOT = [0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346]
+ECB = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18]
+NB = [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4]
+ALIGN = [[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]]
+
+
+def qr_matrix(text):
+    """Byte mode, ECC L, versions 1-10: نفس مولّد الويب بالحرف (بدون أي اعتمادية)."""
+    data = str(text).encode("utf-8")
+    v = 1
+    while v <= 10 and len(data) > CAP[v]:
+        v += 1
+    if v > 10:
+        return None
+    total, ec, nb = TOT[v], ECB[v], NB[v]
+    dataCw = total - ec * nb
+    bits = []
+
+    def put(x, n):
+        for i in range(n - 1, -1, -1):
+            bits.append((x >> i) & 1)
+
+    put(4, 4)
+    put(len(data), 8 if v <= 9 else 16)
+    for b in data:
+        put(b, 8)
+    cap = dataCw * 8
+    i = 0
+    while i < 4 and len(bits) < cap:
+        bits.append(0)
+        i += 1
+    while len(bits) % 8:
+        bits.append(0)
+    cw = []
+    for i in range(0, len(bits), 8):
+        x = 0
+        for j in range(8):
+            x = x * 2 + bits[i + j]
+        cw.append(x)
+    p = 0
+    while len(cw) < dataCw:
+        cw.append(0x11 if p % 2 else 0xEC)
+        p += 1
+    EXP = [0] * 512
+    LOG = [0] * 256
+    x = 1
+    for i in range(255):
+        EXP[i] = x
+        LOG[x] = i
+        x <<= 1
+        if x & 256:
+            x ^= 0x11D
+    for i in range(255, 512):
+        EXP[i] = EXP[i - 255]
+
+    def mul(a, b):
+        return EXP[LOG[a] + LOG[b]] if (a and b) else 0
+
+    g = [1]
+    for i in range(ec):
+        n = [0] * (len(g) + 1)
+        for j in range(len(g)):
+            n[j] ^= g[j]
+            n[j + 1] ^= mul(g[j], EXP[i])
+        g = n
+
+    def rs(d):
+        r = [0] * ec
+        for b in d:
+            f = b ^ r[0]
+            r = r[1:]
+            r.append(0)
+            if f:
+                for i in range(ec):
+                    r[i] ^= mul(g[i + 1], f)
+        return r
+
+    nShort = nb - dataCw % nb
+    base = dataCw // nb
+    blocks, ecs, pos = [], [], 0
+    for b in range(nb):
+        ln = base if b < nShort else base + 1
+        d = cw[pos:pos + ln]
+        pos += ln
+        blocks.append(d)
+        ecs.append(rs(d))
+    out = []
+    for i in range(base + 1):
+        for b in blocks:
+            if i < len(b):
+                out.append(b[i])
+    for i in range(ec):
+        for e in ecs:
+            out.append(e[i])
+    N = 17 + 4 * v
+    m = [[0] * N for _ in range(N)]
+    fn = [[False] * N for _ in range(N)]
+
+    def st(r, c, val):
+        if 0 <= r < N and 0 <= c < N:
+            m[r][c] = 1 if val else 0
+            fn[r][c] = True
+
+    def finder(r0, c0):
+        for r in range(-1, 8):
+            for c in range(-1, 8):
+                on = (0 <= r <= 6 and 0 <= c <= 6 and
+                      (r in (0, 6) or c in (0, 6) or (2 <= r <= 4 and 2 <= c <= 4)))
+                st(r0 + r, c0 + c, on)
+
+    finder(0, 0)
+    finder(0, N - 7)
+    finder(N - 7, 0)
+    for i in range(8, N - 8):
+        st(6, i, i % 2 == 0)
+        st(i, 6, i % 2 == 0)
+    al = ALIGN[v]
+    for r in al:
+        for c in al:
+            if (r == 6 and c == 6) or (r == 6 and c == al[-1]) or (c == 6 and r == al[-1]):
+                continue
+            for dr in range(-2, 3):
+                for dc in range(-2, 3):
+                    st(r + dr, c + dc, max(abs(dr), abs(dc)) != 1)
+    for i in range(15):
+        if i < 6:
+            fn[i][8] = True
+        elif i < 8:
+            fn[i + 1][8] = True
+        else:
+            fn[N - 15 + i][8] = True
+        if i < 8:
+            fn[8][N - i - 1] = True
+        elif i < 9:
+            fn[8][15 - i - 1 + 1] = True
+        else:
+            fn[8][15 - i - 1] = True
+    st(N - 8, 8, True)
+    if v >= 7:
+        for i in range(18):
+            fn[i // 3][i % 3 + N - 11] = True
+            fn[i % 3 + N - 11][i // 3] = True
+    bi = [0]
+
+    def bit_at():
+        k = bi[0]
+        byte = out[k >> 3] if (k >> 3) < len(out) else 0
+        b = (byte >> (7 - (k & 7))) & 1
+        bi[0] = k + 1
+        return b
+
+    up = True
+    c = N - 1
+    while c > 0:
+        if c == 6:
+            c -= 1
+        for k in range(N):
+            r = N - 1 - k if up else k
+            for d in range(2):
+                cc = c - d
+                if fn[r][cc]:
+                    continue
+                b = bit_at()
+                if (r + cc) % 2 == 0:
+                    b ^= 1
+                m[r][cc] = b
+        up = not up
+        c -= 2
+    fb = 1 << 3
+    rem = fb << 10
+    for i in range(14, 9, -1):
+        if (rem >> i) & 1:
+            rem ^= 0x537 << (i - 10)
+    fb = ((fb << 10) | rem) ^ 0x5412
+    for i in range(15):
+        bit = (fb >> i) & 1
+        if i < 6:
+            m[i][8] = bit
+        elif i < 8:
+            m[i + 1][8] = bit
+        else:
+            m[N - 15 + i][8] = bit
+        if i < 8:
+            m[8][N - i - 1] = bit
+        elif i < 9:
+            m[8][15 - i - 1 + 1] = bit
+        else:
+            m[8][15 - i - 1] = bit
+    if v >= 7:
+        rem = v << 12
+        for i in range(17, 11, -1):
+            if (rem >> i) & 1:
+                rem ^= 0x1F25 << (i - 12)
+        vb = (v << 12) | rem
+        for i in range(18):
+            bit = (vb >> i) & 1
+            m[i // 3][i % 3 + N - 11] = bit
+            m[i % 3 + N - 11][i // 3] = bit
+    return {"n": N, "v": v, "m": m}
+
+
+def qr_pixmap(q, px=168):
+    """QR كـQPixmap: أبيض في أسود، مع هامش 4 وحدات زي مولّد الويب."""
+    n = q["n"] + 8
+    scale = max(1, int(px // n))
+    side = scale * n
+    pm = QPixmap(side, side)
+    pm.fill(QColor("#ffffff"))
+    pt = QPainter(pm)
+    pt.setPen(Qt.NoPen)
+    pt.setBrush(QBrush(QColor("#000000")))
+    for r in range(q["n"]):
+        for c in range(q["n"]):
+            if q["m"][r][c]:
+                pt.drawRect((c + 4) * scale, (r + 4) * scale, scale, scale)
+    pt.end()
+    return pm
+
+
 class SettingsPage(QWidget):
     def __init__(self):
         super().__init__()
@@ -7353,6 +7593,36 @@ class SettingsPage(QWidget):
         bl.addWidget(c8)
         self.on_backup = None
 
+        # A96: QR للموبايل. المولّد جوه البرنامج (byte mode، ECC L، نسخ 1-10)
+        # بنفس مولّد الويب بالحرف، فمفيش أي مكتبة أو اعتمادية خارجية.
+        cq = QFrame()
+        cq.setObjectName("card")
+        lq = QVBoxLayout(cq)
+        lq.setContentsMargins(18, 14, 18, 14)
+        lq.setSpacing(6)
+        hq = QLabel("افتح البرنامج على الموبايل")
+        hq.setObjectName("cardTitle")
+        lq.addWidget(hq)
+        self.lanQr = QLabel()
+        self.lanQr.setObjectName("lanQr")
+        self.lanQr.setAlignment(Qt.AlignCenter)
+        self.lanQr.setToolTip("امسح الكود بكاميرا الموبايل على نفس الشبكة")
+        lq.addWidget(self.lanQr, 0, Qt.AlignHCenter)
+        self.lanUrl = QLabel("")
+        self.lanUrl.setObjectName("projMeta")
+        self.lanUrl.setWordWrap(True)
+        self.lanUrl.setMinimumWidth(1)
+        self.lanUrl.setAlignment(Qt.AlignCenter)
+        self.lanUrl.setLayoutDirection(Qt.LeftToRight)
+        self.lanUrl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lq.addWidget(self.lanUrl)
+        self.lanNote = QLabel("")
+        self.lanNote.setObjectName("projMeta")
+        self.lanNote.setWordWrap(True)
+        self.lanNote.setMinimumWidth(1)
+        lq.addWidget(self.lanNote)
+        bl.addWidget(cq)
+
         # 150: وضع الشرح المبسّط — مقفول افتراضيًا، وبيأثر على ردود الشات بس
         c6 = QFrame()
         c6.setObjectName("card")
@@ -7523,6 +7793,35 @@ class SettingsPage(QWidget):
             self.hookIn.setText(str(view.get("url") or ""))
         if getattr(self, "hookNote", None) is not None and view.get("note"):
             self.hookNote.setText(str(view.get("note")))
+
+    def render_lan(self, view):
+        """A96: QR للّينك اللي الموبايل بيفتحه، من عنوان الشبكة اللي السيرفر بيرجّعه.
+
+        عنوان loopback أو وصول مقفول = مفيش QR، وبقولها صريحة بدل ما أعرض كود
+        الموبايل مش هيوصله.
+        """
+        v = view or {}
+        urls = v.get("urls") or []
+        u = str(urls[0]) if urls else ""
+        if v.get("loopback_only") or not u:
+            self.lanQr.clear()
+            self.lanQr.hide()
+            self.lanUrl.setText("")
+            self.lanNote.setText(str(v.get("status") or
+                                     "الوصول من الشبكة مقفول، فالموبايل مش هيوصل للبرنامج دلوقتي."))
+            return
+        link = u.rstrip("/") + "/chat"
+        q = qr_matrix(link)
+        if q is None:
+            self.lanQr.clear()
+            self.lanQr.hide()
+            self.lanUrl.setText(link)
+            self.lanNote.setText("اللينك أطول من حد الـQR هنا — اكتبه في الموبايل.")
+            return
+        self.lanQr.setPixmap(qr_pixmap(q, 168))
+        self.lanQr.show()
+        self.lanUrl.setText(link)
+        self.lanNote.setText("امسح الكود من الموبايل على نفس الواي فاي. الصفحة محتاجة مفتاح البرنامج.")
 
     def render_simple(self, view):
         """150: الحالة من السيرفر مش من الواجهة، عشان الشاشة متكدبش على حد."""
@@ -7961,6 +8260,17 @@ class OpsPage(QWidget):
 
         # insights from real request logs: rule proposals, provider degradation, model stats
         ins = insights or {}
+        # 150: الكارت بيتعاد بناؤه في كل رندر. من غير مسح اللي قبله كانت تنبيهات
+        # التدهور القديمة تفضل معروضة بعد ما تختفي من السيرفر (فشل بايت على
+        # الشاشة)، والكروت تتراكم فوق بعض. بنشيل القديم الأول.
+        _old_ins = getattr(self, "_insCard", None)
+        if _old_ins is not None:
+            try:
+                self.listLay.removeWidget(_old_ins)
+                _old_ins.setParent(None)
+                _old_ins.deleteLater()
+            except Exception:
+                pass
         ic = QFrame()
         ic.setObjectName("card")
         il = QVBoxLayout(ic)
@@ -7993,6 +8303,7 @@ class OpsPage(QWidget):
             e0 = QLabel("لسه مفيش بيانات كفاية من الطلبات الحقيقية")
             e0.setObjectName("emptyTitle")
             il.addWidget(e0)
+        self._insCard = ic
         self.listLay.insertWidget(2, ic)
 
         # decision log: why things happened, newest first
@@ -9182,6 +9493,12 @@ class MainWindow(QMainWindow):
                     if _l.objectName() == "pageSub" and not _l.wordWrap():
                         _l.setWordWrap(True)
                         _l.setMinimumWidth(1)
+                    # نصوص الجداول والحالات الفاضية كانت بتفرض حد أدنى على عرض
+                    # الصفحة: النص الطويل من غير لف بيمنع الكارت من إنه يضيق،
+                    # فالصفحة تطلع أوسع من النافذة والزرار يقع بره الشاشة.
+                    elif _l.objectName() in ("emptyTitle", "tableHead", "cellText", "section") and not _l.wordWrap():
+                        _l.setWordWrap(True)
+                        _l.setMinimumWidth(1)
                 # كل زرار في الصفحة له اسم مقروء: قارئ الشاشة والأتمتة يشوفوه،
                 # واللي مش عنده اسم صريح بياخد نصه الظاهر
                 for _b in pg.findChildren(QAbstractButton):
@@ -9885,6 +10202,11 @@ class MainWindow(QMainWindow):
             self.sett.accMsg.setText("الوضع اتغيّر.")
         self.sett.render_access(api("/api/access") or {})
         self.sett.render_simple(api("/api/simple-mode") or {})
+        # A96: عنوان الشبكة الحقيقي وقت التحميل، مش مخزّن من قبل
+        try:
+            self.sett.render_lan(api("/api/d/lan") or {})
+        except Exception:
+            pass
         self.sett.render_hook(api("/api/webhook/done") or {})
 
     def access_set_path(self, action, path):
