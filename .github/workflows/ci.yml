@@ -171,53 +171,39 @@ jobs:
           PHASE="stopping the app"; killtree
           echo "browser step finished, node exit code $rc"
           exit $rc
-      - name: Native UI checks (PySide6 offscreen, linux) - the coverage the retired page's browser tests carried
+      - name: Native UI checks (PySide6 offscreen) - the coverage the retired page's browser tests carried
         shell: bash
-        timeout-minutes: 14
+        timeout-minutes: 16
         # The web page z201 retired carried requirements A99 A103 A107 A109 A113 A114 A115 A116 A119
         # in two browser scripts. Those scripts are gone with the page, so the same requirements are
         # measured on the native window itself now: the checks build the real Qt widgets offscreen,
         # click the real buttons, and look at the call that comes out. Their ids (N-...) are what
-        # docs/requirements.tsv points at.
-        if: runner.os == 'Linux'
+        # docs/requirements.tsv points at. They run on both systems; the product ships to Windows
+        # first, so Windows measures them too.
+        #
+        # On this Windows runner neither "python" nor "python3" nor setup-python's toolcache path is
+        # runnable from bash or from PowerShell (the store stubs win and the toolcache path does not
+        # exist for bash). The py launcher does work, which is what the pypdf step above already
+        # relies on, so Windows goes through "py -3".
         run: |
-          PY=$(command -v python3 || command -v python)
-          echo "python: $PY"
-          if ! "$PY" -c "import PySide6" 2>/dev/null; then
+          if [ "$RUNNER_OS" = "Windows" ]; then PYCMD="py -3"; else PYCMD="python3"; fi
+          echo "python launcher: $PYCMD"
+          $PYCMD -c "import sys; print('python', sys.version, sys.executable)" || { echo "FAIL: no usable python for the native checks"; exit 20; }
+          if ! $PYCMD -c "import PySide6" 2>/dev/null; then
             echo "installing PySide6 for the offscreen native checks"
-            "$PY" -m pip install --disable-pip-version-check --quiet PySide6 || { echo "FAIL: could not install PySide6 for the native checks"; exit 21; }
+            $PYCMD -m pip install --disable-pip-version-check --quiet PySide6 \
+              || $PYCMD -m pip install --disable-pip-version-check --quiet --user PySide6 \
+              || { echo "FAIL: could not install PySide6 for the native checks"; exit 21; }
           fi
           # Qt needs its own shared libraries even offscreen; the ubuntu image has no libEGL by default
-          if ! "$PY" -c "from PySide6.QtWidgets import QApplication" 2>/dev/null; then
+          if [ "$RUNNER_OS" = "Linux" ] && ! $PYCMD -c "from PySide6.QtWidgets import QApplication" 2>/dev/null; then
             echo "installing the Qt system libraries"
             sudo apt-get update -qq || true
             sudo apt-get install -y -qq libegl1 libgl1 libglib2.0-0 libfontconfig1 libdbus-1-3 libxkbcommon0 || { echo "FAIL: could not install the Qt system libraries"; exit 22; }
           fi
-          "$PY" native/run_native_checks.py "$GITHUB_WORKSPACE/e2e-results.json" 2>&1 | tee native-checks.txt
+          $PYCMD native/run_native_checks.py "$GITHUB_WORKSPACE/e2e-results.json" 2>&1 | tee native-checks.txt
           rc=${PIPESTATUS[0]}
           echo "native checks exit code $rc"
-          exit $rc
-      - name: Native UI checks (PySide6 offscreen, windows) - same checks, on the system the product ships to
-        shell: pwsh
-        timeout-minutes: 14
-        # Git Bash on this runner resolves python/python3 to the Microsoft Store stubs, and the
-        # toolcache path setup-python reports was not runnable from bash (all of it is in the
-        # earlier run logs). PowerShell reads the Windows PATH, where actions/setup-python put the
-        # real interpreter first, so the Windows half of these checks runs here.
-        if: runner.os == 'Windows'
-        run: |
-          python -c "import sys; print('python', sys.version)"
-          if ($LASTEXITCODE -ne 0) { Write-Output "FAIL: no usable python for the native checks"; exit 20 }
-          python -c "import PySide6" 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Output "installing PySide6 for the offscreen native checks"
-            python -m pip install --disable-pip-version-check --quiet PySide6
-            if ($LASTEXITCODE -ne 0) { Write-Output "FAIL: could not install PySide6 for the native checks"; exit 21 }
-          }
-          $env:QT_QPA_PLATFORM = 'offscreen'
-          python native/run_native_checks.py "$env:GITHUB_WORKSPACE/e2e-results.json" 2>&1 | Tee-Object -FilePath native-checks.txt
-          $rc = $LASTEXITCODE
-          Write-Output "native checks exit code $rc"
           exit $rc
       - name: Launch the built binary and prove it really runs
         shell: bash
