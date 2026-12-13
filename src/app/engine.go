@@ -502,7 +502,18 @@ const builderSystem = `أنت مهندس بناء في شركة برمجيات. 
 قواعد الاختبارات والاستيراد:
 - جدول الاختبار (table-driven) بيتوقع نجاح لكل حالاته. الحالات اللي المفروض تفشل (حالة خطأ، رد غلط، مدخل بايظ) تتحط في تست منفصل بيتأكد إن الفشل حصل فعلًا، مش في نفس الجدول. جدول فيه حالة متوقعة تفشل بيفشّل الاختبار نفسه.
 - الحالات السلبية: دالة التحقق ترجّع error، والتست بيتأكد إن الـerror مش nil. ممنوع t.Errorf أو t.Fatalf جوه الحالة السلبية، لأنها بتفشّل go test بدل ما تثبت إن التحقق شغال.
-- الاختبار بيستدعي المعالج الحقيقي اللي main.go بيسجّله، ومابيعرّفش نسخة منه جوه التست. تست على نسخة معادة التعريف بينجح حتى لو المعالج الحقيقي بايظ.
+- الاختبار بيستدعي المعالج الحقيقي اللي main.go بيسجّله، ومابيعرّفش نسخة منه جوه التست. تست على نسخة معادة التعريف بينجح حتى لو المعالج الحقيقي بايظ. أسماء الدوال الحقيقية مكتوبة في البرومبت: استدعيها بالنص.
+- مثال النمط الصح في Go (تحقق بيرجع error، والتست بيتأكد إنه مش nil عند القيمة الغلط):
+func checkStatus(got, want int) error {
+    if got != want { return fmt.Errorf("status = %d, want %d", got, want) }
+    return nil
+}
+func TestHealthHandlerRejectsUnexpectedStatus(t *testing.T) {
+    if err := checkStatus(503, 200); err == nil {
+        t.Fatal("التحقق مارجّعش error على قيمة غلط")
+    }
+}
+- مشروع Node: ملف السيرفر يصدّر createServer (أو دالة بترجّع السيرفر) وميعملش listen على مستوى الملف. الـlisten يبقى في if (require.main === module) أو في نقطة التشغيل، لأن listen وقت الاستيراد بيفشل التست بـ«already started» أو EADDRINUSE.
 - استورد من مسار الملف اللي موجود فعلًا في المشروع، من المسارات المكتوبة في البرومبت، وماتخترعش مسار. لو الملف src/server.js والتست في test/، الاستيراد require('../src/server.js')، مش require('../server').
 البرنامج هو اللي بيشغّل البناء والاختبارات بعد ردك. متكتبش ملف نتايج أو سجل تشغيل من عندك، ومتقولش إنك مش قادر تشغّل حاجة.`
 
@@ -1166,7 +1177,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				role, hint = "المعماري", "auto-strong"
 			}
 		}
-		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + projectPathHint(dir) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
+		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + projectPathHint(dir) + projectFuncHint(dir) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
 		if tp := e.g.mcpToolsPrompt(); tp != "" {
 			prompt += "\n\n" + tp
 		}

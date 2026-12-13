@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -239,6 +240,47 @@ func projectPathHint(dir string) string {
 		rels = rels[:40]
 	}
 	return "\nمسارات الملفات الموجودة فعلًا في المشروع (استورد منها بالنص، ماتخترعش مسار):\n- " + strings.Join(rels, "\n- ") + "\n"
+}
+
+// 200: أسماء الدوال الحقيقية في كود المشروع، عشان الموديل يستدعيها بالنص بدل ما
+// يعرّف نسخة منها. بتتبني من الشجرة كل محاولة، مش من ذاكرة الموديل.
+var goFuncNameRe = regexp.MustCompile(`(?m)^func\s+(?:\([^)]*\)\s*)?(\w+)\s*\(`)
+
+func projectFuncHint(dir string) string {
+	files := dirSourceFiles(dir)
+	var lines []string
+	for _, f := range files {
+		if !strings.HasSuffix(strings.ToLower(f.Rel), ".go") || strings.HasSuffix(strings.ToLower(f.Rel), "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f.Rel)))
+		if err != nil {
+			continue
+		}
+		var names []string
+		for _, ln := range strings.Split(string(b), "\n") {
+			m := goFuncNameRe.FindStringSubmatch(ln)
+			if m == nil {
+				continue
+			}
+			names = append(names, m[1])
+			if len(names) >= 40 {
+				break
+			}
+		}
+		if len(names) == 0 {
+			continue
+		}
+		lines = append(lines, "- "+f.Rel+": "+strings.Join(names, ", "))
+		if len(lines) >= 12 {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\nالدوال الموجودة فعلًا في كود المشروع (استدعيها بالنص):\n" + strings.Join(lines, "\n") +
+		"\nممنوع تعرّف handler أو معالج أو httptest.Handler من عندك، وممنوع تعيد تعريف أي دالة موجودة.\n"
 }
 
 // headLines keeps the first n lines of a tool's output for the log.
