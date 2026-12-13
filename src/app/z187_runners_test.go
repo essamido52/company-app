@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // z187: كل نوع مشروع بيتعرف عليه وبينتاخد له أوامر البناء والتست الصح.
@@ -68,21 +70,34 @@ func TestZ187UnknownProjectIsUnverifiedNotPass(t *testing.T) {
 	}
 }
 
-// z187: الأداة الناقصة بتقول إنها مش موجودة، والفحص يبقى غير متحقق.
+// z190: الأداة الناقصة بتقول إنها مش موجودة، والفحص يبقى غير متحقق. التست ده مش
+// بيعتمد على إن أداة معينة مش منصبة: بيستخدم اسم أداة مش موجود أصلًا.
 func TestZ187MissingToolIsUnverifiedNotAFalseFailure(t *testing.T) {
 	dir := t.TempDir()
 	if err := writeFileForTest(dir, "Cargo.toml", "[package]\nname=\"x\"\n"); err != nil {
 		t.Fatal(err)
 	}
-	g := gateTests(dir, dirSourcesForTest(t, dir))
-	if !g.Unverified || g.Passed {
-		t.Fatalf("cargo مش منصب وكان المفروض يبقى غير متحقق: %+v", g)
+	g := GateResult{ID: "tests", Name: "تشغيل الاختبارات الفعلية"}
+	var notes []string
+	runProjectSteps(&g, dir, []projStep{{Tool: "cargo-nope-xyz", Args: []string{"test"}, Label: "cargo-nope-xyz test", Timeout: time.Minute}}, &notes)
+	if !g.Unverified || g.Passed || g.Applicable {
+		t.Fatalf("أداة مش موجودة وكان المفروض يبقى غير متحقق: %+v", g)
 	}
-	if !strings.Contains(g.Why, "cargo") || !strings.Contains(g.Why, "مش منصب") || !strings.Contains(g.Why, "https://rustup.rs") {
+	if !strings.Contains(g.Why, "cargo-nope-xyz") || !strings.Contains(g.Why, "مش منصب") {
 		t.Fatalf("مفيش سطر بيقول إن الأداة مش موجودة: %q", g.Why)
 	}
 	if len(g.Findings) != 0 {
 		t.Fatalf("اتحسب فشل: %+v", g.Findings)
+	}
+	// ونفس الحكم لو الأداة رجعت ١٢٧ أو نص «command not found»
+	if !isMissingToolErr("sh: 1: cargo-nope-xyz: command not found", errors.New("exit status 127")) {
+		t.Fatal("كود الخروج ١٢٧ ونص command not found ماتحسبوش أداة ناقصة")
+	}
+	if !isMissingToolErr("'cargo-nope-xyz' is not recognized as an internal or external command", errors.New("exit status 1")) {
+		t.Fatal("رسالة ويندوز ماتحسبتش أداة ناقصة")
+	}
+	if isMissingToolErr("no targets specified in the manifest", errors.New("exit status 101")) {
+		t.Fatal("فشل حقيقي في المشروع اتحسب أداة ناقصة")
 	}
 }
 

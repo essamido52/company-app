@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -110,6 +112,18 @@ var toolDownload = map[string]string{
 	"vendor/bin/phpunit": "PHPUnit من https://phpunit.de/getting-started/phpunit-10.html",
 }
 
+// isMissingToolErr says whether a failure means "the tool is not there" rather than
+// "the tool ran and the project is wrong": exit 127, or the shell's own wording.
+func isMissingToolErr(out string, err error) bool {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 127 {
+		return true
+	}
+	l := strings.ToLower(out)
+	return strings.Contains(l, "command not found") || strings.Contains(l, "is not recognized") ||
+		strings.Contains(l, "no such file or directory") || strings.Contains(l, "cannot find the file")
+}
+
 // toolMissingMsg is the one sentence the owner reads when a tool is not installed.
 func toolMissingMsg(tool string) string {
 	if hint, ok := toolDownload[tool]; ok {
@@ -185,6 +199,14 @@ func runProjectSteps(g *GateResult, dir string, steps []projStep, notes *[]strin
 		}
 		out, err, ran := run(dir, st.Timeout, st.Tool, st.Args...)
 		if !ran {
+			g.Unverified = true
+			g.Why = toolMissingMsg(st.Tool)
+			*notes = append(*notes, g.Why)
+			return
+		}
+		if err != nil && isMissingToolErr(out, err) {
+			// 190: الأداة ممكن تكون في PATH وبرضه مش قابلة للتشغيل. الحكم على كود
+			// الخروج ١٢٧ أو نص «command not found»، مش على وجودها في PATH بس.
 			g.Unverified = true
 			g.Why = toolMissingMsg(st.Tool)
 			*notes = append(*notes, g.Why)
