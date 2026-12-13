@@ -1,9 +1,10 @@
 name: build-and-gate
 on:
   push:
-    # تاج finalcheck-* بيشغّل الأربعة الإضافيين بس (audit / toolchain-probe /
-    # fix-update-selftest / native-update-check)، مش الـgate.
-    tags-ignore: ['finalcheck-*']
+    # كل الفروع، وتاجات البناء بس. تاج finalcheck-* بيشغّل الأربعة الإضافيين
+    # (audit / toolchain-probe / fix-update-selftest / native-update-check) ومش الـgate.
+    branches: ["**"]
+    tags: ["nativebuild-*", "winbuild-*"]
   pull_request:
   workflow_dispatch:
 

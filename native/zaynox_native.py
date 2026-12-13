@@ -5969,6 +5969,11 @@ class ChannelsPage(QWidget):
         chk.setMinimumHeight(72)  # نفس ارتفاع الكروت، مش طاير فوقهم
         sl.addWidget(chk, 0)
         lay.addWidget(_pad(strip, 30, 0, 30, 0))
+        # z233: «افحص الكل» كان بيسكت خالص لما مفيش قناة مكمّلة. سطر واحد بيقول ليه.
+        self.allMsg = QLabel("")
+        self.allMsg.setObjectName("projMeta")
+        self.allMsg.setWordWrap(True)
+        lay.addWidget(_pad(self.allMsg, 30, 0, 30, 0))
 
         # نص البوست اللي هينشر — النشر بياخد منه بالظبط، ومفيش نص مخفي
         pc = QFrame()
@@ -6213,9 +6218,19 @@ class ChannelsPage(QWidget):
                 self._res[cid].setStyleSheet("color:#6b7280;")
 
     def _test_all(self):
+        ready = 0
         for cid, _n, _h, _f in self.CH:
             if all(e.text().strip() for e in self._inputs[cid].values()):
+                ready += 1
                 self._test(cid)
+        msg = getattr(self, "allMsg", None)
+        if msg is None:
+            return
+        if ready:
+            msg.setText("بيفحص %d قناة…" % ready)
+        else:
+            # z233: الدوسة كانت بتسكت من غير أي كلام
+            msg.setText("مفيش قناة جاهزة للفحص — كمّل بيانات قناة واحدة على الأقل وبعدها دوس تاني.")
 
 
 class DocsPage(QWidget):
