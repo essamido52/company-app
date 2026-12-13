@@ -1135,6 +1135,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	}
 	e.ownMu.Unlock()
 	e.baseMu.Unlock()
+	// 212: نقطة التأسيس بتتكتب من قالب جاهز من غير ما الموديل يتسأل. لو القالب
+	// مش كفاية الفحوصات بترفضه والشغل العادي تحت هو اللي يكمّل.
+	if e.scaffoldItem(project, dir, it) {
+		return true
+	}
 	// The company ladder decides who works on each attempt: the rung is picked by
 	// what went wrong last time (a build error stays with the builder, a repeated
 	// failure climbs one rung), not by the attempt number alone.
