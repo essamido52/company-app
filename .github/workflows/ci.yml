@@ -174,35 +174,30 @@ jobs:
       - name: Native UI checks (PySide6 offscreen) - the coverage the retired page's browser tests carried
         shell: bash
         timeout-minutes: 14
+        # Linux only, and that is a limit worth naming: on the Windows runner every python on PATH is
+        # the Microsoft Store stub and the toolcache path setup-python reports does not exist for bash
+        # (tried ZAYNOX_PYTHON, pythonLocation and the PATH entries; each was rejected in the log).
+        # These checks drive Qt widgets, not the operating system, so the Linux run is the one that
+        # decides coverage; the Windows UI itself is measured by the packaged audit and the UIA runs.
+        if: runner.os == 'Linux'
         # The web page z201 retired carried requirements A99 A103 A107 A109 A113 A114 A115 A116 A119
         # in two browser scripts. Those scripts are gone with the page, so the same requirements are
         # now measured on the native window itself: the checks build the real Qt widgets offscreen,
         # click the real buttons, and look at the call that comes out. Their ids (N-...) are what
         # docs/requirements.tsv points at now.
         run: |
-          # On Windows "python"/"python3" on PATH are the Microsoft Store stubs, not interpreters.
-          # Try every candidate the runner gives us and keep the first that really runs, printing
-          # why each one was rejected so a future failure names itself.
-          PY=""
-          for cand in "${ZAYNOX_PYTHON:-}" "${pythonLocation:-}/python.exe" "${pythonLocation:-}/python" "$(command -v python3 || true)" "$(command -v python || true)"; do
-            [ -n "$cand" ] || continue
-            if out=$("$cand" -c "import sys; print(sys.version.split()[0])" 2>&1); then
-              PY="$cand"; echo "python: $PY ($out)"; break
-            fi
-            echo "  rejected $cand: $(echo "$out" | head -1)"
-          done
-          [ -n "$PY" ] || { echo "FAIL: no usable python for the native checks"; exit 20; }
+          PY=$(command -v python3 || command -v python)
+          echo "python: $PY"
+          "$PY" -c "import sys; print(sys.version)" || { echo "FAIL: no usable python for the native checks"; exit 20; }
           if ! "$PY" -c "import PySide6" 2>/dev/null; then
             echo "installing PySide6 for the offscreen native checks"
             "$PY" -m pip install --disable-pip-version-check --quiet PySide6 || { echo "FAIL: could not install PySide6 for the native checks"; exit 21; }
           fi
           # Qt needs its own shared libraries even offscreen; the ubuntu image has no libEGL by default
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            if ! "$PY" -c "from PySide6.QtWidgets import QApplication" 2>/dev/null; then
-              echo "installing the Qt system libraries"
-              sudo apt-get update -qq || true
-              sudo apt-get install -y -qq libegl1 libgl1 libglib2.0-0 libfontconfig1 libdbus-1-3 libxkbcommon0 || { echo "FAIL: could not install the Qt system libraries"; exit 22; }
-            fi
+          if ! "$PY" -c "from PySide6.QtWidgets import QApplication" 2>/dev/null; then
+            echo "installing the Qt system libraries"
+            sudo apt-get update -qq || true
+            sudo apt-get install -y -qq libegl1 libgl1 libglib2.0-0 libfontconfig1 libdbus-1-3 libxkbcommon0 || { echo "FAIL: could not install the Qt system libraries"; exit 22; }
           fi
           "$PY" native/run_native_checks.py "$GITHUB_WORKSPACE/e2e-results.json" 2>&1 | tee native-checks.txt
           rc=${PIPESTATUS[0]}
