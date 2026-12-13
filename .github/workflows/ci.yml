@@ -171,6 +171,25 @@ jobs:
           PHASE="stopping the app"; killtree
           echo "browser step finished, node exit code $rc"
           exit $rc
+      - name: Native UI checks (PySide6 offscreen) - the coverage the retired page's browser tests carried
+        shell: bash
+        timeout-minutes: 14
+        # The web page z201 retired carried requirements A99 A103 A107 A109 A113 A114 A115 A116 A119
+        # in two browser scripts. Those scripts are gone with the page, so the same requirements are
+        # now measured on the native window itself: the checks build the real Qt widgets offscreen,
+        # click the real buttons, and look at the call that comes out. Their ids (N-...) are what
+        # docs/requirements.tsv points at now.
+        run: |
+          PY=$(command -v python3 || command -v python)
+          echo "python: $PY"
+          if ! "$PY" -c "import PySide6" 2>/dev/null; then
+            echo "installing PySide6 for the offscreen native checks"
+            "$PY" -m pip install --disable-pip-version-check --quiet PySide6 || { echo "FAIL: could not install PySide6 for the native checks"; exit 21; }
+          fi
+          "$PY" native/run_native_checks.py "$GITHUB_WORKSPACE/e2e-results.json" 2>&1 | tee native-checks.txt
+          rc=${PIPESTATUS[0]}
+          echo "native checks exit code $rc"
+          exit $rc
       - name: Launch the built binary and prove it really runs
         shell: bash
         # a green build is not proof the program starts. On Windows this starts the
@@ -205,6 +224,7 @@ jobs:
             browser-features-out/
             browser-buttons-out/
             browser-chat-out/
+            native-checks.txt
             browser-app.log
       - name: Fail this OS if tests failed
         shell: bash

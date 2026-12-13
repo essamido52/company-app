@@ -31,10 +31,7 @@ seen = []
 plan.on_retry = lambda n: seen.append(n)
 plan.show()
 app.processEvents()
-try:
-    plan.set_items([{"num": 3, "text": "أنشئ src/", "status": "failed"}])
-except AttributeError:
-    pass
+plan.render([{"num": 3, "text": "أنشئ src/ وtest/", "status": "failed"}])
 app.processEvents()
 btn = [b for b in plan.findChildren(QPushButton) if b.text() == "حاول تاني بتوضيح"]
 if not btn:
