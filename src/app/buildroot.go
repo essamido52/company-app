@@ -74,3 +74,45 @@ func kindOfDir(dir string) string {
 	}
 	return ""
 }
+
+// collapseBase removes a repeated build-folder name: healthservice/healthservice/x.go
+// becomes healthservice/x.go. 184: the path was being prefixed on every attempt.
+func collapseBase(p, base string) string {
+	if base == "" || base == "." {
+		return p
+	}
+	segs := strings.Split(p, "/")
+	out := make([]string, 0, len(segs))
+	for _, s := range segs {
+		if len(out) > 0 && s == base && out[len(out)-1] == base {
+			continue
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, "/")
+}
+
+// writeTarget resolves one written path against the build folder exactly once:
+// a path that already starts with the build folder keeps it, and a bare name gets it
+// added once. It returns the absolute path, the project-relative path (the key the
+// conflict guard and the backups use) and the path relative to the build folder (gofmt).
+func writeTarget(projDir, bdir, p string) (full, relProj, relBuild string, err error) {
+	p = strings.TrimLeft(filepath.ToSlash(strings.TrimSpace(p)), "/")
+	base := filepath.Base(bdir)
+	p = collapseBase(p, base)
+	if bdir == projDir {
+		relProj, relBuild = p, p
+	} else if p == base || strings.HasPrefix(p, base+"/") {
+		relProj, relBuild = p, strings.TrimPrefix(p, base+"/")
+	} else {
+		relProj, relBuild = base+"/"+p, p
+	}
+	full, err = safeJoin(projDir, relProj)
+	if err != nil {
+		return "", "", "", err
+	}
+	if want, jerr := safeJoin(bdir, relBuild); jerr == nil && filepath.Clean(want) != filepath.Clean(full) {
+		return "", "", "", os.ErrInvalid
+	}
+	return full, relProj, relBuild, nil
+}

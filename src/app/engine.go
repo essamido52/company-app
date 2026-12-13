@@ -1054,11 +1054,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	undo := func() {
 		for _, w := range rollback {
 			if w.Existed {
-				if err := e.g.Mem.RestoreBackup(project, buildRoot(dir), w.Path, w.Stamp); err == nil {
+				if err := e.g.Mem.RestoreBackup(project, dir, w.Path, w.Stamp); err == nil {
 					continue
 				}
 			}
-			if full, err := safeJoin(buildRoot(dir), w.Path); err == nil {
+			if full, err := safeJoin(dir, w.Path); err == nil {
 				_ = os.Remove(full)
 			}
 		}
@@ -1246,11 +1246,13 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		var attemptFiles []writtenFile
 		bad := ""
 		for _, f := range files {
-			full, err := safeJoin(bdir, f.Path)
-			if err != nil || strings.HasPrefix(filepath.ToSlash(f.Path), ".git/") || f.Path == "SPEC.md" {
+			// 184: المسار بيتحل مرة واحدة بس: لو فيه اسم مجلد البناء أصلًا مايتضمّش تاني.
+			full, relProj, relBuild, err := writeTarget(dir, bdir, f.Path)
+			if err != nil || strings.HasPrefix(relProj, ".git/") || relProj == "SPEC.md" {
 				bad += "مسار مرفوض: " + f.Path + "\n"
 				continue
 			}
+			f.Path = relProj
 			if ok, why := e.g.writeGate(role, f.Path, len(files)); !ok {
 				bad += "مرفوض (" + f.Path + "): " + why + "\n"
 				e.emit(project, "info", role, "", it.Num, "الكتابة اتوقفت: "+why)
@@ -1261,7 +1263,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				e.emit(project, "info", role, "", it.Num, why)
 				continue
 			}
-			if changed, why := conflictCheck(base, bdir, f.Path); changed {
+			// 184: الحارس بيتقارن بنفس مفاتيح اللقطة (نسبة لجذر المشروع)، والبصمة بتتحدث
+			// بعد كل كتابة من البرنامج نفسه، فتغييرنا إحنا مش «تغيير من بره».
+			if changed, why := conflictCheck(base, dir, relProj); changed {
 				bad += "مرفوض (" + f.Path + "): " + why + "\n"
 				e.emit(project, "info", role, "", it.Num, why)
 				continue
@@ -1273,28 +1277,21 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 					e.emit(project, "info", role, "", it.Num, "تنظيف قبل الكتابة — "+n)
 				}
 			}
-			stamp, _ := e.g.Mem.BackupBeforeWrite(project, bdir, f.Path)
+			stamp, _ := e.g.Mem.BackupBeforeWrite(project, dir, relProj)
 			os.MkdirAll(filepath.Dir(full), 0o755)
 			if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
-				bad += "كتابة فشلت: " + f.Path + "\n"
+				bad += "كتابة فشلت: " + relProj + "\n"
 				continue
 			}
-			base[filepath.ToSlash(f.Path)] = fileFingerprint(full) // our own write is the new baseline
-			wrote = append(wrote, f.Path)
-			attemptFiles = append(attemptFiles, writtenFile{Path: f.Path, Stamp: stamp, Existed: stamp != ""})
+			base[relProj] = fileFingerprint(full) // our own write is the new baseline
+			wrote = append(wrote, relBuild)
+			attemptFiles = append(attemptFiles, writtenFile{Path: relProj, Stamp: stamp, Existed: stamp != ""})
 		}
 		// 183: قايمة اللي اتكتب في المحاولة دي، عشان تترجع لو المحاولة فشلت
 		rollback = attemptFiles
-		shown := wrote
-		if bdir != dir {
-			shown = make([]string, 0, len(wrote))
-			for _, w := range wrote {
-				if rel, rerr := filepath.Rel(dir, filepath.Join(bdir, filepath.FromSlash(w))); rerr == nil {
-					shown = append(shown, filepath.ToSlash(rel))
-					continue
-				}
-				shown = append(shown, w)
-			}
+		shown := make([]string, 0, len(attemptFiles))
+		for _, w := range attemptFiles {
+			shown = append(shown, w.Path)
 		}
 		// 183: مصدر الملفات بيتقال في كل مرة، عشان يبان إذا كانت جت من صيغة أو بلوك كود.
 		e.emit(project, "write", role, e.State(project).Model, it.Num,
