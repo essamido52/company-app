@@ -93,6 +93,9 @@ func VerifyItemGates(dir string, rs []GateResult, files []fileOut) error {
 		if r.Applicable && !r.Passed && noTestsOnly(r) {
 			continue // النقطة دي مش مسؤولة عن كتابة الاختبارات: الفحص النهائي هو اللي بيطلبها
 		}
+		if r.Applicable && !r.Passed && advisoryGate(r.ID) {
+			continue // 198: التغطية ملاحظة مش بوابة على النقطة
+		}
 		if r.Applicable && !r.Passed {
 			why := ""
 			if len(r.Findings) > 0 {
@@ -137,6 +140,10 @@ func VerifyFinalGates(dir string, rs []GateResult, files []srcFile) (missing []s
 	}
 	return missing, nil
 }
+
+// 198: advisoryGate is a check that reports a number but does not stop a plan item.
+// Coverage is the first one: the threshold was our own default, not a requirement.
+func advisoryGate(id string) bool { return id == "coverage" }
 
 // noTestsOnly reports whether a failing check failed only because the project has no
 // tests to run. That is a fact to say out loud, not a reason to fail the run.
@@ -263,7 +270,7 @@ func failText(cmdline, out string, err error) string {
 func itemFailedGates(rs []GateResult) (ids []string, text string) {
 	var b strings.Builder
 	for _, r := range rs {
-		if !r.Applicable || r.Passed || noTestsOnly(r) {
+		if !r.Applicable || r.Passed || noTestsOnly(r) || advisoryGate(r.ID) {
 			continue
 		}
 		ids = append(ids, r.ID)

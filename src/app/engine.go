@@ -506,7 +506,14 @@ const builderSystem = `أنت مهندس بناء في شركة برمجيات. 
 
 const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكود فعلا بينفذ النقطة ومعيار القبول من المواصفات، من غير TODO ولا محاكاة ولا قيم وهمية، والمنطق صح.
 أول سطر في ردك لازم يكون VERDICT: PASS أو VERDICT: FAIL. لو FAIL اكتب بعده الأخطاء بالتحديد (ملف وسبب).
+قاعدة الحكم: بتحكم على السلوك مش على الأسلوب.
+- الاختبار لازم يثبت إنه بيكشف الغلط: شغّله بقيمة متوقعة غلط (أو الحالة اللي بتعمل كده) وتأكد إنه بيفشل فعلًا. أي طريقة توصل لكده مقبولة.
+- ممنوع تطلب اسم دالة معيّن أو أسلوب تنفيذ معيّن (اسم معالج بالذات، framework معيّن، testing.T يدوي، شكل معيّن للاستيراد، إنشاء معالج مصطنع). لو الكود بيعمل اللي النقطة طلبته بطريقة تانية صح، ده PASS.
+- الرفض لازم سببه سلوك ناقص أو نتيجة غلط، مش تفضيل في طريقة الكتابة.
 قاعدة مهمة: لو المواصفات سايبة قرار مفتوح (إصدار لغة، اسم موديول أو حزمة، منفذ، اسم ملف) والكود اختار قيمة افتراضية معقولة، ده مش سبب فشل. اكتب سطر NOTES: افتراضي: <القيمة> — المواصفات ماسيبتوش، وكمّل بـVERDICT: PASS. الفشل هو تناقض أو نقص بيمنع التشغيل، مش اختيار افتراضي في حاجة المواصفات ماحسمتهاش.`
+
+// 198: سبب رفض المراجع بيتنقل للمحاولة الجاية بنصه الكامل، زي فشل go test بالظبط.
+func reviewerRejectFeedback(rv string) string { return "المراجع رفض:\n" + rv }
 
 // finalReport is the single line the owner reads at the end of a run, built from what the
 // database recorded: accepted = passed the gates, failed = gave up after MaxTry.
@@ -1505,7 +1512,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		}
 		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(rv), "\n", 2)[0])
 		if !strings.HasPrefix(strings.ToUpper(first), "VERDICT: PASS") {
-			feedback = "المراجع رفض:\n" + rv
+			feedback = reviewerRejectFeedback(rv)
 			e.emit(project, "review", "المراجع", e.State(project).Model, it.Num, "رفض: "+strings.TrimSpace(rv))
 			continue
 		}

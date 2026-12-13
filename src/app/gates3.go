@@ -65,9 +65,33 @@ func gateDeps(dir string, files []srcFile) GateResult {
 
 var covRe = regexp.MustCompile(`all files\s*\|\s*([\d.]+)`)
 
-// gateCoverage: for projects tested with node --test, line coverage must be at least 60%.
+// 198: ٦٠٪ كان رقم حطّيناه إحنا، مش شرط من صاحب البرنامج. بقى ملاحظة في التقرير
+// ومابيوقفش نقطة، وبيتحاسب عليه في الفحص النهائي بس لو المشروع نفسه طلب حد أدنى.
+const coverageDefaultNote = "ملاحظة، مفيش حد أدنى مطلوب من المشروع"
+
+// covWantReq reads a coverage threshold the project itself asked for: a node flag in a
+// script (--test-coverage-lines=NN) or a coverageThreshold value in package.json.
+var covWantFlagRe = regexp.MustCompile(`--test-coverage-lines[= ](\d{1,3})`)
+var covWantJSONRe = regexp.MustCompile(`"coverageThreshold"\s*:\s*(\d{1,3})`)
+
+func coverageWant(pkg []byte) (int, bool) {
+	if m := covWantFlagRe.FindSubmatch(pkg); m != nil {
+		if n, err := strconv.Atoi(string(m[1])); err == nil && n > 0 && n <= 100 {
+			return n, true
+		}
+	}
+	if m := covWantJSONRe.FindSubmatch(pkg); m != nil {
+		if n, err := strconv.Atoi(string(m[1])); err == nil && n > 0 && n <= 100 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// gateCoverage: for projects tested with node --test, line coverage is reported. It is
+// only a failure when the project itself asked for a minimum.
 func gateCoverage(dir string, files []srcFile) GateResult {
-	id, name := "coverage", "تغطية الاختبارات (٦٠٪ على الأقل)"
+	id, name := "coverage", "تغطية الاختبارات"
 	b, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil || !strings.Contains(string(b), "node --test") {
 		return na(id, name, "مشروع مش بيستخدم node --test")
@@ -81,11 +105,20 @@ func gateCoverage(dir string, files []srcFile) GateResult {
 		return na(id, name, "ماقدرتش أقرا نسبة التغطية من الخرج")
 	}
 	pct, _ := strconv.ParseFloat(m[1], 64)
+	want, asked := coverageWant(b)
 	var f []Finding
-	if pct < 60 {
-		f = append(f, Finding{"", 0, "التغطية " + m[1] + "٪ وأقل من ٦٠٪. اكتب اختبارات للأجزاء اللي ما اتغطتش"})
+	if asked && pct < float64(want) {
+		f = append(f, Finding{"", 0, "التغطية " + m[1] + "٪ والمشروع طالب " + strconv.Itoa(want) + "٪ على الأقل"})
 	}
-	return done(id, name, f)
+	r := done(id, name, f)
+	if len(f) == 0 {
+		if asked {
+			r.Note = "التغطية " + m[1] + "٪ والمشروع طالب " + strconv.Itoa(want) + "٪"
+		} else {
+			r.Note = "التغطية " + m[1] + "٪ — " + coverageDefaultNote
+		}
+	}
+	return r
 }
 
 func copyTree(src, dst string) error {
