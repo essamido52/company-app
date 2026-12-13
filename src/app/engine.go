@@ -339,6 +339,11 @@ type Engine struct {
 	resumed map[string]RunState
 	// ItemBeat: الفاصل بين نبضات «النقطة لسه شغالة» (صفر = دقيقة).
 	ItemBeat time.Duration
+
+	// 185: المسارات اللي البرنامج نفسه كتبها، عشان حارس التعارض يفرّق بين كتابتنا
+	// وتغيير من عملية تانية.
+	ownMu     sync.Mutex
+	ownWrites map[string]map[string]bool
 }
 
 func (g *Gateway) engine() *Engine {
@@ -1025,6 +1030,20 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		base = conflictSnapshot(dir)
 		e.runBase[project] = base
 	}
+	// 185: بصمة الملفات اللي البرنامج نفسه كتبها بتتاخد من الديسك في بداية كل نقطة.
+	// قبل كده كانت تفضل بصمة قديمة من النقطة اللي كتبتها (وgofmt كان بيغيّر الملف
+	// بعد ما البصمة اتاخدت)، فالنقطة الجديدة كانت تقرا كتابة البرنامج كأنها من بره.
+	e.ownMu.Lock()
+	for rel := range e.ownWrites[project] {
+		if full, err := safeJoin(dir, rel); err == nil {
+			if fp := fileFingerprint(full); fp != "" {
+				base[rel] = fp
+			} else {
+				delete(base, rel)
+			}
+		}
+	}
+	e.ownMu.Unlock()
 	e.baseMu.Unlock()
 	// The company ladder decides who works on each attempt: the rung is picked by
 	// what went wrong last time (a build error stays with the builder, a repeated
@@ -1284,6 +1303,15 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				continue
 			}
 			base[relProj] = fileFingerprint(full) // our own write is the new baseline
+			e.ownMu.Lock()
+			if e.ownWrites == nil {
+				e.ownWrites = map[string]map[string]bool{}
+			}
+			if e.ownWrites[project] == nil {
+				e.ownWrites[project] = map[string]bool{}
+			}
+			e.ownWrites[project][relProj] = true
+			e.ownMu.Unlock()
 			wrote = append(wrote, relBuild)
 			attemptFiles = append(attemptFiles, writtenFile{Path: relProj, Stamp: stamp, Existed: stamp != ""})
 		}
@@ -1294,8 +1322,18 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			shown = append(shown, w.Path)
 		}
 		// 183: مصدر الملفات بيتقال في كل مرة، عشان يبان إذا كانت جت من صيغة أو بلوك كود.
-		e.emit(project, "write", role, e.State(project).Model, it.Num,
-			"كتب: "+strings.Join(shown, ", ")+" (المصدر: "+filesSource+")")
+		if len(shown) == 0 {
+			// 185: سطر فاضي مابيقولش حاجة. لو كل الملفات اترفضت، السبب بيتكتب.
+			why := strings.TrimSpace(bad)
+			if why == "" {
+				why = "مفيش ملفات مقبولة"
+			}
+			e.emit(project, "write", role, e.State(project).Model, it.Num,
+				"كتب: (مفيش — الملفات اترفضت: "+firstLine(why)+")")
+		} else {
+			e.emit(project, "write", role, e.State(project).Model, it.Num,
+				"كتب: "+strings.Join(shown, ", ")+" (المصدر: "+filesSource+")")
+		}
 		if bad != "" {
 			feedback = bad
 			continue
@@ -1305,6 +1343,14 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		formatWrittenGo(bdir, wrote, func(msg string) {
 			e.emit(project, "info", "الفحوصات", "", it.Num, msg)
 		})
+		// 185: gofmt بيغيّر الملف بعد الكتابة، فالبصمة بتتاخد تاني بعده عشان ماتبقاش قديمة.
+		for _, w := range attemptFiles {
+			if full, err := safeJoin(dir, w.Path); err == nil {
+				if fp := fileFingerprint(full); fp != "" {
+					base[w.Path] = fp
+				}
+			}
+		}
 		if br := buildRoot(dir); br != dir {
 			if rel, rerr := filepath.Rel(dir, br); rerr == nil && rel != "." {
 				e.emit(project, "info", "الفحوصات", "", it.Num, "المشروع في "+filepath.ToSlash(rel)+"، والفحوصات بتشتغل جواه")
