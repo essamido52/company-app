@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout,
     QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox, QDialogButtonBox, QDialog,
-    QListWidget, QListWidgetItem, QSpinBox, QGraphicsOpacityEffect,
+    QListWidget, QListWidgetItem, QSpinBox, QGraphicsOpacityEffect, QPlainTextEdit,
 )
 
 try:  # 155: نسخة البرنامج اللي الحزمة اتبنت بيها، بتتكتب وقت البناء
@@ -6707,8 +6707,88 @@ class ErrorsPage(QWidget):
         self.scroll.setWidget(self.listBox)
         lay.addWidget(self.scroll, 1)
 
+        # A56: كارت «اشرحلي الخطأ بالعربي» — لصق الخطأ وزرار يشرحه من غير ما تسيب الصفحة
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setSpacing(6)
+        ttl = QLabel("اشرحلي الخطأ بالعربي")
+        ttl.setObjectName("cardTitle")
+        cl.addWidget(ttl)
+        self.errIn = QPlainTextEdit()
+        self.errIn.setPlaceholderText("الصق رسالة الخطأ هنا (من الترمينال أو من لوج البرنامج)…")
+        self.errIn.setFixedHeight(88)
+        self.errIn.setAccessibleName("نص الخطأ")
+        cl.addWidget(self.errIn)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.errBtn = QPushButton("اشرحلي الخطأ")
+        self.errBtn.setObjectName("primaryBtn")
+        self.errBtn.setToolTip("بيقرا نص الخطأ ويقول نوعه والسطر المهم والملف والخطوة الجاية")
+        self.errBtn.clicked.connect(self._explain_error)
+        row.addWidget(self.errBtn)
+        row.addStretch(1)
+        cl.addLayout(row)
+        # سطر لكل لابل: لابل واحد متعدد السطور بيرسم سطوره فوق بعضها في الكارت
+        self.errMsg = QWidget()
+        self.errMsgLay = QVBoxLayout(self.errMsg)
+        self.errMsgLay.setContentsMargins(0, 0, 0, 0)
+        self.errMsgLay.setSpacing(2)
+        self.errMsg.hide()
+        self._errText = ""
+        cl.addWidget(self.errMsg)
+        lay.addWidget(card)
+
         self.on_project = None
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def _set_err_msg(self, txt):
+        """A56: نتيجة الشرح بتترسم سطر لكل لابل، فالارتفاع بيتظبط لوحده."""
+        while self.errMsgLay.count():
+            it = self.errMsgLay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self._errText = str(txt or "")
+        for ln in self._errText.split("\n"):
+            l = QLabel(ln)
+            l.setObjectName("projMeta")
+            l.setWordWrap(True)
+            l.setMinimumWidth(1)
+            # الارتفاع على قد النص: من غير كده اللابل بيتمدد والمسافات تبقى كبيرة
+            l.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+            self.errMsgLay.addWidget(l)
+        self.errMsgLay.addStretch(1)
+        self.errMsg.setVisible(bool(self._errText.strip()))
+
+    def _explain_error(self):
+        """A56: بيبعت نص الخطأ لـ/api/clipboard/analyze ويعرض النوع والسطر والملف والخطوة الجاية."""
+        txt = self.errIn.toPlainText().strip()
+        if not txt:
+            self._set_err_msg("الصق رسالة الخطأ الأول.")
+            return
+        res = api("/api/clipboard/analyze", {"text": txt}, timeout=45) or {}
+        if res.get("error"):
+            self._set_err_msg("الشرح مكملش: " + str(res.get("error")))
+            return
+        lines = []
+        if res.get("summary"):
+            lines.append(str(res["summary"]))
+        if res.get("key_line"):
+            lines.append("السطر المهم: " + str(res["key_line"]))
+        if res.get("file"):
+            f = str(res["file"])
+            if res.get("line"):
+                f += ":" + str(res["line"])
+            lines.append("الملف: " + f)
+        for h in (res.get("hints") or [])[:3]:
+            lines.append("• " + str(h))
+        if not lines:
+            lines.append("الفحص مارجّعش تفاصيل.")
+        self._set_err_msg("\n".join(lines))
 
     def render(self, errors, lessons):
         while self.listLay.count() > 1:

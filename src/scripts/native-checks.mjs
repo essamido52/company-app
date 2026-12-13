@@ -20,7 +20,7 @@ export const NATIVE_CHECKS = [
   // in the repo the file is missing, so each is marked with the reason and the runner records it
   // as not-yet-run instead of failing the gate; the requirement rows point at them now so the
   // matrix goes to zero uncovered the moment the tree lands.
-  { id: 'N-a56-explain-error', file: 'test_a56_explain_error.py', requirement: 'A56', gap: 'the check file arrives with z207' },
+  { id: 'N-a56-explain-error', file: 'test_a56_explain_error.py', requirement: 'A56' },
   { id: 'N-a96-qr', file: 'test_a96_qr.py', requirement: 'A96', gap: 'the check file arrives with z211' },
   { id: 'N-a102-simple-mode', file: 'test_a102_simple.py', requirement: 'A102', gap: 'the check file arrives with z210' },
   { id: 'N-a105-idle', file: 'test_a105_idle.py', requirement: 'A105', gap: 'the check file arrives with z210' },
