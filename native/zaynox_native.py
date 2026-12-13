@@ -3523,6 +3523,34 @@ class SpecsPage(QWidget):
         head.addWidget(self.projBox)
         lay.addLayout(head)
 
+        # A112: «اللي ممكن يكون منسي» — من ملفات المشروع نفسها، من غير طلب موديل
+        fcard = QFrame()
+        fcard.setObjectName("card")
+        fl = QVBoxLayout(fcard)
+        fl.setContentsMargins(18, 14, 18, 14)
+        fl.setSpacing(6)
+        ftitle = QLabel("اللي ممكن يكون منسي")
+        ftitle.setObjectName("cardTitle")
+        fl.addWidget(ftitle)
+        frow = QHBoxLayout()
+        frow.setSpacing(8)
+        self.forgotBtn = QPushButton("افحص المشروع")
+        self.forgotBtn.setObjectName("ghostBtn")
+        self.forgotBtn.setToolTip("README، تستات، .gitignore، مثال متغيرات، SPEC، أسطر شكلها مفتاح سري، TODO — كلها من ملفات المشروع")
+        self.forgotBtn.clicked.connect(self._check_forgotten)
+        frow.addWidget(self.forgotBtn)
+        frow.addStretch(1)
+        fl.addLayout(frow)
+        self.forgotMsg = QWidget()
+        self.forgotMsg.setStyleSheet("background: transparent;")
+        self.forgotLay = QVBoxLayout(self.forgotMsg)
+        self.forgotLay.setContentsMargins(0, 0, 0, 0)
+        self.forgotLay.setSpacing(2)
+        self.forgotMsg.hide()
+        self._forgotText = ""
+        fl.addWidget(self.forgotMsg)
+        lay.addWidget(fcard)
+
         self.statusRow = QHBoxLayout()
         self.statusRow.addStretch(1)
         lay.addLayout(self.statusRow)
@@ -3569,6 +3597,45 @@ class SpecsPage(QWidget):
         self.approveBtn.clicked.connect(lambda: self.on_approve and self.on_approve())
         self.planBtn.clicked.connect(lambda: self.on_plan and self.on_plan())
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
+
+    def _set_forgot(self, txt):
+        """A112: سطر لكل لابل، والارتفاع على قد النص."""
+        while self.forgotLay.count():
+            it = self.forgotLay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        self._forgotText = str(txt or "")
+        for ln in self._forgotText.split("\n"):
+            l = QLabel(ln)
+            l.setObjectName("projMeta")
+            l.setWordWrap(True)
+            l.setMinimumWidth(1)
+            l.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+            self.forgotLay.addWidget(l)
+        self.forgotLay.addStretch(1)
+        self.forgotMsg.setVisible(bool(self._forgotText.strip()))
+
+    def _check_forgotten(self):
+        """A112: بينادي /api/project/forgotten ويعرض اللي ناقص في المشروع."""
+        proj = self.projBox.currentData() or self.projBox.currentText() or ""
+        if not proj:
+            self._set_forgot("اختار مشروع الأول.")
+            return
+        res = api("/api/project/forgotten?project=" + urllib.parse.quote(str(proj)), timeout=45) or {}
+        if res.get("error"):
+            self._set_forgot("الفحص مكملش: " + str(res.get("error")))
+            return
+        items = res.get("items") or []
+        if not items:
+            self._set_forgot("مفيش حاجة ناقصة باينة في المشروع ده.")
+            return
+        lines = ["%d حاجة ممكن تكون منسية:" % len(items)]
+        for it in items[:8]:
+            lines.append("• " + str(it.get("title", "")) + (" — " + str(it["why"]) if it.get("why") else ""))
+        self._set_forgot("\n".join(lines))
 
     def render(self, data, project):
         while self.statusRow.count() > 1:
@@ -6732,6 +6799,7 @@ class ErrorsPage(QWidget):
         cl.addLayout(row)
         # سطر لكل لابل: لابل واحد متعدد السطور بيرسم سطوره فوق بعضها في الكارت
         self.errMsg = QWidget()
+        self.errMsg.setStyleSheet("background: transparent;")
         self.errMsgLay = QVBoxLayout(self.errMsg)
         self.errMsgLay.setContentsMargins(0, 0, 0, 0)
         self.errMsgLay.setSpacing(2)
