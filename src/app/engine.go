@@ -27,6 +27,9 @@ type LLM func(ctx context.Context, model, project string, msgs []Msg) (text, use
 
 var errNoModels = errors.New("مفيش موديل متاح دلوقتي")
 
+// 208: لما السلم يصعّد لدور أعلى ومفيش موديل أقوى فعليًا، لازم يقولها صريح.
+const noStrongerModelText = "مفيش موديل أقوى متاح دلوقتي: الدور الجديد هيشتغل بنفس الموديل. ضيف مفتاح مزود تاني عشان السلم يبقى له معنى."
+
 // noModelsErr is errNoModels with the real cause, so the screen says which of
 // the two it is: every limit used up, or nothing that can serve the request.
 type noModelsErr struct{ msg string }
@@ -1186,6 +1189,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			next := ladderNextLevel(level, kind, false)
 			if next != level {
 				e.emit(project, "info", "الشركة", "", it.Num, "تصعيد من "+ladder.ladderRoleAt(level).Arabic+" إلى "+ladder.ladderRoleAt(next).Arabic+" ("+string(kind)+")")
+				// 208: لو الصعود بيوصل لنفس الموديل (مفيش موديل أقوى متاح) لازم يتقال صريح،
+				// بدل ما يبان كأن السلم صعّد لموديل أقوى وهو بيكرر نفسه.
+				if e.g.ladderSameModel(hint, e.ladderHintAt(next)) {
+					e.emit(project, "info", "الشركة", "", it.Num, noStrongerModelText+" الدور الجديد: «"+ladder.ladderRoleAt(next).Arabic+"».")
+				}
 			}
 			level = next
 			role, hint = e.ladderStep(level)

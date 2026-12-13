@@ -233,6 +233,22 @@ func ladderBandFor(level int) ([2]int, bool) {
 // and the model hint the router understands. The router knows three strengths
 // (light, build, strong), so the rungs map onto those; a courier with no light
 // model available moves up to the builder instead of failing the step.
+// 208: ladderHintAt: نفس اختيار ladderStep من غير أي أثر جانبي.
+func (e *Engine) ladderHintAt(level int) string {
+	_, hint := e.ladderStep(level)
+	return hint
+}
+
+// 208: ladderSameModel بيقول إن الصعود لدور أعلى بيوصل لنفس الموديل فعليًا.
+// المقارنة بأول مرشح في كل نطاق، ولو مفيش مرشح في الاتنين بيرجّع false.
+func (g *Gateway) ladderSameModel(h1, h2 string) bool {
+	a, b := g.bandCandidates(h1), g.bandCandidates(h2)
+	if len(a) == 0 || len(b) == 0 {
+		return h1 == h2
+	}
+	return a[0].Acc.Provider == b[0].Acc.Provider && a[0].Model == b[0].Model
+}
+
 func (e *Engine) ladderStep(level int) (string, string) {
 	role := defaultLadder().ladderRoleAt(level)
 	lo, hi := ladderBand(level)
