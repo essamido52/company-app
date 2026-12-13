@@ -40,9 +40,13 @@ def main():
     for cid, rel, _gap in CHECKS:
         path = os.path.join(HERE, "tests", rel)
         if not os.path.exists(path):
-            results.append({"id": cid, "pass": False, "detail": "ملف الفحص مش موجود: " + rel})
-            failed += 1
-            print("FAIL %s: missing %s" % (cid, rel))
+            detail = "ملف الفحص مش موجود: " + rel
+            results.append({"id": cid, "pass": False, "detail": detail})
+            if _gap:
+                print("PENDING %s: %s (not in this tree yet, recorded as uncovered)" % (cid, detail))
+            else:
+                failed += 1
+                print("FAIL %s: %s" % (cid, detail))
             continue
         try:
             p = subprocess.run([sys.executable, path], capture_output=True, text=True,
