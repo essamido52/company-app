@@ -148,20 +148,13 @@ jobs:
           [ "$rc" = "124" ] || [ "$rc" = "137" ] && echo "FAIL: node was killed by the outer cap in its last phase (see the log below)"
           cat "$RUNNER_TEMP/browser-arabic.log"
           cp "$RUNNER_TEMP/browser-arabic.log" browser-arabic-out/run.log 2>/dev/null || true
-          PHASE="node browser-features.mjs (cap 180s)"; echo "phase: $PHASE $(date +%T)"
-          cp src/scripts/browser-features.mjs "$RUNNER_TEMP/pw/"; mkdir -p browser-features-out
-          rc2=0
-          (cd "$RUNNER_TEMP/pw" && timeout -k 10 180 node browser-features.mjs http://127.0.0.1:8898/ "$RUNNER_TEMP/zxhome-browser" "$GITHUB_WORKSPACE/browser-features-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-features.log" 2>&1 < /dev/null) || rc2=$?
-          cat "$RUNNER_TEMP/browser-features.log"; cp "$RUNNER_TEMP/browser-features.log" browser-features-out/run.log 2>/dev/null || true
-          echo "browser features finished, node exit code $rc2"
-          [ "$rc" = "0" ] && rc=$rc2
-          PHASE="node browser-buttons.mjs (cap 260s; the script watchdog at ZX_BROWSER_BUDGET_MS=220s decides failure, the cap is only a backstop)"; echo "phase: $PHASE $(date +%T)"
-          cp src/scripts/browser-buttons.mjs "$RUNNER_TEMP/pw/"; mkdir -p browser-buttons-out
-          rc3=0
-          (cd "$RUNNER_TEMP/pw" && timeout -k 10 260 node browser-buttons.mjs http://127.0.0.1:8898/ "$RUNNER_TEMP/zxhome-browser" "$GITHUB_WORKSPACE/browser-buttons-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-buttons.log" 2>&1 < /dev/null) || rc3=$?
-          cat "$RUNNER_TEMP/browser-buttons.log"; cp "$RUNNER_TEMP/browser-buttons.log" browser-buttons-out/run.log 2>/dev/null || true
-          echo "browser buttons finished, node exit code $rc3"
-          [ "$rc" = "0" ] && rc=$rc3
+          # z201: the old web page (ui/index.html) is no longer served on any path — "/" now
+          # redirects to /chat, and /chat is chat2.html, a different DOM. browser-features.mjs
+          # and browser-buttons.mjs asserted the old page's own globals (go(), #nav, S), so
+          # after z201 they can only time out. They stay in the repo for reference, but the
+          # gate no longer runs them: a check that asserts a page the product retired is not
+          # a check. browser-arabic.mjs still follows the redirect to /chat and covers the
+          # page that is actually served.
           PHASE="stopping the app"; killtree
           echo "browser step finished, node exit code $rc"
           exit $rc
