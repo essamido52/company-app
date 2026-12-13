@@ -9542,7 +9542,7 @@ class MainWindow(QMainWindow):
         lay.setSpacing(0)
 
         self.stack = QStackedWidget()
-        self.sidebar = Sidebar(self.goto, self.apply_theme)
+        self.sidebar = Sidebar(self.goto, self._theme_chosen)
         # غلاف واحد لكل زرار: أي دوسة لازم يبان لها رد على الشاشة في 5 ثواني،
         # مهما كان السبب (شبكة، مفتاح ناقص، سيرفر بطيء). مش إصلاح لكل زرار لوحده.
         QApplication.instance().installEventFilter(self)
@@ -10250,7 +10250,13 @@ class MainWindow(QMainWindow):
             print("[nav-rows] expand failed", e)
         self.sidebar.dump_nav_rows()
 
-    def apply_theme(self, name):
+    def _theme_chosen(self, name):
+        """z234: اختيار المستخدم للثيم بيتحفظ، مش يضيع عند القفل."""
+        self.apply_theme(name, save=True)
+
+    def apply_theme(self, name, save=False):
+        if name not in THEMES:
+            name = list(THEMES.keys())[0]
         self.sidebar.themeBox.blockSignals(True)
         self.sidebar.themeBox.setCurrentText(name)
         self.sidebar.themeBox.blockSignals(False)
@@ -10261,6 +10267,8 @@ class MainWindow(QMainWindow):
             pass
         self.sidebar.logoLabel.setPixmap(logo_pixmap(40, THEMES[name]))
         self.fit_page_text()
+        if save:
+            api("/api/uiprefs", {"theme": name})
 
     def fit_page_edges(self):
         """شريط التمرير على حرف النافذة بدل ما يبقى جوه هامش 30 بكسل.
@@ -10372,6 +10380,13 @@ class MainWindow(QMainWindow):
             # المحرك لسه بيقوم: بنأجل المقاس لحد ما يجهز بدل ما نعرض خطأ أول فتحة
             self._geomPending = True
             return
+        # z234: الثيم المحفوظ بيتطبق أول ما النافذة تظهر
+        _th = p.get("theme")
+        if isinstance(_th, str) and _th in THEMES:
+            try:
+                self.apply_theme(_th)
+            except Exception:
+                pass
         win = p.get("window") if isinstance(p.get("window"), dict) else p
         try:
             w, h = int(win.get("w") or win.get("win_w") or 0), int(win.get("h") or win.get("win_h") or 0)

@@ -5,6 +5,7 @@ package app
 
 import (
 	"net/http"
+	"strings"
 )
 
 type scUIPrefs struct {
@@ -13,10 +14,12 @@ type scUIPrefs struct {
 	Saved       bool `json:"saved"`
 	// A18 (group 2 #26): the window geometry the page last saw. The page tries
 	// to restore it; a browser tab is free to refuse, and nothing breaks then.
-	WinW int `json:"win_w,omitempty"`
-	WinH int `json:"win_h,omitempty"`
-	WinX int `json:"win_x,omitempty"`
-	WinY int `json:"win_y,omitempty"`
+	// z234: الثيم اللي المستخدم اختاره. كان بيتنسى عند كل تشغيل.
+	Theme string `json:"theme,omitempty"`
+	WinW  int    `json:"win_w,omitempty"`
+	WinH  int    `json:"win_h,omitempty"`
+	WinX  int    `json:"win_x,omitempty"`
+	WinY  int    `json:"win_y,omitempty"`
 }
 
 const (
@@ -52,12 +55,13 @@ func (g *Gateway) handleUIPrefs(w http.ResponseWriter, r *http.Request) {
 	p := g.scLoadUIPrefs()
 	if r.Method == "POST" {
 		var in struct {
-			FontSize    *int  `json:"font_size"`
-			AlwaysOnTop *bool `json:"always_on_top"`
-			WinW        *int  `json:"win_w"`
-			WinH        *int  `json:"win_h"`
-			WinX        *int  `json:"win_x"`
-			WinY        *int  `json:"win_y"`
+			FontSize    *int    `json:"font_size"`
+			AlwaysOnTop *bool   `json:"always_on_top"`
+			WinW        *int    `json:"win_w"`
+			WinH        *int    `json:"win_h"`
+			WinX        *int    `json:"win_x"`
+			WinY        *int    `json:"win_y"`
+			Theme       *string `json:"theme"`
 		}
 		if !readJSONBody(w, r, &in) {
 			return
@@ -94,6 +98,14 @@ func (g *Gateway) handleUIPrefs(w http.ResponseWriter, r *http.Request) {
 		if v := clampWin(in.WinY, -10000, 10000); v != nil {
 			p.WinY = *v
 		}
+		if in.Theme != nil {
+			t := strings.TrimSpace(*in.Theme)
+			if len([]rune(t)) > 40 {
+				writeErr(w, 400, "اسم الثيم طويل")
+				return
+			}
+			p.Theme = t
+		}
 		p.Saved = true
 		if err := writeJSON(scUIPrefsFile(g), p); err != nil {
 			writeErr(w, 400, "مقدرتش أحفظ إعدادات العرض")
@@ -101,6 +113,9 @@ func (g *Gateway) handleUIPrefs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := map[string]any{"font_size": p.FontSize, "always_on_top": p.AlwaysOnTop, "min": scFontMin, "max": scFontMax}
+	if p.Theme != "" {
+		out["theme"] = p.Theme
+	}
 	if p.WinW > 0 && p.WinH > 0 {
 		out["window"] = map[string]int{"w": p.WinW, "h": p.WinH, "x": p.WinX, "y": p.WinY}
 	}
