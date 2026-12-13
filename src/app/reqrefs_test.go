@@ -36,7 +36,9 @@ func TestRequirementRefsResolveToRealChecks(t *testing.T) {
 		}
 	}
 	other := ""
-	for _, pat := range []string{filepath.Join("..", "cmd", "e2e", "*.go"), filepath.Join("..", "scripts", "*.mjs")} {
+	// 206: فحوص الواجهة النيتف بقت بتحمل معرّفات المتطلبات (زي N-a99-ratings) في
+	// native/tests/*.py، فلازم تتقرا مع نفس الفحص بالحرف — مفيش شرط اتغيّر.
+	for _, pat := range []string{filepath.Join("..", "cmd", "e2e", "*.go"), filepath.Join("..", "scripts", "*.mjs"), filepath.Join("..", "native", "tests", "*.py")} {
 		fs, _ := filepath.Glob(pat)
 		for _, f := range fs {
 			if b, err := os.ReadFile(f); err == nil {

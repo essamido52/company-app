@@ -85,7 +85,7 @@ func dirSourceCount(dir, ext string) int {
 // VerifyItemGates is the rule for one plan item: nothing that ran may have failed,
 // and code has to build. Tests are not demanded here: the item that writes them may
 // be the next one, and the whole project is checked at the end of the run.
-func VerifyItemGates(dir string, rs []GateResult, files []fileOut) error {
+func VerifyItemGates(dir string, rs []GateResult, files []fileOut, itemText ...string) error {
 	byID := map[string]GateResult{}
 	for _, r := range rs {
 		byID[r.ID] = r
@@ -96,6 +96,9 @@ func VerifyItemGates(dir string, rs []GateResult, files []fileOut) error {
 		}
 		if r.Applicable && !r.Passed && advisoryGate(r.ID) {
 			continue // 198: التغطية ملاحظة مش بوابة على النقطة
+		}
+		if r.Applicable && !r.Passed && testsGateID(r.ID) && itemIsScaffolding(strings.Join(itemText, " "), files) {
+			continue // 204: نقطة تأسيس: تشغيل التستات شغل الفحص النهائي
 		}
 		if r.Applicable && !r.Passed {
 			why := ""
@@ -145,6 +148,42 @@ func VerifyFinalGates(dir string, rs []GateResult, files []srcFile) (missing []s
 // 198: advisoryGate is a check that reports a number but does not stop a plan item.
 // Coverage is the first one: the threshold was our own default, not a requirement.
 func advisoryGate(id string) bool { return id == "coverage" }
+
+// 204: نقطة تأسيس/إعداد (pyproject، package.json، go.mod، __init__، هيكل مجلدات)
+// مالهاش علاقة بتشغيل التستات. الفحص بيتأجل للفحص النهائي، مش بيوقف النقطة.
+var scaffoldNameRe = regexp.MustCompile(`(?i)(pyproject\.toml|package\.json|go\.mod|requirements\.txt|tsconfig|Cargo\.toml|setup\.py|pom\.xml|build\.gradle|composer\.json|__init__\.py|Gemfile|\.gitignore)`)
+var scaffoldWordRe = regexp.MustCompile(`(?i)(تأسيس|إعداد المشروع|اعداد المشروع|هيكل المجلدات|هيكل المشروع|structure|scaffold|bootstrap)`)
+
+func itemIsScaffolding(itemText string, files []fileOut) bool {
+	if negCaseNameRe.MatchString(itemText) {
+		return false
+	}
+	if strings.Contains(strings.ToLower(itemText), "تست") || strings.Contains(strings.ToLower(itemText), "test") || strings.Contains(itemText, "اختبار") {
+		return false // النقطة نفسها عن الاختبارات: الفحص شغلها
+	}
+	if scaffoldWordRe.MatchString(itemText) {
+		return true
+	}
+	if len(files) == 0 {
+		return false
+	}
+	cfg := 0
+	for _, f := range files {
+		if scaffoldNameRe.MatchString(f.Path) {
+			cfg++
+			continue
+		}
+		// أي ملف كود فيه منطق حقيقي يعني النقطة مش تأسيس بس
+		if codeExt[strings.ToLower(filepath.Ext(f.Path))] && strings.Count(f.Content, "\n") > 12 {
+			return false
+		}
+	}
+	return cfg > 0
+}
+
+// testsGateID is a check that runs the project's tests. On a scaffolding item it is the
+// final check's business, not the item's.
+func testsGateID(id string) bool { return id == "tests" || id == "clean-copy" }
 
 // noTestsOnly reports whether a failing check failed only because the project has no
 // tests to run. That is a fact to say out loud, not a reason to fail the run.
@@ -281,6 +320,41 @@ func projectFuncHint(dir string) string {
 	}
 	return "\nالدوال الموجودة فعلًا في كود المشروع (استدعيها بالنص):\n" + strings.Join(lines, "\n") +
 		"\nممنوع تعرّف handler أو معالج أو httptest.Handler من عندك، وممنوع تعيد تعريف أي دالة موجودة.\n"
+}
+
+// 205: المراجع لازم يشوف محتوى الملفات اللي اتكتبت في المحاولة، مش أسماءها.
+// الأصغر الأول (إعدادات وملفات صغيرة) لحد سقف، والباقي أول ٤٠ سطر مع تنبيه إنه ملخص.
+func reviewerFilesBlock(files []fileOut, budget int) string {
+	if len(files) == 0 {
+		return ""
+	}
+	sorted := make([]fileOut, len(files))
+	copy(sorted, files)
+	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i].Content) < len(sorted[j].Content) })
+	var b strings.Builder
+	b.WriteString("محتوى الملفات اللي اتكتبت في المحاولة دي (كامل للأصغر، وأول ٤٠ سطر للباقي مع تنبيه إنه ملخص):\n")
+	left := budget
+	for _, f := range sorted {
+		c := strings.TrimRight(f.Content, "\n")
+		if c == "" {
+			continue
+		}
+		if len(c) <= left {
+			b.WriteString("=== FILE: " + f.Path + " ===\n" + c + "\n=== END ===\n")
+			left -= len(c)
+			continue
+		}
+		lines := strings.Split(c, "\n")
+		if len(lines) > 40 {
+			lines = lines[:40]
+		}
+		b.WriteString("=== FILE: " + f.Path + " (ملخص: أول " + fmt.Sprint(len(lines)) + " سطر، الملف أطول من ميزانية السياق) ===\n" +
+			strings.Join(lines, "\n") + "\n=== END ===\n")
+	}
+	if left < 0 {
+		left = 0
+	}
+	return b.String()
 }
 
 // headLines keeps the first n lines of a tool's output for the log.

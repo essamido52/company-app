@@ -14,7 +14,7 @@ export const NATIVE_CHECKS = [
   { id: 'N-a113-feature-cards', file: 'test_feature_cards.py', requirement: 'A113' },
   { id: 'N-a114-every-page-opens', file: 'test_a114_every_page_opens_native.py', requirement: 'A114' },
   { id: 'N-a115-button-feedback', file: 'test_button_feedback.py', requirement: 'A115' },
-  { id: 'N-a116-privacy-names-connections', file: 'test_a116_privacy_names_connections_native.py', requirement: 'A116', gap: 'the native settings page never names the languages it scans or the only outbound connections yet (builder item)' },
+  { id: 'N-a116-privacy-names-connections', file: 'test_a116_privacy_names_connections_native.py', requirement: 'A116' },
   { id: 'N-a119-project-required', file: 'test_a119_project_required_native.py', requirement: 'A119' },
 ];
 

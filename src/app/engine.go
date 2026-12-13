@@ -530,6 +530,25 @@ const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكو
 // 198: سبب رفض المراجع بيتنقل للمحاولة الجاية بنصه الكامل، زي فشل go test بالظبط.
 func reviewerRejectFeedback(rv string) string { return "المراجع رفض:\n" + rv }
 
+// 204: نص الرفض الفاضي. البند اللي بيوقف نقطة لازم يقول سبب حقيقي، مش «رفض:» وبس.
+const reviewerNoReasonText = "المراجع رجّع رفض بدون سبب"
+
+// reviewerSaysNothing: الرد كله verdict وبس، من غير أي سبب مكتوب.
+func reviewerSaysNothing(rv string) bool {
+	lines := strings.Split(strings.TrimSpace(rv), "\n")
+	if len(lines) == 0 {
+		return true
+	}
+	head := strings.ToUpper(strings.TrimSpace(lines[0]))
+	if !strings.HasPrefix(head, "VERDICT:") {
+		return strings.TrimSpace(rv) == ""
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(head, "VERDICT: PASS"), "VERDICT: FAIL"))
+	rest += strings.Join(lines[1:], " ")
+	rest = strings.TrimSpace(strings.Trim(rest, ":-— .،"))
+	return len([]rune(rest)) < 8
+}
+
 // finalReport is the single line the owner reads at the end of a run, built from what the
 // database recorded: accepted = passed the gates, failed = gave up after MaxTry.
 func (e *Engine) finalReport(project string) string {
@@ -1133,7 +1152,8 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	beatWG.Add(1)
 	go func() { defer beatWG.Done(); e.itemHeartbeat(project, it.Num, stopBeat) }()
 	defer func() { close(stopBeat); beatWG.Wait() }()
-	formatTries := 0 // 191: تصحيح الصيغة لكل محاولة (بسقف)، مش مرة واحدة في النقطة
+	formatTries := 0  // 191: تصحيح الصيغة لكل محاولة (بسقف)، مش مرة واحدة في النقطة
+	emptyReviews := 0 // 204: مرات رفض المراجع من غير سبب
 	lastReason := ""
 	lastFilesHash := ""            // 191: بصمة ملفات آخر محاولة، لمنع إعادة نفس الحل
 	lastFailFromGates := false     // 191: إعادة نفس المحتوى ممنوعة بس لما الفحص هو اللي رفض
@@ -1199,7 +1219,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			// 181: الرفض بسبب الصيغة مش زي رفض فحص: التصعيد لدور تاني هو اللي بيحلها،
 			// فمابيوقفش بدري. الوقف عنده بس عند سقف المحاولات.
 			isFormatReject := strings.HasPrefix(feedback, "ردك مفيهوش")
-			if same >= 1 && !isFormatReject {
+			// 204: رفض من غير سبب مش سبب لوقف النقطة
+			isNoReason := feedback == reviewerNoReasonText
+			if same >= 1 && !isFormatReject && !isNoReason {
 				// 177: نفس الرفض مرتين ورا بعض معناه إن المحاولات العمياء مش هتضيف حاجة.
 				// بنوقف النقطة بسبب مكتوب بدل ما نكمل لحد ٥ محاولات بنفس النتيجة.
 				e.emit(project, "error", "الفحوصات", "", it.Num,
@@ -1493,7 +1515,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		// 177: القاعدة على مستوى النقطة بقت مطابقة لهدفها: أي فحص اتطبّق وفشل بيرفض،
 		// والبناء مطلوب لو النقطة كتبت كود. الاختبارات بتتطبق على المشروع في آخر التشغيل،
 		// مش على النقطة اللي لسه هتكتبها. قبل كده كانت نقطة هدفها go.mod مستحيلة.
-		if verr := VerifyItemGates(dir, rs, files); verr != nil {
+		if verr := VerifyItemGates(dir, rs, files, it.Text); verr != nil {
 			if firstFail == nil {
 				firstFail = rs
 			}
@@ -1529,7 +1551,8 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		reviewCtx := "المواصفات:\n" + trunc(spec, 2000) + "\n\nالنقطة " + fmt.Sprint(it.Num) + ":\n" + it.Text +
 			"\n\nالملفات اللي اتكتبت في المحاولة دي: " + strings.Join(changed, ", ") +
 			"\n\n" + e.readProjectContext(dir, e.contextBudget()) +
-			"\n\nالفحوصات اللي البرنامج نفسه شغّلها على الشغل ده وعدّت: " + strings.Join(passed, ", ") +
+			"\n\n" + reviewerFilesBlock(files, 12000) +
+			"\nالفحوصات اللي البرنامج نفسه شغّلها على الشغل ده وعدّت: " + strings.Join(passed, ", ") +
 			"\nالبرنامج هو اللي بيشغّل البناء والاختبارات بنفسه، مش إنت. الملفات اللي فوق هي المشروع كله دلوقتي: ملف مش في القايمة يبقى مش موجود فعلًا، وملف في القايمة يبقى موجود ولو مكنتش شوفت محتواه كامل."
 		rv, err := e.call(ctx, r, project, "المراجع", "auto-strong!avoid="+builderModel, it.Num, []Msg{{"system", reviewerSystem}, {"user", reviewCtx}})
 		if err != nil {
@@ -1539,6 +1562,26 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			return false
 		}
 		first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(rv), "\n", 2)[0])
+		// 204: رفض من غير سبب مش رفض. بيتعاد النداء مرة، ولو رجع فاضي تاني بيتسجل
+		// بسبب واضح والنقطة بتكمل — ممنوع توقف نهائي على نص فاضي.
+		if !strings.HasPrefix(strings.ToUpper(first), "VERDICT: PASS") && reviewerSaysNothing(rv) {
+			e.emit(project, "info", "المراجع", "", it.Num, "المراجع رجّع رفض من غير سبب — بنعيد النداء")
+			rv2, err2 := e.call(ctx, r, project, "المراجع", "auto-strong!avoid="+builderModel, it.Num,
+				[]Msg{{"system", reviewerSystem}, {"user", reviewCtx + "\n\n(الرد لازم يبدأ بـVERDICT: PASS أو VERDICT: FAIL، ولو FAIL لازم سبب مكتوب.)"}})
+			if err2 == nil && !reviewerSaysNothing(rv2) {
+				rv = rv2
+				first = strings.TrimSpace(strings.SplitN(strings.TrimSpace(rv), "\n", 2)[0])
+			}
+			if reviewerSaysNothing(rv) {
+				emptyReviews++
+				feedback = reviewerNoReasonText
+				e.emit(project, "error", "المراجع", "", it.Num, reviewerNoReasonText)
+				if emptyReviews >= 3 {
+					e.emit(project, "info", "المراجع", "", it.Num, "المراجع مارجّعش سبب ٣ مرات — بنكمّل النقطة بمراجعة البرنامج نفسه")
+				}
+				continue
+			}
+		}
 		if !strings.HasPrefix(strings.ToUpper(first), "VERDICT: PASS") {
 			feedback = reviewerRejectFeedback(rv)
 			e.emit(project, "review", "المراجع", e.State(project).Model, it.Num, "رفض: "+strings.TrimSpace(rv))

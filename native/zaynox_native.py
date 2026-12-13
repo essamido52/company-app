@@ -28,7 +28,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, QSize, QObject, Signal, QEvent
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, QSize, QObject, Signal, QEvent, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import (
     QFont, QFontMetrics, QFontDatabase, QIcon, QLinearGradient, QColor, QPainter,
     QPainterPath, QPixmap, QBrush, QPen, QKeySequence, QShortcut,
@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QAbstractButton, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout,
     QWidget, QAbstractItemView, QProgressBar, QSizePolicy, QMessageBox, QDialogButtonBox, QDialog,
-    QListWidget, QListWidgetItem, QSpinBox,
+    QListWidget, QListWidgetItem, QSpinBox, QGraphicsOpacityEffect,
 )
 
 try:  # 155: نسخة البرنامج اللي الحزمة اتبنت بيها، بتتكتب وقت البناء
@@ -2214,6 +2214,97 @@ def empty_block(lay, title, line="", btn_text=None, on_click=None):
     return t
 
 
+# 202 (بند 55): حركة خفيفة في الانتقالات ومؤشر شغل، وبتقف بالكامل لما النظام يطلب
+# تقليل الحركة.
+MOTION_MS = 180          # مدة انتقال الصفحة
+MOTION_PULSE_MS = 900    # دورة نبضة مؤشر الشغل
+
+
+def reduce_motion():
+    """«تقليل الحركة»: متغير البيئة، أو إعداد النظام اللي Qt بيوصّله.
+
+    الترتيب: ZAYNOX_REDUCE_MOTION (1/true/yes) بيغلب أي حاجة، وبعده سؤال Qt عن
+    تأثيرات الرسوم. اللي بيقرأ الخاصية دي بس هو اللي بيحرّك حاجة في الواجهة.
+    """
+    v = str(os.environ.get("ZAYNOX_REDUCE_MOTION", "")).strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        return True
+    try:
+        # offscreen/minimal مش منصة سطح مكتب حقيقية: Qt بيقفل فيها كل التأثيرات
+        # افتراضيًا، وده مش طلب من المستخدم، فمش بنعتبره «تقليل حركة».
+        if QApplication.platformName() in ("offscreen", "minimal"):
+            return False
+        return not QApplication.isEffectEnabled(Qt.UI_AnimateCombo)
+    except Exception:
+        return False
+
+
+def motion_ms(ms):
+    """مدة الحركة الفعلية: صفر لما تقليل الحركة مطلوب."""
+    return 0 if reduce_motion() else int(ms)
+
+
+def fade_in(w, ms=MOTION_MS):
+    """تلاشي خفيف للصفحة اللي بتتفتح. بيرجّع الأنيميشن أو None لو الحركة متقفلة."""
+    dur = motion_ms(ms)
+    if w is None or dur <= 0:
+        try:
+            if w is not None:
+                w.setGraphicsEffect(None)
+        except Exception:
+            pass
+        return None
+    try:
+        eff = QGraphicsOpacityEffect(w)
+        w.setGraphicsEffect(eff)
+        a = QPropertyAnimation(eff, b"opacity", w)
+        a.setDuration(dur)
+        a.setStartValue(0.0)
+        a.setEndValue(1.0)
+        a.setEasingCurve(QEasingCurve.OutCubic)
+        a.finished.connect(lambda: _clear_effect(w))
+        a.start()
+        return a
+    except Exception:
+        return None
+
+
+def pulse(w, ms=MOTION_PULSE_MS, loops=3):
+    """نبضة مؤشر شغل: شفافية بتتردد، وبتقف خالص مع «تقليل الحركة»."""
+    dur = motion_ms(ms)
+    if w is None or dur <= 0:
+        return None
+    try:
+        eff = QGraphicsOpacityEffect(w)
+        w.setGraphicsEffect(eff)
+        a = QPropertyAnimation(eff, b"opacity", w)
+        a.setDuration(dur)
+        a.setStartValue(1.0)
+        a.setKeyValueAt(0.5, 0.45)
+        a.setEndValue(1.0)
+        a.setLoopCount(int(loops))
+        a.finished.connect(lambda: _clear_effect(w))
+        a.start()
+        return a
+    except Exception:
+        return None
+
+
+def _clear_effect(w):
+    try:
+        w.setGraphicsEffect(None)
+    except Exception:
+        pass
+
+
+def sug_status_ar(st):
+    """202: حالة الاقتراح بالعربي، نفس الترجمة في الرئيسية وصفحة الموديلات."""
+    _st = str(st or "")
+    return {"ok": "متظبط", "ready": "متظبط", "installed": "متظبط", "missing": "مش متظبط",
+            "not_installed": "مش متظبط", "idle": "مستني", "done": "خلص",
+            "failed": "فشل", "error": "خطأ"}.get(_st, _st)
+
+
 class HomePage(QWidget):
     def __init__(self):
         super().__init__()
@@ -2281,6 +2372,27 @@ class HomePage(QWidget):
         head.addWidget(self.ideaBtn)
         head.addStretch(1)
         lay.addLayout(head)
+
+        # 202 (بند 189): «ناقصك إيه» — نفس اقتراحات صفحة الموديلات، على الرئيسية.
+        # الكارت بيتخبى لو مفيش اقتراحات، فمابياخدش مساحة من غير سبب.
+        self.sugCard = QFrame()
+        self.sugCard.setObjectName("card")
+        self.sugLay = QVBoxLayout(self.sugCard)
+        self.sugLay.setContentsMargins(18, 14, 18, 14)
+        self.sugLay.setSpacing(6)
+        self.sugTitle = QLabel("ناقصك إيه")
+        self.sugTitle.setObjectName("cardTitle")
+        self.sugLay.addWidget(self.sugTitle)
+        self.sugRows = QWidget()
+        self.sugRowsLay = QVBoxLayout(self.sugRows)
+        self.sugRowsLay.setContentsMargins(0, 0, 0, 0)
+        self.sugRowsLay.setSpacing(6)
+        self.sugLay.addWidget(self.sugRows)
+        self.sugGo = QPushButton("افتح صفحة الموديلات")
+        self.sugGo.setObjectName("ghostBtn")
+        self.sugLay.addWidget(self.sugGo)
+        self.sugCard.hide()
+        lay.addWidget(self.sugCard)
 
         self.msg = QLabel("")
         self.msg.setObjectName("projMeta")
@@ -2403,6 +2515,42 @@ class HomePage(QWidget):
             rl.addWidget(cnt)
             self.prodBody.addWidget(row)
 
+    def render_suggest(self, items):
+        """202: بيرسم «ناقصك إيه» من نفس قايمة /api/suggest اللي صفحة الموديلات بتعرضها."""
+        while self.sugRowsLay.count():
+            it = self.sugRowsLay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        items = list(items or [])[:4]
+        self.sugCard.setVisible(bool(items))
+        if not items:
+            return
+        for it in items:
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(8)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            nm = QLabel(str(it.get("name", "")) + "  ·  " + str(it.get("kind", "")))
+            nm.setObjectName("cellText")
+            nm.setWordWrap(True)
+            nm.setMinimumWidth(1)
+            col.addWidget(nm)
+            if it.get("how"):
+                hw = QLabel(str(it["how"]))
+                hw.setObjectName("projMeta")
+                hw.setWordWrap(True)
+                hw.setMinimumWidth(1)
+                col.addWidget(hw)
+            rl.addLayout(col, 1)
+            st = sug_status_ar(it.get("status"))
+            rl.addWidget(Pill(st, "ok" if st == "متظبط" else "warn"))
+            self.sugRowsLay.addWidget(row)
+
     def render(self, projects, online, version, note=""):
         # D08: الحالة عربي بس، من غير الكلمة الإنجليزية جنبها
         # الشريحة كلمة واحدة قصيرة بس؛ الشرح كله في السطر اللي تحتها
@@ -2415,6 +2563,16 @@ class HomePage(QWidget):
         acc = sum(p.get("accepted", 0) for p in projects)
         tot = sum(p.get("total", 0) for p in projects)
         self.chips["done"].setText(f"{acc}/{tot}")
+        # 202 (بند 55): مؤشر شغل حي — نبضة على شريحة الحالة طول ما فيه مشروع شغال
+        running = any(str(p.get("status", "")) in ("running", "working") for p in projects)
+        if running:
+            self._pulse_anim = pulse(self.chips["status"])
+        else:
+            self._pulse_anim = None
+            try:
+                self.chips["status"].setGraphicsEffect(None)
+            except Exception:
+                pass
 
         while self.listLay.count() > 1:
             it = self.listLay.takeAt(0)
@@ -2658,6 +2816,30 @@ class ChatPage(QWidget):
         rateRow.addWidget(self.rateNote, 1)
         rateRow.addWidget(self.rateBtn)
         cvl.addLayout(rateRow)
+        # 202 (بند 47 و122): فحص الرد اللي قدامك من جوه الشات، مش أداة مدفونة في العدّة
+        checkRow = QHBoxLayout()
+        checkRow.setSpacing(6)
+        self.srcBtn = QPushButton("افحص المصادر واللينكات")
+        self.srcBtn.setObjectName("ghostBtn")
+        self.srcBtn.setToolTip("بيقرا اللينكات اللي في آخر رد وبيقول كل واحد بيفتح ولا لأ، وكل جملة مصدرها إيه")
+        self.srcBtn.clicked.connect(lambda: self._check_reply("sources"))
+        self.hallBtn = QPushButton("كشف الهلوسة")
+        self.hallBtn.setObjectName("ghostBtn")
+        self.hallBtn.setToolTip("بيقارن مسارات الملفات وأسماء الحزم اللي في آخر رد بالمشروع الفعلي")
+        self.hallBtn.clicked.connect(lambda: self._check_reply("halluc"))
+        checkRow.addWidget(self.srcBtn)
+        checkRow.addWidget(self.hallBtn)
+        checkRow.addStretch(1)
+        cvl.addLayout(checkRow)
+        # 202: كل سطر لابل لوحده. لابل واحد متعدد السطور جوه الصف ده كان بيطلع
+        # ارتفاعه أصغر من نصه، فالسطور تتراكب فوق بعضها.
+        self.checkMsg = QWidget()
+        self.checkLay = QVBoxLayout(self.checkMsg)
+        self.checkLay.setContentsMargins(0, 0, 0, 0)
+        self.checkLay.setSpacing(2)
+        self.checkMsg.hide()
+        cvl.addWidget(self.checkMsg)
+        self._last_check = ""
         # سطر الحالة تحت السطر ده، مش جواه: لما كان جواه كان بيزنق «قيّم آخر رد»
         # لحد ما الكلمة تتقص عند حد الكارت.
         cvl.addWidget(self.rateMsg)
@@ -3101,12 +3283,115 @@ class ChatPage(QWidget):
             self.input.clear()
             self.on_send(text)
 
+    def last_reply_text(self):
+        """202: آخر رد للشركة، سواء كان لسه بيتكتب (stream) أو خلص ورجع في القايمة."""
+        keep = getattr(self, "_streamKeep", None)
+        if keep and str(keep[1] or "").strip():
+            return str(keep[1])
+        for m in reversed(getattr(self, "_all_msgs", []) or []):
+            if str(m.get("role")) == "assistant" and str(m.get("text") or "").strip():
+                return str(m["text"])
+        return ""
+
+    def _add_note(self, txt):
+        """202: نتيجة الفحص بتتحط في المحادثة نفسها كسطر نظام، مش في سطر مضغوط تحت.
+
+        فقاعات المحادثة بترسم النص متعدد السطور صح، فمفيش تراكب ولا قص.
+        """
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 10, 12, 10)
+        cl.setSpacing(2)
+        for ln in str(txt or "").split("\n"):
+            l = QLabel(ln)
+            l.setObjectName("projMeta")
+            l.setWordWrap(True)
+            l.setMinimumWidth(1)
+            cl.addWidget(l)
+        self.msgLay.insertWidget(max(0, self.msgLay.count() - 1), card)
+        try:
+            self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum())
+        except Exception:
+            pass
+
+    def _set_check(self, txt):
+        """202: نتيجة الفحص بتترسم سطر لكل لابل، فالارتفاع بيتظبط لوحده."""
+        while self.checkLay.count():
+            it = self.checkLay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        for ln in str(txt or "").split("\n"):
+            l = QLabel(ln)
+            l.setObjectName("projMeta")
+            l.setWordWrap(True)
+            l.setMinimumWidth(1)
+            self.checkLay.addWidget(l)
+        self._last_check = str(txt or "")
+        self.checkMsg.setVisible(False)
+        try:
+            self.checkMsg.updateGeometry()
+            self.layout().activate()
+        except Exception:
+            pass
+
+    def _check_reply(self, kind):
+        """202 (بند 47 و122): بيشغّل فحص المصادر أو كشف الهلوسة على آخر رد ويعرض النتيجة في الشات."""
+        txt = self.last_reply_text()
+        if not txt:
+            self._set_check("مفيش رد لسه تفحصه. ابعت رسالة الأول وبعدها افحص.")
+            return
+        self._set_check("بيفحص آخر رد…")
+        try:
+            self.checkMsg.repaint()
+        except Exception:
+            pass
+        proj = ""
+        try:
+            proj = self.projBox.currentData() or self.projBox.currentText() or ""
+        except Exception:
+            proj = ""
+        if kind == "sources":
+            res = api("/api/sources/check", {"text": txt, "project": proj}, timeout=90) or {}
+            if res.get("error"):
+                self._set_check("فحص المصادر مكملش: " + str(res.get("error")))
+                return
+            srcs = res.get("sources") or []
+            cnt = res.get("counts") or {}
+            up = sum(1 for x in srcs if x.get("ok"))
+            down = len(srcs) - up
+            lines = ["المصادر: %d لينك بيفتح، %d مش بيفتح" % (up, down)]
+            for x in srcs[:4]:
+                lines.append(("✓ " if x.get("ok") else "✗ ") + str(x.get("url", "")))
+            lines.append("مصدر الجمل: %d لينك، %d ملف في المشروع، %d دماغ الموديل" % (
+                int(cnt.get("link") or 0), int(cnt.get("project") or 0), int(cnt.get("model") or 0)))
+            self._set_check("\n".join(lines))
+            self._add_note("فحص المصادر:\n" + "\n".join(lines))
+            return
+        res = api("/api/check/halluc", {"text": txt, "project": proj}, timeout=90) or {}
+        if res.get("error"):
+            self._set_check("كشف الهلوسة مكملش: " + str(res.get("error")))
+            return
+        lines = ["فحصت %d ادعاء: %d موجود في المشروع، %d مش موجود" % (
+            int(res.get("checked") or 0), int(res.get("found") or 0), int(res.get("missing") or 0))]
+        bad = [c for c in (res.get("claims") or []) if not c.get("ok")]
+        for c in bad[:4]:
+            lines.append("✗ " + str(c.get("text", "")))
+        if not bad and res.get("note"):
+            lines.append(str(res["note"]))
+        self._set_check("\n".join(lines))
+        self._add_note("كشف الهلوسة:\n" + "\n".join(lines))
+
     def render(self, msgs, online):
         self._all_msgs = msgs
         # 153: سطر «قيّم آخر رد» مايظهرش في شات فاضي: مفيش رد يتقيّم
         # سطر الحالة (rateMsg) مش جزء من سطر التقييم: بيفضل ظاهر دايمًا
         for _w in (getattr(self, "rateLbl", None), getattr(self, "rateBox", None),
-                   getattr(self, "rateNote", None), getattr(self, "rateBtn", None)):
+                   getattr(self, "rateNote", None), getattr(self, "rateBtn", None),
+                   getattr(self, "srcBtn", None), getattr(self, "hallBtn", None)):
             if _w is not None:
                 _w.setVisible(bool(msgs))
         q = self.searchIn.text().strip() if hasattr(self, "searchIn") else ""
@@ -4925,10 +5210,7 @@ class ModelsPage(QWidget):
                     col.addWidget(hw)
                 row.addLayout(col, 1)
                 # D08: نفس القاعدة — الحالة عربي بس، ولو رجعت إنجليزي بتتترجم قبل العرض
-                _st = str(it.get("status", ""))
-                _st_ar = {"ok": "متظبط", "ready": "متظبط", "installed": "متظبط", "missing": "مش متظبط",
-                          "not_installed": "مش متظبط", "idle": "مستني", "done": "خلص",
-                          "failed": "فشل", "error": "خطأ"}.get(_st, _st)
+                _st_ar = sug_status_ar(it.get("status"))
                 row.addWidget(Pill(_st_ar, "ok" if _st_ar == "متظبط" else "warn"))
                 sl.addLayout(row)
             noteS = QLabel("الاكتشاف قراءة بس من مسارات معروفة — مفيش أي تثبيت أو تغيير من غير زرار صريح منك.")
@@ -6991,6 +7273,20 @@ class SettingsPage(QWidget):
         d5.setObjectName("projMeta")
         d5.setWordWrap(True)
         l5.addWidget(d5)
+        # A116: البند بيطلب صراحةً اللغات المفحوصة والاتصالات الخارجية الوحيدة وإن مفيش telemetry
+        # سطر لكل حاجة: لابل واحد طويل بيفرض عرض أدنى على الصفحة كلها
+        self.privLines = []
+        for _line in ("اللغات اللي البرنامج بيفحصها: Go و Python و Node.js.",
+                      "الاتصالات الخارجية الوحيدة: GitHub لفحص التحديث، ومزودينك اللي ضفت مفاتيحهم، وPollinations من غير مفتاح.",
+                      "مفيش telemetry: البرنامج مابيبعتش إحصائيات ولا بيانات استخدام لأي جهة تالتة."):
+            _l = QLabel(_line)
+            _l.setObjectName("projMeta")
+            _l.setWordWrap(True)
+            _l.setMinimumWidth(1)
+            _l.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+            l5.addWidget(_l)
+            self.privLines.append(_l)
+        self.privLbl = self.privLines[0]
         self.settMsg = QLabel("")
         self.settMsg.setObjectName("projMeta")
         l5.addWidget(self.settMsg)
@@ -8694,6 +8990,8 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.stack, 1)
 
         self.home = HomePage()
+        # 202: «ناقصك إيه» في الرئيسية بيفتح صفحة الموديلات (نفس الاقتراحات بتفاصيلها)
+        self.home.sugGo.clicked.connect(lambda: self.goto("models"))
         self.chat = ChatPage()
         self.spec = SpecsPage()
         self.ops = OpsPage()
@@ -9073,6 +9371,8 @@ class MainWindow(QMainWindow):
             auto_tooltips(pg)  # الصفحات اللي عناصرها بتتبني وقت العرض
         wrap = self.nav_pages.get(target) or self.nav_pages.get("home") or self.home
         self.stack.setCurrentWidget(wrap)
+        # 202 (بند 55): انتقال خفيف بدل القفزة الجافة، وبيتقفل مع «تقليل الحركة»
+        self._motion_anim = fade_in(wrap)
         # الارتفاعات بتتحسب تاني عند كل تنقل: القسم اللي كان فاضي وقت الرندر
         # بيكبر لما بياناته توصل، فبيبقى ارتفاعه القديم ويتراكب
         try:
@@ -11554,7 +11854,9 @@ class MainWindow(QMainWindow):
         st_models["_meta_colors"] = _meta_all.get("colors") or {}
         st_models["_cooldowns"] = data.get("cooldowns") or {}
         st_models["_usage_hist"] = _X("/api/usage/history?days=14") or {}
-        self.models.render(st_models, _X("/api/models/probe") or {}, (_X("/api/suggest") or {}).get("items") or [])
+        _sug_items = (_X("/api/suggest") or {}).get("items") or []
+        self.models.render(st_models, _X("/api/models/probe") or {}, _sug_items)
+        self.home.render_suggest(_sug_items)
         self.sett.render_access(_X("/api/access") or {})
         # R01: من غير مزود، الشات بيقولها في فقاعة واضحة
         self._no_accounts = not bool(st_models.get("accounts"))
