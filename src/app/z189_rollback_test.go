@@ -28,8 +28,8 @@ func TestZ189RollbackDoesNotLookLikeAnOutsideChange(t *testing.T) {
 			if strings.Contains(msgs[0].Content, "مراجع مستقل") {
 				return "VERDICT: PASS", "reviewer", nil
 			}
-			atomic.AddInt32(&n, 1)
-			return "=== FILE: healthservice/main_test.go ===\npackage main\n\nfunc TestX(t *testing.T) { if 1 == == 2 {} }\n=== END ===\n", "fake-model", nil
+			k := atomic.AddInt32(&n, 1)
+			return fmt.Sprintf("=== FILE: healthservice/main_test.go ===\npackage main\n\n// محاولة %d\nfunc TestX(t *testing.T) { if 1 == == 2 {} }\n=== END ===\n", k), "fake-model", nil
 		}}
 	spec := "# سبي\nخدمة\n"
 	// الملف موجود قبل النقطة (زي ما كتبته نقطة سابقة): الرجوع بيرجّعه، مش بيشيله.

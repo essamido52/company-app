@@ -58,7 +58,8 @@ func TestZ184TheProgramsOwnWriteIsNotAConflict(t *testing.T) {
 			if strings.Contains(msgs[0].Content, "مراجع مستقل") {
 				return "VERDICT: PASS", "reviewer", nil
 			}
-			return "=== FILE: healthservice/main.go ===\npackage main\n\nfunc main() {}\n=== END ===\n", "fake-model", nil
+			n := atomic.AddInt32(&n, 1)
+			return fmt.Sprintf("=== FILE: healthservice/main.go ===\npackage main\n\nfunc main() {} // محاولة %d\n=== END ===\n", n), "fake-model", nil
 		}}
 	spec := "# سبي\nخدمة\n"
 	dir := scProject(t, g, "p184", map[string]string{

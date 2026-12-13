@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,8 +106,9 @@ func TestZ177SameRejectionTwiceStopsTheItem(t *testing.T) {
 				Findings: []Finding{{Msg: "go build — exit status 1\nmain.go:2: undefined: x"}}}}, nil
 		},
 		llm: func(ctx context.Context, hint, project string, msgs []Msg) (string, string, error) {
-			atomic.AddInt32(&calls, 1)
-			return "=== FILE: main.go ===\npackage main\n=== END ===\n", "fake-model", nil
+			n := atomic.AddInt32(&calls, 1)
+			// 191: المحتوى بيتغير كل محاولة، لأن إعادة نفس المحتوى الفاشل بقت ممنوعة
+			return fmt.Sprintf("=== FILE: main.go ===\npackage main\n\n// محاولة %d\n=== END ===\n", n), "fake-model", nil
 		}}
 	spec := "# سبي\nخدمة صغيرة\n"
 	dir := scProject(t, g, "p177", map[string]string{"SPEC.md": spec, "go.mod": "module x\n"})

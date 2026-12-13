@@ -28,8 +28,8 @@ func TestZ185TheNextItemDoesNotSeeOurOwnWriteAsAConflict(t *testing.T) {
 			if strings.Contains(msgs[0].Content, "مراجع مستقل") {
 				return "VERDICT: PASS", "reviewer", nil
 			}
-			atomic.AddInt32(&fails, 1)
-			return "=== FILE: healthservice/main.go ===\npackage main\n\nfunc main()   {\n\tx:=1\n\t_=x\n}\n=== END ===\n", "fake-model", nil
+			n := atomic.AddInt32(&fails, 1)
+			return fmt.Sprintf("=== FILE: healthservice/main.go ===\npackage main\n\nfunc main()   {\n\tx:=1\n\t_=x\n\t_=%d\n}\n=== END ===\n", n), "fake-model", nil
 		}}
 	spec := "# سبي\nخدمة\n"
 	dir := scProject(t, g, "p185", map[string]string{
@@ -75,7 +75,7 @@ func TestZ185ARealOutsideChangeStillStopsTheWrite(t *testing.T) {
 				Findings: []Finding{{Msg: "مش مظبوط"}}}}, nil
 		},
 		llm: func(ctx context.Context, hint, project string, msgs []Msg) (string, string, error) {
-			return "=== FILE: main.go ===\npackage main\n\nfunc main() {}\n=== END ===\n", "fake-model", nil
+			return "=== FILE: main.go ===\npackage main\n\nfunc main() { _ = 1 }\n=== END ===\n", "fake-model", nil
 		}}
 	spec := "# سبي\nخدمة\n"
 	dir := scProject(t, g, "p185b", map[string]string{"SPEC.md": spec, "go.mod": "module x\n", "main.go": "package main\n"})

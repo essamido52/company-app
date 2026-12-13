@@ -402,6 +402,7 @@ var allGates = []func(dir string, files, nonTest []srcFile) GateResult{
 		return simpleGate("secrets", "كشف الأسرار المكشوفة", files, secretRules)
 	},
 	func(dir string, files, _ []srcFile) GateResult { return gateTests(dir, files) },
+	func(_ string, files, _ []srcFile) GateResult { return gateTrivial(files) },
 	func(_ string, _, nonTest []srcFile) GateResult { return gateInfiniteLoops(nonTest) },
 	func(_ string, _, nonTest []srcFile) GateResult { return gateModuleMix(nonTest) },
 	func(dir string, _, nonTest []srcFile) GateResult { return gateImports(dir, nonTest) },

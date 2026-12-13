@@ -1105,8 +1105,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	beatWG.Add(1)
 	go func() { defer beatWG.Done(); e.itemHeartbeat(project, it.Num, stopBeat) }()
 	defer func() { close(stopBeat); beatWG.Wait() }()
-	formatTried := false // 179: محاولة تصحيح واحدة للصيغة، بعدها النقطة تتوقف بسبب واضح
+	formatTries := 0 // 191: تصحيح الصيغة لكل محاولة (بسقف)، مش مرة واحدة في النقطة
 	lastReason := ""
+	lastFilesHash := ""            // 191: بصمة ملفات آخر محاولة، لمنع إعادة نفس الحل
+	lastFailFromGates := false     // 191: إعادة نفس المحتوى ممنوعة بس لما الفحص هو اللي رفض
+	var lastFailGates []GateResult // 191: فحوصات آخر محاولة فاشلة، عشان السبب الحقيقي يتقرا
 	var rollback []writtenFile
 	// 183: محاولة فاشلة مابتسيبش ملفاتها البايظة تكسر النقط اللي بعدها: بترجع
 	// الملفات اللي عدّلتها من النسخة المحفوظة، وبتشيل اللي أنشأتها.
@@ -1155,6 +1158,10 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		}
 		if feedback != "" {
 			lastReason = feedback
+			// 191: السبب الحقيقي من آخر تشغيل بيتحط في أول البرومبت، مش يتعاد زي ما هو.
+			if d := gateFailureDigest(lastFailGates); d != "" {
+				feedback = "السبب الحقيقي من آخر تشغيل:\n" + d + "\n\n" + feedback
+			}
 			sig := trunc(feedback, 80)
 			if sig == lastSig {
 				same++
@@ -1266,11 +1273,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				}
 			}
 		}
-		if len(files) == 0 && !formatTried {
+		if len(files) == 0 && formatTries < 3 {
 			// 179: محاولة تصحيح واحدة صريحة قبل ما نرفض. قبل كده كان الطلب بيتكرر
 			// بنفس الشكل وبيتوقف على «ردك مفيهوش ملفات» مرتين من غير فرصة تانية.
-			formatTried = true
-			e.emit(project, "info", role, "", it.Num, "الرد مش بالصيغة: ببعت طلب تصحيح واحد بصيغة الملفات بس")
+			formatTries++
+			e.emit(project, "info", role, "", it.Num, "الرد مش بالصيغة: ببعت طلب تصحيح بالملف المطلوب وبمعيار القبول")
 			want := targetPathFromItem(it.Text)
 			if want == "" {
 				want = "الملف اللي النقطة بتطلبه"
@@ -1278,7 +1285,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			e.emit(project, "info", role, "", it.Num, "ببعت طلب تصحيح واحد: ابعت "+want+" بالصيغة")
 			fix, ferr := e.call(ctx, r, project, role, hint, it.Num, []Msg{
 				{"system", builderSystem},
-				{"user", "ردك السابق مفيهوش ملفات بالصيغة المطلوبة. ابعت الملف " + want + " بالشكل ده بالظبط، من غير أي كلام قبلها أو بعدها:\n=== FILE: " + want + " ===\nالمحتوى الكامل\n=== END ==="},
+				{"user", "ردك السابق مفيهوش ملفات بالصيغة المطلوبة. ابعت الملف " + want + " بالشكل ده بالظبط، من غير أي كلام قبلها أو بعدها:\n=== FILE: " + want + " ===\nالمحتوى الكامل\n=== END ===\n\nمعيار القبول من النقطة:\n" + it.Text + "\n\nالكود لازم يعمل اللي النقطة طلبته فعلًا، ومفيش اختبار متخطّى ولا كود هالو ورلد."},
 			})
 			if ferr == nil {
 				if f2 := parseFiles(fix); len(f2) > 0 {
@@ -1304,6 +1311,29 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		// 183: الملفات بتتحل بالنسبة لمجلد البناء (المجلد اللي فيه go.mod)، مش جذر
 		// المشروع. قبل كده main.go كان بيتكتب في الجذر والبناء بيدور جوه healthservice.
 		bdir := buildRoot(dir)
+		// 191: نطاق النقطة أولًا: مفيش سيرفر ولا منفذ ولا ملف برّا اللي النقطة طلبته.
+		if why := itemScopeViolation(it.Text, files); why != "" {
+			feedback = why
+			e.emit(project, "error", role, "", it.Num, why)
+			e.g.fireCheckFail(project, it.Num, why)
+			continue
+		}
+		if why := helloWorldViolation(it.Text, files); why != "" {
+			feedback = why
+			e.emit(project, "error", role, "", it.Num, why)
+			e.g.fireCheckFail(project, it.Num, why)
+			continue
+		}
+		// 191: نفس محتوى المحاولة اللي فشلت بالحرف مش هيغيّر النتيجة.
+		h := filesHash(files)
+		if h == lastFilesHash && lastFailFromGates {
+			why := "نفس الملفات بالحرف زي المحاولة اللي فشلت — غيّر الحل نفسه مش الشكل"
+			feedback = why
+			e.emit(project, "error", role, "", it.Num, why)
+			continue
+		}
+		lastFilesHash = h
+		lastFailFromGates = false
 		var wrote []string
 		var attemptFiles []writtenFile
 		bad := ""
@@ -1395,6 +1425,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		// 178: الفحوصات اللي بتفترض وجود تستات (تشغيل الاختبارات، النسخة النظيفة، التكامل)
 		// مش شغل النقطة، شغلها الفحص النهائي. قبل كده كانت بتفشّل النقطة اللي لسه
 		// هتكتب التستات، وده اللي خلى نقطة main.go تفشل.
+		lastFailGates = rs
 		failed, ftxt := itemFailedGates(rs)
 		passed := PassedIDs(rs)
 		e.emit(project, "gate", "الفحوصات", "", it.Num, fmt.Sprintf("عدّى %d فحص، فشل %d", len(passed), len(failed)))
@@ -1426,6 +1457,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				firstFail = rs
 			}
 			feedback = verr.Error()
+			lastFailFromGates = true
 			e.emit(project, "error", "الفحوصات", "", it.Num, feedback)
 			e.g.fireCheckFail(project, it.Num, feedback)
 			continue
@@ -1435,6 +1467,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				firstFail = rs
 			}
 			feedback = ftxt
+			lastFailFromGates = true
 			e.emit(project, "error", "الفحوصات", "", it.Num, strings.TrimSpace(feedback))
 			e.g.fireCheckFail(project, it.Num, feedback)
 			continue
