@@ -320,6 +320,9 @@ def qss(p):
         background: {p['inputBg']}; border: 1px solid {p['inputBorder']}; border-radius: 10px;
         padding: 9px 12px; font-size: 14px; color: {p['text']};
     }}
+    QPushButton:focus {{ border: 2px solid {p['accent']}; }}
+    QComboBox:focus {{ border: 2px solid {p['accent']}; }}
+    QCheckBox:focus {{ color: {p['accent']}; }}
     QLineEdit:focus {{ border: 1px solid {p['accent']}; }}
     QTextEdit {{
         background: {p['inputBg']}; border: 1px solid {p['inputBorder']}; border-radius: 10px;
@@ -539,8 +542,10 @@ def engine_fail_text(res):
     else:
         # نص النظام الإنجليزي مايوصلش للشاشة: السبب بيتحوّل لجملة عربي واحدة
         why = "المحرك مقدرش يشتغل"
-    return ("المحرك مش شغال. السبب: " + why + ".\nالسجل: " + os.path.abspath(LOGPATH) +
-            "\nبنحاول تاني كل ١٠ ثواني.")
+    # 213: مفيش كلام تقني على الشاشة: جملة واحدة عادية، والسبب الحقيقي
+    # بيفضل في السجل. المحاولة التلقائية شغالة في الخلفية.
+    _ = why
+    return ("البرنامج مش قادر يبدأ دلوقتي. بنحاول تاني لوحدنا كل ١٠ ثواني — مش محتاج تعمل حاجة.\nالسجل: " + os.path.abspath(LOGPATH))
 
 
 def _fit_btn_text(btn, pad=56):
@@ -9711,8 +9716,8 @@ class MainWindow(QMainWindow):
         self.backend_state = "starting"
         self._refresh_busy = False
         self._refresh_done.connect(self._on_refresh_data)
-        self.sidebar.verLbl.setText("زينوكس — بيجهز المحرك…")
-        self.home.render([], False, "", note="بيجهز المحرك…")
+        self.sidebar.verLbl.setText("زينوكس")
+        self.home.render([], False, "", note="بيجهز كل حاجة…")
         self.starter = BackendStarter()
         self.starter.done.connect(self._backend_ready)
 
@@ -9727,7 +9732,7 @@ class MainWindow(QMainWindow):
         if res.get("ok"):
             PORT, BASE = res["port"], "http://127.0.0.1:" + res["port"]
             self.backend_state = "online"
-            note = "متصل بمحرك شغال بالفعل" if res.get("attached") else ""
+            note = ""  # 213: مفيش كلام عن المحرك على الشاشة
             self.home.render([], True, "", note=note)
             logline("backend ready: " + str(res))
             set_boot_phase(False)
@@ -9742,7 +9747,7 @@ class MainWindow(QMainWindow):
                     pass
         else:
             self.backend_state = "offline"
-            self.sidebar.verLbl.setText("زينوكس — المحرك مش شغال")
+            self.sidebar.verLbl.setText("زينوكس")  # 213: مفيش كلام عن المحرك على الشاشة
             # التفاصيل (نص النظام ومسار السجل) في اللوج، والمستخدم بياخد جملة واحدة
             logline("backend failed: " + str(res))
             set_boot_phase(False)
@@ -12262,8 +12267,8 @@ class MainWindow(QMainWindow):
         if version and _inst and str(version) != str(_inst):
             self.sidebar.verLbl.setText("زينوكس — محرك مختلف (" + str(version) + ")")
         else:
-            self.sidebar.verLbl.setText(("زينوكس — المحرك " + str(version)) if version
-                                        else "زينوكس — المحرك مش شغال")
+            # 213: اسم البرنامج ونسخته بس — من غير أي كلمة عن المحرك أو تشغيله
+            self.sidebar.verLbl.setText(("زينوكس " + str(version)) if version else "زينوكس")
         self.home.render(projects, online, version)
         self._projects_cache = projects
         try:
