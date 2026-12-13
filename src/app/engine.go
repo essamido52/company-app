@@ -1492,6 +1492,14 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				e.emit(project, "info", "الفحوصات", "", it.Num, "المشروع في "+filepath.ToSlash(rel)+"، والفحوصات بتشتغل جواه")
 			}
 		}
+		// z237: خطوة صغيرة أول، وفحص رخيص قبل أي أداة. خطأ نحوي واحد كان بياخد
+		// تركيب الأدوات + الفحوصات الكاملة (بناء وتستات) عشان يرجع بنفس الرسالة.
+		if why := quickSyntaxProblem(dir, attemptFiles); why != "" {
+			feedback = why
+			e.emit(project, "error", "الفحوصات", "", it.Num, why)
+			e.g.fireCheckFail(project, it.Num, why)
+			continue
+		}
 		e.ensureTools(project, dir, it.Num) // Go and friends: install what is missing first
 		rs, err := e.Gates(dir)
 		if err != nil {
