@@ -154,7 +154,20 @@ jobs:
           # after z201 they can only time out. They stay in the repo for reference, but the
           # gate no longer runs them: a check that asserts a page the product retired is not
           # a check. browser-arabic.mjs still follows the redirect to /chat and covers the
-          # page that is actually served.
+          # page that is actually served, and browser-chat.mjs below covers the rest of what
+          # they used to check on the served page: the key elements are there and visible,
+          # the empty state explains the page, the composer takes Arabic, a new chat creates
+          # a session, every visible control clicks without throwing, the phone menu opens
+          # the sidebar, and the page leaves no uncaught error.
+          cp src/scripts/browser-chat.mjs "$RUNNER_TEMP/pw/"
+          mkdir -p browser-chat-out
+          PHASE="node browser-chat.mjs (cap 150s)"; echo "phase: $PHASE $(date +%T)"
+          rc2=0
+          (cd "$RUNNER_TEMP/pw" && timeout -k 10 150 node browser-chat.mjs http://127.0.0.1:8898/ "$GITHUB_WORKSPACE/browser-chat-out" "$GITHUB_WORKSPACE/e2e-results.json" > "$RUNNER_TEMP/browser-chat.log" 2>&1 < /dev/null) || rc2=$?
+          [ "$rc2" = "124" ] || [ "$rc2" = "137" ] && echo "FAIL: the chat-page check was killed by the outer cap (see the log below)"
+          cat "$RUNNER_TEMP/browser-chat.log"
+          cp "$RUNNER_TEMP/browser-chat.log" browser-chat-out/run.log 2>/dev/null || true
+          if [ "$rc" = "0" ] && [ "$rc2" != "0" ]; then rc=$rc2; fi
           PHASE="stopping the app"; killtree
           echo "browser step finished, node exit code $rc"
           exit $rc
@@ -191,6 +204,7 @@ jobs:
             browser-arabic-out/
             browser-features-out/
             browser-buttons-out/
+            browser-chat-out/
             browser-app.log
       - name: Fail this OS if tests failed
         shell: bash
