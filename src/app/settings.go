@@ -20,6 +20,7 @@ type appSettings struct {
 	DailyReport  bool   `json:"daily_report"`
 	AutoBackup   bool   `json:"auto_backup"`
 	AutoBuild    bool   `json:"auto_build"`               // 100: build the project by itself when a run finishes
+	FreeOnly     bool   `json:"free_only"`                // 192: مجاني بس، لكل المزودين مش OpenRouter لوحده
 	DiagRepo     string `json:"diag_repo,omitempty"`      // owner/repo للتشخيص (private بس)
 	DiagAutoSend bool   `json:"diag_auto_send,omitempty"` // opt-in بس
 	DiagTokenEnc string `json:"diag_token_enc,omitempty"` // مشفر بمفتاح الجهاز، مش plaintext أبدا
@@ -162,6 +163,9 @@ func (g *Gateway) saveSemCache() {
 	g.semMu.Unlock()
 	_ = writeJSON(g.P.SemCache(), entries)
 }
+
+// freeOnlyOn is the free-only switch the model lists and discovery both read.
+func (g *Gateway) freeOnlyOn() bool { return g.getSettings().FreeOnly }
 
 func (g *Gateway) getSettings() appSettings {
 	g.mu.Lock()

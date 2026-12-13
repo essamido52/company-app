@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -15,7 +16,7 @@ var (
 	skipRe   = regexp.MustCompile(`(?i)(t\.Skip\w*\(|\.skip\(|\bit\.skip\b|\btest\.skip\b|@unittest\.skip|pytest\.mark\.skip|@pytest\.mark\.skip)`)
 	assertRe = regexp.MustCompile(`(?i)(t\.(Fatal|Error|Fatalf|Errorf)\b|assert|expect\(|require\.|\bassertEqual|\bassertTrue|\bshould\b)`)
 	failRe   = regexp.MustCompile(`(?m)^\s*--- FAIL: (\S+)|(?m)^(\S+\.(?:go|js|ts|py|rs|java|cs)):(\d+):(\d+)?:?\s*(.+)$|(?m)^panic: (.+)$`)
-	serverRe = regexp.MustCompile(`(?i)(ListenAndServe|http\.HandleFunc|http\.Handle\(|app\.listen|app\.get\(|app\.post\(|@app\.route|flask\.Flask|FastAPI\(|createServer\()|:\d{2,5}\b`)
+	serverRe = regexp.MustCompile(`(?i)(ListenAndServe|http\.HandleFunc|http\.Handle\(|httptest\.|app\.listen|app\.get\(|app\.post\(|@app\.route|flask\.Flask|FastAPI\(|createServer\()|:\d{2,5}\b`)
 )
 
 // trivialTestIssues flags test files whose tests prove nothing: skipped forever, or no
@@ -46,16 +47,16 @@ func gateTrivial(files []srcFile) GateResult {
 	return GateResult{ID: id, Name: name, Applicable: len(files) > 0, Passed: len(f) == 0, Findings: f}
 }
 
-// itemWantsServer says whether the item itself is about an HTTP surface.
+// itemWantsServer says whether the item asks for an HTTP surface on purpose. 194:
+// bare "http" matched a package name like health-http-service and demanded a handler
+// inside package.json. Only an explicit server/port/endpoint request counts.
 func itemWantsServer(text string) bool {
-	l := strings.ToLower(text)
-	for _, k := range []string{"سيرفر", "server", "endpoint", "http", "منفذ", "port", "/health", "api", "route", "handler"} {
-		if strings.Contains(l, k) {
-			return true
-		}
-	}
-	return false
+	// 194: كلمة لازم تبقى كلمة لوحدها. "src/server.js" مسار ملف، مش طلب سيرفر.
+	return serverWordRe.MatchString(text) || endpointRe.MatchString(text)
 }
+
+// serverWordRe: طلب صريح لسيرفر/منفذ/endpoint، بكلمة مستقلة مش جوه مسار.
+var serverWordRe = regexp.MustCompile(`(?i)(^|[^\p{L}/_\-])(سيرفر|خادم|server|endpoint|منفذ|port|listen|يستمع|route|handler|http service|خدمة http)([^\p{L}/_\-]|$)`)
 
 // itemScopeViolation refuses a reply that does the item's job plus work the item never
 // asked for: a server and a port when the item is not about one.
@@ -74,8 +75,43 @@ func itemScopeViolation(itemText string, files []fileOut) string {
 	return ""
 }
 
-// itemWantsEndpoint pulls the endpoint the item names, if any (e.g. /health).
-var endpointRe = regexp.MustCompile(`/[a-z][a-z0-9_-]{1,30}`)
+// endpointRe finds an endpoint the item really names (e.g. "/health"): it must stand
+// on its own, so a file path like src/server.js is never read as the path "/server".
+var endpointRe = regexp.MustCompile(`(?:^|[\s"'«(])/[a-z][a-z0-9_\-]{1,30}(?:/[a-z0-9_\-]+)*`)
+
+// hasNonConfigCode reports whether the reply contains real code (not only config/docs).
+func hasNonConfigCode(files []fileOut) bool {
+	for _, f := range files {
+		if isCodeFile(f.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// itemIsConfigOrTest says whether this item is about config files or tests, which have
+// their own checks and must never be asked for an HTTP handler.
+func itemIsConfigOrTest(itemText string, files []fileOut) bool {
+	l := strings.ToLower(itemText)
+	for _, k := range []string{"package.json", "go.mod", "go.sum", "pyproject.toml", "setup.py", "requirements.txt", "cargo.toml", "composer.json", "gemfile", "makefile", "tsconfig.json", ".csproj", "readme", "docs", "مستند", "ملف إعداد", "ملف تست", "test file", "_test.", ".test.", "spec."} {
+		if strings.Contains(l, k) {
+			return true
+		}
+	}
+	// ولا رد كله إعدادات/تست: مفيش كود يتطلب handler
+	code := false
+	for _, f := range files {
+		if !isCodeFile(f.Path) {
+			continue
+		}
+		base := strings.ToLower(filepath.Base(f.Path))
+		if strings.Contains(base, "_test.") || strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") {
+			continue
+		}
+		code = true
+	}
+	return !code
+}
 
 // helloWorldViolation refuses a reply that does nothing when the item asked for a
 // real surface: no handler, no route, no HTTP at all.
@@ -83,9 +119,14 @@ func helloWorldViolation(itemText string, files []fileOut) string {
 	if !itemWantsServer(itemText) {
 		return ""
 	}
+	// 194: نقطة هدفها ملف إعدادات أو ملف تست مش مطالبة بـhandler. الرد الصح في نقطة
+	// تست ممكن يكون httptest.NewRecorder من غير أي ListenAndServe.
+	if !hasNonConfigCode(files) || itemIsConfigOrTest(itemText, files) {
+		return ""
+	}
 	named := ""
 	if m := endpointRe.FindString(strings.ToLower(itemText)); m != "" {
-		named = m
+		named = strings.TrimLeft(m, " \t\"'«(") // الفاصل اللي قبل المسار مش جزء منه
 	}
 	anyServer := false
 	for _, f := range files {

@@ -3594,6 +3594,9 @@ class PlanPage(QWidget):
 
 
 class ModelsPage(QWidget):
+    # 193: نتيجة الاكتشاف بترجع من خيط تاني، فبترجع بإشارة (Qt بيسلّمها لخيط الواجهة)
+    discDone = Signal(str)
+
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
@@ -3611,6 +3614,25 @@ class ModelsPage(QWidget):
         hl.setSpacing(4)
         hl.addWidget(t)
         hl.addWidget(s)
+        # 193: البحث عن مزودين وموديلات مجانية جديدة — في نفس الشاشة، بنفس الستايل.
+        # الزر والنتيجة في الهيدر اللي بيتبني مرة واحدة، فإعادة الرسم ماتمسحهمش.
+        # 194: صف للزر لوحده، والنتيجة سطر كامل تحته — الزر كان بيتزاحم مع النص
+        # في نفس السطر ويطلع في نص الصفحة.
+        dRow = QHBoxLayout()
+        dRow.setSpacing(10)
+        self.discBtn = QPushButton("ابحث عن مزودين وموديلات مجانية")
+        self.discBtn.setObjectName("ghostBtn")
+        self.discBtn.setToolTip("بيقرا كتالوج عام، ويجرب كل موديل مجاني عند المزودين اللي عندك مفاتيحهم، ومابيضيفش غير اللي بيرد")
+        self.discBtn.clicked.connect(self._discover_free)
+        dRow.addWidget(self.discBtn)
+        dRow.addStretch(1)
+        hl.addLayout(dRow)
+        self.discLbl = QLabel("لسه مفيش بحث. الزر بيدور على موديلات مجانية جديدة عند المزودين اللي عندك.")
+        self.discLbl.setObjectName("projMeta")
+        self.discLbl.setWordWrap(True)
+        self.discLbl.setMinimumWidth(1)
+        self.discLbl.setVisible(False)   # مابيظهرش غير لما يبقى فيه نتيجة
+        hl.addWidget(self.discLbl)
         lay.addWidget(head)
 
         self.scroll = QScrollArea()
@@ -4052,6 +4074,50 @@ class ModelsPage(QWidget):
             lay = self.bodyLay
         lay.addWidget(w)
         return w
+
+    def _discover_free(self):
+        """193: بيشغّل الاكتشاف ويعرض النتيجة بشكل مفهوم. النداء على خيط تاني عشان
+        الشاشة ماتتجمّدش، والكتابة في اللابل بترجع على خيط الواجهة."""
+        self.discBtn.setEnabled(False)
+        self.discLbl.setText("بيدور على موديلات مجانية جديدة ويجرب كل واحد…")
+
+        def work():
+            res = api("/api/models/discover-free", payload={}, timeout=180) or {}
+            if res.get("error") or res.get("note"):
+                txt = "الاكتشاف مكملش: " + str(res.get("error") or res.get("note"))
+            else:
+                lines = ["اتطابق %d مزود من %d في الكتالوج" % (int(res.get("matched") or 0), int(res.get("catalog_providers") or 0)),
+                         "موديلات جديدة اتجربت: %d" % int(res.get("candidates") or 0),
+                         "اتضاف وشغال: %d" % len(res.get("working") or []),
+                         "اتقفل: %d" % len(res.get("failed") or [])]
+                for w in (res.get("working") or [])[:6]:
+                    lines.append("+ " + str(w))
+                for f in (res.get("failed") or [])[:6]:
+                    lines.append("- " + str(f))
+                txt = "\n".join(lines)
+            try:
+                self.discDone.emit(txt)
+            except Exception:
+                pass
+
+        self.discDone.connect(self._on_disc_done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_disc_done(self, txt):
+        # 194: النص كان بيرسم فوق قسم المزودين لأن ارتفاع الهيدر مابيتحسبش تاني بعد
+        # ما اللابل بيكبر. بنعيد حساب الارتفاع وبنطلب من الصفحة تعيد ضبط أقسامها.
+        self.discLbl.setText(txt)
+        self.discLbl.setVisible(True)
+        self.discBtn.setEnabled(True)
+        self.discLbl.updateGeometry()
+        self.discLbl.adjustSize()
+        if self.layout() is not None:
+            self.layout().activate()
+        self.updateGeometry()
+        try:
+            _fit_sections(self.window())
+        except Exception:
+            pass
 
     def _toggle_add(self):
         self._add_touched = True
@@ -6841,6 +6907,11 @@ class SettingsPage(QWidget):
         self.piiChk = QCheckBox()
         split_check(self.piiChk, "حجب البيانات الشخصية قبل الإرسال للمزود",
                     "(إيميلات، كروت، تليفونات، عناوين IP)", l5)
+        # 193: مفتاح «مجاني بس» لكل المزودين، مش OpenRouter لوحده
+        self.freeChk = QCheckBox()
+        split_check(self.freeChk, "مجاني بس",
+                    "بيستبعد أي موديل مدفوع من كل المزودين، مش OpenRouter لوحده. الموديل اللي مالوش سعر بيتحكم عليه من اسمه.",
+                    l5)
         self.cacheChk = QCheckBox()
         split_check(self.cacheChk, "الكاش الدلالي (اختياري)",
                     "ردود الأسئلة المتكررة بتتجاوب محلي من غير استهلاك حد المزود.", l5)
@@ -6899,6 +6970,15 @@ class SettingsPage(QWidget):
     def _access_path(self, action):
         if self.onAccessPath:
             self.onAccessPath(action, self.accPathIn.text().strip())
+
+    def render_free_only(self, on):
+        """193: القيمة من السيرفر، مش من الشاشة."""
+        chk = getattr(self, "freeChk", None)
+        if chk is None:
+            return
+        chk.blockSignals(True)
+        chk.setChecked(bool(on))
+        chk.blockSignals(False)
 
     def render_idle_switch(self, on):
         """149: حالة المفتاح من السيرفر، من غير ما نبعث حدث تغيير.
@@ -6965,6 +7045,10 @@ class SettingsPage(QWidget):
             self.cacheChk.blockSignals(True)
             self.cacheChk.setChecked(bool(settings.get("semantic_cache", False)))
             self.cacheChk.blockSignals(False)
+            # 193: مفتاح «مجاني بس» من السيرفر
+            self.freeChk.blockSignals(True)
+            self.freeChk.setChecked(bool(settings.get("free_only", False)))
+            self.freeChk.blockSignals(False)
         info = (upd or {}).get("info") or {}
         if not self.repoIn.hasFocus() and not self.repoIn.text():
             self.repoIn.setText(str(info.get("repo") or DEFAULT_REPO))
@@ -10792,6 +10876,7 @@ class MainWindow(QMainWindow):
         cur = api("/api/settings") or {}
         cur["redact_pii"] = self.sett.piiChk.isChecked()
         cur["semantic_cache"] = self.sett.cacheChk.isChecked()
+        cur["free_only"] = self.sett.freeChk.isChecked()
         r = api("/api/settings", cur, timeout=10)
         if r is None or r.get("error"):
             self.sett.settMsg.setText("خطأ في الحفظ: " + str((r or {}).get("error", "مفيش رد")))

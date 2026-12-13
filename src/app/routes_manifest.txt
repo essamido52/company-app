@@ -192,6 +192,7 @@
 /api/mkt/youtube
 /api/modelhealth
 /api/modelhealth/refresh
+/api/models/discover-free
 /api/models/probe
 /api/models/refresh
 /api/newfree

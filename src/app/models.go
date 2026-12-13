@@ -247,7 +247,7 @@ func (g *Gateway) fetchModels(p Provider, a Account) ([]string, error) {
 	var ids []string
 	for _, m := range mr.Data {
 		id := strings.TrimPrefix(m.ID, "models/") // Google prefixes ids with models/
-		if keepModel(p, id, m.Pricing) {
+		if keepFreeModel(p, g.freeOnlyOn(), id, m.Pricing) {
 			ids = append(ids, id)
 		}
 	}

@@ -206,6 +206,15 @@ func (g *Gateway) ProbeAll(ps *probeState) {
 
 func (g *Gateway) registerProbe(mux *http.ServeMux) {
 	ps := g.probe
+	// 192: البحث عن مزودين وموديلات مجانية جديدة. بيرجع العدد والنتيجة، ومش بيضيف
+	// أي موديل قبل ما يرد على نداء حقيقي.
+	mux.HandleFunc("/api/models/discover-free", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), discoveryTimeout)
+		defer cancel()
+		res := g.discoverFreeModels(ctx, "")
+		g.async(g.saveState)
+		jsonOut(w, res)
+	})
 	mux.HandleFunc("/api/models/probe", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" {
 			ps.mu.Lock()
