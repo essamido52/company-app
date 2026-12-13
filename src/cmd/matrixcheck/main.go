@@ -196,6 +196,13 @@ func main() {
 			r.Status = "UNCLEAR"
 			continue
 		}
+		// principle: a standing rule the user stated that is not one behaviour a test can
+		// assert (e.g. "nothing needs several manual steps"). Excluded by name, never
+		// counted as uncovered and never silently dropped.
+		if r.Kind == "principle" {
+			r.Status = "PRINCIPLE (excluded by name)"
+			continue
+		}
 		counted++
 		// deferred: approved by the user for a later phase, not built. Not uncovered, never
 		// hidden: it is counted apart and printed with its reason.
@@ -304,10 +311,10 @@ func main() {
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Requirement to test matrix\n\n")
-	fmt.Fprintf(&sb, "**Summary: %d requirements, %d covered, %d not built (deferred %d, declined %d), %d uncovered, %.1f%% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): %d.\n\n", counted, covered, notBuilt, deferred, declined, counted-notBuilt-covered, pct, countKind(reqs, "unclear"))
+	fmt.Fprintf(&sb, "**Summary: %d requirements, %d covered, %d not built (deferred %d, declined %d), %d uncovered, %.1f%% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): %d.  Principle (excluded by name): %d.\n\n", counted, covered, notBuilt, deferred, declined, counted-notBuilt-covered, pct, countKind(reqs, "unclear"), countKind(reqs, "principle"))
 	fmt.Fprintf(&sb, "Whole go test run: %d tests with a result, %d failed, %d unexpected skips. e2e OS runs: %s.\n\n", len(goRes), failedTests, len(unexpectedSkips), strings.Join(e2eOS, ", "))
 	fmt.Fprintf(&sb, "Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).\n\n")
-	for _, k := range []string{"agreed", "scope", "redteam", "unclear"} {
+	for _, k := range []string{"agreed", "scope", "redteam", "principle", "unclear"} {
 		fmt.Fprintf(&sb, "## %s\n\n| id | area | requirement | status | tests | note |\n|---|---|---|---|---|---|\n", k)
 		for _, r := range reqs {
 			if r.Kind != k {
@@ -325,7 +332,7 @@ func main() {
 	if deferred > 0 {
 		fmt.Fprintf(&sb, "## Deferred (approved, not built, not covered)\n\nThese rows are not counted as uncovered, and none of them is covered either. Each stays here with its reason.\n\n| id | requirement | status | reason |\n|---|---|---|---|\n")
 		for _, r := range reqs {
-			if _, ok := deferredLabels[r.Strength]; ok && r.Kind != "unclear" {
+			if _, ok := deferredLabels[r.Strength]; ok && r.Kind != "unclear" && r.Kind != "principle" {
 				fmt.Fprintf(&sb, "| %s | %s | %s | %s |\n", r.ID, r.Text, r.Status, strings.ReplaceAll(r.Note, "|", "/"))
 			}
 		}
@@ -334,7 +341,7 @@ func main() {
 	if declined > 0 {
 		fmt.Fprintf(&sb, "## Declined (the user's decision, not built, not missing)\n\nThe user cancelled these. They are not deferred, not covered and not uncovered: nothing here is missing, and nothing is proposed again.\n\n| id | requirement | status | reason |\n|---|---|---|---|\n")
 		for _, r := range reqs {
-			if _, ok := declinedLabels[r.Strength]; ok && r.Kind != "unclear" {
+			if _, ok := declinedLabels[r.Strength]; ok && r.Kind != "unclear" && r.Kind != "principle" {
 				fmt.Fprintf(&sb, "| %s | %s | %s | %s |\n", r.ID, r.Text, r.Status, strings.ReplaceAll(r.Note, "|", "/"))
 			}
 		}
@@ -348,22 +355,22 @@ func main() {
 	os.MkdirAll(filepath.Dir(*out), 0o755)
 	os.WriteFile(*out, []byte(sb.String()), 0o644)
 
-	fmt.Printf("MATRIX: %d requirements, %d covered, %d not built (deferred %d, declined %d), %d uncovered, %.1f%% of non-deferred-and-non-declined (unclear %d, go tests failed %d, unexpected skips %d)\n", counted, covered, notBuilt, deferred, declined, counted-notBuilt-covered, pct, countKind(reqs, "unclear"), failedTests, len(unexpectedSkips))
+	fmt.Printf("MATRIX: %d requirements, %d covered, %d not built (deferred %d, declined %d), %d uncovered, %.1f%% of non-deferred-and-non-declined (unclear %d, principle %d, go tests failed %d, unexpected skips %d)\n", counted, covered, notBuilt, deferred, declined, counted-notBuilt-covered, pct, countKind(reqs, "unclear"), countKind(reqs, "principle"), failedTests, len(unexpectedSkips))
 	bad := false
 	for _, r := range reqs {
-		if _, ok := deferredLabels[r.Strength]; ok && r.Kind != "unclear" {
+		if _, ok := deferredLabels[r.Strength]; ok && r.Kind != "unclear" && r.Kind != "principle" {
 			fmt.Printf("  DEFERRED %s %s | %s\n", r.ID, r.Status, r.Note)
 		}
 	}
 	for _, r := range reqs {
-		if _, ok := declinedLabels[r.Strength]; ok && r.Kind != "unclear" {
+		if _, ok := declinedLabels[r.Strength]; ok && r.Kind != "unclear" && r.Kind != "principle" {
 			fmt.Printf("  DECLINED %s %s | %s\n", r.ID, r.Status, r.Note)
 		}
 	}
 	for _, r := range reqs {
 		_, def := deferredLabels[r.Strength]
 		_, dec := declinedLabels[r.Strength]
-		if r.Kind != "unclear" && !def && !dec && !strings.HasPrefix(r.Status, "COVERED") {
+		if r.Kind != "unclear" && r.Kind != "principle" && !def && !dec && !strings.HasPrefix(r.Status, "COVERED") {
 			fmt.Printf("  UNCOVERED %s %s %s\n", r.ID, r.Status, strings.Join(r.Why, "; "))
 			bad = true
 		}
