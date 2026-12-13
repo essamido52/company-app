@@ -425,6 +425,25 @@ jobs:
           path: ${{ runner.temp }}/shots/*
           if-no-files-found: warn
 
+  restart-settings:
+    # الحفظ الحقيقي على القرص: بيبني المحرك، بيشغّله على مجلد مؤقت وبورت حر، بيقتله،
+    # بيشغّله تاني، وبيتحقق إن الإعدادات رجعت من القرص. جوب لوحده عشان السويت السريع
+    # يفضل سريع، ومفيش continue-on-error ولا || true: لو السكربت فشل الجوب يبقى أحمر.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Real restart - settings survive a killed process and are read back from disk
+        shell: pwsh
+        run: |
+          py -3 native/tests/slow/test_restart_settings.py
+
   native-transition:
     # Proves the update path the owner actually uses, on a real Windows machine:
     # install the published native-win-20 bundle (the one he runs), start it, let it find

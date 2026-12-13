@@ -2104,8 +2104,12 @@ class SectionPage(QWidget):
         body.setLayoutDirection(Qt.RightToLeft)
         self.bodyLay = QVBoxLayout(body)
         self.bodyLay.setContentsMargins(30, 8, 30, 24)
-        self.bodyLay.setSpacing(14)
+        self.bodyLay.setSpacing(16)
         self.scroll.setWidget(body)
+        # 213: السكرول مش محطة تركيز — كان بياخد وقفة من غير أي إشارة بصرية،
+        # فالمستخدم يضغط Tab ومفيش حاجة بتتغير على الشاشة. التمرير بالعجلة ومسطرة
+        # السكرول شغالين زي ما هما.
+        self.scroll.setFocusPolicy(Qt.NoFocus)
         outer.addWidget(self.scroll, 1)
         self.body = body
         self.sections = {}
@@ -2114,7 +2118,7 @@ class SectionPage(QWidget):
         head = QWidget()
         head.setStyleSheet("background: transparent;")
         hl = QVBoxLayout(head)
-        hl.setContentsMargins(0, 10, 0, 2)
+        hl.setContentsMargins(0, 8, 0, 0)
         hl.setSpacing(2)
         t = QLabel(title)
         t.setObjectName("section")
@@ -2314,7 +2318,7 @@ class HomePage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(14)
 
         t = QLabel("أهلاً بيك")
@@ -2334,7 +2338,7 @@ class HomePage(QWidget):
             chip.setObjectName("chip")
             cl = QVBoxLayout(chip)
             cl.setContentsMargins(16, 12, 16, 12)
-            cl.setSpacing(6)
+            cl.setSpacing(8)
             v = QLabel("—")
             v.setObjectName("chipVal")
             l = QLabel(lbl)
@@ -2386,15 +2390,15 @@ class HomePage(QWidget):
         self.sugCard.setObjectName("flatBlock")
         self.sugCard.setStyleSheet("QFrame#flatBlock{background: transparent; border: none;}")
         self.sugLay = QVBoxLayout(self.sugCard)
-        self.sugLay.setContentsMargins(18, 14, 18, 14)
-        self.sugLay.setSpacing(6)
+        self.sugLay.setContentsMargins(16, 16, 16, 16)
+        self.sugLay.setSpacing(8)
         self.sugTitle = QLabel("ناقصك إيه")
         self.sugTitle.setObjectName("cardTitle")
         self.sugLay.addWidget(self.sugTitle)
         self.sugRows = QWidget()
         self.sugRowsLay = QVBoxLayout(self.sugRows)
         self.sugRowsLay.setContentsMargins(0, 0, 0, 0)
-        self.sugRowsLay.setSpacing(6)
+        self.sugRowsLay.setSpacing(8)
         self.sugLay.addWidget(self.sugRows)
         self.sugGo = QPushButton("افتح صفحة الموديلات")
         self.sugGo.setObjectName("ghostBtn")
@@ -2421,7 +2425,7 @@ class HomePage(QWidget):
         self.costCard = QFrame()
         self.costCard.setObjectName("card")
         _cl = QVBoxLayout(self.costCard)
-        _cl.setContentsMargins(18, 14, 18, 14)
+        _cl.setContentsMargins(16, 16, 16, 16)
         _cl.setSpacing(4)
         _ct = QLabel("قيمة الشغل بالفلوس")
         _ct.setObjectName("cardTitle")
@@ -2440,8 +2444,8 @@ class HomePage(QWidget):
         self.prodCard = QFrame()
         self.prodCard.setObjectName("card")
         _pl = QVBoxLayout(self.prodCard)
-        _pl.setContentsMargins(18, 14, 18, 14)
-        _pl.setSpacing(6)
+        _pl.setContentsMargins(16, 16, 16, 16)
+        _pl.setSpacing(8)
         _pt = QLabel("إنتاجيتك عبر الزمن")
         _pt.setObjectName("cardTitle")
         _pl.addWidget(_pt)
@@ -2615,7 +2619,7 @@ class HomePage(QWidget):
             card = QFrame()
             card.setObjectName("card")
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(18, 14, 18, 14)
+            cl.setContentsMargins(16, 16, 16, 16)
             cl.setSpacing(8)
             top = QHBoxLayout()
             name = QLabel(p.get("name", ""))
@@ -2762,7 +2766,7 @@ class ChatPage(QWidget):
         mainCol = QWidget()
         outer.addWidget(mainCol, 1)
         lay = QVBoxLayout(mainCol)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -2818,7 +2822,7 @@ class ChatPage(QWidget):
         cvl.setContentsMargins(8, 8, 8, 8)
         cvl.setSpacing(4)
         rateRow = QHBoxLayout()
-        rateRow.setSpacing(6)
+        rateRow.setSpacing(8)
         rlbl = QLabel("قيّم آخر رد:")
         rlbl.setObjectName("projMeta")
         self.rateLbl = rlbl
@@ -2842,7 +2846,7 @@ class ChatPage(QWidget):
         cvl.addLayout(rateRow)
         # 202 (بند 47 و122): فحص الرد اللي قدامك من جوه الشات، مش أداة مدفونة في العدّة
         checkRow = QHBoxLayout()
-        checkRow.setSpacing(6)
+        checkRow.setSpacing(8)
         self.srcBtn = QPushButton("افحص المصادر واللينكات")
         self.srcBtn.setObjectName("ghostBtn")
         self.srcBtn.setToolTip("بيقرا اللينكات اللي في آخر رد وبيقول كل واحد بيفتح ولا لأ، وكل جملة مصدرها إيه")
@@ -2946,7 +2950,7 @@ class ChatPage(QWidget):
         t.setObjectName("cardTitle")
         v.addWidget(t)
         self.ctxRows = QVBoxLayout()
-        self.ctxRows.setSpacing(6)
+        self.ctxRows.setSpacing(8)
         v.addLayout(self.ctxRows)
         ft = QLabel("ملفات المشروع")
         ft.setObjectName("cardTitle")
@@ -3502,7 +3506,7 @@ class ChatPage(QWidget):
             wrap.addLayout(row2)
             # 144 + 141: على كل رد «اسمع»، وعلى كل رسالة «فرّع»
             acts = QHBoxLayout()
-            acts.setSpacing(6)
+            acts.setSpacing(8)
             if not user:
                 sp = QPushButton("اسمع")
                 sp.setObjectName("ghostBtn")
@@ -3527,7 +3531,7 @@ class SpecsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -3551,8 +3555,8 @@ class SpecsPage(QWidget):
         fcard = QFrame()
         fcard.setObjectName("card")
         fl = QVBoxLayout(fcard)
-        fl.setContentsMargins(18, 14, 18, 14)
-        fl.setSpacing(6)
+        fl.setContentsMargins(16, 16, 16, 16)
+        fl.setSpacing(8)
         ftitle = QLabel("اللي ممكن يكون منسي")
         ftitle.setObjectName("cardTitle")
         fl.addWidget(ftitle)
@@ -3726,7 +3730,7 @@ class PlanPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -3857,7 +3861,7 @@ class PlanPage(QWidget):
             box.setObjectName("card")
             bl = QVBoxLayout(box)
             bl.setContentsMargins(12, 10, 12, 10)
-            bl.setSpacing(6)
+            bl.setSpacing(8)
             mine = [p for p in items if (p.get("status") or "pending") in states]
             th = QHBoxLayout()
             tl = QLabel(title)
@@ -4008,7 +4012,7 @@ class ModelsPage(QWidget):
         body.setObjectName("specInner")
         self.bodyLay = QVBoxLayout(body)
         self.bodyLay.setContentsMargins(30, 0, 30, 0)
-        self.bodyLay.setSpacing(14)
+        self.bodyLay.setSpacing(16)
         self._discTxt = ""
         self._discBusy = False
         self.bodyLay.addWidget(self._make_disc_card())
@@ -4031,7 +4035,7 @@ class ModelsPage(QWidget):
         addCard = QFrame()
         addCard.setObjectName("card")
         al = QVBoxLayout(addCard)
-        al.setContentsMargins(18, 14, 18, 14)
+        al.setContentsMargins(16, 16, 16, 16)
         al.setSpacing(8)
         at = QLabel("ضيف حساب جديد")
         at.setObjectName("section")
@@ -4240,7 +4244,7 @@ class ModelsPage(QWidget):
             # الزرار بره الشاشة. ترتيب ثابت ما بيتغيّرش مهما كانت الخطوط.
             _barlay = QVBoxLayout(bar)
             _barlay.setContentsMargins(0, 6, 0, 0)
-            _barlay.setSpacing(6)
+            _barlay.setSpacing(8)
             _head = self._sec_head("المزودين", "الحالة والحسابات والموديلات لكل مزود")
             for _lb in _head.findChildren(QLabel):
                 _lb.setWordWrap(True)
@@ -4452,7 +4456,7 @@ class ModelsPage(QWidget):
         card = QFrame()
         card.setObjectName("card")
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setContentsMargins(16, 16, 16, 16)
         cl.setSpacing(8)
         t = QLabel("اكتشاف المجاني")
         t.setObjectName("section")
@@ -4677,8 +4681,8 @@ class ModelsPage(QWidget):
             invite = QFrame()
             invite.setObjectName("card")
             il = QVBoxLayout(invite)
-            il.setContentsMargins(18, 14, 18, 14)
-            il.setSpacing(6)
+            il.setContentsMargins(16, 16, 16, 16)
+            il.setSpacing(8)
             it1 = QLabel("مفيش حسابات لسه")
             it1.setObjectName("emptyTitle")
             it2 = QLabel("اضغط «افتح» في خانة «ضيف حساب جديد» تحت، وحط مفتاح أول مزود. البرنامج هيفحص الموديلات لوحده بعد كده.")
@@ -4741,6 +4745,8 @@ class ModelsPage(QWidget):
         self._chkBtn = chk
         self._add_block(strip, "overview")
 
+        # 213: كارت الاكتشاف كان بلوك overview فبيتأجل لآخر الصفحة، فيبقى بعيد عن
+        # خانة البحث بفراغ كبير. مكانه الطبيعي فوق خانة البحث على طول.
         # 185: بحث في قايمة المزودين — بيفلتر بالاسم أو الـid
         srow = QHBoxLayout()
         srow.setSpacing(8)
@@ -4755,6 +4761,9 @@ class ModelsPage(QWidget):
         self._searchCount.setObjectName("projMeta")
         srow.addWidget(self._searchCount)
         _sroww = QWidget()
+        # 213: الهوامش الافتراضية للّاي أوت (9 من كل ناحية) كانت بتضيف ~18 بكسل فوق
+        # الـ16 بتاعة الأقسام، فالفراغ بين كارت الاكتشاف وخانة البحث يبان كبير.
+        srow.setContentsMargins(0, 0, 0, 0)
         _sroww.setLayout(srow)
         self._add_block(_sroww, "providers")
 
@@ -4891,7 +4900,11 @@ class ModelsPage(QWidget):
             rl.addWidget(act)
             tl.addWidget(row)
         if getattr(self, "_searchCount", None) is not None:
-            self._searchCount.setText(("%d من %d مزود" % (_shown, len(provs))) if _q else "")
+            _txt = ("%d من %d مزود" % (_shown, len(provs))) if _q else ""
+            self._searchCount.setText(_txt)
+            # 213: عمود فاضي بياخد مساحة من خانة البحث فيبقى عرضها أقل من الكروت.
+            # بيظهر بس لما يكون فيه نص.
+            self._searchCount.setVisible(bool(_txt))
         self._add_block(table, "providers")
 
         sec2 = QLabel("الحسابات")
@@ -4907,7 +4920,7 @@ class ModelsPage(QWidget):
             # بيلف لوحده تحت العنوان.
             bbl = QVBoxLayout(bb)
             bbl.setContentsMargins(18, 10, 18, 10)
-            bbl.setSpacing(6)
+            bbl.setSpacing(8)
             _brow = QHBoxLayout()
             _brow.setSpacing(8)
             bt = QLabel("تشغيل أو تعطيل مجموعة")
@@ -4939,7 +4952,7 @@ class ModelsPage(QWidget):
             # افصل تعريف الحساب، حقول الملاحظات، والأزرار عشان الكارت يضيق من غير قص.
             cl = QVBoxLayout(card)
             cl.setContentsMargins(18, 12, 18, 12)
-            cl.setSpacing(6)
+            cl.setSpacing(8)
             top = QHBoxLayout()
             top.setSpacing(8)
             col = QVBoxLayout()
@@ -4990,7 +5003,7 @@ class ModelsPage(QWidget):
             _meta = ((data.get("_meta") or {}).get(aid) or {})
             _colors = data.get("_meta_colors") or {}
             mrow = QHBoxLayout()
-            mrow.setSpacing(6)
+            mrow.setSpacing(8)
             cbox = QComboBox()
             cbox.setMinimumWidth(120)
             cbox.addItem("بدون لون", "")
@@ -5036,7 +5049,7 @@ class ModelsPage(QWidget):
         pcard = QFrame()
         pcard.setObjectName("card")
         pl = QVBoxLayout(pcard)
-        pl.setContentsMargins(18, 14, 18, 14)
+        pl.setContentsMargins(16, 16, 16, 16)
         pl.setSpacing(8)
         probe = probe or {}
         working = probe.get("working") or []
@@ -5089,7 +5102,7 @@ class ModelsPage(QWidget):
             ucard = QFrame()
             ucard.setObjectName("card")
             ul = QVBoxLayout(ucard)
-            ul.setContentsMargins(18, 14, 18, 14)
+            ul.setContentsMargins(16, 16, 16, 16)
             ul.setSpacing(4)
             utitle = QLabel("طلبات النهارده: " + str(ut.get("total", 0)))
             utitle.setObjectName("section")
@@ -5106,8 +5119,8 @@ class ModelsPage(QWidget):
         hcard = QFrame()
         hcard.setObjectName("card")
         hl = QVBoxLayout(hcard)
-        hl.setContentsMargins(18, 14, 18, 14)
-        hl.setSpacing(6)
+        hl.setContentsMargins(16, 16, 16, 16)
+        hl.setSpacing(8)
         hh = QLabel("سجل الاستخدام")
         hh.setObjectName("cardTitle")
         hl.addWidget(hh)
@@ -5167,7 +5180,7 @@ class ModelsPage(QWidget):
             ccard = QFrame()
             ccard.setObjectName("card")
             cl2 = QVBoxLayout(ccard)
-            cl2.setContentsMargins(18, 14, 18, 14)
+            cl2.setContentsMargins(16, 16, 16, 16)
             cl2.setSpacing(4)
             ct = QLabel("موديلات موقوفة مؤقتا")
             ct.setObjectName("section")
@@ -5200,7 +5213,7 @@ class ModelsPage(QWidget):
             dcard2 = QFrame()
             dcard2.setObjectName("card")
             dv = QVBoxLayout(dcard2)
-            dv.setContentsMargins(18, 14, 18, 14)
+            dv.setContentsMargins(16, 16, 16, 16)
             dv.setSpacing(4)
             if not self._discover:
                 dt2 = QLabel("مفيش موديلات مجانية معلنة دلوقتي")
@@ -5219,7 +5232,7 @@ class ModelsPage(QWidget):
         dcard = QFrame()
         dcard.setObjectName("card")
         dl = QVBoxLayout(dcard)
-        dl.setContentsMargins(18, 14, 18, 14)
+        dl.setContentsMargins(16, 16, 16, 16)
         dl.setSpacing(8)
         dt = QLabel("الفحص الذاتي الشامل")
         dt.setObjectName("section")
@@ -5277,7 +5290,7 @@ class ModelsPage(QWidget):
             ucard = QFrame()
             ucard.setObjectName("card")
             ul = QVBoxLayout(ucard)
-            ul.setContentsMargins(18, 14, 18, 14)
+            ul.setContentsMargins(16, 16, 16, 16)
             ul.setSpacing(4)
             for k in sorted(usage, key=lambda x: -usage[x]):
                 if usage[k] <= 0:
@@ -5305,8 +5318,8 @@ class ModelsPage(QWidget):
             scard = QFrame()
             scard.setObjectName("card")
             sl = QVBoxLayout(scard)
-            sl.setContentsMargins(18, 14, 18, 14)
-            sl.setSpacing(6)
+            sl.setContentsMargins(16, 16, 16, 16)
+            sl.setSpacing(8)
             for it in sug:
                 row = QHBoxLayout()
                 col = QVBoxLayout()
@@ -5429,7 +5442,7 @@ class GatesPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -5452,7 +5465,7 @@ class GatesPage(QWidget):
         card = QFrame()
         card.setObjectName("card")
         cl = QHBoxLayout(card)
-        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setContentsMargins(16, 16, 16, 16)
         cl.setSpacing(12)
         self.runBtn = QPushButton("شغّل الفحوصات")
         self.runBtn.setObjectName("primaryBtn")
@@ -5462,6 +5475,13 @@ class GatesPage(QWidget):
         note.setWordWrap(True)
         cl.addWidget(note, 1)
         lay.addWidget(card)
+
+        # z225: ملخص واحد يقول عدّى كام وفشل كام، والمتخطى بيتحسب فشل مش نجاح.
+        self.sumLbl = QLabel("")
+        self.sumLbl.setObjectName("projMeta")
+        self.sumLbl.setWordWrap(True)
+        self.sumLbl.hide()
+        lay.addWidget(self.sumLbl)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -5479,28 +5499,55 @@ class GatesPage(QWidget):
         self.runBtn.clicked.connect(lambda: self.on_run and self.on_run())
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
-    def render(self, gates, ran, running=False):
+    def render(self, gates, ran, running=False, failed=False):
         while self.listLay.count() > 1:
             it = self.listLay.takeAt(0)
             if it.widget():
                 it.widget().hide()
                 it.widget().deleteLater()
         self.runBtn.setEnabled(not running)
+        if not running:
+            self.sumLbl.hide()
         if running:
             a = QLabel("شغال بيفحص… الفحص الحقيقي بياخد وقت")
             a.setObjectName("emptyTitle")
             a.setAlignment(Qt.AlignCenter)
             self.listLay.insertWidget(0, a)
             return
+        if failed:
+            # z225: السيرفر مردّش، فمفيش نتيجة. «خلص من غير نتايج» كانت بتقول إن
+            # الفحص حصل وهو ماحصلش.
+            empty_block(self.listLay, "الفحص ماقدرش يشتغل",
+                        "طلب الفحص مارجعش من البرنامج، فمفيش نتيجة تتكتب. شغّله تاني.")
+            return
         if not ran:
-            empty_state(self.listLay, "الفحوصات لسه ماتشغلتش",
+            empty_block(self.listLay, "الفحوصات لسه ماتشغلتش",
                         "شغّل الفحوصات الحقيقية على المشروع، وكل بند بيعدّي أو بيفشل هيتكتب هنا بالدليل.")
             return
         if not gates:
-            empty_state(self.listLay, "الفحص خلص من غير نتايج",
+            empty_block(self.listLay, "الفحص خلص من غير نتايج",
                         "مفيش بند رجع من الفحص. لو المشروع لسه فاضي، شغّله تاني بعد ما يبقى فيه شغل.",
                         "شغّل الفحوصات", self.runBtn.click)
             return
+        passed = 0
+        failed_n = 0
+        skipped = 0
+        for g in gates:
+            if not g.get("applicable", True):
+                skipped += 1
+                failed_n += 1
+            elif g.get("passed"):
+                passed += 1
+            else:
+                failed_n += 1
+        line = "عدّى %d من %d" % (passed, len(gates))
+        if failed_n:
+            line += " — فشل %d" % failed_n
+            if skipped:
+                line += " (منهم %d مش مطبّق)" % skipped
+        self.sumLbl.setText(line)
+        self.sumLbl.show()
+
         for i, g in enumerate(gates):
             card = QFrame()
             card.setObjectName("card")
@@ -5530,7 +5577,7 @@ class RulesPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -5561,7 +5608,7 @@ class RulesPage(QWidget):
         core = QFrame()
         core.setObjectName("card")
         c = QVBoxLayout(core)
-        c.setContentsMargins(18, 14, 18, 14)
+        c.setContentsMargins(16, 16, 16, 16)
         c.setSpacing(8)
         h1 = QLabel("القواعد الأساسية (لكل المشاريع)")
         h1.setObjectName("projName")
@@ -5579,7 +5626,7 @@ class RulesPage(QWidget):
         proj = QFrame()
         proj.setObjectName("card")
         pl = QVBoxLayout(proj)
-        pl.setContentsMargins(18, 14, 18, 14)
+        pl.setContentsMargins(16, 16, 16, 16)
         pl.setSpacing(8)
         h2 = QLabel("قواعد المشروع الحالي")
         h2.setObjectName("projName")
@@ -5635,7 +5682,7 @@ class MarketingPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -5687,7 +5734,7 @@ class MarketingPage(QWidget):
                 it.widget().hide()
                 it.widget().deleteLater()
         if stats is None and seo is None:
-            empty_state(self.listLay, "مفيش مشروع مختار",
+            empty_block(self.listLay, "مفيش مشروع مختار",
                         "اختار مشروع من فوق، والتحليلات الحقيقية وفحص SEO بتوعه هيظهروا هنا. "
                         "ولو لسه مفيش مشاريع، ابدأ واحد من الرئيسية.",
                         "روح للرئيسية", lambda: self.on_goto and self.on_goto("home"))
@@ -5696,7 +5743,7 @@ class MarketingPage(QWidget):
         ac = QFrame()
         ac.setObjectName("card")
         al = QVBoxLayout(ac)
-        al.setContentsMargins(18, 14, 18, 14)
+        al.setContentsMargins(16, 16, 16, 16)
         al.setSpacing(8)
         at = QLabel("التحليلات (من سيرفر المعاينة المحلي)")
         at.setObjectName("cardTitle")
@@ -5737,7 +5784,7 @@ class MarketingPage(QWidget):
                 nvl.setObjectName("projName")
                 al.addWidget(nvl)
                 pills = QHBoxLayout()
-                pills.setSpacing(6)
+                pills.setSpacing(8)
                 for p in nv:
                     pills.addWidget(Pill(str(p), "warn"))
                 pills.addStretch(1)
@@ -5755,7 +5802,7 @@ class MarketingPage(QWidget):
         sc = QFrame()
         sc.setObjectName("card")
         sl = QVBoxLayout(sc)
-        sl.setContentsMargins(18, 14, 18, 14)
+        sl.setContentsMargins(16, 16, 16, 16)
         sl.setSpacing(8)
         st = QLabel("فحص SEO للصفحات")
         st.setObjectName("cardTitle")
@@ -5928,7 +5975,7 @@ class ChannelsPage(QWidget):
         pc.setObjectName("card")
         pl = QVBoxLayout(pc)
         pl.setContentsMargins(18, 12, 18, 12)
-        pl.setSpacing(6)
+        pl.setSpacing(8)
         pt = QLabel("نص البوست")
         pt.setObjectName("cardTitle")
         pl.addWidget(pt)
@@ -5959,7 +6006,7 @@ class ChannelsPage(QWidget):
             card.setObjectName("card")
             card.setLayoutDirection(Qt.RightToLeft)
             v = QVBoxLayout(card)
-            v.setContentsMargins(18, 14, 18, 14)
+            v.setContentsMargins(16, 16, 16, 16)
             v.setSpacing(8)
             h = QHBoxLayout()
             h.setSpacing(8)
@@ -6024,7 +6071,7 @@ class ChannelsPage(QWidget):
             conf.setObjectName("card")
             cfl = QVBoxLayout(conf)
             cfl.setContentsMargins(12, 10, 12, 10)
-            cfl.setSpacing(6)
+            cfl.setSpacing(8)
             clbl = QLabel("")
             clbl.setWordWrap(True)
             clbl.setMinimumWidth(1)
@@ -6177,7 +6224,7 @@ class DocsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
         head = QHBoxLayout()
         t = QLabel("التوثيق العربي")
@@ -6218,7 +6265,7 @@ class DocsPage(QWidget):
             c = QFrame()
             c.setObjectName("card")
             cl = QVBoxLayout(c)
-            cl.setContentsMargins(18, 14, 18, 14)
+            cl.setContentsMargins(16, 16, 16, 16)
             cl.setSpacing(8)
             gt = QLabel(str(g.get("name") or ""))
             gt.setObjectName("cardTitle")
@@ -6274,7 +6321,7 @@ class ScorePage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
         head = QHBoxLayout()
         t = QLabel("النتيجة")
@@ -6316,7 +6363,7 @@ class ScorePage(QWidget):
         top = QFrame()
         top.setObjectName("card")
         tl = QHBoxLayout(top)
-        tl.setContentsMargins(18, 14, 18, 14)
+        tl.setContentsMargins(16, 16, 16, 16)
         tl.setSpacing(34)
         for num, cap in ((sc.get("gates", 0), "فحص حقيقي"),
                          (sc.get("endpoints", 0), "أمر مسجل"),
@@ -6340,8 +6387,8 @@ class ScorePage(QWidget):
             c = QFrame()
             c.setObjectName("card")
             cl = QVBoxLayout(c)
-            cl.setContentsMargins(18, 14, 18, 14)
-            cl.setSpacing(6)
+            cl.setContentsMargins(16, 16, 16, 16)
+            cl.setSpacing(8)
             gt = QLabel(gname)
             gt.setObjectName("cardTitle")
             cl.addWidget(gt)
@@ -6384,7 +6431,7 @@ class KitPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -6417,9 +6464,9 @@ class KitPage(QWidget):
 
         # 1) المهارات
         c1 = QFrame(); c1.setObjectName("card")
-        v1 = QVBoxLayout(c1); v1.setContentsMargins(18, 14, 18, 14); v1.setSpacing(6)
+        v1 = QVBoxLayout(c1); v1.setContentsMargins(16, 16, 16, 16); v1.setSpacing(8)
         t1 = QLabel("قدرات البرنامج المدمجة"); t1.setObjectName("cardTitle"); v1.addWidget(t1)
-        self.skillsRow = QGridLayout(); self.skillsRow.setSpacing(6)
+        self.skillsRow = QGridLayout(); self.skillsRow.setSpacing(8)
         self.skillsWrap = QWidget(); self.skillsWrap.setLayout(self.skillsRow)
         self.skillsWrap.setStyleSheet("background:transparent;")
         v1.addWidget(self.skillsWrap)
@@ -6429,7 +6476,7 @@ class KitPage(QWidget):
 
         # 2) العدة المدمجة
         c2 = QFrame(); c2.setObjectName("card")
-        v2 = QVBoxLayout(c2); v2.setContentsMargins(18, 14, 18, 14); v2.setSpacing(8)
+        v2 = QVBoxLayout(c2); v2.setContentsMargins(16, 16, 16, 16); v2.setSpacing(8)
         t2 = QLabel("العدة المدمجة — بتشتغل على جهازك من غير إنترنت"); t2.setObjectName("cardTitle")
         v2.addWidget(t2)
         self.toolBox = QComboBox()
@@ -6466,7 +6513,7 @@ class KitPage(QWidget):
 
         # 3) مكتبة المعرفة
         c3 = QFrame(); c3.setObjectName("card")
-        v3 = QVBoxLayout(c3); v3.setContentsMargins(18, 14, 18, 14); v3.setSpacing(8)
+        v3 = QVBoxLayout(c3); v3.setContentsMargins(16, 16, 16, 16); v3.setSpacing(8)
         t3 = QLabel("قاعدة المعرفة الداخلية"); t3.setObjectName("cardTitle"); v3.addWidget(t3)
         row3 = QHBoxLayout(); row3.setSpacing(8)
         self.lq = QLineEdit()
@@ -6484,7 +6531,7 @@ class KitPage(QWidget):
 
         # 4) المثبّتات
         c4 = QFrame(); c4.setObjectName("card")
-        v4 = QVBoxLayout(c4); v4.setContentsMargins(18, 14, 18, 14); v4.setSpacing(6)
+        v4 = QVBoxLayout(c4); v4.setContentsMargins(16, 16, 16, 16); v4.setSpacing(8)
         t4 = QLabel("مثبّتات الأدوات الخارجية"); t4.setObjectName("cardTitle"); v4.addWidget(t4)
         self.instNote = QLabel("بيقرا…"); self.instNote.setObjectName("projMeta")
         self.instNote.setWordWrap(True); v4.addWidget(self.instNote)
@@ -6804,7 +6851,7 @@ class ErrorsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -6839,8 +6886,8 @@ class ErrorsPage(QWidget):
         card = QFrame()
         card.setObjectName("card")
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(18, 14, 18, 14)
-        cl.setSpacing(6)
+        cl.setContentsMargins(16, 16, 16, 16)
+        cl.setSpacing(8)
         ttl = QLabel("اشرحلي الخطأ بالعربي")
         ttl.setObjectName("cardTitle")
         cl.addWidget(ttl)
@@ -6930,8 +6977,8 @@ class ErrorsPage(QWidget):
         ec = QFrame()
         ec.setObjectName("card")
         el = QVBoxLayout(ec)
-        el.setContentsMargins(18, 14, 18, 14)
-        el.setSpacing(6)
+        el.setContentsMargins(16, 16, 16, 16)
+        el.setSpacing(8)
         et = QLabel("الأخطاء")
         et.setObjectName("cardTitle")
         el.addWidget(et)
@@ -6972,8 +7019,8 @@ class ErrorsPage(QWidget):
         lc = QFrame()
         lc.setObjectName("card")
         ll = QVBoxLayout(lc)
-        ll.setContentsMargins(18, 14, 18, 14)
-        ll.setSpacing(6)
+        ll.setContentsMargins(16, 16, 16, 16)
+        ll.setSpacing(8)
         lt = QLabel("الدروس المتعلمة")
         lt.setObjectName("cardTitle")
         ll.addWidget(lt)
@@ -7018,7 +7065,7 @@ class ResultsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -7034,7 +7081,7 @@ class ResultsPage(QWidget):
         top = QFrame()
         top.setObjectName("card")
         tl = QVBoxLayout(top)
-        tl.setContentsMargins(18, 14, 18, 14)
+        tl.setContentsMargins(16, 16, 16, 16)
         tl.setSpacing(8)
         tt = QLabel("التخزين المضغوط")
         tt.setObjectName("cardTitle")
@@ -7071,8 +7118,8 @@ class ResultsPage(QWidget):
         self.viewCard = QFrame()
         self.viewCard.setObjectName("card")
         vl = QVBoxLayout(self.viewCard)
-        vl.setContentsMargins(18, 14, 18, 14)
-        vl.setSpacing(6)
+        vl.setContentsMargins(16, 16, 16, 16)
+        vl.setSpacing(8)
         self.viewTitle = QLabel("")
         self.viewTitle.setObjectName("cardTitle")
         vl.addWidget(self.viewTitle)
@@ -7089,7 +7136,7 @@ class ResultsPage(QWidget):
         self.listBox.setObjectName("specInner")
         self.listLay = QVBoxLayout(self.listBox)
         self.listLay.setContentsMargins(0, 0, 0, 0)
-        self.listLay.setSpacing(6)
+        self.listLay.setSpacing(8)
         self.listLay.addStretch(1)
         self.scroll.setWidget(self.listBox)
         lay.addWidget(self.scroll, 1)
@@ -7398,7 +7445,7 @@ class SettingsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -7426,7 +7473,7 @@ class SettingsPage(QWidget):
         ac = QFrame()
         ac.setObjectName("card")
         acl = QVBoxLayout(ac)
-        acl.setContentsMargins(18, 14, 18, 14)
+        acl.setContentsMargins(16, 16, 16, 16)
         acl.setSpacing(8)
         at = QLabel("وضع الوصول")
         at.setObjectName("cardTitle")
@@ -7482,8 +7529,8 @@ class SettingsPage(QWidget):
         c1 = QFrame()
         c1.setObjectName("card")
         l1 = QVBoxLayout(c1)
-        l1.setContentsMargins(18, 14, 18, 14)
-        l1.setSpacing(6)
+        l1.setContentsMargins(16, 16, 16, 16)
+        l1.setSpacing(8)
         h1 = QLabel("التخزين")
         h1.setObjectName("cardTitle")
         l1.addWidget(h1)
@@ -7496,7 +7543,7 @@ class SettingsPage(QWidget):
         c2 = QFrame()
         c2.setObjectName("card")
         l2 = QVBoxLayout(c2)
-        l2.setContentsMargins(18, 14, 18, 14)
+        l2.setContentsMargins(16, 16, 16, 16)
         l2.setSpacing(8)
         h2 = QLabel("التحديث الذاتي")
         h2.setObjectName("cardTitle")
@@ -7565,8 +7612,8 @@ class SettingsPage(QWidget):
         c3 = QFrame()
         c3.setObjectName("card")
         l3 = QVBoxLayout(c3)
-        l3.setContentsMargins(18, 14, 18, 14)
-        l3.setSpacing(6)
+        l3.setContentsMargins(16, 16, 16, 16)
+        l3.setSpacing(8)
         h3 = QLabel("الوصول والأمان")
         h3.setObjectName("cardTitle")
         l3.addWidget(h3)
@@ -7580,8 +7627,8 @@ class SettingsPage(QWidget):
         c7 = QFrame()
         c7.setObjectName("card")
         l7 = QVBoxLayout(c7)
-        l7.setContentsMargins(18, 14, 18, 14)
-        l7.setSpacing(6)
+        l7.setContentsMargins(16, 16, 16, 16)
+        l7.setSpacing(8)
         h7 = QLabel("إشعار عند انتهاء الشغل (webhook)")
         h7.setObjectName("cardTitle")
         l7.addWidget(h7)
@@ -7608,8 +7655,8 @@ class SettingsPage(QWidget):
         c8 = QFrame()
         c8.setObjectName("card")
         l8 = QVBoxLayout(c8)
-        l8.setContentsMargins(18, 14, 18, 14)
-        l8.setSpacing(6)
+        l8.setContentsMargins(16, 16, 16, 16)
+        l8.setSpacing(8)
         h8 = QLabel("نسخة احتياطية على فلاشة")
         h8.setObjectName("cardTitle")
         l8.addWidget(h8)
@@ -7639,8 +7686,8 @@ class SettingsPage(QWidget):
         cq = QFrame()
         cq.setObjectName("card")
         lq = QVBoxLayout(cq)
-        lq.setContentsMargins(18, 14, 18, 14)
-        lq.setSpacing(6)
+        lq.setContentsMargins(16, 16, 16, 16)
+        lq.setSpacing(8)
         hq = QLabel("افتح البرنامج على الموبايل")
         hq.setObjectName("cardTitle")
         lq.addWidget(hq)
@@ -7668,8 +7715,8 @@ class SettingsPage(QWidget):
         c6 = QFrame()
         c6.setObjectName("card")
         l6 = QVBoxLayout(c6)
-        l6.setContentsMargins(18, 14, 18, 14)
-        l6.setSpacing(6)
+        l6.setContentsMargins(16, 16, 16, 16)
+        l6.setSpacing(8)
         h6 = QLabel("وضع الشرح المبسّط")
         h6.setObjectName("cardTitle")
         l6.addWidget(h6)
@@ -7690,8 +7737,8 @@ class SettingsPage(QWidget):
         c9 = QFrame()
         c9.setObjectName("card")
         l9 = QVBoxLayout(c9)
-        l9.setContentsMargins(18, 14, 18, 14)
-        l9.setSpacing(6)
+        l9.setContentsMargins(16, 16, 16, 16)
+        l9.setSpacing(8)
         h9 = QLabel("التحسين وقت الفراغ")
         h9.setObjectName("cardTitle")
         l9.addWidget(h9)
@@ -7712,8 +7759,8 @@ class SettingsPage(QWidget):
         c5 = QFrame()
         c5.setObjectName("card")
         l5 = QVBoxLayout(c5)
-        l5.setContentsMargins(18, 14, 18, 14)
-        l5.setSpacing(6)
+        l5.setContentsMargins(16, 16, 16, 16)
+        l5.setSpacing(8)
         h5 = QLabel("الخصوصية والكاش")
         h5.setObjectName("cardTitle")
         l5.addWidget(h5)
@@ -7754,8 +7801,8 @@ class SettingsPage(QWidget):
         c4 = QFrame()
         c4.setObjectName("card")
         l4 = QVBoxLayout(c4)
-        l4.setContentsMargins(18, 14, 18, 14)
-        l4.setSpacing(6)
+        l4.setContentsMargins(16, 16, 16, 16)
+        l4.setSpacing(8)
         h4 = QLabel("نظام لينكس")
         h4.setObjectName("cardTitle")
         l4.addWidget(h4)
@@ -8002,7 +8049,7 @@ class OpsPage(QWidget):
         self.on_sktoggle = None
         self.on_gwkey = None
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -8025,7 +8072,7 @@ class OpsPage(QWidget):
         ctrl = QFrame()
         ctrl.setObjectName("card")
         cl = QVBoxLayout(ctrl)
-        cl.setContentsMargins(18, 14, 18, 14)
+        cl.setContentsMargins(16, 16, 16, 16)
         cl.setSpacing(8)
         # 38: صف واحد بـ6 أزرار كان بيقص النص عند 900×620 («افتح فولدر المش…»،
         # «وقف كل حا…»). بقى شبكة 3×2 وكل زرار بعرض نصه.
@@ -8078,8 +8125,8 @@ class OpsPage(QWidget):
         self.viewCard = QFrame()
         self.viewCard.setObjectName("card")
         vl = QVBoxLayout(self.viewCard)
-        vl.setContentsMargins(18, 14, 18, 14)
-        vl.setSpacing(6)
+        vl.setContentsMargins(16, 16, 16, 16)
+        vl.setSpacing(8)
         self.viewTitle = QLabel("")
         self.viewTitle.setObjectName("cardTitle")
         vl.addWidget(self.viewTitle)
@@ -8098,8 +8145,8 @@ class OpsPage(QWidget):
         self.idleCard = QFrame()
         self.idleCard.setObjectName("card")
         il = QVBoxLayout(self.idleCard)
-        il.setContentsMargins(18, 14, 18, 14)
-        il.setSpacing(6)
+        il.setContentsMargins(16, 16, 16, 16)
+        il.setSpacing(8)
         iht = QLabel("وقت الفراغ")
         iht.setObjectName("cardTitle")
         il.addWidget(iht)
@@ -8163,7 +8210,7 @@ class OpsPage(QWidget):
         irow.addWidget(self.idleMsg, 1)
         il.addLayout(irow)
         self.idleList = QVBoxLayout()
-        self.idleList.setSpacing(6)
+        self.idleList.setSpacing(8)
         il.addLayout(self.idleList)
         self._idleCfgSig = None
         self._idleBatchSig = None
@@ -8248,7 +8295,7 @@ class OpsPage(QWidget):
         ec = QFrame()
         ec.setObjectName("card")
         el = QVBoxLayout(ec)
-        el.setContentsMargins(18, 14, 18, 14)
+        el.setContentsMargins(16, 16, 16, 16)
         el.setSpacing(4)
         et = QLabel("اللي بيحصل")
         et.setObjectName("cardTitle")
@@ -8278,7 +8325,7 @@ class OpsPage(QWidget):
         rc = QFrame()
         rc.setObjectName("card")
         rl2 = QVBoxLayout(rc)
-        rl2.setContentsMargins(18, 14, 18, 14)
+        rl2.setContentsMargins(16, 16, 16, 16)
         rl2.setSpacing(4)
         rt = QLabel("ليه الموديل ده؟ (آخر قرارات التوجيه)")
         rt.setObjectName("cardTitle")
@@ -8315,7 +8362,7 @@ class OpsPage(QWidget):
         ic = QFrame()
         ic.setObjectName("card")
         il = QVBoxLayout(ic)
-        il.setContentsMargins(18, 14, 18, 14)
+        il.setContentsMargins(16, 16, 16, 16)
         il.setSpacing(4)
         it = QLabel("رؤى من الشغل الحقيقي")
         it.setObjectName("cardTitle")
@@ -8353,7 +8400,7 @@ class OpsPage(QWidget):
         dc = QFrame()
         dc.setObjectName("card")
         dl2 = QVBoxLayout(dc)
-        dl2.setContentsMargins(18, 14, 18, 14)
+        dl2.setContentsMargins(16, 16, 16, 16)
         dl2.setSpacing(4)
         dt = QLabel("سجل القرارات")
         dt.setObjectName("cardTitle")
@@ -8376,8 +8423,8 @@ class OpsPage(QWidget):
         tc = QFrame()
         tc.setObjectName("card")
         tl = QVBoxLayout(tc)
-        tl.setContentsMargins(18, 14, 18, 14)
-        tl.setSpacing(6)
+        tl.setContentsMargins(16, 16, 16, 16)
+        tl.setSpacing(8)
         tt = QLabel("أدوات المشروع")
         tt.setObjectName("cardTitle")
         tl.addWidget(tt)
@@ -8544,8 +8591,8 @@ class OpsPage(QWidget):
         fc = QFrame()
         fc.setObjectName("card")
         fl = QVBoxLayout(fc)
-        fl.setContentsMargins(18, 14, 18, 14)
-        fl.setSpacing(6)
+        fl.setContentsMargins(16, 16, 16, 16)
+        fl.setSpacing(8)
         ft = QLabel("الملفات")
         ft.setObjectName("cardTitle")
         fl.addWidget(ft)
@@ -8571,7 +8618,7 @@ class OpsPage(QWidget):
         oc = QFrame()
         oc.setObjectName("card")
         ol = QVBoxLayout(oc)
-        ol.setContentsMargins(18, 14, 18, 14)
+        ol.setContentsMargins(16, 16, 16, 16)
         ol.setSpacing(4)
         ot = QLabel("عمليات النظام · آخر تحديث " + (now or "—"))
         ot.setObjectName("cardTitle")
@@ -8698,7 +8745,7 @@ class OpsPage(QWidget):
             bl.setContentsMargins(0, 6, 0, 0)
             bl.setSpacing(4)
             head = QHBoxLayout()
-            head.setSpacing(6)
+            head.setSpacing(8)
             hn = QLabel(str(b.get("project") or ""))
             hn.setObjectName("projName")
             head.addWidget(hn)
@@ -8805,7 +8852,7 @@ class FriendsPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         head = QHBoxLayout()
@@ -8831,7 +8878,7 @@ class FriendsPage(QWidget):
         self.form = QFrame()
         self.form.setObjectName("card")
         fl = QVBoxLayout(self.form)
-        fl.setContentsMargins(18, 14, 18, 14)
+        fl.setContentsMargins(16, 16, 16, 16)
         fl.setSpacing(8)
         ft = QLabel("الموافقة على جهاز جديد")
         ft.setObjectName("cardTitle")
@@ -8893,8 +8940,8 @@ class FriendsPage(QWidget):
         card = QFrame()
         card.setObjectName("card")
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(18, 14, 18, 14)
-        cl.setSpacing(6)
+        cl.setContentsMargins(16, 16, 16, 16)
+        cl.setSpacing(8)
         t = QLabel("الموافقات (" + str(len(friends)) + ")")
         t.setObjectName("cardTitle")
         cl.addWidget(t)
@@ -8941,7 +8988,7 @@ class OwnerPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
 
         t = QLabel("المالك")
@@ -8984,7 +9031,7 @@ class OwnerPage(QWidget):
         self.regCard.setObjectName("card")
         rl = QVBoxLayout(self.regCard)
         rl.setContentsMargins(20, 16, 20, 16)
-        rl.setSpacing(6)
+        rl.setSpacing(8)
         rTitle = QLabel("تسجيل الملكية (أول مرة)")
         rTitle.setObjectName("section")
         rl.addWidget(rTitle)
@@ -9017,7 +9064,7 @@ class OwnerPage(QWidget):
         self.unCard.setObjectName("card")
         ul = QVBoxLayout(self.unCard)
         ul.setContentsMargins(20, 16, 20, 16)
-        ul.setSpacing(6)
+        ul.setSpacing(8)
         uTitle = QLabel("فتح الملكية")
         uTitle.setObjectName("section")
         ul.addWidget(uTitle)
@@ -9088,7 +9135,7 @@ class StatusPage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(14)
         head = QHBoxLayout()
         t = QLabel("الحالة")
@@ -9115,7 +9162,7 @@ class StatusPage(QWidget):
         body = QWidget()
         self.rows = QVBoxLayout(body)
         self.rows.setContentsMargins(0, 0, 0, 0)
-        self.rows.setSpacing(6)
+        self.rows.setSpacing(8)
         self.scroll.setWidget(body)
         lay.addWidget(self.scroll, 1)
         self.on_run = None
@@ -9256,7 +9303,7 @@ class FeaturePage(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(30, 26, 30, 22)
+        lay.setContentsMargins(32, 24, 32, 24)
         lay.setSpacing(12)
         t = QLabel("دليل الميزات")
         t.setObjectName("pageTitle")
@@ -9298,7 +9345,7 @@ class FeaturePage(QWidget):
         card.setObjectName("card")
         cl = QVBoxLayout(card)
         cl.setContentsMargins(16, 12, 16, 12)
-        cl.setSpacing(6)
+        cl.setSpacing(8)
         row = QHBoxLayout()
         row.setSpacing(8)
         name = QLabel(title)
@@ -9845,6 +9892,36 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _fix_focus_order(self, wrap=None):
+        """221: المحتوى قبل الشريط الجانبي، وأي سكرول خارج سلسلة التركيز."""
+        try:
+            for sc in self.findChildren(QScrollArea):
+                if sc.focusPolicy() != Qt.NoFocus:
+                    sc.setFocusPolicy(Qt.NoFocus)
+        except Exception:
+            pass
+        try:
+            root = wrap if wrap is not None else self.stack.currentWidget()
+            if root is None:
+                return
+
+            def chain_of(w):
+                out = []
+                for c in w.findChildren(QWidget):
+                    try:
+                        if ((int(c.focusPolicy()) & int(Qt.TabFocus)) and c.isEnabled()
+                                and c.window() is self):
+                            out.append(c)
+                    except Exception:
+                        pass
+                return out
+
+            seq = chain_of(root) + chain_of(self.sidebar)
+            for a, b in zip(seq, seq[1:]):
+                QWidget.setTabOrder(a, b)
+        except Exception:
+            pass
+
     def goto(self, key):
         # لوحة «ضيف حساب» طبقة فوق المحتوى: أي تنقل بيقفلها، وإلا تغطي الصفحة
         try:
@@ -9879,6 +9956,10 @@ class MainWindow(QMainWindow):
             auto_tooltips(pg)  # الصفحات اللي عناصرها بتتبني وقت العرض
         wrap = self.nav_pages.get(target) or self.nav_pages.get("home") or self.home
         self.stack.setCurrentWidget(wrap)
+        # 221: ترتيب Tab = المحتوى الأول وبعده الشريط الجانبي، ومفيش وقفة على
+        # سكرول من غير أي إشارة بصرية. الترتيب الافتراضي كان بيبدأ بالشريط
+        # الجانبي لأنها بتتبني قبل الصفحات، وكل QScrollArea كانت بتاخد وقفة.
+        self._fix_focus_order(wrap)
         # 202 (بند 55): انتقال خفيف بدل القفزة الجافة، وبيتقفل مع «تقليل الحركة»
         self._motion_anim = fade_in(wrap)
         # الارتفاعات بتتحسب تاني عند كل تنقل: القسم اللي كان فاضي وقت الرندر
@@ -10679,7 +10760,7 @@ class MainWindow(QMainWindow):
         go.setObjectName("primaryBtn")
         dl.addWidget(go)
         res = QVBoxLayout()
-        res.setSpacing(6)
+        res.setSpacing(8)
         dl.addLayout(res)
         st = QLabel("")
         st.setObjectName("projMeta")
@@ -11018,15 +11099,32 @@ class MainWindow(QMainWindow):
         try:
             with urllib.request.urlopen(safe_url(BASE + "/api/project/export-package?project=" + p), timeout=120) as r:
                 data = r.read()
+        except urllib.error.HTTPError as e:
+            # z228: سبب السيرفر هو اللي بيفيد، مش «HTTP Error 500» بس
+            why = ""
+            try:
+                why = e.read().decode("utf-8", "replace")
+            except Exception:
+                why = ""
+            why = why.strip()[:200]
+            self.ops.ghLbl.setText("التصدير فشل: " + (why or ("السيرفر رد %s" % getattr(e, "code", ""))))
+            return
         except Exception as e:
             self.ops.ghLbl.setText("التصدير فشل: " + str(e)[:80])
+            return
+        # z228: رد فاضي مش حزمة. قبل كده كان بيتكتب ملف صفر بايت والرسالة تقول اتحفظت.
+        if not data:
+            self.ops.ghLbl.setText("التصدير رجع فاضي — مفيش ملف اتحفظ. جرّب تاني.")
             return
         # 71: الحزمة بتتحفظ على طول في مجلد المشروع، والمسار بيظهر على الشاشة.
         # الديالوج كان بيخلّي الزرار يبان صامت لما مابيفتحش.
         out_dir = os.path.join(os.path.expanduser("~"), "Downloads")
         if not os.path.isdir(out_dir):
             out_dir = os.path.expanduser("~")
-        path = os.path.join(out_dir, p + "-package.zip")
+        # z228: اسم المشروع ممكن يبقى فيه شرطة أو نقطتين، والملف مايطلعش بره مجلد التنزيل
+        safe_name = os.path.basename(p.replace("\\", "/")).strip() or "project"
+        safe_name = safe_name.replace(":", "_").replace("..", "_")
+        path = os.path.join(out_dir, safe_name + "-package.zip")
         try:
             with open(path, "wb") as f:
                 f.write(data)
@@ -11337,7 +11435,12 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def owner_register(self, username, password):
-        if not username or not password:
+        # z230: الدوسة بخانة فاضية كانت بتسكت خالص. المستخدم يفتكر الزرار بايظ.
+        if not username:
+            self.owner.phraseLbl.setText("اكتب اسم المستخدم الأول، وبعدها اضغط «سجّل الملكية» تاني.")
+            return
+        if not password:
+            self.owner.phraseLbl.setText("اكتب باسورد للملكية (١٢ حرف على الأقل)، وبعدها اضغط «سجّل الملكية» تاني.")
             return
         r = api("/api/owner/register", {"Username": username, "Password": password}, timeout=10)
         # 32: الرفض كان بيعدي في صمت (الباسورد قصير مثلاً). دلوقتي السبب بيظهر.
@@ -11372,7 +11475,12 @@ class MainWindow(QMainWindow):
         QApplication.processEvents()
         r = api("/api/gates?project=" + self.current_project, timeout=280)
         self.gates_running = False
-        self.gates_result = (r or {}).get("gates", []) if r else []
+        if r is None:
+            # z225: الرد غايب ≠ فحص فاضي. مفيش نتيجة تتخزن ومفيش كلام إن الفحص خلص.
+            self.gates_result = None
+            self.gates.render([], ran=False, failed=True)
+            return
+        self.gates_result = r.get("gates", [])
         self.gates.render(self.gates_result, ran=True)
 
     def save_rules(self, scope):
@@ -11764,7 +11872,19 @@ class MainWindow(QMainWindow):
         cur["free_only"] = self.sett.freeChk.isChecked()
         r = api("/api/settings", cur, timeout=10)
         if r is None or r.get("error"):
-            self.sett.settMsg.setText("خطأ في الحفظ: " + str((r or {}).get("error", "مفيش رد")))
+            why = str((r or {}).get("error") or "مفيش رد")
+            # z229: المفتاح مايفضلش على قيمة مش محفوظة. بنقرا المحفوظ فعلًا من
+            # السيرفر وبنرجّع المفاتيح عليه، من غير ما نعيد رسم الصفحة كلها.
+            saved = api("/api/settings") or {}
+            if isinstance(saved, dict) and saved:
+                for chk, key, dflt in ((self.sett.piiChk, "redact_pii", True),
+                                       (self.sett.cacheChk, "semantic_cache", False),
+                                       (self.sett.freeChk, "free_only", False)):
+                    chk.blockSignals(True)
+                    chk.setChecked(bool(saved.get(key, dflt)))
+                    chk.blockSignals(False)
+                why += " — والمفاتيح رجعت للي محفوظ"
+            self.sett.settMsg.setText("خطأ في الحفظ: " + why)
         else:
             self.sett.settMsg.setText("اتحفظ")
 
@@ -11854,9 +11974,16 @@ class MainWindow(QMainWindow):
         self.sett.updMsg.setText(m)
         QApplication.processEvents()
         r = api("/api/update/rollback", {}, timeout=30)
-        m = str((r or {}).get("ok") or (r or {}).get("error") or "تم")
+        # z226: قبل كده أي رد مفيهوش error كان بيتقال عليه «تم»، وأي ok=True كان
+        # بيتعرض «True» إنجليزي. الرجوع اللي فشل لازم يقول إنه فشل.
         if r is None:
-            m = "مفيش رد من السيرفر — جرّب تاني."
+            m = "مفيش رد من السيرفر — جرّب تاني، والنسخة اللي عندك زي ما هي."
+        elif r.get("error"):
+            m = "الرجوع مافيش نجح: " + str(r.get("error"))[:200]
+        elif r.get("ok"):
+            m = "رجعت النسخة القديمة ✓"
+        else:
+            m = "الرجوع مافيش نجح، والسيرفر ماقالش السبب. النسخة اللي عندك زي ما هي."
         self.sett.updMsg.setText(m)
         # النتيجة تفضل ظاهرة بعد ما الصفحة تترسم تاني
         self.sett._sticky = m
@@ -11866,6 +11993,10 @@ class MainWindow(QMainWindow):
         text, err = api_text("/api/diag", timeout=15)
         if err is not None:
             self.sett.updMsg.setText("فشل تنزيل التقرير: " + str(err))
+            return
+        # z227: تقرير فاضي مش تقرير. قبل كده كان بيتكتب ملف فاضي والرسالة تقول اتحفظ.
+        if not (text or "").strip():
+            self.sett.updMsg.setText("التقرير رجع فاضي — مفيش حاجة تتكتب. جرّب تاني.")
             return
         try:
             path = os.path.expanduser("~/zaynox-diag.txt")
@@ -11952,7 +12083,12 @@ class MainWindow(QMainWindow):
             err = r.get("error")
             self.friends.show_result(False, str(err.get("message", err)) if isinstance(err, dict) else str(r.get("message", err)))
         else:
-            self.friends.show_result(True, "اتوقعت. " + str(r.get("note", "")), str(r.get("code", "")))
+            code = str(r.get("code") or "").strip()
+            # z231: من غير كود مفيش موافقة توصل لصاحبك، فممنوع تتقال «اتوقعت».
+            if not code:
+                self.friends.show_result(False, "الموافقة ماتسجلتش: السيرفر مارجّعش كود للجهاز، فمفيش حاجة تتبعت لصاحبك. جرّب تاني.")
+            else:
+                self.friends.show_result(True, "اتوقعت. " + str(r.get("note", "")), code)
         self.refresh()
 
     def friend_revoke(self, device):
