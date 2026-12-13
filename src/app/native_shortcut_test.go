@@ -6,18 +6,12 @@ package app
 // the wiring from disappearing in a build that never starts the GUI.
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestNativeQuickAskShortcutWiring(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
+	s := readRepoText(t, "..", "..", "native", "zaynox_native.py")
 	for _, want := range []string{
 		"QKeySequence, QShortcut",
 		`QShortcut(QKeySequence("Ctrl+J"), self)`,

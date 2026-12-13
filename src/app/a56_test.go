@@ -16,11 +16,8 @@ import (
 
 func uiIndex(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("ui/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
+	// z235: نص موحّد النهايات، عشان المقارنات تعدي على ويندوز (CRLF) زي لينكس
+	return readRepoText(t, "ui", "index.html")
 }
 
 func uiWant(t *testing.T, s string, wants ...string) {

@@ -64,7 +64,7 @@ func TestAccountCapHasASettingsFieldAndShowsInProviderList(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"account_cap":3`) {
 		t.Fatalf("%d %s", w.Code, w.Body.String()[:min(300, w.Body.Len())])
 	}
-	b, _ := os.ReadFile("ui/index.html")
+	b := []byte(readRepoText(t, "ui", "index.html"))
 	for _, k := range []string{"saveCap(", "/api/provider/account-limit", "cap_${esc(p.id)}"} {
 		if !strings.Contains(string(b), k) {
 			t.Errorf("page lacks %s", k)
@@ -91,7 +91,7 @@ func TestEveryPageSVGConstantIsDeclared(t *testing.T) {
 
 // An empty plan comes back from the API as null; the plan page must not throw on it (found in a real browser).
 func TestPlanPageSurvivesAnEmptyPlan(t *testing.T) {
-	b, _ := os.ReadFile("ui/index.html")
+	b := []byte(readRepoText(t, "ui", "index.html"))
 	if !strings.Contains(string(b), "if(!Array.isArray(r))r=[]") || strings.Contains(string(b), "const r=await api('/api/ledger?project=") {
 		t.Fatal("ledger() must accept a null answer")
 	}
@@ -100,7 +100,7 @@ func TestPlanPageSurvivesAnEmptyPlan(t *testing.T) {
 // A real browser could not click the "change" buttons of the shortcuts table: the card was too narrow and
 // the table overflowed under the next card. The card now takes its own row.
 func TestShortcutsCardTakesItsOwnRow(t *testing.T) {
-	b, _ := os.ReadFile("ui/index.html")
+	b := []byte(readRepoText(t, "ui", "index.html"))
 	if !strings.Contains(string(b), `id="shc" style="flex:1 1 100%"`) {
 		t.Fatal("the shortcuts card must take the whole row")
 	}

@@ -77,14 +77,14 @@ func TestAutoUpdateLabelStatesTheRealInterval(t *testing.T) {
 	if strings.Contains(s, "كل ١٥ دقيقة تقريبًا") {
 		t.Fatal("the page still hardcodes a cadence the app may not be keeping")
 	}
-	py, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
+	if _, err := os.Stat(filepath.Join("..", "..", "native", "zaynox_native.py")); err != nil {
 		if !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
 		return // the shell is a sibling folder in the repo, not part of the Go module
 	}
-	q := string(py)
+	// z235: نص موحّد النهايات عشان المقارنة تعدي على ويندوز (CRLF) زي لينكس
+	q := readRepoText(t, "..", "..", "native", "zaynox_native.py")
 	for _, want := range []string{"everyBox", "modeLbl", "check_every", "check_mode", "/api/update/interval"} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("the native settings page is missing %s", want)

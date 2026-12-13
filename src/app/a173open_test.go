@@ -8,8 +8,6 @@ package app
 import (
 	"encoding/json"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -68,11 +66,8 @@ func TestThePageAndTheNativeWindowUseTheSameTrigger(t *testing.T) {
 	if !strings.Contains(ui, "/api/quickask/pending") {
 		t.Fatal("173: the page must pick up the outside trigger")
 	}
-	native, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatalf("the native window is part of this item: %v", err)
-	}
-	if !strings.Contains(string(native), "/api/quickask/open") {
+	native := readRepoText(t, "..", "..", "native", "zaynox_native.py")
+	if !strings.Contains(native, "/api/quickask/open") {
 		t.Fatal("173: the native window's quick-ask shortcut must use the same trigger")
 	}
 }
@@ -82,11 +77,7 @@ func TestThePageAndTheNativeWindowUseTheSameTrigger(t *testing.T) {
 // closes; on any other system the window says so plainly instead of offering a key that
 // does nothing. The in-app Ctrl+J stays, because Ctrl+J belongs to other programs too.
 func TestTheNativeWindowRegistersASystemWideShortcutOnWindows(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatalf("the native window is part of this item: %v", err)
-	}
-	src := string(b)
+	src := readRepoText(t, "..", "..", "native", "zaynox_native.py")
 	start := strings.Index(src, "class GlobalHotkey")
 	if start < 0 {
 		t.Fatalf("173: there is no system-wide hotkey; a key that only works inside the program is half of what was promised")

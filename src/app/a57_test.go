@@ -53,11 +53,7 @@ func TestPreviewServesProjectAndItsAssets(t *testing.T) {
 // that keeps reloading while the build writes files. If either disappears from the
 // page, the item is no longer built even if the browser check is deleted with it.
 func TestPreviewHasDeviceFramesAndLiveRefresh(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("ui", "index.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
+	s := readRepoText(t, "ui", "index.html")
 	for _, want := range []string{"id=\"pv-phone\"", "id=\"pv-tab\"", "id=\"pv-desk\"", "id=\"pv-live\"", "function pvLive()", "function pvSize(", "_pv="} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("the preview page lost %q, so the live device view is no longer built", want)

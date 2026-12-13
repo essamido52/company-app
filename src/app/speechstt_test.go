@@ -84,11 +84,7 @@ func TestSpeechSupportSaysItWorksOnlyWhenTheEngineIsReallyThere(t *testing.T) {
 }
 
 func TestTheNativeShellRecordsAndPostsToTheEngine(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatalf("الغلاف الأصلي جزء من البند: %v", err)
-	}
-	src := string(b)
+	src := readRepoText(t, "..", "..", "native", "zaynox_native.py")
 	for _, want := range []string{
 		"from PySide6.QtMultimedia import",
 		"QAudioSource",
@@ -115,11 +111,11 @@ func TestTheNativeBuildShipsQtMultimediaInsideTheBundleAndTheZip(t *testing.T) {
 	// the publisher commits, and a test that requires them fails the CI gate on both OSes
 	// for a file the repo does not have (that is exactly what broke runs 149-151).
 	for _, f := range []string{ps1, yml} {
-		b, err := os.ReadFile(f)
-		if err != nil {
+		// z235: قراءة موحّدة لنهايات السطور — ويندوز بيسحب الملفات CRLF
+		if _, err := os.Stat(f); err != nil {
 			t.Fatalf("ملف البناء لازم يبقى في الشجرة اللي بتتبعت: %v", err)
 		}
-		src := string(b)
+		src := mustRead(t, f)
 		for _, ln := range strings.Split(src, "\n") {
 			if strings.Contains(ln, "QtMultimedia") && strings.Contains(ln, "exclude") {
 				t.Fatalf("%s لسه بيستبعد QtMultimedia من الباندل: %s", filepath.Base(f), strings.TrimSpace(ln))

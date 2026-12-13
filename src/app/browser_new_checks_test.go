@@ -5,18 +5,12 @@ package app
 // renamed: if one disappears, the requirement that points at it fails here.
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestBrowserChecksForNewItemsExist(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "scripts", "browser-features.mjs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
+	s := readRepoText(t, "..", "scripts", "browser-features.mjs")
 	for _, want := range []string{
 		"F-A96b-qr-covers-chat-and-status",            // 190
 		"F-173-quick-ask-key-follows-the-map",         // 173

@@ -19,11 +19,7 @@ import (
 // froze until the model answered (up to 300s). The send has to happen on a worker thread and
 // come back through a signal.
 func TestTheNativeChatDoesNotFreezeTheWindow(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatalf("الغلاف الأصلي جزء من البند: %v", err)
-	}
-	src := string(b)
+	src := readRepoText(t, "..", "..", "native", "zaynox_native.py")
 	if !strings.Contains(src, "sendDone = Signal(object)") {
 		t.Fatal("مفيش إشارة بترجّع الرد لخيط الواجهة")
 	}

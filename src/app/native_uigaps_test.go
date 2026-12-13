@@ -4,19 +4,14 @@
 package app
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func nativeSrc(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatalf("الغلاف الأصلي جزء من البند: %v", err)
-	}
-	return string(b)
+	// z235: قراءة موحّدة لنهايات السطور، وإلا المقارنات بتفشل على ويندوز
+	return readRepoText(t, "..", "..", "native", "zaynox_native.py")
 }
 
 // 2: «+ مشروع جديد» كان بيعمل مشروع اسمه demoapp من غير ما يسأل.

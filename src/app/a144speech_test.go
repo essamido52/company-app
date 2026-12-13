@@ -8,8 +8,6 @@ package app
 import (
 	"encoding/json"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -57,11 +55,7 @@ func TestSpeechSupportTellsTheTruthAboutEverySurface(t *testing.T) {
 }
 
 func TestTheNativeMicButtonIsAlwaysThereAndSaysWhenItCannotListen(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatalf("الغلاف الأصلي جزء من البند: %v", err)
-	}
-	src := string(b)
+	src := readRepoText(t, "..", "..", "native", "zaynox_native.py")
 	chat := src[strings.Index(src, "class ChatPage"):]
 	if !strings.Contains(chat, "self.micBtn = QPushButton") {
 		t.Fatalf("مفيش زرار مايك في نافذة المحادثة الأصلية")

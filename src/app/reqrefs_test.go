@@ -14,10 +14,7 @@ import (
 )
 
 func TestRequirementRefsResolveToRealChecks(t *testing.T) {
-	tsv, err := os.ReadFile(filepath.Join("..", "..", "docs", "requirements.tsv"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tsv := []byte(readRepoText(t, "..", "..", "docs", "requirements.tsv"))
 	goTests := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join("..", "app", "*_test.go"))
 	cmdTests, _ := filepath.Glob(filepath.Join("..", "cmd", "*", "*_test.go"))
@@ -26,7 +23,7 @@ func TestRequirementRefsResolveToRealChecks(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(b), "\n") {
+		for _, line := range strings.Split(normalizeRepoText(string(b)), "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, "func Test") {
 				if i := strings.Index(line, "("); i > 5 {
@@ -42,13 +39,13 @@ func TestRequirementRefsResolveToRealChecks(t *testing.T) {
 		fs, _ := filepath.Glob(pat)
 		for _, f := range fs {
 			if b, err := os.ReadFile(f); err == nil {
-				other += string(b)
+				other += normalizeRepoText(string(b))
 			}
 		}
 	}
 	var missing []string
 	refs := 0
-	for _, line := range strings.Split(string(tsv), "\n") {
+	for _, line := range strings.Split(normalizeRepoText(string(tsv)), "\n") {
 		parts := strings.Split(line, "\t")
 		if len(parts) < 5 || strings.HasPrefix(parts[0], "#") {
 			continue

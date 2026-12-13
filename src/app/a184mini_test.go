@@ -5,18 +5,12 @@ package app
 // page's quick ask, so what the small window answers is what the app answers.
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestTheMiniWindowStaysAboveOtherProgramsAndAsksTheSameWay(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "native", "zaynox_native.py"))
-	if err != nil {
-		t.Fatalf("the native window is part of this item: %v", err)
-	}
-	src := string(b)
+	src := readRepoText(t, "..", "..", "native", "zaynox_native.py")
 	start := strings.Index(src, "class MiniWindow")
 	if start < 0 {
 		t.Fatalf("184: مفيش نافذة مصغرة")

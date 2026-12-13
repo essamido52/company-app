@@ -169,7 +169,6 @@ func TestTranscribeFallsBackToOfflineWhisper(t *testing.T) {
 	}
 }
 
-
 // الملاحظة لازم توصف السلسلة الفعلية، ومفيش فيها جملة بتقول إن النافذة مش بتسجل
 // ولا إحالة لواجهة الويب: التسجيل الأصلي اتبنى خلاص.
 func TestSpeechNoteDescribesTheRealChain(t *testing.T) {

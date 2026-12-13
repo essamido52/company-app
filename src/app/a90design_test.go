@@ -55,10 +55,7 @@ func TestTheCatalogCoversTheFourKindsOfDesign(t *testing.T) {
 }
 
 func TestTheBriefQuotesTheValuesThePageReallyHas(t *testing.T) {
-	page, err := os.ReadFile("ui/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	page := []byte(readRepoText(t, "ui", "index.html"))
 	hex := regexp.MustCompile(`--g:(#[0-9a-fA-F]{6})`).FindStringSubmatch(string(page))
 	if len(hex) != 2 {
 		t.Fatalf("مش لاقي توكن --g في الصفحة")

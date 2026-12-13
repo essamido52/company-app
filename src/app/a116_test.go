@@ -1,7 +1,6 @@
 package app
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -32,7 +31,7 @@ func TestPrivacyInfoNamesLanguagesAndEveryOutboundConnection(t *testing.T) {
 			t.Errorf("langRe does not accept %s", l)
 		}
 	}
-	b, _ := os.ReadFile("ui/index.html")
+	b := []byte(readRepoText(t, "ui", "index.html"))
 	if !strings.Contains(string(b), "/api/privacy-info") || !strings.Contains(string(b), `id="privc"`) {
 		t.Fatal("the settings page must show the card")
 	}

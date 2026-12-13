@@ -143,11 +143,7 @@ func TestNoProxyVpnOrAccountGenerationRoutes(t *testing.T) {
 // uiPage reads the page the program actually serves.
 func uiPage(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("ui/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
+	return readRepoText(t, "ui", "index.html")
 }
 
 // A30: design 2 is a dark page with green and blue accents on black.

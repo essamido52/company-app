@@ -18,17 +18,18 @@ import (
 func readBenchmark(t *testing.T) string {
 	t.Helper()
 	// الاختبار ممكن يتشغّل من مجلد الحزمة أو من جذر المستودع — بندوّر على
-	// مجلد docs فوق مستويات، ومش بنفترض مسار واحد.
-	cands := []string{
-		filepath.Join("..", "..", "docs", "BENCHMARK-PHASES.md"),
-		filepath.Join("..", "docs", "BENCHMARK-PHASES.md"),
-		filepath.Join("docs", "BENCHMARK-PHASES.md"),
+	// مجلد docs فوق مستويات، ومش بنفترض مسار واحد. القراءة موحّدة لنهايات
+	// السطور (z235): على ويندوز الملف بيتسحب CRLF.
+	cands := [][]string{
+		{"..", "..", "docs", "BENCHMARK-PHASES.md"},
+		{"..", "docs", "BENCHMARK-PHASES.md"},
+		{"docs", "BENCHMARK-PHASES.md"},
 	}
 	var lastErr error
 	for _, c := range cands {
-		b, err := os.ReadFile(c)
+		b, err := os.ReadFile(filepath.Join(c...))
 		if err == nil {
-			return string(b)
+			return normalizeRepoText(string(b))
 		}
 		lastErr = err
 	}
@@ -37,7 +38,24 @@ func readBenchmark(t *testing.T) string {
 }
 
 func TestZ214BenchmarkSpecHasEveryPhaseVerbatim(t *testing.T) {
+	checkBenchmarkDoc(t, readBenchmark(t))
+}
+
+// z235: جيت على ويندوز بيسحب الملف CRLF، والتست ده وقع هناك لأن الـregex كان
+// بيدوّر على "```text\n". الفحوص بقت على نص موحّد، والحالة دي بتتأكد إن نفس
+// الفحوص بتعدي على محتوى CRLF بالحرف.
+func TestZ214BenchmarkSpecSurvivesCRLFCheckout(t *testing.T) {
 	doc := readBenchmark(t)
+	crlf := strings.ReplaceAll(doc, "\n", "\r\n")
+	if !strings.Contains(crlf, "\r\n") {
+		t.Fatal("التحويل لـCRLF ماحصلش")
+	}
+	checkBenchmarkDoc(t, crlf)
+}
+
+func checkBenchmarkDoc(t *testing.T, raw string) {
+	t.Helper()
+	doc := normalizeRepoText(raw)
 	if !strings.Contains(doc, "مش تعليمات للبرنامج") {
 		t.Fatal("الملف مش بيقول إنه مرجع للمقارنة مش تعليمات")
 	}
@@ -45,7 +63,7 @@ func TestZ214BenchmarkSpecHasEveryPhaseVerbatim(t *testing.T) {
 	if len(heads) != 33 {
 		t.Fatalf("عدد المراحل في الملف %d، والمطلوب 33", len(heads))
 	}
-	block := regexp.MustCompile("(?s)```text\n(.*?)\n```")
+	block := regexp.MustCompile("(?s)```text\r?\n(.*?)\r?\n```")
 	fp := regexp.MustCompile("بصمة المرحلة:\\*\\* `([0-9a-f]{16})`")
 	parts := regexp.MustCompile(`(?m)^## المرحلة \d+\s*$`).Split(doc, -1)[1:]
 	if len(parts) != len(heads) {

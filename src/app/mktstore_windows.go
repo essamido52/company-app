@@ -10,10 +10,10 @@ import (
 )
 
 var (
-	modcrypt32   = windows.NewLazySystemDLL("crypt32.dll")
-	modkernel32  = windows.NewLazySystemDLL("kernel32.dll")
-	procProtect  = modcrypt32.NewProc("CryptProtectData")
-	procUnprot   = modcrypt32.NewProc("CryptUnprotectData")
+	modcrypt32    = windows.NewLazySystemDLL("crypt32.dll")
+	modkernel32   = windows.NewLazySystemDLL("kernel32.dll")
+	procProtect   = modcrypt32.NewProc("CryptProtectData")
+	procUnprot    = modcrypt32.NewProc("CryptUnprotectData")
 	procLocalFree = modkernel32.NewProc("LocalFree")
 )
 

@@ -133,11 +133,7 @@ func TestOwnLimitBeatsTheSuggestionAndClearingGoesBack(t *testing.T) {
 }
 
 func TestSettingsScreenShowsThePrefilledLimit(t *testing.T) {
-	b, err := os.ReadFile("ui/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := string(b)
+	s := readRepoText(t, "ui", "index.html")
 	for _, want := range []string{`id="lm"`, "lmShow()", "/api/d/limit-bars/set", "مقترح تلقائي", "value=\"${esc(String(val))}\""} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("the settings page misses %q", want)

@@ -8,7 +8,6 @@ package app
 import (
 	"encoding/json"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -23,10 +22,7 @@ type uiControl struct {
 
 func uiControls(t *testing.T) map[string][]uiControl {
 	t.Helper()
-	b, err := os.ReadFile("../../docs/ui-controls.json")
-	if err != nil {
-		t.Fatalf("قايمة عناصر الصفحات لازم تكون موجودة: %v", err)
-	}
+	b := []byte(readRepoText(t, "..", "..", "docs", "ui-controls.json"))
 	var m map[string][]uiControl
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)

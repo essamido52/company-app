@@ -48,7 +48,7 @@ func TestForgottenRouteAndPageWiring(t *testing.T) {
 	if code, _ = a63Call(t, g, (*Gateway).registerForgotten, "GET", "/api/project/forgotten?project=../x", ""); code != 400 {
 		t.Fatalf("bad name: %d", code)
 	}
-	b, _ := os.ReadFile("ui/index.html")
+	b := []byte(readRepoText(t, "ui", "index.html"))
 	if !strings.Contains(string(b), "/api/project/forgotten") {
 		t.Fatal("the health card must call the route")
 	}
