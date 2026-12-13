@@ -561,15 +561,17 @@ func (g *Gateway) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "max-age=86400")
 		w.Write(iconPNG)
 	})
+	// 201: الواجهة النيتف هي الواجهة. الصفحة القديمة (ui/index.html) ما بقتش بتتخدم
+	// على "/"؛ اللي بيفتح المنفذ من المتصفح بيروح على صفحة المحادثة الحالية (/chat).
+	// الصفحة القديمة فضلت مدمجة كمرجع تصميم، مش كصفحة بتتخدم.
 	g.regAPI(mux, "/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		g.ownerTokenCookie(w) // the page echoes this back when it starts something
-		w.Write(indexHTML)
+		g.ownerTokenCookie(w)
+		http.Redirect(w, r, "/chat", http.StatusFound)
 	})
 	g.regAPI(mux, "/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" {
