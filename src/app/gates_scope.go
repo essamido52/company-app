@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -165,28 +166,12 @@ func (e *Engine) finalChecks(project, dir string) (unverified []string, err erro
 		return nil, fmt.Errorf("الفحوصات النهائية ماتشغلتش: %v", gerr)
 	}
 	for _, r := range rs {
-		verdict := "عدّى"
-		switch {
-		case r.Unverified:
-			verdict = "غير متحقق: " + r.Why
-		case !r.Applicable:
-			continue
-		case r.Passed:
-		case noTestsOnly(r):
-			verdict = "مفيش اختبارات في المشروع"
-		default:
-			verdict = "فشل"
-		}
-		line := "فحص " + r.Name + ": " + verdict
-		if r.Note != "" {
-			line += " (" + firstLine(r.Note) + ")"
-		}
-		kind := "info"
-		if verdict == "فشل" {
-			kind = "error"
-		}
+		kind, line := finalCheckLine(r)
 		if r.Unverified {
 			unverified = append(unverified, r.Name+": "+r.Why)
+		}
+		if line == "" {
+			continue
 		}
 		e.emit(project, kind, "الفحوصات", "", 0, line)
 	}
@@ -199,6 +184,54 @@ func (e *Engine) finalChecks(project, dir string) (unverified []string, err erro
 		e.emit(project, "info", "الفحوصات", "", 0, "مفيش اختبارات تتشغل على المشروع: "+strings.Join(missing, ", "))
 	}
 	return unverified, nil
+}
+
+// 197: سطر الفحص النهائي بيقول نفس اللي فحوصات النقطة بتقوله: اسم الفحص، والأمر،
+// وكود الخروج، وأول أسطر من المخرج. قبل كده كان بيكتب «فشل» بس والتفاصيل تروح
+// في مكان تاني، فاللي بيقرا السطر مايعرفش إيه اللي وقع ولا ليه.
+func finalCheckLine(r GateResult) (kind, line string) {
+	switch {
+	case r.Unverified:
+		return "info", "فحص " + r.Name + ": غير متحقق: " + r.Why
+	case !r.Applicable:
+		return "info", ""
+	case r.Passed:
+		line = "فحص " + r.Name + ": عدّى"
+		if r.Note != "" {
+			line += " (" + firstLine(r.Note) + ")"
+		}
+		return "info", line
+	case noTestsOnly(r):
+		return "info", "فحص " + r.Name + ": مفيش اختبارات في المشروع"
+	}
+	why := ""
+	if len(r.Findings) > 0 {
+		why = fmt.Sprint(r.Findings[0].Msg)
+	}
+	if strings.TrimSpace(why) == "" {
+		why = "(الفحص مارجّعش تفاصيل)"
+	}
+	return "error", "فحص " + r.Name + ": فشل — " + firstLines(why, 10)
+}
+
+// 197: مسارات الملفات اللي موجودة فعلًا، عشان الموديل يستورد منها بدل ما يخترع
+// مسار زي ../server وهو مش موجود.
+func projectPathHint(dir string) string {
+	var rels []string
+	for _, f := range dirSourceFiles(dir) {
+		if !codeExt[strings.ToLower(filepath.Ext(f.Rel))] {
+			continue
+		}
+		rels = append(rels, f.Rel)
+	}
+	if len(rels) == 0 {
+		return ""
+	}
+	sort.Strings(rels)
+	if len(rels) > 40 {
+		rels = rels[:40]
+	}
+	return "\nمسارات الملفات الموجودة فعلًا في المشروع (استورد منها بالنص، ماتخترعش مسار):\n- " + strings.Join(rels, "\n- ") + "\n"
 }
 
 // headLines keeps the first n lines of a tool's output for the log.

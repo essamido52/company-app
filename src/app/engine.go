@@ -471,7 +471,10 @@ func (r *Run) set(f func(s *RunState)) {
 
 // ---------------------------------------------------------------- files from model output
 
-var fileBlockRe = regexp.MustCompile(`(?s)=== FILE: *(.+?) *===\r?\n(.*?)\r?\n=== END ===`)
+// 197: علامة النهاية بتتقري لوحدها في أول السطر، وأي حاجة بعدها على نفس السطر
+// بتتقص. كان الموديل بيلزقها بالكلام: «=== END===assistant to=final» فالسطر ده
+// كان بيتكتب جوه الملف ويطلع SyntaxError.
+var fileBlockRe = regexp.MustCompile(`(?s)=== FILE: *(.+?) *===\r?\n(.*?)\r?\n[ \t]*=== END[^\n]*`)
 
 type fileOut struct{ Path, Content string }
 
@@ -496,6 +499,9 @@ const builderSystem = `أنت مهندس بناء في شركة برمجيات. 
 المحتوى الكامل
 === END ===
 اكتب اختبارات حقيقية للميزة لو النقطة ليها منطق. المسارات نسبية جوه المشروع.
+قواعد الاختبارات والاستيراد:
+- جدول الاختبار (table-driven) بيتوقع نجاح لكل حالاته. الحالات اللي المفروض تفشل (حالة خطأ، رد غلط، مدخل بايظ) تتحط في تست منفصل بيتأكد إن الفشل حصل فعلًا، مش في نفس الجدول. جدول فيه حالة متوقعة تفشل بيفشّل الاختبار نفسه.
+- استورد من مسار الملف اللي موجود فعلًا في المشروع، من المسارات المكتوبة في البرومبت، وماتخترعش مسار. لو الملف src/server.js والتست في test/، الاستيراد require('../src/server.js')، مش require('../server').
 البرنامج هو اللي بيشغّل البناء والاختبارات بعد ردك. متكتبش ملف نتايج أو سجل تشغيل من عندك، ومتقولش إنك مش قادر تشغّل حاجة.`
 
 const reviewerSystem = `أنت مراجع مستقل. بتتأكد إن الكود فعلا بينفذ النقطة ومعيار القبول من المواصفات، من غير TODO ولا محاكاة ولا قيم وهمية، والمنطق صح.
@@ -1149,7 +1155,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				role, hint = "المعماري", "auto-strong"
 			}
 		}
-		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
+		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + projectPathHint(dir) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
 		if tp := e.g.mcpToolsPrompt(); tp != "" {
 			prompt += "\n\n" + tp
 		}
