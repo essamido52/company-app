@@ -27,6 +27,9 @@ type GateResult struct {
 	Passed     bool      `json:"passed"`
 	Findings   []Finding `json:"findings,omitempty"`
 	Note       string    `json:"note,omitempty"`
+	// 187: غير متحقق = مفيش أداة أو مفيش أمر معروف. مش فشل ومش نجاح.
+	Unverified bool   `json:"unverified,omitempty"`
+	Why        string `json:"why,omitempty"`
 }
 
 type srcFile struct {
@@ -322,18 +325,57 @@ func gateTests(dir string, files []srcFile) GateResult {
 		}
 	}
 	if hasFile(dir, "package.json") {
-		b, _ := os.ReadFile(filepath.Join(dir, "package.json"))
-		if strings.Contains(string(b), `"test"`) && !strings.Contains(string(b), "no test specified") {
-			out, err, ran := run(dir, 5*time.Minute, "npm", "test", "--silent")
-			if ran {
-				g.Applicable = true
-				if err != nil {
-					g.Findings = append(g.Findings, Finding{"", 0, "npm test فشل: " + failText("npm test --silent", out, err)})
+		// 186: تستات Node بقت مدعومة بموافقة مو. نفس مسار Go: أمر، كود خروج، أول
+		// ١٠ أسطر. ومفيش سكربت test = حقيقة تتقال، مش فشل.
+		hasTest, why := nodeTestScript(dir)
+		switch {
+		case why != "":
+			g.Applicable = true
+			g.Findings = append(g.Findings, Finding{"", 0, why})
+		case hasTest:
+			if !isDir(filepath.Join(dir, "node_modules")) {
+				iout, ierr, iran := run(dir, 5*time.Minute, npmBin(), "install", "--no-audit", "--no-fund")
+				switch {
+				case !iran:
+					notes = append(notes, "npm مش منصب — مكتبات المشروع ماتنصبتش")
+				case ierr != nil:
+					notes = append(notes, "npm install فشل: "+failText(npmBin()+" install", iout, ierr))
+				default:
+					notes = append(notes, "npm install تمام")
 				}
+			}
+			out, err, ran := run(dir, 5*time.Minute, npmBin(), "test", "--silent")
+			g.Applicable = true
+			if !ran {
+				g.Findings = append(g.Findings, Finding{"", 0, "أداة التحقق «npm» مش منصبة — الاختبارات ماتشغلتش، ومفيش قبول من غير تشغيلها"})
+			} else if err != nil {
+				g.Findings = append(g.Findings, Finding{"", 0, "npm test فشل: " + failText(npmBin()+" test --silent", out, err)})
+			} else {
+				notes = append(notes, npmBin()+" test — exit 0\n"+headLines(out, 10))
 			}
 		}
 	}
-	g.Passed = g.Applicable && len(g.Findings) == 0
+	// 187: أي نوع مشروع تاني (Rust, Java, .NET, Ruby, PHP, Elixir, Dart, Swift,
+	// CMake, Makefile, test.sh) بياخد أوامر البناء من الجدول.
+	if r, ok := pickRunner(dir, files); ok && r.Kind != "Go" && r.Kind != "Node" && r.Kind != "Python" {
+		runProjectSteps(&g, dir, r.Build, &notes)
+	}
+	// 187: نفس الجدول لأمر التست، وأي نوع مشروع مش معروف بيبقى غير متحقق
+	// (مش فشل ومش نجاح) برسالة صريحة.
+	if r, ok := pickRunner(dir, files); ok && r.Kind != "Go" && r.Kind != "Node" && r.Kind != "Python" {
+		if steps, why := projectTestSteps(dir, files, r); why != "" {
+			g.Applicable = true
+			g.Findings = append(g.Findings, Finding{"", 0, why})
+		} else if len(steps) > 0 {
+			runProjectSteps(&g, dir, steps, &notes)
+		}
+	}
+	if !g.Applicable && !g.Unverified {
+		g.Unverified = true
+		g.Why = "مش عارف أختبر المشروع ده: مفيش ملف مشروع معروف ولا Makefile ولا test.sh — التست ماحصلش، فالفحص غير متحقق مش ناجح"
+		notes = append(notes, g.Why)
+	}
+	g.Passed = g.Applicable && !g.Unverified && len(g.Findings) == 0
 	g.Note = strings.Join(notes, "; ")
 	return g
 }

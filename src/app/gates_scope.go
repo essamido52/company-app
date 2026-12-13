@@ -1,11 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -114,6 +117,10 @@ func VerifyItemGates(dir string, rs []GateResult, files []fileOut) error {
 // check that has nothing to run.
 func VerifyFinalGates(dir string, rs []GateResult, files []srcFile) (missing []string, err error) {
 	for _, r := range rs {
+		if r.Unverified {
+			missing = append(missing, r.Name+" (غير متحقق: "+r.Why+")")
+			continue
+		}
 		if !r.Applicable || r.Passed {
 			continue
 		}
@@ -133,12 +140,15 @@ func VerifyFinalGates(dir string, rs []GateResult, files []srcFile) (missing []s
 // noTestsOnly reports whether a failing check failed only because the project has no
 // tests to run. That is a fact to say out loud, not a reason to fail the run.
 func noTestsOnly(r GateResult) bool {
+	if r.Unverified {
+		return true // مفيش أداة أو مفيش أمر معروف: مش فشل، وبيتقال في الفحص النهائي
+	}
 	if len(r.Findings) == 0 {
 		return false
 	}
 	for _, f := range r.Findings {
 		m := fmt.Sprint(f.Msg)
-		if !strings.Contains(m, "مفيش ولا اختبار") && !strings.Contains(m, "مفيش اختبار") {
+		if !strings.Contains(m, "مفيش ولا اختبار") && !strings.Contains(m, "مفيش اختبار") && !strings.Contains(m, "مفيش سكربت test") {
 			return false
 		}
 	}
@@ -148,15 +158,17 @@ func noTestsOnly(r GateResult) bool {
 // finalChecks runs the whole gate set on the finished project and reports it check by
 // check: name, verdict, the command, its exit code, and the first ten lines of output.
 // It returns an error only when a check that has something to run actually failed.
-func (e *Engine) finalChecks(project, dir string) error {
+func (e *Engine) finalChecks(project, dir string) (unverified []string, err error) {
 	e.emit(project, "info", "الفحوصات", "", 0, "بنعمل الفحوصات الكاملة على المشروع بعد ما خلصت النقط")
-	rs, err := e.Gates(dir)
-	if err != nil {
-		return fmt.Errorf("الفحوصات النهائية ماتشغلتش: %v", err)
+	rs, gerr := e.Gates(dir)
+	if gerr != nil {
+		return nil, fmt.Errorf("الفحوصات النهائية ماتشغلتش: %v", gerr)
 	}
 	for _, r := range rs {
 		verdict := "عدّى"
 		switch {
+		case r.Unverified:
+			verdict = "غير متحقق: " + r.Why
 		case !r.Applicable:
 			continue
 		case r.Passed:
@@ -173,17 +185,20 @@ func (e *Engine) finalChecks(project, dir string) error {
 		if verdict == "فشل" {
 			kind = "error"
 		}
+		if r.Unverified {
+			unverified = append(unverified, r.Name+": "+r.Why)
+		}
 		e.emit(project, kind, "الفحوصات", "", 0, line)
 	}
 	files := dirSourceFiles(dir)
 	missing, ferr := VerifyFinalGates(dir, rs, files)
 	if ferr != nil {
-		return ferr
+		return unverified, ferr
 	}
 	if len(missing) > 0 {
 		e.emit(project, "info", "الفحوصات", "", 0, "مفيش اختبارات تتشغل على المشروع: "+strings.Join(missing, ", "))
 	}
-	return nil
+	return unverified, nil
 }
 
 // headLines keeps the first n lines of a tool's output for the log.
@@ -268,4 +283,48 @@ type writtenFile struct {
 	Path    string
 	Stamp   string
 	Existed bool
+}
+
+// npmBin is npm.cmd on Windows: a bare "npm" cannot be started there.
+func npmBin() string {
+	if runtime.GOOS == "windows" {
+		return "npm.cmd"
+	}
+	return "npm"
+}
+
+// nodeTestScript reports whether package.json carries a real test script. A missing
+// script is a fact to say plainly, never a failure.
+func nodeTestScript(dir string) (bool, string) {
+	b, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return false, "package.json مش مقروء"
+	}
+	var pkg struct {
+		Scripts map[string]string `json:"scripts"`
+	}
+	if json.Unmarshal(b, &pkg) != nil {
+		return false, "package.json مش JSON صالح"
+	}
+	s := strings.TrimSpace(pkg.Scripts["test"])
+	if s == "" || strings.Contains(s, "no test specified") {
+		return false, "مفيش سكربت test في package.json"
+	}
+	return true, ""
+}
+
+// isDir reports whether a path is a folder.
+func isDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// dirSourcesForTest loads the project's source files the way the gates see them.
+func dirSourcesForTest(t *testing.T, dir string) []srcFile {
+	t.Helper()
+	files, err := loadSources(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }

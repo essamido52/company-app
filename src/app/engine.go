@@ -956,7 +956,15 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 			// 177: الفحوصات الكاملة (بناء + اختبارات + تكامل) على المشروع كله هنا،
 			// مش على كل نقطة. التشغيل بيفضل «خلص» لأن النقط خلصت (ز١٣١)، لكن لو فحص
 			// فشل الحالة بتقولها في نصها وفي سطر خطأ صريح، مش بتسكت.
-			if ferr := e.finalChecks(project, dir); ferr != nil {
+			unv, ferr := e.finalChecks(project, dir)
+			if len(unv) > 0 {
+				// 188: الرسالة اللي فيها اسم الأداة والرابط بتظهر في الشاشة والتقرير،
+				// مش في اللوج بس.
+				msg := "فيه فحص غير متحقق: " + strings.Join(unv, "؛ ")
+				r.set(func(s *RunState) { s.Status = "done"; s.Text = msg })
+				e.emit(project, "info", "الفحوصات", "", 0, msg)
+			}
+			if ferr != nil {
 				msg := "النقط خلصت، لكن الفحص النهائي على المشروع فشل: " + ferr.Error()
 				r.set(func(s *RunState) { s.Status = "done"; s.Text = msg })
 				e.emit(project, "error", "الفحوصات", "", 0, msg)
