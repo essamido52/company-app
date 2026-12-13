@@ -52,7 +52,44 @@ func gateTrivial(files []srcFile) GateResult {
 // inside package.json. Only an explicit server/port/endpoint request counts.
 func itemWantsServer(text string) bool {
 	// 194: كلمة لازم تبقى كلمة لوحدها. "src/server.js" مسار ملف، مش طلب سيرفر.
-	return serverWordRe.MatchString(text) || endpointRe.MatchString(text)
+	if serverWordRe.MatchString(text) || endpointRe.MatchString(text) {
+		return true
+	}
+	// 195: «طلب HTTP» أو «HTTP» مع كلام عن اختبار/مسار = طلب HTTP واضح، حتى لو
+	// مفيش كلمة سيرفر. الاسم لوحده (health-http-service) مش كفاية.
+	l := strings.ToLower(text)
+	if strings.Contains(l, "http") {
+		for _, k := range []string{"اختبار", "تست", "test", "طلب", "response", "استجابة", "مسار"} {
+			if strings.Contains(l, k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// itemIsTestWork says whether this item (or this reply) is about tests. 195: a test
+// file may start a server or use httptest; that is not out-of-scope work.
+func itemIsTestWork(itemText string, files []fileOut) bool {
+	l := strings.ToLower(itemText)
+	for _, k := range []string{"main_test.go", "_test.", ".test.", ".spec.", "test/", "tests/", "ملف تست", "ملف اختبار", "اختبارات", "اكتب تست", "توسيع الاختبار", "وسّع الاختبار"} {
+		if strings.Contains(l, k) {
+			return true
+		}
+	}
+	code, nonTest := 0, 0
+	for _, f := range files {
+		if !isCodeFile(f.Path) {
+			continue
+		}
+		code++
+		base := strings.ToLower(filepath.Base(f.Path))
+		if strings.Contains(base, "_test.") || strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") {
+			continue
+		}
+		nonTest++
+	}
+	return code > 0 && nonTest == 0
 }
 
 // serverWordRe: طلب صريح لسيرفر/منفذ/endpoint، بكلمة مستقلة مش جوه مسار.
@@ -62,6 +99,11 @@ var serverWordRe = regexp.MustCompile(`(?i)(^|[^\p{L}/_\-])(سيرفر|خادم|
 // asked for: a server and a port when the item is not about one.
 func itemScopeViolation(itemText string, files []fileOut) string {
 	if itemWantsServer(itemText) {
+		return ""
+	}
+	// 195: نقطة عن ملف تست، أو رد كله ملفات تست: من حق التست يشغّل سيرفر أو يستخدم
+	// httptest. ده مش خروج عن النطاق، وكان بيوقف نقط اختبار حقيقية.
+	if itemIsTestWork(itemText, files) {
 		return ""
 	}
 	for _, f := range files {

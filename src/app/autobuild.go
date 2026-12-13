@@ -9,6 +9,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,6 +36,21 @@ func buildKind(root string) (kind string, args []string) {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err == nil {
 		return "go", []string{"go", "build", "./..."}
 	}
+	// 195: Node كمان، مش Go وPython بس. سكربت build لو موجود، وإلا tsc لو tsconfig.
+	if pkg := filepath.Join(root, "package.json"); hasFile(root, "package.json") {
+		var p struct {
+			Scripts map[string]string `json:"scripts"`
+		}
+		if b, err := os.ReadFile(pkg); err == nil && json.Unmarshal(b, &p) == nil {
+			if strings.TrimSpace(p.Scripts["build"]) != "" {
+				return "node", []string{npmBin(), "run", "build"}
+			}
+		}
+		if hasFile(root, "tsconfig.json") {
+			return "node", []string{"npx", "--no-install", "tsc", "--noEmit"}
+		}
+		return "node-none", nil
+	}
 	if _, err := os.Stat(filepath.Join(root, "requirements.txt")); err == nil {
 		return "python", []string{"python3", "-m", "compileall", "-q", "."}
 	}
@@ -59,11 +75,30 @@ func buildOnly(root string) autoBuildOut {
 	out := autoBuildOut{At: time.Now().Format(time.RFC3339)}
 	root = buildRoot(root) // 179: المشروع ممكن يكون في مجلد فرعي
 	kind, argv := buildKind(root)
+	if kind == "node-none" {
+		// 195: «مش عارف» بتتقال لما مفيش أمر بناء معروف للمشروع ده، وبتسمّي السبب.
+		out.Note = "مفيش حاجة أعرف أبنيها في المشروع ده: فيه package.json بس مفيش سكربت build ولا tsconfig.json . يعني مش عارف أبني المشروع ده"
+		return out
+	}
 	if kind == "" {
-		out.Note = "مفيش حاجة أعرف أبنيها في المشروع ده: مفيش go.mod ولا ملفات Python."
+		out.Note = "مفيش حاجة أعرف أبنيها في المشروع ده: مفيش go.mod ولا package.json ولا ملفات Python . يعني مش عارف أبني المشروع ده"
 		return out
 	}
 	out.Kind = kind
+	// 195: مكتبات Node قبل البناء
+	if kind == "node" && !isDir(filepath.Join(root, "node_modules")) {
+		ictx, icancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		icmd := hiddenCommandContext(ictx, npmBin(), "install", "--no-audit", "--no-fund")
+		hideWindow(icmd)
+		icmd.Dir = root
+		ib, ierr := icmd.CombinedOutput()
+		icancel()
+		if ierr != nil {
+			out.Cmd = npmBin() + " install"
+			out.Note = "npm install فشل قبل البناء: " + firstLine(strings.TrimSpace(string(ib)))
+			return out
+		}
+	}
 	out.Cmd = strings.Join(argv, " ")
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
