@@ -912,6 +912,38 @@ func summarize(rs []GateResult) (failed []string, text string) {
 
 // loopSafe: أي panic جوه اللوب بيتكتب في data/crash.log، والتشغيل بيتقفل على
 // failed بدل ما يفضل «شغال» والعملية كلها تقع.
+// refreshFingerprint updates the conflict baseline for one path from disk. 189: every
+// change the program makes itself (write, gofmt, cleanup, rollback) goes through here,
+// so the guard never reads our own change as an outside edit.
+func (e *Engine) refreshFingerprint(project, dir, rel string) {
+	full, err := safeJoin(dir, rel)
+	if err != nil {
+		return
+	}
+	fp := fileFingerprint(full)
+	e.baseMu.Lock()
+	base := e.runBase[project]
+	if base != nil {
+		if fp != "" {
+			base[rel] = fp
+		} else {
+			delete(base, rel)
+		}
+	}
+	e.baseMu.Unlock()
+	e.ownMu.Lock()
+	if fp != "" {
+		if e.ownWrites == nil {
+			e.ownWrites = map[string]map[string]bool{}
+		}
+		if e.ownWrites[project] == nil {
+			e.ownWrites[project] = map[string]bool{}
+		}
+		e.ownWrites[project][rel] = true
+	}
+	e.ownMu.Unlock()
+}
+
 func (e *Engine) loopSafe(ctx context.Context, r *Run, project, spec string) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -1082,11 +1114,14 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		for _, w := range rollback {
 			if w.Existed {
 				if err := e.g.Mem.RestoreBackup(project, dir, w.Path, w.Stamp); err == nil {
+					// 189: الرجوع نفسه تغيير من البرنامج، فالبصمة بتتحدث بعده فورًا.
+					e.refreshFingerprint(project, dir, w.Path)
 					continue
 				}
 			}
 			if full, err := safeJoin(dir, w.Path); err == nil {
 				_ = os.Remove(full)
+				e.refreshFingerprint(project, dir, w.Path)
 			}
 		}
 		rollback = nil
@@ -1310,16 +1345,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				bad += "كتابة فشلت: " + relProj + "\n"
 				continue
 			}
-			base[relProj] = fileFingerprint(full) // our own write is the new baseline
-			e.ownMu.Lock()
-			if e.ownWrites == nil {
-				e.ownWrites = map[string]map[string]bool{}
-			}
-			if e.ownWrites[project] == nil {
-				e.ownWrites[project] = map[string]bool{}
-			}
-			e.ownWrites[project][relProj] = true
-			e.ownMu.Unlock()
+			e.refreshFingerprint(project, dir, relProj) // our own write is the new baseline
 			wrote = append(wrote, relBuild)
 			attemptFiles = append(attemptFiles, writtenFile{Path: relProj, Stamp: stamp, Existed: stamp != ""})
 		}
@@ -1351,13 +1377,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		formatWrittenGo(bdir, wrote, func(msg string) {
 			e.emit(project, "info", "الفحوصات", "", it.Num, msg)
 		})
-		// 185: gofmt بيغيّر الملف بعد الكتابة، فالبصمة بتتاخد تاني بعده عشان ماتبقاش قديمة.
+		// 185/189: gofmt بيغيّر الملف بعد الكتابة، فالبصمة بتتحدث بعده من نفس المكان.
 		for _, w := range attemptFiles {
-			if full, err := safeJoin(dir, w.Path); err == nil {
-				if fp := fileFingerprint(full); fp != "" {
-					base[w.Path] = fp
-				}
-			}
+			e.refreshFingerprint(project, dir, w.Path)
 		}
 		if br := buildRoot(dir); br != dir {
 			if rel, rerr := filepath.Rel(dir, br); rerr == nil && rel != "." {
