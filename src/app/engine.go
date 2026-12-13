@@ -1048,7 +1048,24 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 	defer func() { close(stopBeat); beatWG.Wait() }()
 	formatTried := false // 179: محاولة تصحيح واحدة للصيغة، بعدها النقطة تتوقف بسبب واضح
 	lastReason := ""
+	var rollback []writtenFile
+	// 183: محاولة فاشلة مابتسيبش ملفاتها البايظة تكسر النقط اللي بعدها: بترجع
+	// الملفات اللي عدّلتها من النسخة المحفوظة، وبتشيل اللي أنشأتها.
+	undo := func() {
+		for _, w := range rollback {
+			if w.Existed {
+				if err := e.g.Mem.RestoreBackup(project, buildRoot(dir), w.Path, w.Stamp); err == nil {
+					continue
+				}
+			}
+			if full, err := safeJoin(buildRoot(dir), w.Path); err == nil {
+				_ = os.Remove(full)
+			}
+		}
+		rollback = nil
+	}
 	for attempt := 1; attempt <= e.MaxTry; attempt++ {
+		undo()
 		r.set(func(s *RunState) { s.Attempt = attempt })
 		role, hint := e.ladderStep(level)
 		if attempt > 1 {
@@ -1175,7 +1192,9 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		}
 		builderModel := e.State(project).Model
 		files := parseFiles(out)
+		filesSource := "صيغة الملفات"
 		if len(files) == 0 {
+			filesSource = "بلوك كود"
 			// 182: الرد ممكن يكون نص عادي فيه بلوك كود مسوّر: بنستخرجه كملف بدل ما نرفض.
 			if got := parseFencedFiles(out, targetPathFromItem(it.Text)); len(got) > 0 {
 				for _, f := range got {
@@ -1203,6 +1222,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				if f2 := parseFiles(fix); len(f2) > 0 {
 					out, files = fix, f2
 				} else if got := parseFencedFiles(fix, targetPathFromItem(it.Text)); len(got) > 0 {
+					filesSource = "بلوك كود"
 					for _, f := range got {
 						files = append(files, fileOut{Path: f.Path, Content: f.Content})
 						e.emit(project, "info", role, "", it.Num,
@@ -1219,10 +1239,14 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			// لدور تاني بيحصل زي الأول، والوقف بس عند سقف المحاولات بسبب مكتوب.
 			continue
 		}
+		// 183: الملفات بتتحل بالنسبة لمجلد البناء (المجلد اللي فيه go.mod)، مش جذر
+		// المشروع. قبل كده main.go كان بيتكتب في الجذر والبناء بيدور جوه healthservice.
+		bdir := buildRoot(dir)
 		var wrote []string
+		var attemptFiles []writtenFile
 		bad := ""
 		for _, f := range files {
-			full, err := safeJoin(dir, f.Path)
+			full, err := safeJoin(bdir, f.Path)
 			if err != nil || strings.HasPrefix(filepath.ToSlash(f.Path), ".git/") || f.Path == "SPEC.md" {
 				bad += "مسار مرفوض: " + f.Path + "\n"
 				continue
@@ -1237,7 +1261,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				e.emit(project, "info", role, "", it.Num, why)
 				continue
 			}
-			if changed, why := conflictCheck(base, dir, f.Path); changed {
+			if changed, why := conflictCheck(base, bdir, f.Path); changed {
 				bad += "مرفوض (" + f.Path + "): " + why + "\n"
 				e.emit(project, "info", role, "", it.Num, why)
 				continue
@@ -1249,7 +1273,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 					e.emit(project, "info", role, "", it.Num, "تنظيف قبل الكتابة — "+n)
 				}
 			}
-			e.g.Mem.BackupBeforeWrite(project, dir, f.Path)
+			stamp, _ := e.g.Mem.BackupBeforeWrite(project, bdir, f.Path)
 			os.MkdirAll(filepath.Dir(full), 0o755)
 			if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
 				bad += "كتابة فشلت: " + f.Path + "\n"
@@ -1257,15 +1281,31 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			}
 			base[filepath.ToSlash(f.Path)] = fileFingerprint(full) // our own write is the new baseline
 			wrote = append(wrote, f.Path)
+			attemptFiles = append(attemptFiles, writtenFile{Path: f.Path, Stamp: stamp, Existed: stamp != ""})
 		}
-		e.emit(project, "write", role, e.State(project).Model, it.Num, "كتب: "+strings.Join(wrote, ", "))
+		// 183: قايمة اللي اتكتب في المحاولة دي، عشان تترجع لو المحاولة فشلت
+		rollback = attemptFiles
+		shown := wrote
+		if bdir != dir {
+			shown = make([]string, 0, len(wrote))
+			for _, w := range wrote {
+				if rel, rerr := filepath.Rel(dir, filepath.Join(bdir, filepath.FromSlash(w))); rerr == nil {
+					shown = append(shown, filepath.ToSlash(rel))
+					continue
+				}
+				shown = append(shown, w)
+			}
+		}
+		// 183: مصدر الملفات بيتقال في كل مرة، عشان يبان إذا كانت جت من صيغة أو بلوك كود.
+		e.emit(project, "write", role, e.State(project).Model, it.Num,
+			"كتب: "+strings.Join(shown, ", ")+" (المصدر: "+filesSource+")")
 		if bad != "" {
 			feedback = bad
 			continue
 		}
 		// 181: الملفات اللي البرنامج بيكتبها بتتنسق قبل الفحص (gofmt -w). ده تصليح آلي
 		// لحاجة معروفة، مش تسامح: الفحص بيفشل بس لو gofmt نفسه رجع خطأ.
-		formatWrittenGo(dir, wrote, func(msg string) {
+		formatWrittenGo(bdir, wrote, func(msg string) {
 			e.emit(project, "info", "الفحوصات", "", it.Num, msg)
 		})
 		if br := buildRoot(dir); br != dir {
@@ -1411,6 +1451,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		e.emit(project, "done", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" اتقبلت ✓")
 		return true
 	}
+	undo() // 183: مفيش ملفات بايظة تفضل في المشروع بعد ما النقطة تتوقف
 	// 180: سقف المحاولات الإجمالي بيتقال بسببه، مش بس «فشلت».
 	if lastReason != "" {
 		e.emit(project, "error", "الفحوصات", "", it.Num,

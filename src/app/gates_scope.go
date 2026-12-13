@@ -262,3 +262,10 @@ func formatWrittenGo(dir string, wrote []string, note func(string)) {
 		}
 	}
 }
+
+// writtenFile is one file an attempt wrote, with what is needed to undo it.
+type writtenFile struct {
+	Path    string
+	Stamp   string
+	Existed bool
+}
