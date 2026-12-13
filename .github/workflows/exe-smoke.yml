@@ -1259,7 +1259,7 @@ jobs:
     timeout-minutes: 90
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '49066166300'
+      SMOKE_RUN_ID: '49073249509'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
