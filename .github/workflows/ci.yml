@@ -58,7 +58,9 @@ jobs:
         shell: bash
         run: |
           # neither runner image ships ffmpeg; without it the A163 test skips and the matrix counts it uncovered
-          sudo apt-get update -qq
+          # update بيترفض أحيانًا من مرايا Microsoft (403 / repo من غير توقيع) وده مش عيب فينا.
+          # بنكمّل: التثبيت تحت هو اللي لازم ينجح، والتحقق اللي بعده هو اللي بيقول لو ffmpeg ناقص.
+          sudo apt-get update -qq || echo "WARN: apt-get update had a bad repo, continuing to the install"
           sudo apt-get install -y --no-install-recommends ffmpeg
           ffmpeg -version | head -n 1
       - name: Install ffmpeg (the A163 test renders a real mp4)
