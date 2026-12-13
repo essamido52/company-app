@@ -1175,18 +1175,40 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		}
 		builderModel := e.State(project).Model
 		files := parseFiles(out)
+		if len(files) == 0 {
+			// 182: الرد ممكن يكون نص عادي فيه بلوك كود مسوّر: بنستخرجه كملف بدل ما نرفض.
+			if got := parseFencedFiles(out, targetPathFromItem(it.Text)); len(got) > 0 {
+				for _, f := range got {
+					files = append(files, fileOut{Path: f.Path, Content: f.Content})
+					e.emit(project, "info", role, "", it.Num,
+						fmt.Sprintf("استخرجت ملف من بلوك كود: %s (سطر %d)", f.Path, f.Line))
+				}
+			}
+		}
 		if len(files) == 0 && !formatTried {
 			// 179: محاولة تصحيح واحدة صريحة قبل ما نرفض. قبل كده كان الطلب بيتكرر
 			// بنفس الشكل وبيتوقف على «ردك مفيهوش ملفات» مرتين من غير فرصة تانية.
 			formatTried = true
 			e.emit(project, "info", role, "", it.Num, "الرد مش بالصيغة: ببعت طلب تصحيح واحد بصيغة الملفات بس")
+			want := targetPathFromItem(it.Text)
+			if want == "" {
+				want = "الملف اللي النقطة بتطلبه"
+			}
+			e.emit(project, "info", role, "", it.Num, "ببعت طلب تصحيح واحد: ابعت "+want+" بالصيغة")
 			fix, ferr := e.call(ctx, r, project, role, hint, it.Num, []Msg{
 				{"system", builderSystem},
-				{"user", "ردك السابق مفيهوش ملفات بالصيغة المطلوبة. ابعت الملفات بس بالشكل ده بالظبط، من غير أي كلام قبلها أو بعدها:\n=== FILE: المسار ===\nالمحتوى الكامل\n=== END ==="},
+				{"user", "ردك السابق مفيهوش ملفات بالصيغة المطلوبة. ابعت الملف " + want + " بالشكل ده بالظبط، من غير أي كلام قبلها أو بعدها:\n=== FILE: " + want + " ===\nالمحتوى الكامل\n=== END ==="},
 			})
 			if ferr == nil {
 				if f2 := parseFiles(fix); len(f2) > 0 {
 					out, files = fix, f2
+				} else if got := parseFencedFiles(fix, targetPathFromItem(it.Text)); len(got) > 0 {
+					for _, f := range got {
+						files = append(files, fileOut{Path: f.Path, Content: f.Content})
+						e.emit(project, "info", role, "", it.Num,
+							fmt.Sprintf("استخرجت ملف من بلوك كود: %s (سطر %d)", f.Path, f.Line))
+					}
+					out = fix
 				}
 			}
 		}
