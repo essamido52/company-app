@@ -1082,7 +1082,10 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			} else {
 				same, lastSig = 0, sig
 			}
-			if same >= 1 {
+			// 181: الرفض بسبب الصيغة مش زي رفض فحص: التصعيد لدور تاني هو اللي بيحلها،
+			// فمابيوقفش بدري. الوقف عنده بس عند سقف المحاولات.
+			isFormatReject := strings.HasPrefix(feedback, "ردك مفيهوش")
+			if same >= 1 && !isFormatReject {
 				// 177: نفس الرفض مرتين ورا بعض معناه إن المحاولات العمياء مش هتضيف حاجة.
 				// بنوقف النقطة بسبب مكتوب بدل ما نكمل لحد ٥ محاولات بنفس النتيجة.
 				e.emit(project, "error", "الفحوصات", "", it.Num,
@@ -1094,7 +1097,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			hist = append(hist, stuckStep{Action: "attempt", Target: it.Text, Error: sig})
 			// 180: الرفض اللي بيتغير كل مرة مش حلقة: النقطة بتكمل لحد سقف المحاولات
 			// وبعدها تتوقف بسبب مكتوب. اللي بيوقف بدري هو تكرار نفس الخطأ بالظبط.
-			if v := detectStuck(hist); v.Verdict == "stuck" && v.Kind == "error" && attempt >= 3 {
+			if v := detectStuck(hist); !isFormatReject && v.Verdict == "stuck" && v.Kind == "error" && attempt >= 3 {
 				e.emit(project, "error", "الشركة", "", it.Num, "حلقة متكررة: "+v.Reason+" ("+v.Suggestion+")")
 				e.g.fireCheckFail(project, it.Num, v.Reason)
 				return false
@@ -1190,13 +1193,8 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 		if len(files) == 0 {
 			feedback = "ردك مفيهوش ولا ملف بالشكل المطلوب (=== FILE: path === ... === END ===)."
 			e.emit(project, "error", role, e.State(project).Model, it.Num, "رد الموديل مش بالشكل المطلوب بعد محاولة تصحيح واحدة، وقفنا النقطة.")
-			if formatTried {
-				// 180: التصحيح جرب مرة وفشل: مفيش فايدة من لفّة تانية بنفس الرد.
-				e.emit(project, "error", "الفحوصات", "", it.Num,
-					fmt.Sprintf("النقطة %d اتوقفت: ردين ورا بعض من غير صيغة الملفات (=== FILE: path === ... === END ===). محتاجة قرار أو تعديل في الخطة.", it.Num))
-				e.g.fireCheckFail(project, it.Num, feedback)
-				return false
-			}
+			// 181: مفيش وقف فوري هنا. الرد المش بالصيغة بيرجع للمحاولة الجاية، والتصعيد
+			// لدور تاني بيحصل زي الأول، والوقف بس عند سقف المحاولات بسبب مكتوب.
 			continue
 		}
 		var wrote []string
@@ -1243,6 +1241,11 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			feedback = bad
 			continue
 		}
+		// 181: الملفات اللي البرنامج بيكتبها بتتنسق قبل الفحص (gofmt -w). ده تصليح آلي
+		// لحاجة معروفة، مش تسامح: الفحص بيفشل بس لو gofmt نفسه رجع خطأ.
+		formatWrittenGo(dir, wrote, func(msg string) {
+			e.emit(project, "info", "الفحوصات", "", it.Num, msg)
+		})
 		if br := buildRoot(dir); br != dir {
 			if rel, rerr := filepath.Rel(dir, br); rerr == nil && rel != "." {
 				e.emit(project, "info", "الفحوصات", "", it.Num, "المشروع في "+filepath.ToSlash(rel)+"، والفحوصات بتشتغل جواه")

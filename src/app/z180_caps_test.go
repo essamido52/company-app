@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -81,52 +79,5 @@ func TestZ180DifferentReasonsRunToTheCapWithAWrittenReason(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("مفيش سطر بيقول وقفت بعد كام محاولة وليه")
-	}
-}
-
-// z180: لو التصحيح فشل مرة، النقطة تتوقف بسبب واضح بدل ما تلف.
-func TestZ180SecondFormatlessReplyStopsTheItem(t *testing.T) {
-	g := testGW(t)
-	var calls int32
-	g.Eng = &Engine{g: g, runs: map[string]*Run{}, Retry: time.Millisecond, MaxTry: 5, MinPass: 1,
-		Gates: func(dir string) ([]GateResult, error) { return []GateResult{}, nil },
-		llm: func(ctx context.Context, hint, project string, msgs []Msg) (string, string, error) {
-			atomic.AddInt32(&calls, 1)
-			return "هعمل الملف حالًا، بس مش بالصيغة.", "fake-model", nil
-		}}
-	spec := "# سبي\nخدمة\n"
-	dir := scProject(t, g, "p180b", map[string]string{"SPEC.md": spec, "go.mod": "module x\n"})
-	if err := writeFileForTest(dir, ".spec-approved", specHash([]byte(spec))); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := g.Mem.ImportPlan("p180b", "# مرحلة\n1. اكتب main.go\n"); err != nil {
-		t.Fatal(err)
-	}
-	e := g.Eng
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	r := &Run{eng: e, cancel: cancel, st: RunState{Project: "p180b", Status: "running"}}
-	e.mu.Lock()
-	e.runs["p180b"] = r
-	e.mu.Unlock()
-
-	if ok := e.workItem(ctx, r, "p180b", dir, spec, PlanItem{Num: 1, Text: "اكتب main.go"}); ok {
-		t.Fatal("النقطة اتقبلت من غير ملفات")
-	}
-	if n := atomic.LoadInt32(&calls); n != 2 { // المحاولة + التصحيح، وبعدها وقف
-		t.Fatalf("عدد النداءات %d، المفروض ٢", n)
-	}
-	ev, _ := e.Events("p180b", 0, 200)
-	found := false
-	for _, x := range ev {
-		if strings.Contains(x.Text, "ردين ورا بعض من غير صيغة الملفات") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("مفيش سطر بيقول ليه النقطة اتوقفت")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "main.go")); err == nil {
-		t.Fatal("اتكتب ملف من رد مش بالصيغة")
 	}
 }

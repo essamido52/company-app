@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // 177: المطابقة بين هدف النقطة والفحوصات.
@@ -242,4 +243,22 @@ func defaultsNote(review string) string {
 		}
 	}
 	return ""
+}
+
+// formatWrittenGo runs gofmt -w on the Go files this attempt wrote, before any check
+// reads them. A formatter that is not installed is skipped; a formatter that errors is
+// said out loud, and the lint gate still reports the file.
+func formatWrittenGo(dir string, wrote []string, note func(string)) {
+	for _, rel := range wrote {
+		if !strings.EqualFold(filepath.Ext(rel), ".go") {
+			continue
+		}
+		out, err, ran := run(dir, 30*time.Second, "gofmt", "-w", filepath.FromSlash(rel))
+		if !ran {
+			return
+		}
+		if err != nil {
+			note("gofmt فشل على " + rel + ": " + headLines(out, 5))
+		}
+	}
 }
