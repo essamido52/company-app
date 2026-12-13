@@ -180,8 +180,14 @@ jobs:
         # click the real buttons, and look at the call that comes out. Their ids (N-...) are what
         # docs/requirements.tsv points at now.
         run: |
-          PY=$(command -v python3 || command -v python)
+          # On Windows "python3" is the Microsoft Store stub, not an interpreter; the workflow
+          # already exports the real one as ZAYNOX_PYTHON, so use it first.
+          PY="${ZAYNOX_PYTHON:-}"
+          if [ -z "$PY" ] || ! "$PY" -c "import sys" 2>/dev/null; then
+            PY=$(command -v python || command -v python3)
+          fi
           echo "python: $PY"
+          "$PY" -c "import sys; print(sys.version)" || { echo "FAIL: no usable python for the native checks"; exit 20; }
           if ! "$PY" -c "import PySide6" 2>/dev/null; then
             echo "installing PySide6 for the offscreen native checks"
             "$PY" -m pip install --disable-pip-version-check --quiet PySide6 || { echo "FAIL: could not install PySide6 for the native checks"; exit 21; }
