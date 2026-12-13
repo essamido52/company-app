@@ -1498,6 +1498,18 @@ jobs:
               return @{ el = $el; ok = (& $press $el) }
             }
             $pageNow = { ((& $texts) -join ' | ') }
+            # the project page paints its buttons a moment after the navigation, so wait for them
+            $pressByLabelWait = {
+              param($rx, $sec)
+              $clock = [Diagnostics.Stopwatch]::StartNew()
+              $r = @{ el = $null; ok = $false }
+              while ($clock.Elapsed.TotalSeconds -lt $sec) {
+                $r = & $pressByLabel $rx
+                if ($r.ok) { return $r }
+                Start-Sleep -Milliseconds 700
+              }
+              return $r
+            }
             $stepWait = {
               param($label, $wantRx, $limitSec)
               $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -1590,7 +1602,7 @@ jobs:
             try {
               $projNav2 = & $findId '.nav-project'
               if ($projNav2) { [void](& $press $projNav2); Start-Sleep -Milliseconds 2500 }
-              $r1 = & $pressByLabel 'توليد SPEC|توليد المواصفات'
+              $r1 = & $pressByLabelWait 'توليد SPEC|توليد المواصفات' 20
               if (-not $r1.ok) {
                 & $add ("| U/spec-generate | UNVERIFIED | no SPEC button on the project page; page='$(& $pageNow)' |")
               } else {
@@ -1604,7 +1616,7 @@ jobs:
               & $add ("| U/spec-generate | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
             try {
-              $r2 = & $pressByLabel 'موافقة على المواصفات'
+              $r2 = & $pressByLabelWait 'موافقة على المواصفات' 20
               if (-not $r2.ok) {
                 & $add ("| U/spec-approve | UNVERIFIED | no approve button on the project page; page='$(& $pageNow)' |")
               } else {
@@ -1619,7 +1631,7 @@ jobs:
               & $add ("| U/spec-approve | UNVERIFIED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
             }
             try {
-              $r3 = & $pressByLabel 'توليد الخطة|توليد Plan'
+              $r3 = & $pressByLabelWait 'توليد الخطة|توليد Plan' 20
               if (-not $r3.ok) {
                 & $add ("| U/plan-generate | UNVERIFIED | no plan button on the project page; page='$(& $pageNow)' |")
               } else {
@@ -1811,6 +1823,7 @@ jobs:
           $table | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'path-proof.md')
           $table | ForEach-Object { Write-Host $_ }
           if ($fail -gt 0) { throw "$fail of $($rows.Count) path steps FAILED (UNVERIFIED=$unv) - see the rows above" }
+
 
 
 
