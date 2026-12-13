@@ -22,8 +22,8 @@ export const NATIVE_CHECKS = [
   // matrix goes to zero uncovered the moment the tree lands.
   { id: 'N-a56-explain-error', file: 'test_a56_explain_error.py', requirement: 'A56' },
   { id: 'N-a96-qr', file: 'test_a96_qr.py', requirement: 'A96', gap: 'the check file arrives with z211' },
-  { id: 'N-a102-simple-mode', file: 'test_a102_simple.py', requirement: 'A102', gap: 'the check file arrives with z210' },
-  { id: 'N-a105-idle', file: 'test_a105_idle.py', requirement: 'A105', gap: 'the check file arrives with z210' },
+  { id: 'N-a102-simple-mode', file: 'test_a102_simple.py', requirement: 'A102' },
+  { id: 'N-a105-idle', file: 'test_a105_idle.py', requirement: 'A105' },
   { id: 'N-a111-cap-warning', file: 'test_a111_cap_warning.py', requirement: 'A111', gap: 'the check file arrives with z211' },
   { id: 'N-a112-forgotten', file: 'test_a112_forgotten.py', requirement: 'A112' },
   { id: 'N-a118-degradation', file: 'test_a118_degradation.py', requirement: 'A118', gap: 'the check file arrives with z211' },
