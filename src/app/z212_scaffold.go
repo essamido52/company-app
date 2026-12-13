@@ -153,11 +153,29 @@ var testPathRe = regexp.MustCompile(`(?i)(tests?/|test_[a-z0-9_]+\.py|[a-z0-9_]+
 // ملاحظة مهمة: النقطة اللي بتقول «pyproject.toml … وpytest 8.x» بتذكر pytest
 // كاعتمادية، وكان ده يخليها تتحسب نقطة تست (فكانت تروح للموديل وتاخد 5 محاولات).
 // المهم مش الكلمة، المهم هل النقطة بتكتب ملف تست ولا لأ.
+var scaffoldVerbRe = regexp.MustCompile(`(?i)(إنشاء|انشاء|أنشئ|انشئ|اكتب|اضف|ضيف|create|add|generate|write|scaffold|set up|setup)`)
+
 func scaffoldFileItem(itemText string) bool {
 	if testPathRe.MatchString(itemText) {
 		return false
 	}
-	if !scaffoldFileRe.MatchString(itemText) {
+	// نص النقطة بيتقصر على الطلب نفسه: معيار القبول جزء تاني مش بيغيّر النوع
+	head := itemText
+	if i := strings.Index(head, "معيار القبول"); i > 0 {
+		head = head[:i]
+	}
+	if i := strings.Index(head, "؛"); i > 0 {
+		head = head[:i]
+	}
+	// نقطة التأسيس قصيرة وبتطلب ملف واحد بالاسم. نقطة كبيرة بتذكر package.json
+	// وسط عشر خطوات تانية مش تأسيس — دي شغل كامل ولازم تروح للموديل.
+	if len([]rune(head)) > 300 {
+		return false
+	}
+	if len(scaffoldFileRe.FindAllString(head, -1)) != 1 {
+		return false
+	}
+	if !scaffoldVerbRe.MatchString(head) {
 		return false
 	}
 	return !negCaseNameRe.MatchString(itemText)
@@ -200,6 +218,8 @@ func scaffoldFilesFor(itemText, dir string) []fileOut {
 		}
 		add(".gitignore", goGitignore)
 	}
+	// 214: قواعد المشروع في ملف واحد، بيتكتب مع التأسيس وبيتحقن في كل خطوة
+	add(rulesFileName, rulesTemplate(stack))
 	return out
 }
 

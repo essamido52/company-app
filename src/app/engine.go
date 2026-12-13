@@ -1210,7 +1210,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				role, hint = "المعماري", "auto-strong"
 			}
 		}
-		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + projectPathHint(dir) + projectFuncHint(dir) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
+		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.rulesContext(dir) + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + projectPathHint(dir) + projectFuncHint(dir) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
 		if tp := e.g.mcpToolsPrompt(); tp != "" {
 			prompt += "\n\n" + tp
 		}
