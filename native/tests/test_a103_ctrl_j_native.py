@@ -1,4 +1,4 @@
-"""A103 على الواجهة الأصلية: Ctrl+J مسجّل على النافذة، وبيودّي لصفحة الشات ويبعت /api/quickask/open."""
+"""check id: N-a103-ctrl-j — A103 على الواجهة الأصلية: Ctrl+J مسجّل على النافذة، وبيودّي لصفحة الشات ويبعت /api/quickask/open."""
 import os
 import sys
 

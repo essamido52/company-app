@@ -13,24 +13,17 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CHECKS = [
-    ("N-a99-ratings", "test_a99_ratings_native.py"),
-    ("N-a103-ctrl-j", "test_a103_ctrl_j_native.py"),
-    ("N-a107-provider-guess", "test_a107_provider_guess_native.py"),
-    ("N-a109-retry-with-note", "test_a109_retry_with_note_native.py"),
-    ("N-a113-feature-cards", "test_feature_cards.py"),
-    ("N-a114-every-page-opens", "test_a114_every_page_opens_native.py"),
-    ("N-a115-button-feedback", "test_button_feedback.py"),
-    ("N-a116-privacy-names-connections", "test_a116_privacy_names_connections_native.py"),
-    ("N-a119-project-required", "test_a119_project_required_native.py"),
-]
+def _registry():
+    """The check ids come from src/scripts/native-checks.mjs, the one place they are listed
+    (src/app/reqrefs_test.go resolves requirement refs by reading that file's text)."""
+    out = subprocess.run(["node", os.path.join(HERE, "..", "src", "scripts", "native-checks.mjs"), "--list"],
+                         capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise SystemExit("could not read the native check registry: " + (out.stderr or "").strip()[:300])
+    return json.loads(out.stdout)
 
 
-# A check whose requirement is not built yet: it runs, it records the truth (pass=false, so
-# the requirement matrix shows the row UNCOVERED), and it does not fail the gate by itself.
-# A116 is the one open item: the native settings page never names the languages it scans or
-# the only outbound connections, and the builder has it. Remove the id here when it is built.
-KNOWN_GAPS = {"N-a116-privacy-names-connections"}
+CHECKS = [(c["id"], c["file"], bool(c.get("gap"))) for c in _registry()]
 
 
 def main():
@@ -40,7 +33,11 @@ def main():
     env.setdefault("XDG_RUNTIME_DIR", "/tmp")
     results = []
     failed = 0
-    for cid, rel in CHECKS:
+    # A check marked "gap" belongs to a requirement that is not built yet: it runs and records
+    # the truth (pass=false, so the requirement matrix shows the row UNCOVERED) without failing
+    # the gate by itself. The registry says which ones are gaps and why.
+    known_gaps = {cid for cid, _, gap in CHECKS if gap}
+    for cid, rel, _gap in CHECKS:
         path = os.path.join(HERE, "tests", rel)
         if not os.path.exists(path):
             results.append({"id": cid, "pass": False, "detail": "ملف الفحص مش موجود: " + rel})
@@ -65,7 +62,7 @@ def main():
         results.append({"id": cid, "pass": ok, "detail": detail})
         if ok:
             print("PASS " + cid + ": " + detail)
-        elif cid in KNOWN_GAPS:
+        elif cid in known_gaps:
             print("KNOWN-GAP " + cid + ": " + detail + " (recorded as uncovered; the requirement is not built yet)")
         else:
             print("FAIL " + cid + ": " + detail)
