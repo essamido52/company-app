@@ -311,6 +311,11 @@ func (g *Gateway) candidates(req string) []candidate {
 				if blocked { // paid/unusable models are treated as nonexistent (real error seen before)
 					continue
 				}
+				// z240: «مجاني بس» بيتطبق وقت الاختيار، مش وقت جلب القايمة بس.
+				// موديل مش مجاني مايتنفذش خالص وهو في القايمة.
+				if g.freeOnlyOn() && !modelFreeForProvider(p, m) {
+					continue
+				}
 				switch {
 				case auto:
 					if keyless && t == 9 {

@@ -96,6 +96,21 @@ func looksFreeName(id string) bool {
 		strings.Contains(l, "(free)") || strings.HasPrefix(l, "free")
 }
 
+// modelFreeForProvider: هل الموديل ده مجاني عند المزود ده؟ نفس قواعد الاكتشاف
+// (FreeFilter بتاع المزود، وبعدها اسم الموديل) بس وقت الاختيار نفسه.
+// z240: الفلترة كانت بتحصل وقت جلب القايمة بس، فموديل مدفوع كان ممكن يتنفذ لو
+// كان في القايمة قبل ما «مجاني بس» يتشغّل.
+func modelFreeForProvider(p Provider, id string) bool {
+	if p.Keyless {
+		return true
+	}
+	switch p.FreeFilter {
+	case "openrouter_free":
+		return strings.HasSuffix(strings.ToLower(id), ":free")
+	}
+	return looksFreeName(id)
+}
+
 // keepFreeModel is the free-only rule for EVERY provider, not OpenRouter alone. A
 // provider's own FreeFilter still wins; otherwise the global switch decides, and a
 // provider with no pricing at all falls back to the model name.
