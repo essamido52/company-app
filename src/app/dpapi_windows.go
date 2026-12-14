@@ -15,10 +15,20 @@ import (
 
 var errDPAPIFailed = errors.New("dpapi: فشل")
 
+// dpapiEntropy: نص ثابت (مش سر) بيربط البلوب بالتطبيق نفسه. بلوب اتعمل بـentropy
+// مختلف، أو من غير entropy، مايتفكش هنا — وده اللي بيخلي «بلوب مش بتاعنا» حالة
+// قابلة للقياس بدل ما تكون كلام.
+var dpapiEntropy = []byte("zaynox.masterkey.v1")
+
+func entropyBlob() *windows.DataBlob {
+	e := dpapiEntropy
+	return &windows.DataBlob{Size: uint32(len(e)), Data: &e[0]}
+}
+
 func dpapiProtect(plain []byte) ([]byte, error) {
 	in := windows.DataBlob{Size: uint32(len(plain)), Data: &plain[0]}
 	var out windows.DataBlob
-	if err := windows.CryptProtectData(&in, nil, nil, 0, nil, 0, &out); err != nil {
+	if err := windows.CryptProtectData(&in, nil, entropyBlob(), 0, nil, 0, &out); err != nil {
 		return nil, err
 	}
 	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
@@ -33,7 +43,7 @@ func dpapiUnprotect(blob []byte) ([]byte, error) {
 	}
 	in := windows.DataBlob{Size: uint32(len(blob)), Data: &blob[0]}
 	var out windows.DataBlob
-	if err := windows.CryptUnprotectData(&in, nil, nil, 0, nil, 0, &out); err != nil {
+	if err := windows.CryptUnprotectData(&in, nil, entropyBlob(), 0, nil, 0, &out); err != nil {
 		return nil, err
 	}
 	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))

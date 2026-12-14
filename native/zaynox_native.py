@@ -3977,6 +3977,21 @@ class ModelsPage(QWidget):
     # 193: نتيجة الاكتشاف بترجع من خيط تاني، فبترجع بإشارة (Qt بيسلّمها لخيط الواجهة)
     discDone = Signal(str)
 
+    def render_key_note(self, st):
+        """حالة مفتاح التشفير من السيرفر: محمي بالجهاز ولا لأ، وليه اتولد من جديد."""
+        st = st or {}
+        reason = str(st.get("reason") or "").strip()
+        if reason:
+            self.keyNote.setText(reason)
+            self.keyNote.show()
+            return
+        if st.get("dpapi") and not st.get("protected"):
+            self.keyNote.setText("المفاتيح متخزنة على الجهاز من غير حماية ويندوز. لو الفولدر اتنسخ على جهاز تاني، المفاتيح هتنفع هناك.")
+            self.keyNote.show()
+            return
+        self.keyNote.setText("")
+        self.keyNote.hide()
+
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
@@ -4097,6 +4112,14 @@ class ModelsPage(QWidget):
         self.guessLbl.setMinimumWidth(1)
         bl.addWidget(self.guessLbl)
         bl.addWidget(self.addMsg)
+        # z245: سطر حالة مفتاح التشفير. بيظهر بس لما يكون فيه حاجة تقال (مفاتيح
+        # اترمت أو محمية بالجهاز)، مش دايماً.
+        self.keyNote = QLabel("")
+        self.keyNote.setObjectName("projMeta")
+        self.keyNote.setWordWrap(True)
+        self.keyNote.setMinimumWidth(1)
+        self.keyNote.hide()
+        bl.addWidget(self.keyNote)
         self.addCard = addCard
         self.addTitle = at
         # كارت الإضافة مش ثابت تحت الصفحة: كان بيغطي آخر صف في الجدول ويبقى زرارين
@@ -12238,6 +12261,11 @@ class MainWindow(QMainWindow):
         data["routing"] = api("/api/routing/recent") or {}
         data["insights"] = api("/api/insights") or {}
         data["decisions"] = api("/api/decisions") or {}
+        # z245: حالة مفتاح التشفير بتتقرا مع نفس الرسم، فالسطر يظهر أول ما يبقى فيه حاجة تقال
+        try:
+            self.models.render_key_note(api("/api/masterkey/status") or {})
+        except Exception:
+            pass
         data["project"] = proj
 
         # 170: نفس النداءات اللي الرسم محتاجها، بتتجاب هنا على خيط الشغل مش على خيط الواجهة

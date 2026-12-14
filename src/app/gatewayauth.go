@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -72,6 +73,19 @@ func requestIsLocal(r *http.Request) bool {
 }
 
 func (g *Gateway) registerGatewayAuth(mux *http.ServeMux) {
+	// z245: حالة مفتاح التشفير. الشاشة بتقراها عشان تقول للمستخدم إن المفاتيح
+	// مربوطة بالجهاز بدل ما يلاقي مفاتيحه مش شغالة من غير سبب.
+	g.regAPI(mux, "/api/masterkey/status", func(w http.ResponseWriter, r *http.Request) {
+		b, err := os.ReadFile(g.P.MasterKey())
+		protected := err == nil && strings.HasPrefix(string(b), "dpapi1:")
+		jsonOut(w, map[string]any{
+			"protected": protected,
+			"dpapi":     dpapiAvailable(),
+			"exists":    err == nil,
+			"path":      g.P.MasterKey(),
+			"reason":    MasterKeyResetReason,
+		})
+	})
 	g.regAPI(mux, "/api/gateway/status", func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]any{"has_key": g.gatewayKey() != "", "local_open": true})
 	})

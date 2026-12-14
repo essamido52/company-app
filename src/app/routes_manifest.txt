@@ -182,6 +182,7 @@
 /api/lock/status
 /api/marketing/seo
 /api/marketing/stats
+/api/masterkey/status
 /api/mcp/add
 /api/mcp/delete
 /api/mcp/enable

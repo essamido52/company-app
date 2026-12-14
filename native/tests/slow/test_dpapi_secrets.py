@@ -27,6 +27,39 @@ ROOT = os.path.dirname(NATIVE)
 SRC = os.path.join(ROOT, "src")
 
 
+def dpapi_protect(data, entropy=None):
+    """CryptProtectData من بايثون: بنستخدمها عشان نولّد بلوب «مش بتاعنا»
+    (من غير entropy التطبيق) ونتأكد إن الـwrapper بيرفضه."""
+    import ctypes
+    from ctypes import wintypes
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    def blob(buf):
+        return DATA_BLOB(len(buf), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    din_buf = ctypes.create_string_buffer(bytes(data), len(data))
+    din = blob(din_buf)
+    ent = None
+    ent_buf = None
+    if entropy:
+        ent_buf = ctypes.create_string_buffer(bytes(entropy), len(entropy))
+        ent = blob(ent_buf)
+    dout = DATA_BLOB()
+    ok = crypt32.CryptProtectData(ctypes.byref(din), None,
+                                  ctypes.byref(ent) if ent else None,
+                                  None, None, 0, ctypes.byref(dout))
+    if not ok:
+        raise OSError("CryptProtectData failed: %s" % ctypes.get_last_error())
+    try:
+        return ctypes.string_at(dout.pbData, dout.cbData)
+    finally:
+        kernel32.LocalFree(dout.pbData)
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -150,29 +183,37 @@ def main():
         second = open(keyfile(home), "rb").read()
         assert second != bytes(blob), "البرنامج ماعملش مفتاح جديد بعد بلوب مش مقروء"
 
-        # 3) مفتاح من مجلد تاني (جهاز تاني): نفس السلوك الآمن
-        # الحالة دي معناها DPAPI: بدون DPAPI مفتاح تاني شكله صالح زي مفتاحنا بالظبط
-        # (hex)، فمفيش طريقة نميزه — وده بالظبط الفرق اللي DPAPI بيعمله.
-        if not is_win:
-            print("الحالة 3 محتاجة DPAPI (ويندوز): على المنصة دي مفيش تمييز بين مفتاح جهازنا ومفتاح جهاز تاني")
-            print("PASS dpapi-secrets (بدون DPAPI: حالات 1 و2 بس)")
-            return 0
-        other = os.path.join(tmp, "other")
-        os.makedirs(other, exist_ok=True)
-        oport = free_port()
-        osrv = Server(exe, other, oport)
-        osrv.start()
-        encrypt_once(osrv)
-        osrv.stop()
-        foreign = open(keyfile(other), "rb").read()
-        open(keyfile(home), "wb").write(foreign)
+        # 3) بلوب مش بتاعنا: مفيش فك، ورجوع آمن.
+        # ربط DPAPI بمستخدم+جهاز ضمان من النظام نفسه؛ اللي بنقيسه هنا إن الـwrapper
+        # بتاعنا بيرفض الغريب (entropy مختلف) ويرجع بأمان بدل ما يقع.
+        if is_win:
+            # (ب) بلوب من غير entropy التطبيق
+            foreign = dpapi_protect(b"x" * 32, entropy=None)
+            assert not foreign.startswith(b"dpapi1:"), "بلوب الاختبار المفروض يكون خام"
+            open(keyfile(home), "wb").write(b"dpapi1:" + foreign)
+            if os.path.exists(keyfile(home) + ".bak"):
+                os.remove(keyfile(home) + ".bak")
+            srv.start()
+            encrypt_once(srv)
+            srv.stop()
+            assert os.path.exists(keyfile(home) + ".bak"), "بلوب من غير entropy ماعملش .bak"
+            assert open(keyfile(home), "rb").read() != b"dpapi1:" + foreign, "بلوب غريب اتقبل زي ما هو"
+        else:
+            print("الحالة 3 (ب) محتاجة DPAPI على ويندوز")
+
+        # (ج) بلوب متلاعب فيه
+        raw = open(keyfile(home), "rb").read()
         if os.path.exists(keyfile(home) + ".bak"):
             os.remove(keyfile(home) + ".bak")
+        tampered = bytearray(raw)
+        for i in range(len(tampered) - 8, len(tampered) - 4):
+            tampered[i] ^= 0xFF
+        open(keyfile(home), "wb").write(bytes(tampered))
         srv.start()
         encrypt_once(srv)
         srv.stop()
-        assert os.path.exists(keyfile(home) + ".bak"), "مفتاح جهاز تاني ماعملش .bak"
-        assert open(keyfile(home), "rb").read() != foreign, "البرنامج قبل مفتاح جهاز تاني زي ما هو"
+        assert os.path.exists(keyfile(home) + ".bak"), "بلوب متلاعب فيه ماعملش .bak"
+        assert open(keyfile(home), "rb").read() != bytes(tampered), "بلوب متلاعب فيه اتقبل"
     finally:
         try:
             srv.stop()
