@@ -37,15 +37,15 @@ func main() {
 		os.Exit(2)
 	}
 	defer os.RemoveAll(root)
-	app.ToolDir = filepath.Join(root, "tools")
+	app.SetToolsRoot(root) // z252: المجلد بقى atomic.Value بيتظبط مرة واحدة
 
-	gobin, err := app.InstallGo(func(s string) { fmt.Println("  install: " + s) })
+	gobin, err := app.InstallGo(app.ToolsRootNow(), func(s string) { fmt.Println("  install: " + s) })
 	say(err == nil, "InstallGo returned a binary: %q err=%v", gobin, err)
 	if err != nil {
 		fmt.Println("RESULT: the app could not install Go")
 		os.Exit(1)
 	}
-	say(strings.HasPrefix(strings.ToLower(gobin), strings.ToLower(app.ToolDir)),
+	say(strings.HasPrefix(strings.ToLower(gobin), strings.ToLower(app.ToolsRootNow())),
 		"the binary the gates will run lives in the program's own folder: %s", gobin)
 
 	out, err := exec.Command(gobin, "version").CombinedOutput()

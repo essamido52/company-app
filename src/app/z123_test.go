@@ -36,16 +36,16 @@ func z123Project(t *testing.T) (string, []srcFile) {
 func z123NoPath(t *testing.T) {
 	t.Helper()
 	oldPath, had := os.LookupEnv("PATH")
-	oldTool := ToolDir
+	oldTool := ToolsRootNow()
 	os.Setenv("PATH", t.TempDir())
-	ToolDir = filepath.Join(t.TempDir(), "tools")
+	SetToolsRoot(t.TempDir())
 	t.Cleanup(func() {
 		if had {
 			os.Setenv("PATH", oldPath)
 		} else {
 			os.Unsetenv("PATH")
 		}
-		ToolDir = oldTool
+		toolsRoot.Store(oldTool) // z252: رجّع الحالة القديمة (فاضي = مفيش أدوات)
 	})
 }
 
@@ -182,7 +182,7 @@ func TestZ123InstalledGoIsUsedThenAcceptance(t *testing.T) {
 	toolchainBase = fakeGoToolchain(t).URL
 	defer func() { toolchainBase = oldBase }()
 
-	p, err := InstallGo(nil)
+	p, err := InstallGo(ToolsRootNow(), nil)
 	if err != nil {
 		t.Fatalf("تنزيل الأداة فشل: %v", err)
 	}

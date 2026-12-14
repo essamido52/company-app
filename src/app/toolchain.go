@@ -27,7 +27,28 @@ import (
 
 // ToolDir is the folder where the program keeps the tools it installed itself. Empty
 // means the program has no folder of its own and only PATH counts.
-var ToolDir string
+// toolsRoot: مكان أدوات البرنامج. بيتكتب **مرة واحدة** من main قبل ما أي goroutine
+// تبدأ، ومابيتكتبش بعد كده ولا في newGateway ولا في التستات.
+// z252: قبل كده newGateway كانت بتكتب المتغيّر العام ده، وtoolPath بتقراه من
+// goroutines شغالة = race. اللي بيثبّت أدوات بقى بياخد المجلد كوسيط صريح.
+var toolsRoot atomic.Value // string: مجلد الأدوات. الكتابة والقراءة آمنة على أي goroutine.
+
+// SetToolsRoot: بيندا من main مرة واحدة في الشغل الحقيقي. التستات بتغيّره وترجّعه.
+func SetToolsRoot(root string) {
+	if root == "" {
+		toolsRoot.Store("")
+		return
+	}
+	toolsRoot.Store(filepath.Join(root, "tools"))
+}
+
+// ToolsRootNow: المجلد الحالي (فاضي = مفيش أدوات مثبتة، والبرنامج بيستخدم اللي في PATH).
+func ToolsRootNow() string {
+	if v, ok := toolsRoot.Load().(string); ok {
+		return v
+	}
+	return ""
+}
 
 // toolchainBase is the official host the toolchain comes from. A test swaps it for a
 // local server; nothing else writes it.
@@ -117,10 +138,10 @@ func toolExe(name string) string {
 // toolPath answers "is this tool installed, and which copy do we run?" in one place: the
 // program's own copy first, then PATH.
 func toolPath(name string) (string, bool) {
-	if ToolDir != "" {
+	if root := ToolsRootNow(); root != "" {
 		for _, p := range []string{
-			filepath.Join(ToolDir, name, "bin", toolExe(name)),
-			filepath.Join(ToolDir, toolExe(name)),
+			filepath.Join(root, name, "bin", toolExe(name)),
+			filepath.Join(root, toolExe(name)),
 		} {
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
 				return p, true
@@ -264,7 +285,7 @@ func (e *Engine) ensureTools(project, dir string, num int) {
 			continue
 		}
 		e.emit(project, "info", "الأدوات", "", num, "أداة التحقق «go» مش منصبة — بننزّل نسخة Go الرسمية في مجلد البرنامج")
-		p, err := InstallGo(func(s string) { e.emit(project, "info", "الأدوات", "", num, s) })
+		p, err := InstallGo(e.g.toolDir, func(s string) { e.emit(project, "info", "الأدوات", "", num, s) })
 		if err != nil {
 			e.emit(project, "error", "الأدوات", "", num, "تنزيل Go فشل: "+err.Error())
 			continue
@@ -349,14 +370,17 @@ func officialGoSum(name string) (string, error) {
 
 // InstallGo downloads the official Go toolchain into the program's own folder, checks it
 // against the published sha256, unpacks it, and returns the go binary the gates will run.
-func InstallGo(logf func(string)) (string, error) {
+func InstallGo(toolsDir string, logf func(string)) (string, error) {
+	if toolsDir == "" {
+		toolsDir = ToolsRootNow()
+	}
 	if logf == nil {
 		logf = func(string) {}
 	}
-	if ToolDir == "" {
+	if toolsDir == "" {
 		return "", fmt.Errorf("مجلد أدوات البرنامج مش متحدد، مش قادر أثبّت Go")
 	}
-	if err := os.MkdirAll(ToolDir, 0o755); err != nil {
+	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
 		return "", err
 	}
 	name := goArchiveName()
@@ -397,7 +421,7 @@ func InstallGo(logf func(string)) (string, error) {
 	if !strings.EqualFold(got, sum) {
 		return "", fmt.Errorf("بصمة الملف اللي نزل مش مطابقة للبصمة الرسمية (%s ≠ %s) — التنزيل اترفض", short(got), short(sum))
 	}
-	stage, err := os.MkdirTemp(ToolDir, ".stage-")
+	stage, err := os.MkdirTemp(toolsDir, ".stage-")
 	if err != nil {
 		return "", err
 	}
@@ -410,7 +434,7 @@ func InstallGo(logf func(string)) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("فك ضغط Go فشل: %v", err)
 	}
-	dest := filepath.Join(ToolDir, "go")
+	dest := filepath.Join(toolsDir, "go")
 	if _, err := os.Stat(dest); err == nil {
 		os.RemoveAll(dest + ".old")
 		if err := os.Rename(dest, dest+".old"); err != nil {

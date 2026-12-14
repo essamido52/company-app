@@ -49,9 +49,7 @@ func randomToken() string {
 }
 
 func newGateway(root string) (*Gateway, error) {
-	// the program keeps the verification tools it installs itself in its own folder
-	ToolDir = filepath.Join(root, "tools")
-	g := &Gateway{P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}, modelPaid: map[string]bool{}, dropped: map[string]bool{}}
+	g := &Gateway{toolDir: filepath.Join(root, "tools"), P: Paths{Root: root}, Models: map[string][]string{}, DesignModels: map[string][]string{}, cool: map[string]time.Time{}, strikes: map[string]int{}, acc: map[string]*accState{}, probe: &probeState{}, benchSt: &benchState{}, mcp: &mcpState{}, scout: &scoutState{}, usage: map[string]int{}, paidBlocked: map[string]bool{}, modelPaid: map[string]bool{}, dropped: map[string]bool{}}
 	g.ownerToken = randomToken()
 	// The update source is pinned in a real build. Only a test harness that starts
 	// this binary itself (and can therefore already run any code as this user) may
@@ -1517,6 +1515,8 @@ func Main() {
 	if v := os.Getenv("COMPANYAPP_PORT"); v != "" {
 		port = v
 	}
+	// z252: مجلد أدوات البرنامج بيتحدد مرة واحدة هنا، قبل أي goroutine تبدأ.
+	SetToolsRoot(root)
 	g, err := newGateway(root)
 	if len(os.Args) > 1 && os.Args[1] == "-selfcheck" && err == nil { // CLI self-test for support
 		rep := g.RunSelfCheck()

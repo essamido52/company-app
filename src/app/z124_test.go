@@ -34,7 +34,7 @@ func TestZ124DownloadReportsProgressAndStall(t *testing.T) {
 
 	var mu sync.Mutex
 	var lines []string
-	if _, err := InstallGo(func(s string) { mu.Lock(); lines = append(lines, s); mu.Unlock() }); err != nil {
+	if _, err := InstallGo(ToolsRootNow(), func(s string) { mu.Lock(); lines = append(lines, s); mu.Unlock() }); err != nil {
 		t.Fatalf("التنزيل فشل: %v", err)
 	}
 	mu.Lock()

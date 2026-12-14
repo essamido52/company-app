@@ -130,6 +130,7 @@ type Gateway struct {
 	Providers       []Provider
 	apiRoutes       []string
 	mux             http.Handler // z250: بيتبني مرة واحدة في newGateway
+	toolDir         string       // z252: مجلد أدوات البرنامج، ثابت بعد البناء
 	Accounts        []Account
 	Tiers           []TierRule
 	Models          map[string][]string // provider id -> model ids
