@@ -1143,6 +1143,10 @@ func (g *Gateway) handleAccountCheck(w http.ResponseWriter, r *http.Request) {
 // list. A caller that already read the list passes it in prefetch, so adding an account
 // costs one request, not two.
 func (g *Gateway) addAccount(p Provider, label, key string, extra map[string]string, prefetch ...[]string) (Account, string, int, error) {
+	// z242: شكل المفتاح بيتفحص قبل أي حفظ. رسالة الرفض بتقول المتوقع ومابتعرضش المفتاح.
+	if why := keyShapeProblem(p, key, extra); why != "" {
+		return Account{}, why, 400, errors.New(why)
+	}
 	g.mu.Lock()
 	n := 0
 	for _, a := range g.Accounts {
