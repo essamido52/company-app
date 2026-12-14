@@ -264,6 +264,7 @@
 /api/recipes
 /api/recipes/run
 /api/repair/diagnose
+/api/repair/start
 /api/replay/list
 /api/replay/record
 /api/replay/run

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // z249: تشخيص وضع الإصلاح. أهم شرط عند مو: لو المشروع سليم، الرسالة تقول
@@ -187,4 +188,129 @@ func TestZ249AttemptLineAndCapMessageNameTheRedCheck(t *testing.T) {
 	if got := repairCapMessage(RepairDiagnosis{Status: "unknown", Unknown: []RepairCheck{{ID: "lint", Name: "فحص الأسلوب"}}}); !strings.Contains(got, "فحص الأسلوب") {
 		t.Fatalf("الفحص غير المتحقق مش مذكور: %q", got)
 	}
+}
+
+// (٧) z251: الحلقة بتوقف من غير أي نداء موديل لو المشروع سليم.
+func TestZ251HealthyProjectStartsNoRepairLoopAndCallsNoModel(t *testing.T) {
+	g, project := z249Engine(t)
+	g.engine().Gates = func(string) ([]GateResult, error) {
+		return []GateResult{{ID: "build", Name: "بناء الكود وفحص الصياغة", Applicable: true, Passed: true}}, nil
+	}
+	rec := httptest.NewRecorder()
+	g.Handler().ServeHTTP(rec, localReq("POST", "http://127.0.0.1/api/repair/start", strings.NewReader(`{"project":"`+project+`"}`)))
+	if rec.Code != 200 {
+		t.Fatalf("البدء رجع %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Started   bool            `json:"started"`
+		Diagnosis RepairDiagnosis `json:"diagnosis"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Started || out.Diagnosis.Status != "healthy" {
+		t.Fatalf("مشروع سليم بدأ حلقة إصلاح: %+v", out)
+	}
+	if !strings.Contains(out.Diagnosis.Message, "سليم أصلًا") {
+		t.Fatalf("الرسالة مش بتقول سليم: %q", out.Diagnosis.Message)
+	}
+}
+
+// (٨) z251: مشروع باظ والموديل بيصلحه من أول محاولة: محاولة واحدة بس، والعدّاد ظاهر.
+func TestZ251RepairLoopFixesOnFirstAttempt(t *testing.T) {
+	g, project := z249Engine(t)
+	dir := filepath.Join(g.P.Root, "projects", project)
+	broken := "package main\n\nfunc main() { \n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module z251probe\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(broken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// تست موجود من الأول: المصلح بيمسك البناء البايظ، مش بيلمس الاختبار.
+	if err := os.WriteFile(filepath.Join(dir, "main_test.go"), []byte("package main\n\nimport \"testing\"\n\nfunc TestSum(t *testing.T) {\n\tif Sum(1, 2) != 3 {\n\t\tt.Fatal(\"sum\")\n\t}\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := g.engine()
+	calls := 0
+	e.llm = func(_ context.Context, model, proj string, msgs []Msg) (string, string, error) {
+		calls++
+		return "=== FILE: main.go ===\npackage main\n\nfunc Sum(a, b int) int { return a + b }\n\nfunc main() { _ = Sum(1, 2) }\n=== END ===\n", "m", nil
+	}
+	if _, err := e.StartRepair(project); err != nil {
+		t.Fatalf("الحلقة ماتبدأتش: %v", err)
+	}
+	waitRunDone(t, e, project, 60*time.Second)
+	if calls != 1 {
+		t.Fatalf("عدد نداءات الموديل %d، والمتوقع محاولة واحدة", calls)
+	}
+	ev := repairEvents(t, e, project)
+	if !strings.Contains(ev, "محاولة ١ من ٦") {
+		t.Fatalf("العدّاد مش ظاهر في السجل:\n%s", ev)
+	}
+	if !strings.Contains(ev, "المشروع بقى سليم بعد المحاولة ١ من ٦") {
+		t.Fatalf("رسالة النجاح مش موجودة:\n%s", ev)
+	}
+}
+
+// (٩) z251: مشروع باظ والموديل مش بيصلّح: ٦ محاولات بالظبط، والسقف بيسمّي الفحص وسببه.
+func TestZ251RepairLoopStopsAtTheCapAndNamesTheRedCheck(t *testing.T) {
+	g, project := z249Engine(t)
+	dir := filepath.Join(g.P.Root, "projects", project)
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module z251probe2\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := g.engine()
+	calls := 0
+	e.llm = func(_ context.Context, model, proj string, msgs []Msg) (string, string, error) {
+		calls++
+		return "=== FILE: main.go ===\npackage main\n\nfunc main() { \n=== END ===\n", "m", nil
+	}
+	if _, err := e.StartRepair(project); err != nil {
+		t.Fatalf("الحلقة ماتبدأتش: %v", err)
+	}
+	waitRunDone(t, e, project, 120*time.Second)
+	if calls != RepairMaxAttempts {
+		t.Fatalf("عدد المحاولات %d، والسقف %d", calls, RepairMaxAttempts)
+	}
+	ev := repairEvents(t, e, project)
+	t.Logf("REAL EVENTS TAIL:\n%s", tailOf(ev, 12))
+	if !strings.Contains(ev, "محاولة ٦ من ٦") {
+		t.Fatalf("آخر محاولة مش ظاهرة:\n%s", ev)
+	}
+	if !strings.Contains(ev, "وقفت عند ٦ محاولات والفحص لسه أحمر") {
+		t.Fatalf("رسالة السقف مش موجودة:\n%s", ev)
+	}
+	if !strings.Contains(ev, "بناء الكود وفحص الصياغة") {
+		t.Fatalf("الفحص الأحمر مش متسمّى في رسالة السقف:\n%s", ev)
+	}
+}
+
+func waitRunDone(t *testing.T, e *Engine, project string, d time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		st := e.State(project).Status
+		if st == "done" || st == "failed" || st == "stopped" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("الحلقة ماخلصتش في الوقت (%s)", d)
+}
+
+func repairEvents(t *testing.T, e *Engine, project string) string {
+	t.Helper()
+	var b strings.Builder
+	evs, err := e.Events(project, 0, 1000)
+	if err != nil {
+		t.Fatalf("السجل مش مقروء: %v", err)
+	}
+	for _, ev := range evs {
+		b.WriteString(ev.Text + "\n")
+	}
+	return b.String()
 }

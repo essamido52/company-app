@@ -10,9 +10,13 @@ package app
 // بنقول إننا مش قادرين نتأكد، وليه. «سليم» ادعاء، والادعاء محتاج فحص اشتغل.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -121,6 +125,31 @@ func (g *Gateway) registerRepair(mux *http.ServeMux) {
 		}
 		jsonOut(w, d)
 	})
+	// z251: بدء وضع الإصلاح. بيرجّع التشخيص فورًا، والحلقة بتكمّل في الخلفية وبتكتب
+	// تقدّمها في سجل المشروع اللي الشاشة بتقراه (نفس مسار الرن العادي).
+	g.regAPI(mux, "/api/repair/start", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Project string `json:"project"`
+		}
+		if !readJSONBody(w, r, &in) {
+			return
+		}
+		project := strings.TrimSpace(in.Project)
+		if project == "" {
+			writeErr(w, 400, "مفيش مشروع محدد للإصلاح")
+			return
+		}
+		d, err := g.engine().StartRepair(project)
+		if err != nil {
+			if d.Status == "healthy" || d.Status == "unknown" {
+				jsonOut(w, map[string]any{"diagnosis": d, "started": false, "message": err.Error()})
+				return
+			}
+			writeErr(w, 400, err.Error())
+			return
+		}
+		jsonOut(w, map[string]any{"diagnosis": d, "started": d.Status == "red"})
+	})
 }
 
 // arabicDigits: الأرقام بالشكل اللي مو كتب بيه («محاولة ٢ من ٦»).
@@ -160,4 +189,187 @@ func repairCapMessage(d RepairDiagnosis) string {
 		return "وقفت عند " + arabicDigits(RepairMaxAttempts) + " محاولات، والفحص اللي لسه مش متحقق: " + repairNames(d.Unknown)
 	}
 	return "المشروع بقى سليم قبل ما نوصل للسقف"
+}
+
+// ---------------------------------------------------------------- حلقة الإصلاح
+
+// repairPrompt: اللي بيتبعت للموديل في كل محاولة: الفحوصات الحمرا بسبابها، وملفات
+// المشروع، واللي فشل في المحاولة اللي قبلها. الطلب صريح: ملفات كاملة.
+func repairPrompt(d RepairDiagnosis, dir, feedback string) string {
+	var b strings.Builder
+	b.WriteString("المشروع موجود على القرص وفيه فحوصات فاشلة. صلّحه.\n")
+	b.WriteString("الفحوصات الحمرا:\n")
+	for _, c := range d.Red {
+		b.WriteString("- " + c.Name)
+		if why := firstLine(c.Why); why != "" {
+			b.WriteString(": " + why)
+		}
+		b.WriteString("\n")
+	}
+	if feedback != "" {
+		b.WriteString("\nنتيجة المحاولة اللي قبلها:\n" + firstLines(feedback, 20) + "\n")
+	}
+	if tree := projectFileList(dir, 40); tree != "" {
+		b.WriteString("\nملفات المشروع:\n" + tree + "\n")
+	}
+	b.WriteString("\nابعت الملفات الكاملة اللي تصلّح بيها، بالشكل:\n=== FILE: مسار/الملف ===\nالمحتوى الكامل\n=== END ===\n" +
+		"ماتكتبش كلام برا الملفات، وماتشيلش اختبارات موجودة، وماتغيّرش حاجة مش محتاجة تغيير.\n")
+	return b.String()
+}
+
+// projectFileList: شجرة مختصرة للملفات، عشان الموديل يعرف يعدّل إيه من غير ما نرمي
+// عليه المشروع كله.
+func projectFileList(dir string, max int) string {
+	var out []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d == nil {
+			return nil
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] && p != dir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if len(out) >= max {
+			return filepath.SkipAll
+		}
+		if codeExt[strings.ToLower(filepath.Ext(p))] {
+			if rel, e := filepath.Rel(dir, p); e == nil {
+				out = append(out, filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return strings.Join(out, "\n")
+}
+
+// writeRepairFiles: كتابة آمنة: المسار لازم يفضل جوه المشروع، والنسخة القديمة بتتحفظ
+// قبل الكتابة، والبصمة بتتحدّث بعدها عشان حارس التعارض مايفتكرش إن حد من بره عدّل.
+func (e *Engine) writeRepairFiles(project, dir string, files []fileOut) string {
+	var bad []string
+	for _, f := range files {
+		full, err := safeJoin(dir, f.Path)
+		if err != nil {
+			bad = append(bad, f.Path+": مسار مرفوض")
+			continue
+		}
+		rel, _ := filepath.Rel(dir, full)
+		if _, err := e.g.Mem.BackupBeforeWrite(project, dir, rel); err != nil {
+			bad = append(bad, f.Path+": النسخة الاحتياطية فشلت")
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			bad = append(bad, f.Path+": المجلد ماتعملش")
+			continue
+		}
+		if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
+			bad = append(bad, f.Path+": الكتابة فشلت")
+			continue
+		}
+		e.refreshFingerprint(project, dir, rel)
+	}
+	if len(bad) > 0 {
+		return strings.Join(bad, "\n")
+	}
+	return ""
+}
+
+// StartRepair: التشخيص الأول (صفر نداءات موديل لو المشروع سليم)، وبعدها حلقة إصلاح
+// بسقف RepairMaxAttempts في الخلفية. بترجّع التشخيص فورًا عشان الشاشة تعرضه.
+func (e *Engine) StartRepair(project string) (RepairDiagnosis, error) {
+	dir := e.projDir(project)
+	if !isDir(dir) {
+		return RepairDiagnosis{}, errors.New("المشروع «" + project + "» مش موجود في مجلد المشاريع")
+	}
+	d, err := e.DiagnoseRepair(project)
+	if err != nil {
+		return d, err
+	}
+	switch d.Status {
+	case "healthy":
+		e.emit(project, "info", "الإصلاح", "", 0, d.Message)
+		return d, nil
+	case "unknown":
+		e.emit(project, "info", "الإصلاح", "", 0, d.Message)
+		return d, errors.New(d.Message)
+	}
+	e.mu.Lock()
+	if r := e.runs[project]; r != nil {
+		r.mu.Lock()
+		busy := r.st.Status == "running" || r.st.Status == "waiting" || r.st.Status == "paused"
+		r.mu.Unlock()
+		if busy {
+			e.mu.Unlock()
+			return d, errors.New("المشروع ده شغال بالفعل")
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &Run{eng: e, cancel: cancel, st: RunState{Project: project, Status: "running"}}
+	e.runs[project] = r
+	e.mu.Unlock()
+	e.emit(project, "start", "الإصلاح", "", 0, d.Message)
+	e.loops.Add(1)
+	go func() {
+		defer e.loops.Done()
+		e.repairLoop(ctx, r, project, dir, d)
+	}()
+	return d, nil
+}
+
+// repairLoop: كل محاولة بتاخد رد الموديل، بتكتبه، وبتعيد الفحوصات الحقيقية.
+func (e *Engine) repairLoop(ctx context.Context, r *Run, project, dir string, d RepairDiagnosis) {
+	finish := func(status string) {
+		r.set(func(s *RunState) { s.Status = status })
+	}
+	feedback := ""
+	for attempt := 1; attempt <= RepairMaxAttempts; attempt++ {
+		if ctx.Err() != nil {
+			finish("stopped")
+			return
+		}
+		e.emit(project, "info", "الإصلاح", "", 0, repairAttemptLine(attempt))
+		out, cerr := e.call(ctx, r, project, "المصلح", "", 0, []Msg{
+			{"system", builderSystem},
+			{"user", repairPrompt(d, dir, feedback)},
+		})
+		if cerr != nil {
+			feedback = "نداء الموديل فشل: " + cerr.Error()
+			e.emit(project, "error", "الإصلاح", "", 0, firstLine(feedback))
+			continue
+		}
+		files := parseFiles(out)
+		if len(files) == 0 {
+			feedback = "ردك مفيهوش ولا ملف بالشكل المطلوب (=== FILE: path === ... === END ===)."
+			e.emit(project, "error", "الإصلاح", "", 0, firstLine(feedback))
+			continue
+		}
+		if bad := e.writeRepairFiles(project, dir, files); bad != "" {
+			feedback = bad
+			e.emit(project, "error", "الإصلاح", "", 0, firstLine(bad))
+			continue
+		}
+		names := make([]string, 0, len(files))
+		for _, f := range files {
+			names = append(names, f.Path)
+		}
+		e.emit(project, "write", "الإصلاح", "", 0, "كتب: "+strings.Join(names, ", "))
+		d2, derr := e.DiagnoseRepair(project)
+		if derr != nil {
+			feedback = derr.Error()
+			continue
+		}
+		d = d2
+		if d.Status == "healthy" {
+			e.emit(project, "info", "الإصلاح", "", 0,
+				"المشروع بقى سليم بعد المحاولة "+arabicDigits(attempt)+" من "+arabicDigits(RepairMaxAttempts))
+			finish("done")
+			return
+		}
+		feedback = d.Message
+		e.emit(project, "info", "الإصلاح", "", 0, "لسه أحمر: "+d.Message)
+	}
+	e.emit(project, "error", "الإصلاح", "", 0, repairCapMessage(d))
+	finish("failed")
 }
