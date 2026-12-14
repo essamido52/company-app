@@ -8133,11 +8133,21 @@ class OpsPage(QWidget):
         self.stopAllBtn.setObjectName("ghostBtn")
         self.folderBtn = QPushButton("افتح فولدر المشروع")
         self.folderBtn.setObjectName("ghostBtn")
+        # z253: وضع «إصلاح مشروع موجود» — جنب زرار التشغيل، بنفس الشكل.
+        self.repairBtn = QPushButton("أصلح مشروع موجود")
+        self.repairBtn.setObjectName("ghostBtn")
+        self.repairBtn.setToolTip("يشخّص المشروع بفحوصات حقيقية، ولو فيه حاجة حمرا بيحاول يصلّحها لحد ٦ محاولات")
+        self.repairNote = QLabel("")
+        self.repairNote.setObjectName("projMeta")
+        self.repairNote.setWordWrap(True)
+        self.repairNote.setMinimumWidth(240)
+        self.repairNote.hide()
         for _i, _b in enumerate((self.startBtn, self.pauseBtn, self.resumeBtn,
-                                  self.stopBtn, self.stopAllBtn, self.folderBtn)):
+                                  self.stopBtn, self.stopAllBtn, self.folderBtn, self.repairBtn)):
             _b.setMinimumWidth(_b.fontMetrics().horizontalAdvance(_b.text()) + 30)
             brow.addWidget(_b, _i // 3, _i % 3)
         cl.addLayout(brow)
+        cl.addWidget(self.repairNote)
         state_row = QHBoxLayout()
         self.statePill = None
         self.stateLbl = QLabel("")
@@ -8266,6 +8276,7 @@ class OpsPage(QWidget):
         self.listLay.insertWidget(max(0, self.listLay.count() - 1), self.idleCard)
 
         self.on_run = None
+        self.on_repair = None
         self.on_project = None
         self.on_review = None
         self.on_search = None
@@ -8281,6 +8292,7 @@ class OpsPage(QWidget):
         self.resumeBtn.clicked.connect(lambda: self.on_run and self.on_run("resume"))
         self.stopBtn.clicked.connect(lambda: self.on_run and self.on_run("stop"))
         self.stopAllBtn.clicked.connect(lambda: self.on_run and self.on_run("stopall"))
+        self.repairBtn.clicked.connect(lambda: self.on_repair and self.on_repair())
         self.projBox.currentTextChanged.connect(lambda n: self.on_project and self.on_project(n))
 
     def render(self, ops, now, run_state, events, files, routing=None, insights=None, decisions=None, backend_down=False):
@@ -9800,6 +9812,7 @@ class MainWindow(QMainWindow):
         self.sett.on_diag = self.diag_download
         self.sett.on_linux_install = self.linux_install
         self.ops.on_run = self.run_action
+        self.ops.on_repair = self.run_repair
         self.ops.on_open_folder = self.open_project_folder
         self.ops.on_project = self.pick_project
         self.ops.on_file = self.run_file_view
@@ -10481,6 +10494,7 @@ class MainWindow(QMainWindow):
             ("اقترح أفكار مشاريع", self.home_ideas),
             ("وضع الوصول", lambda: self.goto("sett")),
             ("افحص الموديلات", lambda: self.goto("models")),
+            ("أصلح مشروع موجود", self.run_repair),
         ]
         return items
 
@@ -11518,6 +11532,57 @@ class MainWindow(QMainWindow):
         if ok:
             self.owner.unPassIn.clear()
         self.refresh()
+
+    def run_repair(self):
+        """z253: وضع «إصلاح مشروع موجود». بيشخّص الأول (صفر نداءات موديل لو المشروع
+        سليم)، ولو فيه فحص أحمر بتبدأ الحلقة، والعدّاد «محاولة ٢ من ٦» بيتكتب هنا
+        وفي سجل التشغيل مع كل محاولة."""
+        page = self.ops
+        if not self.current_project:
+            keep_status(page, "stateLbl", "اختار مشروع الأول")
+            page.stateLbl.setText("اختار مشروع الأول")
+            return
+        keep_status(page, "stateLbl", "بشخّص المشروع بفحوصات حقيقية…")
+        page.stateLbl.setText("بشخّص المشروع بفحوصات حقيقية…")
+        if hasattr(page, "repairNote"):
+            page.repairNote.hide()
+        QApplication.processEvents()
+
+        def done(r):
+            if r is None or r.get("error"):
+                why = (LAST_ERROR.get("text") or "").strip() or "السيرفر مردّش بسبب واضح"
+                msg = "الإصلاح مابدأش: " + why
+                page.stateLbl.setText(msg)
+                page._stickyState = msg
+                page._stickyKeep = True
+                self._last_refresh_sig = None
+                return
+            d = (r or {}).get("diagnosis") or {}
+            msg = str(d.get("message") or "").strip()
+            started = bool((r or {}).get("started"))
+            if not started:
+                keep_status(page, "stateLbl", msg or "مفيش حاجة تتصلح")
+                page.stateLbl.setText(msg or "مفيش حاجة تتصلح")
+                page._stickyState = msg
+                page._stickyKeep = True
+            else:
+                head = "بدأنا الإصلاح: " + (msg or "فيه فحص أحمر")
+                keep_status(page, "stateLbl", head + " — العدّاد بيتكتب هنا مع كل محاولة")
+                page.stateLbl.setText(head + " — العدّاد بيتكتب هنا مع كل محاولة")
+                page._stickyState = head
+                page._stickyKeep = False
+                if hasattr(page, "repairNote"):
+                    red = d.get("red") or []
+                    lines = [("• " + str(c.get("name") or "")) for c in red[:4]]
+                    page.repairNote.setText("\n".join(lines))
+                    page.repairNote.setVisible(bool(lines))
+            self._last_refresh_sig = None
+            self.refresh()
+
+        self._bg_run(lambda: api("/api/repair/start", {"project": self.current_project}, timeout=180),
+                     done, btns=(page.repairBtn,),
+                     busy="بشخّص المشروع… الفحص الحقيقي بياخد وقت",
+                     say=lambda t: page.stateLbl.setText(t))
 
     def run_gates(self):
         if not self.current_project:
