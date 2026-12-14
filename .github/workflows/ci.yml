@@ -450,6 +450,28 @@ jobs:
         run: |
           py -3 native/tests/slow/test_restart_settings.py
 
+  race:
+    # كاشف الـrace على لينكس: السويت بالـ-race أبطأ بكتير، فجوب لوحده بمهلة كافية.
+    # مفيش continue-on-error ولا || true: أي race بيفشل الرن.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - name: Install ffmpeg so the A163 render test really runs
+        shell: bash
+        run: |
+          sudo apt-get update -qq || echo "WARN: apt-get update had a bad repo, continuing to the install"
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+      - name: go test -race on the app package
+        shell: bash
+        run: |
+          cd src
+          go test -race -count=1 -timeout 40m ./app
+
   dpapi-secrets:
     # الحفظ الحقيقي للمفاتيح على ويندوز: بيبني المحرك، بيحفظ مفتاح، بيقفل، بيفتح تاني،
     # وبيتحقق إن المفتاح رجع من DPAPI مش من نص عادي. جوب لوحده عشان السويت السريع يفضل
