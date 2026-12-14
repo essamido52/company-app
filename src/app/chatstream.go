@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -248,7 +249,7 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 		_hdone := make(chan []chatHint, 1)
 		go func() {
 			defer func() { recover() }()
-			_hdone <- chatHintsFn(g.P.Root+"/projects/"+in.Project, in.Text, reply)
+			_hdone <- currentChatHints(g.P.Root+"/projects/"+in.Project, in.Text, reply)
 		}()
 		select {
 		case hints = <-_hdone:
@@ -262,6 +263,24 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 // chatHintsFn is replaceable so a test can prove a slow suggestion pass never holds the
 // reply: the owner waited 83 s for a reply the model had already answered.
 var chatHintsFn = chatHints
+
+// z250: chatHintsFn بيتقرأ من goroutine الاقتراحات وبيتغيّر في التستات، فبقى محمي
+// بقفل: قراءة وكتابة عاديّة على متغيّر دالة من جوروتينين = race.
+var chatHintsMu sync.RWMutex
+
+func currentChatHints(dir, userText, reply string) []chatHint {
+	chatHintsMu.RLock()
+	fn := chatHintsFn
+	chatHintsMu.RUnlock()
+	return fn(dir, userText, reply)
+}
+
+// setChatHints replaces the suggestion pass (tests only) under the same lock.
+func setChatHints(fn func(dir, userText, reply string) []chatHint) {
+	chatHintsMu.Lock()
+	chatHintsFn = fn
+	chatHintsMu.Unlock()
+}
 
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)

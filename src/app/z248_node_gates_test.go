@@ -24,8 +24,8 @@ func z248NodeProject(t *testing.T, pkg, testFile, testBody string) string {
 
 // (١) نجاح: الأمر الحقيقي اشتغل، وكود الخروج اتسجل، والفحص عدّى.
 func TestZ248PassingNodeTestRunsForRealAndPasses(t *testing.T) {
-	if _, ok := toolPath("node"); !ok {
-		t.Skip("Node مش منصب على الجهاز ده")
+	if _, ok := nodeToolPath("node"); !ok {
+		t.Fatal("Node لازم يكون منصب عشان الفحص ده يقيس اللي بيدّعيه")
 	}
 	dir := z248NodeProject(t,
 		`{"name":"ok","version":"1.0.0","scripts":{"test":"node --test"}}`,
@@ -46,8 +46,8 @@ func TestZ248PassingNodeTestRunsForRealAndPasses(t *testing.T) {
 
 // (٢) فشل حقيقي: السبب والأمر وكود الخروج لازم يكونوا مكتوبين، ومش «غير متحقق».
 func TestZ248FailingNodeTestFailsWithTheReasonAndExitCode(t *testing.T) {
-	if _, ok := toolPath("node"); !ok {
-		t.Skip("Node مش منصب على الجهاز ده")
+	if _, ok := nodeToolPath("node"); !ok {
+		t.Fatal("Node لازم يكون منصب عشان الفحص ده يقيس اللي بيدّعيه")
 	}
 	dir := z248NodeProject(t,
 		`{"name":"bad","version":"1.0.0","scripts":{"test":"node --test"}}`,
@@ -103,8 +103,8 @@ func TestZ248NoTestScriptIsNeitherPassNorFail(t *testing.T) {
 // (٤) node_modules مش موجودة والتثبيت مكمّلش: البرنامج بيقول «محتاج npm install»
 // ومابيدّعيش إن التستات فشلت، ومابيحسبهاش نجاح.
 func TestZ248MissingNodeModulesIsSaidNotFakedAsTestFailure(t *testing.T) {
-	if _, ok := toolPath("node"); !ok {
-		t.Skip("Node مش منصب على الجهاز ده")
+	if _, ok := nodeToolPath("node"); !ok {
+		t.Fatal("Node لازم يكون منصب عشان الفحص ده يقيس اللي بيدّعيه")
 	}
 	// تثبيت بيفشل بسرعة ومن غير شبكة: سكربت preinstall بيرجع بكود خطأ.
 	dir := z248NodeProject(t,
@@ -139,14 +139,14 @@ func TestZ248MissingNodeModulesIsSaidNotFakedAsTestFailure(t *testing.T) {
 
 // (٥) مفيش Node على الجهاز: بيتقال صريح، ومش بيعدي.
 func TestZ248MissingNodeIsSaidPlainlyAndNeverPasses(t *testing.T) {
-	if ToolDir != "" {
-		t.Skip("البرنامج عنده نسخته من الأدوات، فمش ممكن أشيل Node من الـPATH")
-	}
+	// z250: التست بيفرض غياب Node بنفسه عن طريق نقطة الحقن، مش بيتخطى.
+	// (التخطي كان بيخلي الـmatrix يحسبه فشل، والفحص ماكانش بيقيس حاجة.)
+	old := nodeToolPath
+	nodeToolPath = func(string) (string, bool) { return "", false }
+	t.Cleanup(func() { nodeToolPath = old })
 	dir := z248NodeProject(t,
 		`{"name":"nonode","version":"1.0.0","scripts":{"test":"node --test"}}`,
 		"x.test.js", "const {test} = require('node:test');\ntest('x', () => {});\n")
-	empty := t.TempDir()
-	t.Setenv("PATH", empty)
 	g := gateTests(dir, dirSourcesForTest(t, dir))
 	if !g.Applicable || !g.Unverified {
 		t.Fatalf("غياب Node لازم يبقى غير متحقق: %+v", g)

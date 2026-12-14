@@ -128,6 +128,8 @@ func newGateway(root string) (*Gateway, error) {
 		g.Mem = mem
 		g.ownMem = mem
 	}
+	// z250: الـmux بيتبني مرة واحدة هنا، وHandler() بترجّعه.
+	g.mux = g.buildHandler()
 	return g, nil
 }
 
@@ -205,10 +207,17 @@ func (g *Gateway) Close() error {
 func (g *Gateway) saveState() {
 	g.mu.Lock()
 	p := persisted{Cool: g.cool, Strikes: g.strikes, Acc: g.acc, LastProbe: g.lastProbe, LastUsed: g.lastUsed, LastUsedProv: g.lastUsedProv, LastApply: g.lastApply, LastApplyAt: g.lastApplyAt, AppliedVersion: g.appliedVersion, AppliedAt: g.appliedAt, SwapTries: g.swapTries, Usage: g.usage, PaidBlocked: g.paidBlocked, Dropped: g.dropped}
+	// z250: المارشال لازم يحصل **تحت القفل**. p فيه مراجع لنفس الخرايط (g.acc,
+	// g.cool, g.strikes, g.usage)، وقراءتها بعد فك القفل بتعمل race مع markOK ومع
+	// أي طلب بيحدّث نفس الخرايط — وده بيوصل لـ«concurrent map read and map write».
+	mine := map[string]json.RawMessage{}
+	if b, err := json.Marshal(p); err == nil {
+		_ = json.Unmarshal(b, &mine)
+	}
 	consumed := g.handoffConsumed
 	path := g.P.State()
 	g.mu.Unlock()
-	err := writeJSON(path, mergeStateFile(path, p, consumed))
+	err := writeJSON(path, mergeStateFile(path, mine, consumed))
 	if err != nil {
 		g.updateLog("state write failed: " + path + ": " + err.Error())
 	}
@@ -217,10 +226,10 @@ func (g *Gateway) saveState() {
 // mergeStateFile keeps every key the new value does not set, so a field written by
 // another process (or by a later version) survives this save. Hand-off keys are dropped
 // only after this process has consumed them.
-func mergeStateFile(path string, p persisted, handoffConsumed bool) map[string]json.RawMessage {
-	out := map[string]json.RawMessage{}
-	if b, err := json.Marshal(p); err == nil {
-		_ = json.Unmarshal(b, &out)
+func mergeStateFile(path string, mine map[string]json.RawMessage, handoffConsumed bool) map[string]json.RawMessage {
+	out := mine
+	if out == nil {
+		out = map[string]json.RawMessage{}
 	}
 	var old map[string]json.RawMessage
 	if readJSON(path, &old) == nil {
@@ -551,7 +560,20 @@ func guard(next http.Handler) http.Handler {
 	})
 }
 
+// Handler returns the one mux this gateway built at start-up.
+//
+// z250: قبل كده كانت بتبني mux جديد وتعيد تسجيل كل الراوتس في **كل نداء**، والتسجيل
+// بيكتب على g.apiRoutes. طلبين متوازيين = كتابة متزامنة على نفس الـslice header =
+// crash عند المستخدم. الـmux بيتبني مرة واحدة في newGateway، وهنا بنرجّعه زي ما هو.
 func (g *Gateway) Handler() http.Handler {
+	if g.mux != nil {
+		return g.mux
+	}
+	// مسار احتياطي للاختبارات اللي بتبني Gateway بإيدها من غير newGateway.
+	return g.buildHandler()
+}
+
+func (g *Gateway) buildHandler() http.Handler {
 	if Flavor == "rafeeq" {
 		return g.rafeeqHandler()
 	}

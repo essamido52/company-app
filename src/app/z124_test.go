@@ -20,11 +20,11 @@ func TestZ124DownloadReportsProgressAndStall(t *testing.T) {
 	z123Project(t)
 	z123NoPath(t)
 
-	oldEvery, oldStall := goProgressEvery, goStallAfter
-	goProgressEvery, goStallAfter = 8<<10, 150*time.Millisecond
+	oldEvery, oldStall := goProgressStep(), goStallWait()
+	setGoProgressKnobs(8<<10, 150*time.Millisecond)
 	fakePad, fakePause = 96<<10, 400*time.Millisecond
 	defer func() {
-		goProgressEvery, goStallAfter = oldEvery, oldStall
+		setGoProgressKnobs(oldEvery, oldStall)
 		fakePad, fakePause = 0, 0
 	}()
 

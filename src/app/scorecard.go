@@ -87,8 +87,19 @@ func buildScorecard(gates int, routeList []string, registered func(path string) 
 	for _, r := range routeList {
 		routes[r] = true
 	}
+	// z250: عدد الراوتس اللي الـmux اللي بيخدم فعلًا بيسجّلها، مش عدد اللي في القايمة
+	// العامة. قبل كده كان بياخد len(routes) كأن كلها متوصلة، فأي mux صغير (تست، أو
+	// نسخة ناقصة) كان بياخد عدد البرنامج الكامل.
+	regCount := len(routes)
 	if registered == nil {
 		registered = func(p string) bool { return routes[p] }
+	} else {
+		regCount = 0
+		for r := range routes {
+			if registered(r) {
+				regCount++
+			}
+		}
 	}
 	items := []scoreItem{}
 	counts := map[string]int{scoreDone: 0, scorePartial: 0, scoreNone: 0, scoreUnknown: 0}
@@ -103,7 +114,7 @@ func buildScorecard(gates int, routeList []string, registered func(path string) 
 	// The real endpoint count when the source sits next to the binary, the honest
 	// floor label when it does not.
 	exe, _ := os.Executable()
-	endpoints, endpointsTotal, endpointsNote, scan := endpointCount(exe, len(routes))
+	endpoints, endpointsTotal, endpointsNote, scan := endpointCount(exe, regCount)
 	return map[string]any{
 		"ok":    true,
 		"gates": gates,

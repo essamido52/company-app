@@ -459,8 +459,12 @@ func SummarizeGates(rs []GateResult) string {
 // «npm test فشل» — كدبة، لأن التستات ماشتغلتش أصلاً.
 const nodeInstallTimeout = 90 * time.Second
 
+// nodeToolPath: نقطة الحقن اللي التستات بتتحكم فيها بدل ما تتخطى. في الشغل العادي
+// هي toolPath نفسها، وفي التست بنخليها تقول «مفيش Node» من غير ما نلمس PATH الجهاز.
+var nodeToolPath = toolPath
+
 func runNodeTests(g *GateResult, dir string, notes *[]string) {
-	if _, ok := toolPath("node"); !ok {
+	if _, ok := nodeToolPath("node"); !ok {
 		g.Unverified = true
 		g.Why = "Node مش منصب على الجهاز — تستات المشروع ماتشغلتش، ومفيش قبول من غير تشغيلها"
 		*notes = append(*notes, g.Why)

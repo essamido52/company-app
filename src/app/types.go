@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -128,6 +129,7 @@ type Gateway struct {
 	ownMem          *Memory
 	Providers       []Provider
 	apiRoutes       []string
+	mux             http.Handler // z250: بيتبني مرة واحدة في newGateway
 	Accounts        []Account
 	Tiers           []TierRule
 	Models          map[string][]string // provider id -> model ids

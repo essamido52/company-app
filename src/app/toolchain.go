@@ -39,8 +39,24 @@ var goToolVersion = "1.23.5"
 // goProgressEvery is how many bytes pass between two progress lines, and goStallAfter is
 // how long the transfer may go quiet before the program says it is waiting. Both are
 // variables so a test can drive them without waiting 20 seconds.
-var goProgressEvery = int64(16 << 20)
-var goStallAfter = 20 * time.Second
+// z250: الإعدادين دول بيتقرأوا من goroutine التقدم والمراقب، وبيتغيّروا في التستات.
+// قراءة وكتابة عاديّة على متغيّر واحد من اتنين جوروتين = race حقيقي، فبقوا atomic
+// وبيتقرأوا بس من خلال الدوال تحت.
+var goProgressEvery atomic.Int64 // بايت بين كل سطر تقدم
+var goStallAfter atomic.Int64    // مدة السكوت اللي بعدها بنقول «واقف» (نانوثانية)
+
+func init() {
+	goProgressEvery.Store(16 << 20)
+	goStallAfter.Store(int64(20 * time.Second))
+}
+
+// goProgressStep / goStallWait: القراءة الوحيدة المسموحة للإعدادين.
+func goProgressStep() int64      { return goProgressEvery.Load() }
+func goStallWait() time.Duration { return time.Duration(goStallAfter.Load()) }
+func setGoProgressKnobs(every int64, stall time.Duration) {
+	goProgressEvery.Store(every)
+	goStallAfter.Store(int64(stall))
+}
 
 // goProgressWriter reports the transfer while it happens, from the real Content-Length,
 // so the owner sees movement instead of a still screen on a 100 MB download.
@@ -59,7 +75,7 @@ func (p *goProgressWriter) Write(b []byte) (int, error) {
 		p.done += int64(n)
 		p.lastNano.Store(time.Now().UnixNano())
 		if p.done >= p.next {
-			p.next = p.done + goProgressEvery
+			p.next = p.done + goProgressStep()
 			if p.total > 0 {
 				p.logf(fmt.Sprintf("نزّل %d من %d ميجا", p.done>>20, p.total>>20))
 			} else {
@@ -73,7 +89,7 @@ func (p *goProgressWriter) Write(b []byte) (int, error) {
 // watch says out loud when the transfer goes quiet, so a stalled network never looks like
 // a frozen program.
 func (p *goProgressWriter) watch(stop <-chan struct{}) {
-	every := goStallAfter / 4
+	every := goStallWait() / 4
 	if every < 20*time.Millisecond {
 		every = 20 * time.Millisecond
 	}
@@ -84,7 +100,7 @@ func (p *goProgressWriter) watch(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-t.C:
-			if time.Since(time.Unix(0, p.lastNano.Load())) >= goStallAfter {
+			if time.Since(time.Unix(0, p.lastNano.Load())) >= goStallWait() {
 				p.logf("التنزيل واقف — مستني…")
 			}
 		}

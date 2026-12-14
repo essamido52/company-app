@@ -129,11 +129,11 @@ func TestZ173SlowSuggestionsDoNotHoldTheReply(t *testing.T) {
 		[]Account{{ID: "a1", Provider: "p", Key: "k", Enabled: true}},
 		map[string][]string{"p": {"gpt-4o"}})
 	old := chatHintsFn
-	chatHintsFn = func(dir, userText, reply string) []chatHint {
+	setChatHints(func(dir, userText, reply string) []chatHint {
 		time.Sleep(3 * time.Second) // a big project folder on Windows took 83 s
 		return nil
-	}
-	t.Cleanup(func() { chatHintsFn = old })
+	})
+	t.Cleanup(func() { setChatHints(old) })
 	mux := http.NewServeMux()
 	g.registerChatStream(mux)
 	t0 := time.Now()
