@@ -1102,6 +1102,24 @@ func (e *Engine) itemHeartbeat(project string, num int, stop <-chan struct{}) {
 	}
 }
 
+// stepPrompt: نص الخطوة الواحدة اللي بيتحط في البرومبت.
+// z239: اتفرز من workItem عشان يتفحص لوحده. اللي بيتحط في البرومبت (المواصفات،
+// قواعد المشروع، سياق الملفات، وقرارات المشروع اللي اتاخدت قبل كده) حاجة لازم
+// يكون عليها تست، مش تعبير مدفون جوه حلقة المحاولات.
+func (e *Engine) stepPrompt(project, spec, dir string, it PlanItem, resumeHint string) string {
+	prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.rulesContext(dir) +
+		e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() +
+		projectPathHint(dir) + projectFuncHint(dir) + e.g.decisionsContext(project, 8) +
+		"\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
+	if tp := e.g.mcpToolsPrompt(); tp != "" {
+		prompt += "\n\n" + tp
+	}
+	if tp := e.g.teamPrompt(project); tp != "" {
+		prompt += "\n\n" + tp
+	}
+	return prompt
+}
+
 func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string, it PlanItem) bool {
 	var feedback, lastSig string
 	same := 0
@@ -1210,13 +1228,7 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 				role, hint = "المعماري", "auto-strong"
 			}
 		}
-		prompt := toolsLine() + "\nالمواصفات:\n" + spec + "\n\n" + e.rulesContext(dir) + e.readProjectContext(dir, e.contextBudget()) + e.g.designContext() + projectPathHint(dir) + projectFuncHint(dir) + "\nالنقطة " + fmt.Sprint(it.Num) + " (" + it.Phase + " / " + it.Step + "):\n" + it.Text + resumeHint
-		if tp := e.g.mcpToolsPrompt(); tp != "" {
-			prompt += "\n\n" + tp
-		}
-		if tp := e.g.teamPrompt(project); tp != "" {
-			prompt += "\n\n" + tp
-		}
+		prompt := e.stepPrompt(project, spec, dir, it, resumeHint)
 		if feedback != "" {
 			lastReason = feedback
 			// 191: السبب الحقيقي من آخر تشغيل بيتحط في أول البرومبت، مش يتعاد زي ما هو.
@@ -1659,6 +1671,10 @@ func (e *Engine) workItem(ctx context.Context, r *Run, project, dir, spec string
 			}
 			e.g.Mem.AddLesson(Lesson{Category: "gate", Cause: trunc(strings.ReplaceAll(ftxt, "\n", " "), 220), Signature: sig, Rule: "اتأكد إن الفحص ده يعدّي قبل ما تسلّم"})
 		}
+		// z239: القرار بيرجع للمشروع نفسه، مش للمستخدم بس. الخطوة الجاية بتشوفه.
+		e.g.logDecisionFor(project, "run",
+			"النقطة "+fmt.Sprint(it.Num)+" اتقبلت: "+trunc(strings.ReplaceAll(it.Text, "\n", " "), 120),
+			"الفحوصات عدّت والمراجع وافق")
 		e.emit(project, "done", "المدير", "", it.Num, "النقطة "+fmt.Sprint(it.Num)+" اتقبلت ✓")
 		return true
 	}
