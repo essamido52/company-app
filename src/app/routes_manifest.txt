@@ -1,4 +1,3 @@
-/
 /api/ab/list
 /api/ab/models
 /api/ab/run
@@ -264,6 +263,7 @@
 /api/readme/gen
 /api/recipes
 /api/recipes/run
+/api/repair/diagnose
 /api/replay/list
 /api/replay/record
 /api/replay/run
@@ -387,6 +387,7 @@
 /api/websearch/settings
 /api/websearch/status
 /api/whats-missing
+/
 /chat
 /features
 /health

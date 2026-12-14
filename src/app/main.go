@@ -690,6 +690,7 @@ func (g *Gateway) Handler() http.Handler {
 	g.registerInventory(mux)
 	g.registerSettings(mux)
 	g.registerGatewayAuth(mux)
+	g.registerRepair(mux)
 	g.registerQuota(mux)
 	g.registerProjectZip(mux)
 	g.registerFolderImport(mux)
