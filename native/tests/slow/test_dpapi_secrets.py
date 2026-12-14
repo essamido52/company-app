@@ -64,6 +64,13 @@ class Server:
                 time.sleep(0.4)
         raise SystemExit("المحرك ماردش في 60 ثانية")
 
+    def post(self, path, body):
+        data = json.dumps(body).encode("utf-8")
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), data=data,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode("utf-8"))
+
     def get(self, path):
         with urllib.request.urlopen("http://127.0.0.1:%d%s" % (self.port, path), timeout=15) as r:
             return json.loads(r.read().decode("utf-8"))
@@ -78,15 +85,37 @@ class Server:
                 self.proc.wait(timeout=10)
 
 
+def find_keyfile(home):
+    """مكان master.key من غير تخمين: البرنامج بيكتبه في data/ (Paths.MasterKey)،
+    وبنفحص config/ كمان لأن نسخ أقدم ممكن تكون كتبته هناك. بيرجع (المسار أو None،
+    قائمة اللي اتفحص)."""
+    cands = [os.path.join(home, "data", "master.key"), os.path.join(home, "config", "master.key")]
+    for c in cands:
+        if os.path.exists(c):
+            print("master.key اتلقي في:", c)
+            return c, cands
+    return None, cands
+
+
 def keyfile(home):
-    return os.path.join(home, "config", "master.key")
+    found, cands = find_keyfile(home)
+    if found is None:
+        raise SystemExit("master.key مش موجود في أي مكان متوقع: " + " | ".join(cands))
+    return found
+
+
+def encrypt_once(srv):
+    """تشغيل عملية تشفير حقيقية. loadMasterKey بيتنادى من مسارات التشفير مش من
+    GET /api/settings، فمن غير الخطوة دي المفتاح مش بيتولد أصلًا."""
+    srv.post("/api/gateway/key", {"key": "zx-test-gateway-key-1"})
 
 
 def main():
-    if os.name != "nt":
-        # على غير ويندوز مفيش DPAPI. السكربت بيقول ده صريح بدل ما يعدي كأنه نجح.
-        print("SKIP dpapi-secrets: DPAPI على ويندوز بس (المنصة الحالية: %s)" % os.name)
-        return 0
+    is_win = os.name == "nt"
+    # على ويندوز المفتاح محمي بـDPAPI. على غير ويندوز مفيش DPAPI، فالسكربت بيشتغل
+    # في «وضع بلا DPAPI» وبيتحقق من نفس المسار والرجوع الآمن بالشكل القديم (hex).
+    # كده الجوب على ويندوز بيثبت الحماية، وتشغيله محليًا بيثبت المسار والمنطق.
+    print("dpapi-secrets mode:", "DPAPI (windows)" if is_win else "بدون DPAPI (تحقق مسار ومنطق بس)")
     tmp = tempfile.mkdtemp(prefix="zxdpapi")
     exe = build(tmp)
     home = os.path.join(tmp, "home")
@@ -96,13 +125,16 @@ def main():
     try:
         # 1) المفتاح بيتولد محمي بـDPAPI وبيتفك على نفس الجهاز
         srv.start()
-        srv.get("/api/settings")
+        encrypt_once(srv)
         srv.stop()
         raw = open(keyfile(home), "rb").read()
-        assert raw.startswith(b"dpapi1:"), "master.key مش محمي بـDPAPI: " + repr(raw[:16])
+        if is_win:
+            assert raw.startswith(b"dpapi1:"), "master.key مش محمي بـDPAPI: " + repr(raw[:16])
+        else:
+            assert len(raw.strip()) == 64, "شكل مفتاح التشفير غير متوقع: " + repr(raw[:16])
         first = raw
         srv.start()
-        srv.get("/api/settings")
+        encrypt_once(srv)
         srv.stop()
         assert not os.path.exists(keyfile(home) + ".bak"), "البرنامج عمل مفتاح جديد على نفس الجهاز — يعني الفك فشل"
 
@@ -112,26 +144,32 @@ def main():
             blob[i] ^= 0xFF
         open(keyfile(home), "wb").write(bytes(blob))
         srv.start()
-        srv.get("/api/settings")  # لسه بيرد = مفيش قفل في وش المستخدم
+        encrypt_once(srv)  # لسه بيرد = مفيش قفل في وش المستخدم
         srv.stop()
         assert os.path.exists(keyfile(home) + ".bak"), "الملف القديم ماتحفظش باسم .bak"
         second = open(keyfile(home), "rb").read()
         assert second != bytes(blob), "البرنامج ماعملش مفتاح جديد بعد بلوب مش مقروء"
 
         # 3) مفتاح من مجلد تاني (جهاز تاني): نفس السلوك الآمن
+        # الحالة دي معناها DPAPI: بدون DPAPI مفتاح تاني شكله صالح زي مفتاحنا بالظبط
+        # (hex)، فمفيش طريقة نميزه — وده بالظبط الفرق اللي DPAPI بيعمله.
+        if not is_win:
+            print("الحالة 3 محتاجة DPAPI (ويندوز): على المنصة دي مفيش تمييز بين مفتاح جهازنا ومفتاح جهاز تاني")
+            print("PASS dpapi-secrets (بدون DPAPI: حالات 1 و2 بس)")
+            return 0
         other = os.path.join(tmp, "other")
         os.makedirs(other, exist_ok=True)
         oport = free_port()
         osrv = Server(exe, other, oport)
         osrv.start()
-        osrv.get("/api/settings")
+        encrypt_once(osrv)
         osrv.stop()
         foreign = open(keyfile(other), "rb").read()
         open(keyfile(home), "wb").write(foreign)
         if os.path.exists(keyfile(home) + ".bak"):
             os.remove(keyfile(home) + ".bak")
         srv.start()
-        srv.get("/api/settings")
+        encrypt_once(srv)
         srv.stop()
         assert os.path.exists(keyfile(home) + ".bak"), "مفتاح جهاز تاني ماعملش .bak"
         assert open(keyfile(home), "rb").read() != foreign, "البرنامج قبل مفتاح جهاز تاني زي ما هو"
