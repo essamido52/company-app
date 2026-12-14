@@ -389,6 +389,22 @@ func (g *Gateway) candidates(req string) []candidate {
 	// list stays empty and the caller says which capability is missing. Running the
 	// work on a weaker model is exactly what the owner ruled out.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Tier < out[j].Tier })
+	// z246: صحة الموديلات بتأثر على الترتيب: اللي فشل مرتين ورا بعض بيتأخر لآخر
+	// السلسلة، وأول ما ينجح بيرجع مكانه. بيتأخر مش بيتشال.
+	if len(out) > 1 {
+		healthy := make([]candidate, 0, len(out))
+		demoted := make([]candidate, 0)
+		for _, c := range out {
+			if g.mhDemoted(c.Prov.ID, c.Model) {
+				demoted = append(demoted, c)
+			} else {
+				healthy = append(healthy, c)
+			}
+		}
+		if len(demoted) > 0 {
+			out = append(healthy, demoted...)
+		}
+	}
 	return out
 }
 
@@ -768,6 +784,7 @@ func (g *Gateway) Proxy(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+			g.mhNoteOK(c.Prov.ID, c.Model)
 			w.Header().Set("X-Gateway-Provider", c.Prov.ID)
 			w.Header().Set("X-Gateway-Account", c.Acc.Label)
 			w.Header().Set("X-Gateway-Model", c.Model)
@@ -1025,6 +1042,8 @@ func (g *Gateway) classify(c candidate, status int, h http.Header, body string) 
 	case status >= 500 || status == 409:
 		g.setCooldown(c.Prov, c.Acc, c.Model, 30*time.Second, true)
 		g.markFail(c.Acc, fmt.Sprintf("خطأ من المزود %d", status), false)
+		// z246: صحة الموديل بتتسجل من الخطأ الحقيقي، فالتكرار بيأخره في السلسلة.
+		g.mhNoteFail(c.Prov.ID, c.Model, fmt.Sprintf("المزود رد %d", status))
 		return "server"
 	}
 	g.markFail(c.Acc, fmt.Sprintf("رفض الطلب %d: %s", status, redact(truncate(body, 160))), false)

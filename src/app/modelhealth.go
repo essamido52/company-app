@@ -199,6 +199,32 @@ func (g *Gateway) mhNoteFail(provider, model, reason string) {
 	writeJSON(g.mhPath(), cp)
 }
 
+// mhNoteOK: نجاح بيصفّر عدّاد الفشل، فالموديل بيرجع مكانه الطبيعي في السلسلة.
+// z246: من غير ده، الموديل اللي فشل مرة يفضل متأخر للأبد.
+func (g *Gateway) mhNoteOK(provider, model string) {
+	if provider == "" || model == "" {
+		return
+	}
+	g.mhMu.Lock()
+	defer g.mhMu.Unlock()
+	it, ok := g.mh.Items[mhKey(provider, model)]
+	if !ok || it.Fails == 0 {
+		return
+	}
+	it.Fails = 0
+	cp := g.mhSnapshotLocked()
+	writeJSON(g.mhPath(), cp)
+}
+
+// mhDemoted: موديل فشل مرتين ورا بعض (429/500) بيتحط في آخر السلسلة لفترة،
+// مش بيتشال منها: السلسلة ماتخلصش بسببه، ولو كل حاجة تانية فشلت بيتجرب برضه.
+func (g *Gateway) mhDemoted(provider, model string) bool {
+	g.mhMu.Lock()
+	defer g.mhMu.Unlock()
+	it, ok := g.mh.Items[mhKey(provider, model)]
+	return ok && it.Fails >= 2
+}
+
 // mhItems returns the record, sorted, for the screen.
 func (g *Gateway) mhItems() []mhModel {
 	g.mhMu.Lock()
