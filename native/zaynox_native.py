@@ -7784,8 +7784,12 @@ class SettingsPage(QWidget):
                     "(إيميلات، كروت، تليفونات، عناوين IP)", l5)
         # 193: مفتاح «مجاني بس» لكل المزودين، مش OpenRouter لوحده
         self.freeChk = QCheckBox()
+        self.freeChk.setChecked(True)  # z241: الافتراضي مفتوح قبل أي إعدادات من السيرفر
+        # z241: السطر ده لازم يقول الفلوس بالحرف. مفيش حالة يتحسب فيها فلوس
+        # من غير ما تكون الجملة دي قدام المستخدم.
         split_check(self.freeChk, "مجاني بس",
-                    "بيستبعد أي موديل مدفوع من كل المزودين، مش OpenRouter لوحده. الموديل اللي مالوش سعر بيتحكم عليه من اسمه.",
+                    "مفتوح (الافتراضي) = موديلات مجانية بس. لو قفلته، ممكن يتنفذ موديل مدفوع "
+                    "ويتحسب عليك فلوس من حساب المزود.",
                     l5)
         self.cacheChk = QCheckBox()
         split_check(self.cacheChk, "الكاش الدلالي (اختياري)",
@@ -7965,7 +7969,7 @@ class SettingsPage(QWidget):
             self.cacheChk.blockSignals(False)
             # 193: مفتاح «مجاني بس» من السيرفر
             self.freeChk.blockSignals(True)
-            self.freeChk.setChecked(bool(settings.get("free_only", False)))
+            self.freeChk.setChecked(bool(settings.get("free_only", True)))
             self.freeChk.blockSignals(False)
         info = (upd or {}).get("info") or {}
         if not self.repoIn.hasFocus() and not self.repoIn.text():

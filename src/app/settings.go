@@ -33,7 +33,8 @@ type appSettings struct {
 }
 
 func defaultSettings() appSettings {
-	return appSettings{RedactPII: true, SemCache: false, UsageCount: true, AutoBuild: true}
+	// z241: الأصل إن البرنامج مايصرفش. المدفوع مايتنفذش غير لما المستخدم يفتحه بإيده.
+	return appSettings{RedactPII: true, SemCache: false, UsageCount: true, AutoBuild: true, FreeOnly: true}
 }
 
 func (g *Gateway) loadSettings() {

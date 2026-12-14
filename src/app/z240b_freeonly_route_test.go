@@ -37,10 +37,14 @@ func TestFreeOnlyBlocksPaidModelAtRequestTime(t *testing.T) {
 		// الموديل المدفوع مكتوب الأول، فمن غير الحارس كان هياخد الدور
 		map[string][]string{"ppaid": {"gpt-4o"}, "pfree": {"gpt-4o-free"}},
 	)
-	// «مجاني بس» شغال
-	st := g.getSettings()
-	st.FreeOnly = true
+	// «مجاني بس» شغال (وهو الافتراضي دلوقتي)، والموديل المدفوع معروف سعره
 	g.mu.Lock()
+	if g.modelPaid == nil {
+		g.modelPaid = map[string]bool{}
+	}
+	g.modelPaid["ppaid/gpt-4o"] = true
+	st := g.settings
+	st.FreeOnly = true
 	g.settings = st
 	g.mu.Unlock()
 
@@ -73,12 +77,44 @@ func TestFreeOnlyOffStillUsesTheStrongModel(t *testing.T) {
 		map[string][]string{"ppaid": {"gpt-4o"}},
 	)
 	if g.freeOnlyOn() {
-		t.Fatal("«مجاني بس» شغال من غير ما حد يشغّله")
+		// z241: الافتراضي بقى مفتوح — التست ده بيفتح المدفوع بإيده
+		g.mu.Lock()
+		st := g.settings
+		st.FreeOnly = false
+		g.settings = st
+		g.mu.Unlock()
 	}
 	if w := post(g, "auto", false); w.Code != 200 {
 		t.Fatalf("الطلب فشل و«مجاني بس» مقفول: %d %s", w.Code, w.Body.String())
 	}
 	if atomic.LoadInt32(&paidHits) == 0 {
 		t.Fatal("الموديل ماتجربش و«مجاني بس» مقفول")
+	}
+}
+
+// z241: الأصل مجاني. البرنامج الجديد بيبدأ و«مجاني بس» مفتوح، واللي عايز
+// المدفوع بيفتحه بإيده من الشاشة.
+func TestFreeOnlyIsOnByDefault(t *testing.T) {
+	g := testGW(t)
+	if !g.freeOnlyOn() {
+		t.Fatal("البرنامج بيبدأ والمدفوع مسموح — الأصل إنه مايصرفش")
+	}
+	// موديل سعره مش معروف مايتقفلش: مزودين كتير طبقاتهم المجانية أسماءها عادية
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		ok("llama-3.3-70b")(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	setup(g,
+		[]Provider{{ID: "pgroq", Name: "groq-like", BaseURL: srv.URL, Enabled: true, LimitScope: "account"}},
+		[]Account{{ID: "a1", Provider: "pgroq", Enabled: true, Key: "sk-test-not-a-real-key"}},
+		map[string][]string{"pgroq": {"llama-3.3-70b"}},
+	)
+	if w := post(g, "auto", false); w.Code != 200 {
+		t.Fatalf("موديل سعره مش معروف اتقفل و«مجاني بس» شغال: %d %s", w.Code, w.Body.String())
+	}
+	if atomic.LoadInt32(&hits) == 0 {
+		t.Fatal("الموديل ماتجربش")
 	}
 }

@@ -247,6 +247,17 @@ func (g *Gateway) fetchModels(p Provider, a Account) ([]string, error) {
 	var ids []string
 	for _, m := range mr.Data {
 		id := strings.TrimPrefix(m.ID, "models/") // Google prefixes ids with models/
+		// z241: بنسجل اللي سعره معروف إنه مش صفر، عشان الحارس وقت الاختيار يبقى
+		// على معلومة حقيقية مش على تخمين من الاسم.
+		if m.Pricing != nil {
+			paid := !(isZero(m.Pricing.Prompt) && isZero(m.Pricing.Completion))
+			g.mu.Lock()
+			if g.modelPaid == nil {
+				g.modelPaid = map[string]bool{}
+			}
+			g.modelPaid[p.ID+"/"+id] = paid
+			g.mu.Unlock()
+		}
 		if keepFreeModel(p, g.freeOnlyOn(), id, m.Pricing) {
 			ids = append(ids, id)
 		}

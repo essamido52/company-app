@@ -134,7 +134,10 @@ func keepFreeModel(p Provider, freeOnly bool, id string, pr *struct {
 	if pr != nil {
 		return isZero(pr.Prompt) && isZero(pr.Completion)
 	}
-	return looksFreeName(id)
+	// z241: سعر مش معروف ≠ مدفوع. مزودين كتير طبقاتهم المجانية أسماءها عادية
+	// (llama-3.1-8b على Groq مثلًا)، ورفضها بالاسم كان بيقفل البرنامج على المستخدم.
+	// اللي بنعرفه إنه مدفوع (سعر مش صفر) بيترفض فوق.
+	return true
 }
 
 // fetchFreeCatalog downloads the public catalog.

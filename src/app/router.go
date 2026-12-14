@@ -311,10 +311,17 @@ func (g *Gateway) candidates(req string) []candidate {
 				if blocked { // paid/unusable models are treated as nonexistent (real error seen before)
 					continue
 				}
-				// z240: «مجاني بس» بيتطبق وقت الاختيار، مش وقت جلب القايمة بس.
-				// موديل مش مجاني مايتنفذش خالص وهو في القايمة.
-				if g.freeOnlyOn() && !modelFreeForProvider(p, m) {
-					continue
+				// z240/241: «مجاني بس» بيتطبق وقت الاختيار، مش وقت جلب القايمة بس.
+				// اللي بنعرفه إنه مدفوع (سعر معروف مش صفر، أو مزود فلترته :free) بيتخطى.
+				// اللي سعره مش معروف مايتحكمش عليه من اسمه: مزودين كتير طبقاتهم
+				// المجانية أسماءها عادية، ورفضها كان هيقفل البرنامج على المستخدم.
+				if g.freeOnlyOn() {
+					g.mu.Lock()
+					knownPaid := g.modelPaid[p.ID+"/"+m]
+					g.mu.Unlock()
+					if knownPaid || (p.FreeFilter == "openrouter_free" && !strings.HasSuffix(strings.ToLower(m), ":free")) {
+						continue
+					}
 				}
 				switch {
 				case auto:
