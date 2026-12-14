@@ -6,6 +6,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -333,26 +334,8 @@ func gateTests(dir string, files []srcFile) GateResult {
 			g.Applicable = true
 			g.Findings = append(g.Findings, Finding{"", 0, why})
 		case hasTest:
-			if !isDir(filepath.Join(dir, "node_modules")) {
-				iout, ierr, iran := run(dir, 5*time.Minute, npmBin(), "install", "--no-audit", "--no-fund")
-				switch {
-				case !iran:
-					notes = append(notes, "npm مش منصب — مكتبات المشروع ماتنصبتش")
-				case ierr != nil:
-					notes = append(notes, "npm install فشل: "+failText(npmBin()+" install", iout, ierr))
-				default:
-					notes = append(notes, "npm install تمام")
-				}
-			}
-			out, err, ran := run(dir, 5*time.Minute, npmBin(), "test", "--silent")
 			g.Applicable = true
-			if !ran {
-				g.Findings = append(g.Findings, Finding{"", 0, "أداة التحقق «npm» مش منصبة — الاختبارات ماتشغلتش، ومفيش قبول من غير تشغيلها"})
-			} else if err != nil {
-				g.Findings = append(g.Findings, Finding{"", 0, "npm test فشل: " + failText(npmBin()+" test --silent", out, err)})
-			} else {
-				notes = append(notes, npmBin()+" test — exit 0\n"+headLines(out, 10))
-			}
+			runNodeTests(&g, dir, &notes)
 		}
 	}
 	// 187: أي نوع مشروع تاني (Rust, Java, .NET, Ruby, PHP, Elixir, Dart, Swift,
@@ -466,4 +449,72 @@ func SummarizeGates(rs []GateResult) string {
 		fmt.Fprintf(&b, "- %s: %s\n", r.Name, st)
 	}
 	return b.String()
+}
+
+// z248: تشغيل تستات مشروع Node، بالصدق في أربع حالات:
+// عدّى / فشل بسبب مكتوب / مفيش سكربت test (اتقالت في اللي قبله) / مكتبات ناقصة
+// أو Node مش منصب (غير متحقق، ومش نجاح ومش فشل).
+//
+// قبل كده: لو node_modules ناقصة والأمر مالقاش المكتبات، اللي كان بيتقال هو
+// «npm test فشل» — كدبة، لأن التستات ماشتغلتش أصلاً.
+const nodeInstallTimeout = 90 * time.Second
+
+func runNodeTests(g *GateResult, dir string, notes *[]string) {
+	if _, ok := toolPath("node"); !ok {
+		g.Unverified = true
+		g.Why = "Node مش منصب على الجهاز — تستات المشروع ماتشغلتش، ومفيش قبول من غير تشغيلها"
+		*notes = append(*notes, g.Why)
+		return
+	}
+	if !isDir(filepath.Join(dir, "node_modules")) {
+		// مفيش node_modules: مابنفترضش إنها موجودة. بنحاول التثبيت مرة بمهلة قصيرة،
+		// ولو ماقدرناش بنقول للمستخدم إنه محتاج npm install بدل ما ندّعي نتيجة.
+		iout, ierr, iran := run(dir, nodeInstallTimeout, npmBin(), "install", "--no-audit", "--no-fund")
+		switch {
+		case !iran:
+			g.Unverified = true
+			g.Why = npmBin() + " مش منصب — مكتبات المشروع ماتنصبتش والاختبارات ماتشغلتش. محتاج npm install."
+		case ierr != nil:
+			g.Unverified = true
+			g.Why = "مكتبات المشروع مش منصبة و«" + npmBin() + " install» مكمّلش: " + firstLine(failText(npmBin()+" install", iout, ierr)) +
+				" — محتاج npm install، والاختبارات ماتشغلتش"
+		default:
+			if nodeDeclaresDeps(dir) {
+				*notes = append(*notes, "المكتبات كانت ناقصة واتنصبت: "+npmBin()+" install تمام")
+			}
+		}
+		if g.Unverified {
+			*notes = append(*notes, g.Why)
+			return
+		}
+	}
+	out, err, ran := run(dir, 5*time.Minute, npmBin(), "test", "--silent")
+	if !ran {
+		g.Unverified = true
+		g.Why = npmBin() + " مش منصب — الاختبارات ماتشغلتش، ومفيش قبول من غير تشغيلها"
+		*notes = append(*notes, g.Why)
+		return
+	}
+	if err != nil {
+		g.Findings = append(g.Findings, Finding{"", 0, "npm test فشل: " + failText(npmBin()+" test --silent", out, err)})
+		return
+	}
+	*notes = append(*notes, npmBin()+" test — exit 0\n"+headLines(out, 10))
+}
+
+// nodeDeclaresDeps: هل package.json بيطلب مكتبات فعلاً؟ المشروع اللي مابيطلبش
+// حاجة مش محتاج سطر «المكتبات كانت ناقصة» في التقرير.
+func nodeDeclaresDeps(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		return false
+	}
+	var pkg struct {
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+	}
+	if json.Unmarshal(b, &pkg) != nil {
+		return false
+	}
+	return len(pkg.Dependencies)+len(pkg.DevDependencies) > 0
 }
