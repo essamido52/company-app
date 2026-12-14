@@ -7,6 +7,7 @@ package app
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -33,8 +34,11 @@ func TestMasterKeyStatusSaysWhetherItIsBoundToThisMachine(t *testing.T) {
 	if p, _ := out["path"].(string); !strings.HasSuffix(p, "master.key") {
 		t.Fatalf("المسار المعروض مش مسار مفتاح التشفير: %q", p)
 	}
-	if out["dpapi"].(bool) {
-		t.Fatal("DPAPI متاح على منصة مش ويندوز")
+	// z247: DPAPI موجود على ويندوز بس. التست بيقارن بالمنصة اللي بيشتغل عليها،
+	// مش بيفترض إن لينكس هي الحالة الوحيدة.
+	wantDPAPI := runtime.GOOS == "windows"
+	if got, _ := out["dpapi"].(bool); got != wantDPAPI {
+		t.Fatalf("dpapi=%v على %s، والمتوقع %v", got, runtime.GOOS, wantDPAPI)
 	}
 
 	// بعد إعادة توليد المفتاح، السبب بيظهر بالكلام اللي المستخدم يفهمه

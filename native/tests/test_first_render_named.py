@@ -4,6 +4,7 @@
 بيقوا بيقول إيه اللي كان شغال وقتها.
 """
 import os
+import tempfile
 import sys
 import time
 
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import zaynox_native as zn
 from PySide6.QtWidgets import QApplication
 
-LOG = "/tmp/z171-log.txt"
+LOG = os.path.join(tempfile.gettempdir(), "z171-log.txt")
 
 
 def main():

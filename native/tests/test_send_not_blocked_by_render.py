@@ -6,6 +6,7 @@
 """
 import json
 import os
+import tempfile
 import sys
 import threading
 import http.server
@@ -95,7 +96,7 @@ def run_once(skip):
         QTimer.singleShot(50, poll)
 
     marks["t0"] = time.monotonic()
-    marks["log"] = os.path.join("/tmp", "z170-log-%s.txt" % ("skip" if skip else "render"))
+    marks["log"] = os.path.join(tempfile.gettempdir(), "z170-log-%s.txt" % ("skip" if skip else "render"))
     zn.LOGPATH = marks["log"]
     open(marks["log"], "w").close()
     # نقيس تجميد خيط الواجهة من النبضة نفسها، ونعرف بدأ إمتى بالنسبة للإرسال

@@ -2,6 +2,8 @@ package app
 
 import (
 	"errors"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +105,11 @@ func TestZ187MissingToolIsUnverifiedNotAFalseFailure(t *testing.T) {
 
 // z187: test.sh بيتشغل فعلًا، والنتيجة بتتسجل بالأمر وكود الخروج.
 func TestZ187ShellTestScriptRunsForReal(t *testing.T) {
+	// z247: السكربت ده بيتشغل بـsh. على ويندوز sh مش مضمون (بيجي مع Git Bash بس)،
+	// فالتست بيتخطى بكلام واضح بدل ما يفشل على منصة مفيهاش الأداة.
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh مش موجود على " + runtime.GOOS + " — الفحص ده بيتحقق على المنصات اللي فيها sh")
+	}
 	dir := t.TempDir()
 	if err := writeFileForTest(dir, "test.sh", "#!/bin/sh\necho running-my-tests\nexit 0\n"); err != nil {
 		t.Fatal(err)

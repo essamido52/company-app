@@ -4,6 +4,7 @@
 فالمطلوب إن الواجهة كمان تسجل وقت الرسم (اللي بيحصل على خيط الواجهة) بنفسها.
 """
 import os
+import tempfile
 import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -12,7 +13,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import zaynox_native as zn
 from PySide6.QtWidgets import QApplication
 
-LOG = os.path.join("/tmp", "z168-log-test.txt")
+LOG = os.path.join(tempfile.gettempdir(), "z168-log-test.txt")
 
 
 def main():
