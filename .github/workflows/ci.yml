@@ -450,6 +450,24 @@ jobs:
         run: |
           py -3 native/tests/slow/test_restart_settings.py
 
+  dpapi-secrets:
+    # الحفظ الحقيقي للمفاتيح على ويندوز: بيبني المحرك، بيحفظ مفتاح، بيقفل، بيفتح تاني،
+    # وبيتحقق إن المفتاح رجع من DPAPI مش من نص عادي. جوب لوحده عشان السويت السريع يفضل
+    # سريع، ومفيش continue-on-error ولا || true: لو السكربت فشل الجوب يبقى أحمر.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: DPAPI - a saved key comes back after a real restart and is never plain text
+        shell: pwsh
+        run: |
+          py -3 native/tests/slow/test_dpapi_secrets.py
   native-transition:
     # Proves the update path the owner actually uses, on a real Windows machine:
     # install the published native-win-20 bundle (the one he runs), start it, let it find
