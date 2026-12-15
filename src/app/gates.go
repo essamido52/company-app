@@ -232,8 +232,41 @@ func gateBuild(dir string, files []srcFile) GateResult {
 		}
 	}
 	if hasFile(dir, "go.mod") {
-		out, err, ran := run(dir, 3*time.Minute, "go", "build", "./...")
-		check("go build", "go", out, err, ran)
+		// z255: البناء بيتكتب في مجلد مؤقت بره المشروع. قبل كده `go build ./...`
+		// على مشروع فيه main واحد كان بيسيب ملف تنفيذي جوه مجلد المستخدم بعد كل
+		// فحص ناجح.
+		// `go build -o <dir>/ ./...` بيرفض مكتبة من غير main («no main packages to
+		// build»)، فبنوجّه المخرج للمجلد المؤقت بس لما فيه main فعلًا.
+		hasMain := false
+		for _, f := range files {
+			if f.Ext != ".go" {
+				continue
+			}
+			for i, l := range f.Lines {
+				if i > 10 {
+					break
+				}
+				if strings.HasPrefix(strings.TrimSpace(l), "package main") {
+					hasMain = true
+					break
+				}
+			}
+			if hasMain {
+				break
+			}
+		}
+		outDir, terr := os.MkdirTemp("", "zaynox-gate-build-")
+		if !hasMain || terr != nil {
+			out, err, ran := run(dir, 3*time.Minute, "go", "build", "./...")
+			check("go build", "go", out, err, ran)
+		} else {
+			out, err, ran := run(dir, 3*time.Minute, "go", "build", "-o", outDir+string(os.PathSeparator), "./...")
+			_ = os.RemoveAll(outDir)
+			check("go build", "go", out, err, ran)
+		}
+		if terr == nil {
+			_ = os.RemoveAll(outDir)
+		}
 	}
 	if countExt(files, ".py") > 0 {
 		py := "python3"
