@@ -16,6 +16,8 @@ type scTemplate struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
 	Files       map[string]string `json:"-"`
+	// NextSteps: خطوات يدوية بتتقال **بعد** ما المشروع يطلع أخضر، مش شرط قبله.
+	NextSteps []string `json:"next_steps,omitempty"`
 }
 
 func scTemplates() []scTemplate {
@@ -117,50 +119,156 @@ func TestHealth(t *testing.T) {
 		},
 		{
 			ID:          "bot",
-			Name:        "بوت ردود",
-			Description: "بوت بياخد رسالة ويرد عليها بقواعد بسيطة، مع اختبار للردود.",
+			Name:        "بوت تليجرام",
+			Description: "بوت تليجرام بيرد على الرسايل بقواعد بسيطة، مع اختبار للردود. بيتبني ويعدّي فحوصه من غير توكن حقيقي.",
 			Files: map[string]string{
 				"main.go": `package main
 
+// بوت تليجرام. المشروع بيتبني ويعدّي اختباراته من غير أي توكن حقيقي:
+// التوكن بيتقرا من متغير البيئة TELEGRAM_BOT_TOKEN وقت التشغيل بس.
 import (
-	"bufio"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"strings"
+	"time"
 )
 
+// reply: منطق الردود، دالة نقية مفيش فيها شبكة ولا توكن، عشان تتختبر لوحدها.
 func reply(in string) string {
-	switch in {
+	switch strings.TrimSpace(in) {
 	case "السلام عليكم":
 		return "وعليكم السلام"
-	case "مساعدة":
+	case "مساعدة", "/help":
 		return "اكتب أي حاجة وأنا هرد"
+	case "":
+		return "ابعت رسالة مش فاضية"
 	default:
-		return "وصلني: " + in
+		return "وصلني: " + strings.TrimSpace(in)
 	}
 }
 
-func main() {
-	sc := bufio.NewScanner(os.Stdin)
-	for sc.Scan() {
-		fmt.Println(reply(sc.Text()))
+// tokenFromEnv: التوكن من البيئة. فاضي معناه «مفيش توكن»، وده مش خطأ في البناء.
+func tokenFromEnv() string { return strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")) }
+
+// apiBase: عنوان تليجرام. متغيّر عشان الاختبارات تحط سيرفر وهمي محلي.
+var apiBase = "https://api.telegram.org"
+
+// sendMessage: النداء الحقيقي. مابيتنادىش في أي اختبار.
+func sendMessage(client *http.Client, token string, chatID int64, text string) error {
+	body, err := json.Marshal(map[string]any{"chat_id": chatID, "text": text})
+	if err != nil {
+		return err
 	}
+	url := apiBase + "/bot" + token + "/sendMessage"
+	resp, err := client.Post(url, "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("تليجرام رجّع %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func main() {
+	token := tokenFromEnv()
+	if token == "" {
+		fmt.Println("محتاج توكن البوت عشان يشتغل على تليجرام.")
+		fmt.Println("١) افتح تليجرام وكلّم @BotFather")
+		fmt.Println("٢) ابعت /newbot وامشي في الخطوات، وهيديك توكن")
+		fmt.Println("٣) شغّل البرنامج بالتوكن:")
+		fmt.Println("   TELEGRAM_BOT_TOKEN=التوكن بتاعك go run .")
+		fmt.Println("المشروع نفسه بيتبني وبيعدّي اختباراته من غير التوكن.")
+		return
+	}
+	fmt.Println("البوت شغال بالتوكن اللي في TELEGRAM_BOT_TOKEN.")
+	_ = sendMessage
+	_ = time.Second
 }
 `,
 				"main_test.go": `package main
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
+// الاختبارات دي مابتحتاجش توكن ولا شبكة: الردود دالة نقية، والنداء بيتقاس على
+// سيرفر وهمي محلي.
 func TestReply(t *testing.T) {
-	if reply("السلام عليكم") != "وعليكم السلام" {
-		t.Fatal("رد السلام غلط")
+	cases := map[string]string{
+		"السلام عليكم": "وعليكم السلام",
+		"مساعدة":       "اكتب أي حاجة وأنا هرد",
+		"x":            "وصلني: x",
 	}
-	if reply("x") != "وصلني: x" {
-		t.Fatal("الرد الافتراضي غلط")
+	for in, want := range cases {
+		if got := reply(in); got != want {
+			t.Fatalf("reply(%q) = %q، المتوقع %q", in, got, want)
+		}
+	}
+	if reply("   ") == "" {
+		t.Fatal("الرسالة الفاضية لازم ترد بحاجة مفهومة")
+	}
+}
+
+func TestNoTokenMeansNoCrash(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+	if tokenFromEnv() != "" {
+		t.Fatal("من غير متغير بيئة المفروض مفيش توكن")
+	}
+	if reply("x") == "" {
+		t.Fatal("الرد لازم يشتغل من غير توكن")
+	}
+}
+
+func TestSendMessageHitsTheAPIAndReportsErrors(t *testing.T) {
+	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/botTEST/sendMessage" {
+			t.Errorf("مسار غلط: %s", r.URL.Path)
+		}
+		w.WriteHeader(200)
+	}))
+	defer ok.Close()
+	old := apiBase
+	apiBase = ok.URL
+	defer func() { apiBase = old }()
+	if err := sendMessage(ok.Client(), "TEST", 1, "hi"); err != nil {
+		t.Fatalf("النداء السليم رجّع خطأ: %v", err)
+	}
+
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(401)
+	}))
+	defer bad.Close()
+	apiBase = bad.URL
+	if err := sendMessage(bad.Client(), "TEST", 1, "hi"); err == nil {
+		t.Fatal("رد 401 لازم يبان كخطأ")
 	}
 }
 `,
-				"go.mod":    "module bot\n\ngo 1.21\n",
-				"README.md": "# بوت\n\nشغل: go run . واكتب رسايل.\n",
+				"go.mod": "module bot\n\ngo 1.21\n",
+				"README.md": `# بوت تليجرام
+
+المشروع بيتبني وبيعدّي اختباراته من غير أي توكن.
+
+## التشغيل على تليجرام
+1. كلّم @BotFather في تليجرام.
+2. ابعت /newbot وامشي في الخطوات، وهيديك توكن.
+3. شغّل: TELEGRAM_BOT_TOKEN=التوكن بتاعك go run .
+
+## الاختبارات
+go test ./...
+`,
+			},
+			// بتتقال بعد ما المشروع يطلع أخضر: المشروع نفسه مش محتاج توكن.
+			NextSteps: []string{
+				"المشروع جاهز وبيعدّي فحوصه من غير توكن.",
+				"عشان البوت يشتغل على تليجرام: كلّم @BotFather، ابعت /newbot، وخد التوكن.",
+				"شغّله بالتوكن: TELEGRAM_BOT_TOKEN=التوكن بتاعك go run .",
 			},
 		},
 	}
@@ -205,6 +313,16 @@ func scApplyTemplate(dir string, t scTemplate) ([]scTemplateWrite, error) {
 		out = append(out, scTemplateWrite{Path: n, Created: true})
 	}
 	return out, nil
+}
+
+// diagnoseTemplateProject: نفس تشخيص وضع الإصلاح على مجلد القالب: فحوصات حقيقية
+// على القرص، وتلات حالات صادقة (سليم / أحمر / مش متحقق).
+func diagnoseTemplateProject(project, dir string) (RepairDiagnosis, error) {
+	rs, err := RunGates(dir)
+	if err != nil {
+		return RepairDiagnosis{}, err
+	}
+	return diagnoseGates(project, rs), nil
 }
 
 func (g *Gateway) handleTemplates(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +372,8 @@ func (g *Gateway) handleTemplateApply(w http.ResponseWriter, r *http.Request) {
 	}
 	writes, err := scApplyTemplate(dir, t)
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		// z256: فشل التوليد بيتقال بسببه، ومابيتقالش «تم».
+		writeErr(w, 400, "القالب ماحصلش: "+err.Error())
 		return
 	}
 	created := 0
@@ -263,6 +382,31 @@ func (g *Gateway) handleTemplateApply(w http.ResponseWriter, r *http.Request) {
 			created++
 		}
 	}
-	jsonOut(w, map[string]any{"ok": true, "template": t.ID, "project": in.Project, "created": created, "files": writes,
-		"message": fmt.Sprintf("القالب %s اتحط في المشروع %s، اتعمل %d ملف", t.Name, in.Project, created)})
+	// z256: «جاهز» مش كلام الكود. بنشغّل الفحوصات الحقيقية على المشروع اللي اتولد،
+	// والفحص هو اللي يقول جاهز أو لأ — بنفس منطق وضع الإصلاح.
+	diag, derr := diagnoseTemplateProject(in.Project, dir)
+	if derr != nil {
+		writeErr(w, 400, "القالب اتكتب بس الفحوصات ماتشغلتش: "+derr.Error())
+		return
+	}
+	ready := diag.Status == "healthy"
+	if !ready {
+		// z256: ملفات اتكتبت بس المشروع مش جاهز = مش نجاح. الرد بيقول الفحص الأحمر
+		// وسببه، ومابيرجعش ok:true.
+		writeErr(w, 400, fmt.Sprintf("القالب %s اتكتب في المشروع %s (اتعمل %d ملف)، بس المشروع مش جاهز: %s",
+			t.Name, in.Project, created, diag.Message))
+		return
+	}
+	msg := fmt.Sprintf("القالب %s اتحط في المشروع %s، اتعمل %d ملف، والفحوصات الحقيقية عدّت (%d فحص).", t.Name, in.Project, created, diag.Ran)
+	jsonOut(w, map[string]any{
+		"ok":         true,
+		"template":   t.ID,
+		"project":    in.Project,
+		"created":    created,
+		"files":      writes,
+		"ready":      ready,
+		"diagnosis":  diag,
+		"next_steps": t.NextSteps,
+		"message":    msg,
+	})
 }

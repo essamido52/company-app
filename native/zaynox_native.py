@@ -1313,6 +1313,24 @@ class MiniWindow(QWidget):
             self.ask.setFocus()
 
 
+def template_result_text(r, short=False):
+    """z256: نص نتيجة القالب. لو مش جاهز بيقول السبب، ولو جاهز بيقول الخطوات
+    اليدوية اللي بعد النجاح (زي توكن تليجرام)."""
+    if r is None:
+        return "القالب ماحصلش: الباك-إند مردّش"
+    if r.get("error"):
+        return "القالب ماحصلش: " + str(r.get("error"))[:300]
+    msg = str(r.get("message") or "").strip()
+    steps = r.get("next_steps") or []
+    if short:
+        return msg or ("القالب جاهز" if r.get("ready") else "القالب مش جاهز")
+    lines = [msg] if msg else []
+    if steps:
+        lines.append("الخطوات اليدوية:")
+        lines.extend("• " + str(x) for x in steps)
+    return "\n".join(lines)
+
+
 def keep_status(page, attr, text=None):
     """سطر حالة بيفضل ظاهر بعد أي إعادة رسم.
 
@@ -10495,6 +10513,7 @@ class MainWindow(QMainWindow):
             ("وضع الوصول", lambda: self.goto("sett")),
             ("افحص الموديلات", lambda: self.goto("models")),
             ("أصلح مشروع موجود", self.run_repair),
+            ("قوالب جاهزة (بوت، حجز، فواتير)", self.templates_dialog),
         ]
         return items
 
@@ -11532,6 +11551,68 @@ class MainWindow(QMainWindow):
         if ok:
             self.owner.unPassIn.clear()
         self.refresh()
+
+    def templates_dialog(self):
+        """z256: وضع «قوالب» — تختار قالب، البرنامج يطلّعه في المشروع الحالي،
+        والفحوصات الحقيقية هي اللي تقول جاهز. الخطوات اليدوية بتتقال بعد ما يطلع
+        أخضر، مش كشرط قبله."""
+        if not self.current_project:
+            keep_status(self.ops, "stateLbl", "اختار مشروع الأول")
+            self.ops.stateLbl.setText("اختار مشروع الأول")
+            return
+        rows = (api("/api/templates") or {}).get("templates") or []
+        if not rows:
+            keep_status(self.ops, "stateLbl", "مفيش قوالب متاحة من الباك-إند")
+            self.ops.stateLbl.setText("مفيش قوالب متاحة من الباك-إند")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("قوالب جاهزة")
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(8)
+        lst = QListWidget()
+        lst.setMinimumHeight(150)
+        for r in rows:
+            it = QListWidgetItem("%s — %s" % (r.get("name") or r.get("id"), r.get("description") or ""))
+            it.setData(Qt.UserRole, r.get("id"))
+            lst.addItem(it)
+        if lst.count():
+            lst.setCurrentRow(0)
+        lay.addWidget(lst)
+        res = QLabel("")
+        res.setObjectName("projMeta")
+        res.setWordWrap(True)
+        res.setMinimumWidth(240)
+        lay.addWidget(res)
+        btns = QHBoxLayout()
+        applyBtn = QPushButton("طلّع القالب")
+        applyBtn.setObjectName("primaryBtn")
+        closeBtn = QPushButton("قفل")
+        closeBtn.setObjectName("ghostBtn")
+        btns.addWidget(applyBtn)
+        btns.addWidget(closeBtn)
+        lay.addLayout(btns)
+        closeBtn.clicked.connect(dlg.accept)
+
+        def do_apply():
+            it = lst.currentItem()
+            if it is None:
+                return
+            tid = it.data(Qt.UserRole)
+            applyBtn.setEnabled(False)
+            res.setText("بطّلّع القالب وبشغّل الفحوصات الحقيقية…")
+            QApplication.processEvents()
+            r = api("/api/templates/apply", {"template": tid, "project": self.current_project}, timeout=180)
+            applyBtn.setEnabled(True)
+            res.setText(template_result_text(r))
+            res.setMinimumWidth(240)
+            keep_status(self.ops, "stateLbl", template_result_text(r, short=True))
+            self.ops.stateLbl.setText(template_result_text(r, short=True))
+            self._last_refresh_sig = None
+            self.refresh()
+
+        applyBtn.clicked.connect(do_apply)
+        dlg.exec()
 
     def run_repair(self):
         """z253: وضع «إصلاح مشروع موجود». بيشخّص الأول (صفر نداءات موديل لو المشروع
