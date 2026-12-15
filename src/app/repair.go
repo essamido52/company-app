@@ -326,6 +326,7 @@ func (e *Engine) repairLoop(ctx context.Context, r *Run, project, dir string, d 
 	feedback := ""
 	for attempt := 1; attempt <= RepairMaxAttempts; attempt++ {
 		if ctx.Err() != nil {
+			e.emit(project, "info", "الإصلاح", "", 0, "الإصلاح اتوقف. اللي اتصلح لحد دلوقتي محفوظ.")
 			finish("stopped")
 			return
 		}

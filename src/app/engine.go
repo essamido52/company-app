@@ -998,6 +998,8 @@ func (e *Engine) loopSafe(ctx context.Context, r *Run, project, spec string) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			e.g.CrashLog("engine-loop", project, rec, debug.Stack())
+			// z258: السطر بيتكتب الأول، والحالة بعده.
+			e.emit(project, "error", "النظام", "", 0, "التشغيل اتقطع بسبب خطأ داخلي — التفاصيل في data/crash.log")
 			r.set(func(s *RunState) {
 				s.Status = "failed"
 				s.Text = "التشغيل اتقطع بسبب خطأ داخلي — التفاصيل في data/crash.log"
@@ -1011,8 +1013,10 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 	dir := e.projDir(project)
 	defer func() {
 		if ctx.Err() != nil {
-			r.set(func(s *RunState) { s.Status = "stopped" })
+			// z258: السطر اللي المستخدم بيقراه بيتكتب الأول، والحالة بعده. قبل كده
+			// كانت الحالة «واقف» توصل قبل السطر، فيبان وقفة من غير سبب.
 			e.emit(project, "info", "النظام", "", 0, "الشغل وقف. كل حاجة محفوظة وتقدر تكمّل من نفس النقطة.")
+			r.set(func(s *RunState) { s.Status = "stopped" })
 		}
 	}()
 	for {
@@ -1043,21 +1047,24 @@ func (e *Engine) loop(ctx context.Context, r *Run, project, spec string) {
 				// 188: الرسالة اللي فيها اسم الأداة والرابط بتظهر في الشاشة والتقرير،
 				// مش في اللوج بس.
 				msg := "فيه فحص غير متحقق: " + strings.Join(unv, "؛ ")
-				r.set(func(s *RunState) { s.Status = "done"; s.Text = msg })
+				// z258: السطر الأول، والحالة بعده.
 				e.emit(project, "info", "الفحوصات", "", 0, msg)
+				r.set(func(s *RunState) { s.Status = "done"; s.Text = msg })
 			}
 			if ferr != nil {
 				msg := "النقط خلصت، لكن الفحص النهائي على المشروع فشل: " + ferr.Error()
-				r.set(func(s *RunState) { s.Status = "done"; s.Text = msg })
 				e.emit(project, "error", "الفحوصات", "", 0, msg)
 				e.emit(project, "done", "النظام", "", 0, e.finalReport(project))
+				r.set(func(s *RunState) { s.Status = "done"; s.Text = msg })
 				e.g.fireDoneWebhook(project)
 				return
 			}
-			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
 			// one line, from the recorded state only: a passed item is 'accepted' (only the
 			// gates can set it), a failed one is 'failed'. Never a second, contradicting line.
+			// z258: التقرير بيتكتب **قبل** ما الحالة تبقى «خلص»، عشان محدش يشوف «خلص»
+			// ولسه مفيش تقرير — الفرق كان بيبان على الأجهزة البطيئة.
 			e.emit(project, "done", "النظام", "", 0, e.finalReport(project))
+			r.set(func(s *RunState) { s.Status = "done"; s.Text = "" })
 			e.g.fireDoneWebhook(project)
 			e.g.autoBuildStep(project)
 			return
