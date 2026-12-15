@@ -6,7 +6,7 @@ web engine. Talks to the existing Go backend over localhost HTTP, same
 endpoints the frozen web UI uses. The web UI stays untouched.
 
 Run:  python3 zaynox_native.py [--port 8787] [--backend /path/to/zaynox]
-      [--shot out.png --theme 'نهار Day' --page home|chat]   (dev screenshot)
+      [--shot out.png --theme 'نهار Day' --page home|chat --project NAME]   (dev screenshot)
 """
 import json
 import os
@@ -12799,19 +12799,29 @@ def main():
                     w.resize(max(320, int(_sz[0])), max(240, int(_sz[1])))
             w.show()
             w.refresh(sync=True)
+            # z254: وضع التصوير بيختار المشروع قبل الرسم. قبل كده كان بيصوّر صفحة
+            # التشغيل فاضية لأن مفيش مشروع مختار، والكارت مابيترسمش.
+            _proj = args[args.index("--project") + 1] if "--project" in args else ""
+            if _proj:
+                w.current_project = _proj
+                w.refresh(sync=True)
             if _page == "gates" and w.current_project:
                 w.run_gates()
+            def _settle(n=14, delay=0.03):
+                # z254: صفحة بتتفتح بأنيميشن تلاشي؛ التصوير قبل ما يخلص بيلقط
+                # محتوى شفاف = صورة فاضية. بنستنى الحركة تخلص قبل أي grab.
+                for _i in range(n):
+                    QApplication.processEvents()
+                    time.sleep(delay)
             if _page:
                 w.goto(_page)
-            for _i in range(6):
-                QApplication.processEvents()
+            _settle()
             if _pages:
                 # نداء واحد، نافذة واحدة، محرك واحد: صورة لكل صفحة
                 _bad = []
                 for _p in _pages:
                     w.goto(_p)
-                    for _i in range(6):
-                        QApplication.processEvents()
+                    _settle()
                     _f = os.path.join(_dir, "page-%s.png" % _p)
                     if not w.grab().save(_f) or not os.path.exists(_f) or os.path.getsize(_f) <= 0:
                         _bad.append(_p)

@@ -333,10 +333,9 @@ func (e *Engine) repairLoop(ctx context.Context, r *Run, project, dir string, d 
 		e.emit(project, "info", "الإصلاح", "", 0, line)
 		// العدّاد بيظهر كمان في حالة التشغيل، عشان الشاشة تعرضه من غير ما تحتاج
 		// تقرا سجل الأحداث.
-		r.set(func(st *RunState) {
-			st.Attempt = attempt
-			st.Text = "إصلاح — " + line
-		})
+		// العدّاد مرة واحدة في السطر: Attempt سايب صفر لأن الصفحة بتحوّله لـ«محاولة N»
+		// لوحده، والنص هنا فيه «من ٦» كمان.
+		r.set(func(st *RunState) { st.Text = "إصلاح — " + line })
 		out, cerr := e.call(ctx, r, project, "المصلح", "", 0, []Msg{
 			{"system", builderSystem},
 			{"user", repairPrompt(d, dir, feedback)},
