@@ -151,15 +151,16 @@ func TestZ256FailedTemplateSaysWhyAndNeverClaimsSuccess(t *testing.T) {
 		t.Fatalf("رد الفشل فيه ok:true: %s", raw)
 	}
 
-	// ومجلد مش قابل للكتابة: الفشل نفسه بيتقال بسببه.
-	ro := filepath.Join(g.P.Root, "projects", "z256ro")
-	if err := os.MkdirAll(ro, 0o555); err != nil {
-		t.Fatal(err)
+	// وفشل كتابة حقيقي: بحقن دالة كتابة بتفشل — نفس السلوك على كل المنصات.
+	// (أذونات المجلدات مش طريقة لفرض فشل: 0o555 على ويندوز بيفضل قابل للكتابة.)
+	oldWrite := scWriteAtomicFn
+	scWriteAtomicFn = func(string, []byte, os.FileMode) error {
+		return os.ErrPermission
 	}
-	t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
-	code2, out2, raw2 := z256Apply(t, g, "bot", "z256ro")
+	t.Cleanup(func() { scWriteAtomicFn = oldWrite })
+	code2, out2, raw2 := z256Apply(t, g, "bot", "z256writefail")
 	if code2 == 200 || out2.OK {
-		t.Fatalf("مجلد مش قابل للكتابة رجع %d: %s", code2, raw2)
+		t.Fatalf("فشل الكتابة رجع %d: %s", code2, raw2)
 	}
 	if !strings.Contains(raw2, "ماحصلش") {
 		t.Fatalf("فشل الكتابة مش مكتوب بسببه: %s", raw2)

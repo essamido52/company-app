@@ -290,6 +290,10 @@ type scTemplateWrite struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// scWriteAtomicFn: نقطة الحقن اللي التستات بتفرض بيها فشل كتابة مستقل عن المنصة.
+// (أذونات الملفات مش طريقة لفرض فشل: على ويندوز المجلد 0o555 بيفضل قابل للكتابة.)
+var scWriteAtomicFn = scWriteAtomic
+
 // scApplyTemplate writes the template files under dir, never overwriting.
 func scApplyTemplate(dir string, t scTemplate) ([]scTemplateWrite, error) {
 	names := make([]string, 0, len(t.Files))
@@ -307,7 +311,7 @@ func scApplyTemplate(dir string, t scTemplate) ([]scTemplateWrite, error) {
 			out = append(out, scTemplateWrite{Path: n, Created: false, Reason: "الملف موجود، سيبناه زي ما هو"})
 			continue
 		}
-		if err := scWriteAtomic(full, []byte(t.Files[n]), 0o644); err != nil {
+		if err := scWriteAtomicFn(full, []byte(t.Files[n]), 0o644); err != nil {
 			return nil, err
 		}
 		out = append(out, scTemplateWrite{Path: n, Created: true})

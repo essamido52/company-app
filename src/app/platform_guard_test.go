@@ -25,6 +25,12 @@ var platformMarkers = []string{
 	`exec.command("/bin/sh"`, `lookpath("sh")`, `lookpath("python3")`,
 }
 
+// permForcesFailure: أذونات ملفات بتستخدم كوسيلة لفرض فشل. على ويندوز المجلد
+// 0o555 بيفضل قابل للكتابة، فالتست بيفشل هناك من غير أي عيب في المنتج.
+// بيمسك os.Chmod وأي وضع octal مقيد زي 0o555 / 0o444 / 0o500 / 0o000.
+// (الصيغة القديمة 0555 مش مستخدمة في الشجرة، فمش بنطاردها.)
+var permForcesFailure = regexp.MustCompile(`os\.Chmod|0o[0-7]?[045][045][045]\b`)
+
 // hardcodedPlatform: مقارنة مباشرة باسم منصة بدل runtime.GOOS.
 var hardcodedPlatform = regexp.MustCompile(`[!=]=\s*"(windows|linux|darwin|win32)"`)
 
@@ -64,6 +70,13 @@ func TestTestsConsultThePlatformBeforeAssertingOnIt(t *testing.T) {
 				continue
 			}
 			body := strings.ToLower(src[fset.Position(fd.Pos()).Offset:fset.Position(fd.End()).Offset])
+			// الكود بس: تعليق فيه مثال على وضع مقيد مش كود بيفرض فشل.
+			body = commentless(body)
+			// z257: أذونات الملفات مش طريقة لفرض فشل على منصتين. لو التست بيستخدمها
+			// لازم يكون متحمي بمنصة صريحة (runtime.GOOS)، وإلا الطريقة تتغيّر.
+			if permForcesFailure.MatchString(body) && !strings.Contains(body, "runtime.goos") {
+				bad = append(bad, f+": "+fd.Name.Name+" بيفرض فشل بأذونات ملفات — الطريقة دي مش شغالة على ويندوز؛ استخدم مسار غير صالح أو حقن دالة بتفشل")
+			}
 			hit := ""
 			for _, m := range platformMarkers {
 				if strings.Contains(body, m) {
@@ -83,4 +96,15 @@ func TestTestsConsultThePlatformBeforeAssertingOnIt(t *testing.T) {
 	if len(bad) > 0 {
 		t.Fatalf("تستات بتفترض منصة واحدة من غير ما تسألها:\n%s", strings.Join(bad, "\n"))
 	}
+}
+
+// commentless: بيشيل تعليقات السطر الواحد عشان الحارس يقرا الكود مش الكلام عنه.
+func commentless(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if j := strings.Index(l, "//"); j >= 0 {
+			lines[i] = l[:j]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
