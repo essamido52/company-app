@@ -290,6 +290,12 @@ def qss(p):
         background: transparent; border: 1px solid {p['cardBorder']}; border-radius: 10px;
         padding: 9px 16px; font-size: 13px; color: {p['text']};
     }}
+    /* z263: زرار مقفول لازم يبان مقفول. قبل كده #primaryBtn و#ghostBtn كانوا
+       بيرسموا بنفس الشكل في الحالتين، فالزرار اللي مش شغال كان بيبان زي الشغال. */
+    #primaryBtn:disabled, #ghostBtn:disabled {{
+        background: {p['chipBg']}; color: {p['muted']};
+        border: 1px solid {p['cardBorder']};
+    }}
     QComboBox {{
         background: {p['inputBg']}; border: 1px solid {p['inputBorder']}; border-radius: 12px;
         padding: 8px 30px 8px 10px; font-size: 13.5px; color: {p['text']}; min-height: 24px;
@@ -1178,6 +1184,24 @@ def backend_start_sync(bp, preferred):
     return {"ok": False, "error": "engine did not start" + (" — " + tail if tail else "")}
 
 
+def hotkey_state_text(hk):
+    """سطر واحد بيقول حقيقة الاختصار العام: متاح ولا لأ، وليه.
+
+    النص جاي من الكلاس نفسه (note) مش من تخمين هنا، فالشاشة مابتدّعيش اختصار
+    شغال لو التسجيل فشل.
+    """
+    note = str(getattr(hk, "note", "") or "").strip() or "لسه ما اتسجّلش"
+    # الملاحظة نفسها بتبدأ بـ«الاختصار العام» في بعض الحالات (لإنها بتتسجل في اللوج
+    # لوحدها)، وهنا السطر أصلاً بيبدأ بنفس الكلام، فبنشيل التكرار بدل ما نكتبه مرتين.
+    for pre in ("الاختصار العام (وانت في برنامج تاني) ", "الاختصار العام "):
+        if note.startswith(pre):
+            note = note[len(pre):].strip()
+            break
+    # من غير أقواس حوالين الاسم اللاتيني: في سطر عربي الأقواس بتتقلب في العرض
+    # (Ctrl+Alt+J) وتبان كأنها زيادة، فالاسم مكتوب عريان.
+    return "الاختصار العام Ctrl+Alt+J: " + note
+
+
 class GlobalHotkey(QObject):
     """173: الاختصار العام — يفتح صندوق السؤال وانت في أي برنامج تاني، مش جوه البرنامج بس.
 
@@ -1500,6 +1524,7 @@ NAV_SECTIONS = (
                             ("docs", "التوثيق", "شرح التشغيل والصيانة"))),
     ("chat", "الشات", ()),
     ("run", "التشغيل", (("status", "الحالة", "فحص شامل لكل ميزة على الجهاز"),
+                       ("guard", "الحارس", "مراقبة المشاريع وإصلاحها لما تبوظ"),
                        ("ops", "اللوج", "سجل التشغيل والأحداث"),
                        ("res", "النتائج والنسخ", "ملفات المشروع والنسخ المضغوطة"))),
     ("quality", "الجودة", (("gates", "الفحوصات", "فحوصات المشروع بند بند"),
@@ -7655,6 +7680,12 @@ class SettingsPage(QWidget):
         self.updMsg.setObjectName("projMeta")
         self.updMsg.setWordWrap(True)
         l2.addWidget(self.updMsg)
+        # z264: حالة الاختصار العام. السبب كان بيتكتب في note جوه الكلاس ومحدش
+        # بيقراه، فلو التسجيل فشل (الاختصار محجوز) المستخدم ماكانش يعرف ليه.
+        self.hotkeyLbl = QLabel("")
+        self.hotkeyLbl.setObjectName("projMeta")
+        self.hotkeyLbl.setWordWrap(True)
+        l2.addWidget(self.hotkeyLbl)
         self.updState = QLabel("")
         self.updState.setObjectName("projMeta")
         self.updState.setWordWrap(True)
@@ -7913,6 +7944,12 @@ class SettingsPage(QWidget):
         chk.blockSignals(True)
         chk.setChecked(bool(on))
         chk.blockSignals(False)
+
+    def render_hotkey(self, text):
+        """z264: سطر حالة الاختصار العام في الإعدادات."""
+        text = str(text or "")
+        if text and self.hotkeyLbl.text() != text:
+            self.hotkeyLbl.setText(text)
 
     def render_idle_switch(self, on):
         """149: حالة المفتاح من السيرفر، من غير ما نبعث حدث تغيير.
@@ -8920,6 +8957,203 @@ class OpsPage(QWidget):
         self.viewCard.show()
 
 
+def guard_every_text(s):
+    """«5m0s» من الخدمة نفسها → «5 دقايق». الرقم هو اللي جاي منها، مفيش اختراع."""
+    s = str(s or "").strip()
+    m = re.match(r"^(\d+)m", s)
+    if m:
+        n = int(m.group(1))
+        if n == 1:
+            return "دقيقة"
+        if n == 2:
+            return "دقيقتين"
+        if n <= 10:
+            return "%d دقايق" % n
+        return "%d دقيقة" % n
+    m = re.match(r"^(\d+)h", s)
+    if m:
+        return "%d ساعة" % int(m.group(1))
+    return s
+
+
+class GuardPage(QWidget):
+    """z263: «الحارس» في الواجهة — بدء/إيقاف، حالة كل مشروع، وآخر 5 سطور من التقرير.
+
+    كل اللي بيتعرض هنا جاي من /api/guard/status نفسه. مفيش حالة مخترعة: مشروع
+    لسه ماتفحصش بيتقال عنه «لسه ماتفحصش»، مش «سليم».
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._wrapLbls = []
+        self._sig = None
+        self.on_start = None
+        self.on_stop = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(32, 24, 32, 24)
+        lay.setSpacing(12)
+        head = QHBoxLayout()
+        t = QLabel("الحارس")
+        t.setObjectName("pageTitle")
+        head.addWidget(t)
+        self.sub = QLabel("مراقبة محلية: فحص حقيقي كل فترة، وإصلاح تلقائي لو بقى أحمر، وتقرير على القرص")
+        self.sub.setObjectName("pageSub")
+        self.sub.setWordWrap(True)
+        head.addWidget(self.sub)
+        head.addStretch(1)
+        lay.addLayout(head)
+
+        ctrl = QFrame()
+        ctrl.setObjectName("card")
+        cl = QVBoxLayout(ctrl)
+        cl.setContentsMargins(16, 16, 16, 16)
+        cl.setSpacing(8)
+        self.runLbl = QLabel("")
+        self.runLbl.setObjectName("cardTitle")
+        cl.addWidget(self.runLbl)
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        self.startBtn = QPushButton("ابدأ المراقبة")
+        self.startBtn.setObjectName("primaryBtn")
+        self.startBtn.setToolTip("يفحص المشروع الحالي بفحوصات حقيقية، ويصلّح لو بقى أحمر، ويكتب تقرير")
+        self.stopBtn = QPushButton("وقّف المراقبة")
+        self.stopBtn.setObjectName("ghostBtn")
+        self.stopBtn.setToolTip("يوقف المراقبة. الملفات اللي اتصلحت قبل كده بتفضل زي ما هي")
+        for _b in (self.startBtn, self.stopBtn):
+            _b.setMinimumWidth(_b.fontMetrics().horizontalAdvance(_b.text()) + 30)
+        brow.addWidget(self.startBtn)
+        brow.addWidget(self.stopBtn)
+        brow.addStretch(1)
+        cl.addLayout(brow)
+        self.stateLbl = QLabel("")
+        self.stateLbl.setObjectName("cellText")
+        self.stateLbl.setWordWrap(True)
+        self.stateLbl.setMinimumWidth(240)
+        cl.addWidget(self.stateLbl)
+        lay.addWidget(ctrl)
+
+        self.projBox = QVBoxLayout()
+        self.projBox.setSpacing(6)
+        lay.addLayout(self.projBox)
+
+        rep = QFrame()
+        rep.setObjectName("card")
+        rl = QVBoxLayout(rep)
+        rl.setContentsMargins(16, 16, 16, 16)
+        rl.setSpacing(4)
+        rt = QLabel("آخر 5 سطور من التقرير")
+        rt.setObjectName("cardTitle")
+        rl.addWidget(rt)
+        self.repNote = QLabel("التقرير بيتكتب في ملف على القرص جوه مجلد البرنامج، مش في قاعدة بيانات")
+        self.repNote.setObjectName("projMeta")
+        self.repNote.setWordWrap(True)
+        self.repNote.setMinimumWidth(240)
+        rl.addWidget(self.repNote)
+        self.repBox = QVBoxLayout()
+        self.repBox.setSpacing(2)
+        rl.addLayout(self.repBox)
+        lay.addWidget(rep)
+        lay.addStretch(1)
+        self._wrapLbls.append(self.repNote)
+        self.startBtn.clicked.connect(lambda: self.on_start and self.on_start())
+        self.stopBtn.clicked.connect(lambda: self.on_stop and self.on_stop())
+
+    def resizeEvent(self, e):
+        """النص الملتف لازم يقول ارتفاعه الحقيقي، وإلا آخر سطر بيتقطع."""
+        super().resizeEvent(e)
+        self._fit_wraps()
+
+    def _fit_wraps(self):
+        for w in list(getattr(self, "_wrapLbls", [])):
+            try:
+                h = w.heightForWidth(max(1, w.width()))
+                if h > w.minimumHeight():
+                    w.setMinimumHeight(h)
+            except Exception:
+                continue
+
+    def _clear(self, box):
+        while box.count():
+            it = box.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+
+    def _line(self, box, text, name="projMeta", wrap=True):
+        l = QLabel(text)
+        l.setObjectName(name)
+        l.setWordWrap(wrap)
+        if wrap:
+            l.setMinimumWidth(240)
+            self._wrapLbls.append(l)
+        box.addWidget(l)
+        return l
+
+    def render(self, st):
+        st = st or {}
+        running = bool(st.get("running"))
+        every = str(st.get("every") or "")
+        try:
+            ticks = int(st.get("ticks") or 0)
+        except Exception:
+            ticks = 0
+        rep_at = str(st.get("report_at") or "")
+        last = st.get("last") or {}
+        projs = [str(p) for p in (st.get("projects") or [])]
+        rep = [str(x).strip() for x in (st.get("report") or []) if str(x).strip()]
+        sig = (running, every, ticks, rep_at, tuple(projs),
+               tuple(sorted((str(k), str((v or {}).get("status") or ""), str((v or {}).get("at") or ""),
+                             str((v or {}).get("message") or "")) for k, v in last.items())),
+               tuple(rep))
+        if sig == self._sig:
+            return
+        self._sig = sig
+        if running:
+            head = "شغال"
+            if every:
+                head += " — فحص كل " + guard_every_text(every)
+            head += "، عدد الدورات: " + str(ticks)
+        else:
+            head = "واقف"
+        if rep_at:
+            head += " — آخر تقرير " + rep_at
+        self.runLbl.setText(head)
+        self.startBtn.setEnabled(not running)
+        self.stopBtn.setEnabled(running)
+
+        self._clear(self.projBox)
+        self._clear(self.repBox)
+        self._wrapLbls = [self.repNote]
+        if not projs:
+            self._line(self.projBox, "مفيش مشاريع مراقبة. اختار مشروع من فوق ودوس «ابدأ المراقبة».")
+        for name in projs:
+            holder = QWidget()
+            row = QHBoxLayout(holder)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            nm = QLabel(name)
+            nm.setObjectName("projName")
+            nm.setWordWrap(True)
+            row.addWidget(nm, 1)
+            gp = last.get(name) or {}
+            stat = str(gp.get("status") or "")
+            label, kind = {"healthy": ("سليم", "ok"),
+                           "red": ("أحمر", "err"),
+                           "unknown": ("مش قادر أتأكد", "warn")}.get(stat, ("لسه ماتفحصش", "warn"))
+            pill = Pill(label, kind)
+            row.addWidget(pill, 0, Qt.AlignLeft)
+            self.projBox.addWidget(holder)
+            msg = clean_user_text(str(gp.get("message") or ""))
+            if msg:
+                self._line(self.projBox, msg)
+        if not rep:
+            self._line(self.repBox, "لسه مفيش تقرير — التقرير بيتكتب بعد أول دورة فحص.")
+        for line in rep[-5:]:
+            self._line(self.repBox, line)
+        self._fit_wraps()
+
+
 class FriendsPage(QWidget):
     def __init__(self):
         super().__init__()
@@ -9635,6 +9869,7 @@ class MainWindow(QMainWindow):
             _le.setMinimumWidth(60)
             _le.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.status = StatusPage()
+        self.guard = GuardPage()
         self.friends = FriendsPage()
         self.feat = FeaturePage()
         self.pages = {"home": self.home, "chat": self.chat, "spec": self.spec,
@@ -9644,7 +9879,7 @@ class MainWindow(QMainWindow):
                       "ops": self.ops, "friends": self.friends,
                       "owner": self.owner, "status": self.status,
                       "sett": self.sett, "feat": self.feat,
-                      "docs": self.docs, "score": self.score}
+                      "docs": self.docs, "score": self.score, "guard": self.guard}
         for key, pg in self.pages.items():
             if not pg.objectName():
                 pg.setObjectName(key + "Page")
@@ -9831,6 +10066,8 @@ class MainWindow(QMainWindow):
         self.sett.on_linux_install = self.linux_install
         self.ops.on_run = self.run_action
         self.ops.on_repair = self.run_repair
+        self.guard.on_start = self.guard_start
+        self.guard.on_stop = self.guard_stop
         self.ops.on_open_folder = self.open_project_folder
         self.ops.on_project = self.pick_project
         self.ops.on_file = self.run_file_view
@@ -9851,8 +10088,9 @@ class MainWindow(QMainWindow):
         self.fit_page_edges()
         self.goto("home")
         # 173: سؤال سريع من أي صفحة. الاختصار ده شغال جوه البرنامج كله (ApplicationShortcut)
-        # وبيرفع النافذة ويفتح المحادثة ويركّز على صندوق الكتابة. النظام العام
-        # (وانت في برنامج تاني) محتاج تسجيل hotkey مع ويندوز، وده مش مبني لسه.
+        # وبيرفع النافذة ويفتح المحادثة ويركّز على صندوق الكتابة.
+        # z264: الاختصار العام من بره البرنامج (Ctrl+Alt+J) مبني في GlobalHotkey على
+        # ويندوز بـRegisterHotKey، وحالته الحقيقية بتتعرض في الإعدادات (مش مخترعة).
         # 169: لوحة أوامر على Ctrl+K من أي صفحة
         self.palSc = QShortcut(QKeySequence("Ctrl+K"), self)
         self.palSc.activated.connect(self.open_palette)
@@ -10514,6 +10752,7 @@ class MainWindow(QMainWindow):
             ("افحص الموديلات", lambda: self.goto("models")),
             ("أصلح مشروع موجود", self.run_repair),
             ("قوالب جاهزة (بوت، حجز، فواتير)", self.templates_dialog),
+            ("الحارس — راقب المشروع وصلّحه لو بقى أحمر", lambda: self.goto("guard")),
         ]
         return items
 
@@ -11665,6 +11904,53 @@ class MainWindow(QMainWindow):
                      busy="بشخّص المشروع… الفحص الحقيقي بياخد وقت",
                      say=lambda t: page.stateLbl.setText(t))
 
+    def guard_start(self):
+        """z263: بدء الحارس من الشاشة على المشروع الحالي.
+
+        النداء بيرجع فورًا: الخدمة بتعمل أول دورة فحص في الخلفية، فالشاشة
+        مابتستناش فحص كامل. الحالة الحقيقية بتيجي بعد كده من /api/guard/status.
+        """
+        page = self.guard
+        if not self.current_project:
+            msg = "اختار مشروع الأول — الحارس بيفحص مشروع محدد"
+            keep_status(page, "stateLbl", msg)
+            page.stateLbl.setText(msg)
+            return
+        keep_status(page, "stateLbl", "بشغّل الحارس على «" + self.current_project + "»…")
+        page.stateLbl.setText("بشغّل الحارس على «" + self.current_project + "»…")
+        QApplication.processEvents()
+        r = api("/api/guard/start", {"project": self.current_project}, timeout=60)
+        if r is None or r.get("error"):
+            why = str((r or {}).get("error") or "").strip()
+            if not why:
+                why = api_fail_text("/api/guard/start") if r is None else "الخدمة مردّتش بسبب واضح"
+            msg = "الحارس مابدأش: " + why
+        else:
+            msg = str(r.get("message") or "الحارس بدأ")
+        keep_status(page, "stateLbl", msg)
+        page.stateLbl.setText(msg)
+        self._last_refresh_sig = None
+        self.refresh()
+
+    def guard_stop(self):
+        """z263: إيقاف الحارس من الشاشة."""
+        page = self.guard
+        keep_status(page, "stateLbl", "بوقّف الحارس…")
+        page.stateLbl.setText("بوقّف الحارس…")
+        QApplication.processEvents()
+        r = api("/api/guard/stop", {}, timeout=60)
+        if r is None or r.get("error"):
+            why = str((r or {}).get("error") or "").strip()
+            if not why:
+                why = api_fail_text("/api/guard/stop") if r is None else "الخدمة مردّتش بسبب واضح"
+            msg = "الإيقاف فشل: " + why
+        else:
+            msg = str(r.get("message") or "الحارس وقف")
+        keep_status(page, "stateLbl", msg)
+        page.stateLbl.setText(msg)
+        self._last_refresh_sig = None
+        self.refresh()
+
     def run_gates(self):
         if not self.current_project:
             # 153: الزرار كان بيدوس ومفيش أي رد خالص لما مفيش مشروع
@@ -12553,6 +12839,10 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         try:
+            _pre["/api/guard/status"] = api("/api/guard/status")
+        except Exception:
+            pass
+        try:
             _pre["/api/run/state?project=" + self.current_project] = api("/api/run/state?project=" + self.current_project)
         except Exception:
             pass
@@ -12715,6 +13005,10 @@ class MainWindow(QMainWindow):
         self.models.render(st_models, _X("/api/models/probe") or {}, _sug_items)
         self.home.render_suggest(_sug_items)
         self.sett.render_access(_X("/api/access") or {})
+        try:
+            self.sett.render_hotkey(hotkey_state_text(self.hotkey))
+        except Exception:
+            pass
         # R01: من غير مزود، الشات بيقولها في فقاعة واضحة
         self._no_accounts = not bool(st_models.get("accounts"))
         # 157: الفقاعة دي وعد إن الشركة بترد. لو الرد الأخير فشل، الوعد غلط،
@@ -12768,6 +13062,7 @@ class MainWindow(QMainWindow):
         # 175: نداء فشل (None) مش معناها «مفيش تشغيل». قبل كده الشاشة كانت بتعرض
         # «مستني» و«مفيش تشغيل شغال» والباك-إند ميت، فالتشغيل المقطوع كان بيبان سكوت.
         backend_down = bool(self.current_project) and run_state is None
+        self.guard.render(_X("/api/guard/status") or {})
         self.ops.render(ops_data.get("ops", []), ops_data.get("now", ""), run_state or {}, run_events or [], run_files or [], data.get("routing") or {}, data.get("insights") or {}, data.get("decisions") or {}, backend_down=backend_down)
         # 149: وقت الفراغ — الدفعات المستنية والإعدادات، والمفتاح في الإعدادات من نفس المصدر
         idle_cur = _X("/api/idle/config") or {}
@@ -12786,7 +13081,7 @@ class MainWindow(QMainWindow):
         # سطر الحالة بيرجع بعد أي إعادة رسم: النص مخزّن على الصفحة مش على اللابل
         for _pg, _attr in ((self.rules, "msg"), (self.spec, "actMsg"), (self.models, "addMsg"),
                            (self.sett, "updMsg"), (self.ops, "ghLbl"), (self.ops, "skMsg"),
-                           (self.res, "msg")):
+                           (self.guard, "stateLbl"), (self.res, "msg")):
             keep_status(_pg, _attr)
 
 
@@ -12897,6 +13192,21 @@ def main():
             if _page:
                 w.goto(_page)
             _settle()
+            # z264: --scroll bottom (وضع التصوير بس): قسم طويل جوه صفحة من السبع
+            # أول شاشة منه مش فيه اللي عايزين نصوره، فبننزل لآخر الصفحة قبل اللقطة.
+            _scroll = args[args.index("--scroll") + 1] if "--scroll" in args else ""
+            if _scroll:
+                try:
+                    _wrap = w.nav_pages.get(w.page_alias.get(_page, _page)) or w.nav_pages.get(_page)
+                    _sc = getattr(_wrap, "scroll", None)
+                    if _sc is not None:
+                        if _scroll == "bottom":
+                            _sc.verticalScrollBar().setValue(_sc.verticalScrollBar().maximum())
+                        elif _scroll == "hotkey":
+                            _sc.ensureWidgetVisible(w.sett.hotkeyLbl, 0, 70)
+                except Exception:
+                    pass
+                _settle()
             if _pages:
                 # نداء واحد، نافذة واحدة، محرك واحد: صورة لكل صفحة
                 _bad = []

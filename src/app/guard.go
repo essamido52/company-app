@@ -58,6 +58,7 @@ type GuardStatus struct {
 	Projects []string                `json:"projects"`
 	Last     map[string]GuardProject `json:"last"`
 	ReportAt string                  `json:"report_at"`
+	Report   []string                `json:"report"` // آخر ٥ سطور من الملخص، للشاشة
 	Ticks    int                     `json:"ticks"`
 }
 
@@ -221,6 +222,7 @@ func (gu *Guard) Status() GuardStatus {
 	if b, err := os.Stat(gu.latestPath()); err == nil {
 		st.ReportAt = b.ModTime().Format("2006-01-02 15:04:05")
 	}
+	st.Report = guardReportTail(gu.latestPath(), 5)
 	return st
 }
 
@@ -327,4 +329,25 @@ func (g *Gateway) guard() *Guard {
 		g.guardSvc = newGuard(g)
 	}
 	return g.guardSvc
+}
+
+// guardReportTail: آخر n سطر من ملخص التقرير، عشان الشاشة تعرض الحكاية من غير ما
+// تقرا الملف كله. سطور فاضية وعناوين ماركداون بتتشال.
+func guardReportTail(path string, n int) []string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		out = append(out, l)
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
 }

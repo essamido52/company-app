@@ -490,6 +490,39 @@ jobs:
         shell: pwsh
         run: |
           py -3 native/tests/slow/test_dpapi_secrets.py
+  hotkey-register:
+    # الاختصار العام Ctrl+Alt+J على ويندوز حقيقي: RegisterHotKey بيرجع نجاح، الاختصار
+    # بيترحر بعد الإزالة، وكلاس البرنامج نفسه (GlobalHotkey) بيسجّل ويشيل عند stop().
+    # جوب لوحده (نفس نمط dpapi-secrets) عشان السويت السريع يفضل سريع.
+    # مفيش continue-on-error ومفيش || true: لو الاختصار محجوز على الـrunner السكربت
+    # بيرجع 1 وبيفشّل الجوب، وده المطلوب بالظبط — إحنا بنقيس حقيقة الجهاز، مش بنتمنى خير.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PySide6 (the app's own GlobalHotkey class is what gets registered)
+        run: pip install PySide6-Essentials==6.12.1
+      - name: Global hotkey Ctrl+Alt+J - a real RegisterHotKey on Windows, and a skip is a failure
+        shell: pwsh
+        run: |
+          $out = & py -3 native/tests/slow/test_hotkey_register.py 2>&1
+          $code = $LASTEXITCODE
+          $out | Tee-Object -FilePath hotkey.txt
+          if ($code -ne 0) { throw "hotkey-register failed (exit $code)" }
+          # على ويندوز مفيش تخطي: السكربت بيرجع SKIP على غير ويندوز بس، فلو ظهر هنا
+          # يبقى الجوب نفسه غلط — نفشّل بدل ما نعديه.
+          if (($out -join "`n") -match 'SKIP') { throw "hotkey-register skipped on Windows - that is a failure, not a pass" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hotkey-register-log
+          path: hotkey.txt
   native-transition:
     # Proves the update path the owner actually uses, on a real Windows machine:
     # install the published native-win-20 bundle (the one he runs), start it, let it find
