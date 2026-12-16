@@ -117,6 +117,8 @@ func TestHealth(t *testing.T) {
 				"README.md": "# API\n\nشغل: go run . ثم افتح http://localhost:8080/health\n",
 			},
 		},
+		bookingTemplate(),
+		invoicesTemplate(),
 		{
 			ID:          "bot",
 			Name:        "بوت تليجرام",

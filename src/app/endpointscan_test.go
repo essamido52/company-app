@@ -125,6 +125,10 @@ func TestRoutesManifestMatchesSource(t *testing.T) {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
+		// z259: ملفات القوالب فيها مسارات المشاريع اللي بتتولّد، مش مسارات برنامجنا.
+		if strings.HasPrefix(f, "templates") {
+			continue
+		}
 		b, rerr := os.ReadFile(f)
 		if rerr != nil {
 			t.Fatal(rerr)

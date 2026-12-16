@@ -106,6 +106,11 @@ func scanRoutesIn(root string) ([]string, int, bool) {
 		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
 			return nil
 		}
+		// z259: ملفات القوالب فيها مسارات المشاريع اللي بتتولّد (مش مسارات برنامجنا)،
+		// فمابتدخلش في عد الـendpoints.
+		if strings.HasPrefix(d.Name(), "templates") {
+			return nil
+		}
 		files++
 		if files > maxFiles {
 			return filepath.SkipAll

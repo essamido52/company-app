@@ -391,8 +391,6 @@
 /
 /chat
 /features
-/health
-/hello
 /icon.png
 /preview/
 /v1/chat/completions
