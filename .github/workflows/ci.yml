@@ -1,11 +1,11 @@
 name: build-and-gate
 on:
   push:
-    # كل الفروع، وتاجات البناء بس. تاج finalcheck-* بيشغّل الأربعة الإضافيين
-    # (audit / toolchain-probe / fix-update-selftest / native-update-check) ومش الـgate.
-    branches: ["**"]
+    # تاجات البناء بس — مفيش رن على دفع الفروع. كل شجرة بتتاج في نفس لحظة دفعها،
+    # فرن الفرع كان تكرار لنفس الكود بنفس التستات وبياكل من الـrunners على الفاضي.
+    # قاعدة ملزمة: كل push لازم معاه تاج في نفس اللحظة، وإلا الكوميت ده مش متفحوص خالص.
+    # تاج finalcheck-* بيشغّل الأربعة الإضافيين (audit / toolchain-probe / fix-update-selftest / native-update-check) ومش الـgate.
     tags: ["nativebuild-*", "winbuild-*"]
-  pull_request:
   workflow_dispatch:
 
 jobs:
