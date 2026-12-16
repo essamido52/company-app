@@ -76,6 +76,10 @@ func diagnoseGates(project string, rs []GateResult) RepairDiagnosis {
 		}
 	}
 	switch {
+	case d.Ran == 0:
+		// مفيش فحص اتنفّذ على المشروع ده خالص: «سليم» هنا ادعاء من غير دليل.
+		d.Status = "unknown"
+		d.Message = "مفيش أي فحص اتنفّذ على المشروع ده، فمش هقول إنه سليم"
 	case len(d.Red) > 0:
 		d.Status = "red"
 		d.Message = fmt.Sprintf("المشروع فيه %d فحص أحمر محتاج إصلاح: %s", len(d.Red), repairNames(d.Red))
