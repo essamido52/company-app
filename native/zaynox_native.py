@@ -10099,7 +10099,9 @@ class MainWindow(QMainWindow):
         self.quickSc.activated.connect(self.quick_ask)
         # 173: نفس الفعل من بره البرنامج (وانت في أي برنامج تاني) — الاختصار العام.
         self.hotkey = GlobalHotkey()
-        self.hotkey.pressed.connect(self.quick_ask)
+        # z265: المصدر بيتسجل في اللوج، فتست ويندوز يقدر يتأكد إن النداء جه من
+        # الاختصار العام فعلًا مش من أي طريق تاني.
+        self.hotkey.pressed.connect(lambda: self.quick_ask("hotkey"))
         self.hotkey.start()
         # 184: نافذة مصغرة فوق كل النوافذ (Ctrl+Shift+M)
         self.mini = MiniWindow(self)
@@ -10311,8 +10313,13 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-    def quick_ask(self):
-        """173: Ctrl+J من أي صفحة — رفع النافذة وفتح المحادثة على صندوق الكتابة."""
+    def quick_ask(self, source="ui"):
+        """173: Ctrl+J من أي صفحة — رفع النافذة وفتح المحادثة على صندوق الكتابة.
+
+        z265: source بيقول النداء جه منين (hotkey = الاختصار العام من بره البرنامج،
+        ui = الاختصار الداخلي أو غيره)، وبيتسجل في اللوج عشان التست يتأكد من المصدر.
+        """
+        logline("173: quick ask from " + str(source))
         self.showNormal()
         self.raise_()
         self.activateWindow()

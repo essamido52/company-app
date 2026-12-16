@@ -533,6 +533,47 @@ jobs:
         with:
           name: hotkey-register-log
           path: hotkey.txt
+  hotkey-e2e:
+    # الاختصار العام من آخره لآخره على ويندوز حقيقي: البرنامج شغال بنافذة، notepad في
+    # المقدمة، Ctrl+Alt+J بيتبعت بـSendInput من بره، وبعدها نافذة البرنامج ترجع المقدمة
+    # وصفحة الشات تتفتح وصندوق الكتابة ياخد التركيز واللوج يقول إن المصدر hotkey.
+    # ده اللي بيحوّل «الاختصار بيتسجل» لـ«الاختصار بيشتغل». مفيش continue-on-error،
+    # وأي SKIP على ويندوز = فشل، لأن السكربت بيرجع SKIP على غير ويندوز بس.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PySide6 into the py launcher's Python (the one that runs the check)
+        shell: bash
+        run: |
+          # نفس الدرس: pip العادي بيركّب في بايثون setup-python، والسكربت بيتشغّل
+          # بـ"py -3" اللي هو مفسّر تاني على الـrunner ده (وقعت مرة في تاج 233).
+          py -3 -c "import sys; print(sys.executable)"
+          if ! py -3 -m pip install PySide6-Essentials==6.12.1; then
+            echo "pip install into py -3 failed, retrying with --user"
+            py -3 -m pip install --user PySide6-Essentials==6.12.1
+          fi
+          py -3 -c "import PySide6; print('py -3 has PySide6', PySide6.__version__)"
+      - name: Global hotkey end to end - notepad in front, SendInput Ctrl+Alt+J, the app comes back focused
+        shell: pwsh
+        run: |
+          $out = & py -3 native/tests/slow/test_hotkey_e2e.py 2>&1
+          $code = $LASTEXITCODE
+          $out | Tee-Object -FilePath hotkey-e2e.txt
+          if ($code -ne 0) { throw "hotkey-e2e failed (exit $code)" }
+          if (($out -join "`n") -match 'SKIP') { throw "hotkey-e2e skipped on Windows - that is a failure, not a pass" }
+          if (($out -join "`n") -notmatch 'PASS hotkey-e2e') { throw "hotkey-e2e printed no PASS line - a run that proves nothing is a failure" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hotkey-e2e-log
+          path: hotkey-e2e.txt
   native-transition:
     # Proves the update path the owner actually uses, on a real Windows machine:
     # install the published native-win-20 bundle (the one he runs), start it, let it find
