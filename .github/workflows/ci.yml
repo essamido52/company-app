@@ -506,8 +506,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install PySide6 (the app's own GlobalHotkey class is what gets registered)
-        run: pip install PySide6-Essentials==6.12.1
+      - name: Install PySide6 into the py launcher's Python (the one that runs the check)
+        shell: bash
+        run: |
+          # نفس الفخ اللي فوق في pypdf: pip العادي بيركّب في بايثون setup-python،
+          # والسكربت بيتشغّل بـ"py -3" اللي هو مفسّر تاني خالص على الـrunner ده.
+          # فالتركيب لازم يكون بنفس المفسّر اللي هيشغّل الفحص، والإثبات في اللوج.
+          py -3 -c "import sys; print(sys.executable)"
+          if ! py -3 -m pip install PySide6-Essentials==6.12.1; then
+            echo "pip install into py -3 failed, retrying with --user"
+            py -3 -m pip install --user PySide6-Essentials==6.12.1
+          fi
+          py -3 -c "import PySide6; print('py -3 has PySide6', PySide6.__version__)"
       - name: Global hotkey Ctrl+Alt+J - a real RegisterHotKey on Windows, and a skip is a failure
         shell: pwsh
         run: |
