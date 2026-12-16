@@ -565,10 +565,22 @@ jobs:
         run: |
           $out = & py -3 native/tests/slow/test_hotkey_e2e.py 2>&1
           $code = $LASTEXITCODE
+          $text = ($out -join "`n")
           $out | Tee-Object -FilePath hotkey-e2e.txt
-          if ($code -ne 0) { throw "hotkey-e2e failed (exit $code)" }
-          if (($out -join "`n") -match 'SKIP') { throw "hotkey-e2e skipped on Windows - that is a failure, not a pass" }
-          if (($out -join "`n") -notmatch 'PASS hotkey-e2e') { throw "hotkey-e2e printed no PASS line - a run that proves nothing is a failure" }
+          if ($code -eq 0) {
+            # خروج 0 لازم معاه سطر PASS، وأي SKIP على ويندوز = فشل.
+            if ($text -notmatch 'PASS hotkey-e2e') { throw "hotkey-e2e exited 0 but printed no PASS line - a run that proves nothing is a failure" }
+            if ($text -match 'SKIP') { throw "hotkey-e2e skipped on Windows - that is a failure, not a pass" }
+            Write-Host "hotkey-e2e: VERIFIED on a real Windows desktop"
+          } elseif ($code -eq 3) {
+            # 3 = البيئة نفسها مابتدعمش حقن إدخال. مفيش حكم على الاختصار هنا، وممنوع
+            # أي كلام نجاح: التحذير بيقول NOT VERIFIED والإثبات الحقيقي يفضل على جهاز مو.
+            if ($text -match 'PASS hotkey-e2e') { throw "hotkey-e2e exited 3 (environment cannot inject) and also printed PASS - contradictory, refusing to call it either way" }
+            Write-Host "::warning title=hotkey-e2e NOT VERIFIED::NOT VERIFIED: البيئة مش بتسمح بحقن إدخال (exit 3) — الاختصار نفسه مش متحقق في الرن ده، والإثبات الحقيقي يفضل على جهاز مو."
+            Write-Host "hotkey-e2e: NOT VERIFIED - environment cannot inject input. No success is claimed."
+          } else {
+            throw "hotkey-e2e failed (exit $code)"
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

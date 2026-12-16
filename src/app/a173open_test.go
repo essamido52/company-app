@@ -101,7 +101,16 @@ func TestTheNativeWindowRegistersASystemWideShortcutOnWindows(t *testing.T) {
 	if !strings.Contains(cls, "available = False") || !strings.Contains(cls, "self.note") {
 		t.Errorf("173: when the key cannot be registered the window must say so, not pretend")
 	}
-	if !strings.Contains(src, "self.hotkey.pressed.connect(self.quick_ask)") {
-		t.Errorf("173: the system-wide key must call the same quick_ask as the in-app key")
+	// z265: السلوك مش النص الحرفي: الاختصار العام لازم ينادي quick_ask بمصدر hotkey،
+	// مهما كان شكل الربط (lambda أو دالة وسيطة).
+	info := nativeQuickAsk(t)
+	var hotkeySource bool
+	for _, c := range info.Connects {
+		if strings.Contains(c.Receiver, "hotkey") && c.Arg == "hotkey" {
+			hotkeySource = true
+		}
+	}
+	if !hotkeySource {
+		t.Errorf("173: الاختصار العام لازم ينادي quick_ask بمصدر hotkey؛ اللي لقيناه: %+v", info.Connects)
 	}
 }

@@ -72,6 +72,29 @@ def run_verify(state, our=7):
     return rc, "\n".join(out)
 
 
+class FakeSender:
+    """بديل user32 لإرسال الأحداث: SendInput بيرجّع الأعداد اللي تتحدد،
+    وkeybd_event بيتسجل عشان نتأكد إن المسار البديل بيشتغل."""
+
+    def __init__(self, counts, keybd_raises=False):
+        self.counts = list(counts)
+        self.keybd = []
+        self.keybd_raises = keybd_raises
+        self.errors = 0
+
+    def SendInput(self, n, arr, size):
+        self.errors = 5  # ERROR_ACCESS_DENIED نموذج
+        return self.counts.pop(0) if self.counts else 0
+
+    def keybd_event(self, vk, scan, flags, extra):
+        if self.keybd_raises:
+            raise OSError("no desktop")
+        self.keybd.append((vk, flags))
+
+    def GetLastError(self):
+        return self.errors
+
+
 def main():
     app = QApplication.instance() or QApplication(sys.argv[:1])
     zn.set_boot_phase(False)
@@ -99,6 +122,28 @@ def main():
     w.quick_ask()
     log2 = log_since(mark2)
     check("quick ask from ui" in log2, "النداء الداخلي اتسجل بمصدر غلط: %r" % log2[-200:])
+
+    # 2ب) إرسال الأحداث: عدّاد + إعادة محاولة + مسار بديل
+    seq = e2e.ctrl_alt_j_sequence()
+    out = []
+    u = FakeSender([3, 6])
+    ok = e2e.press_keys(u, seq, "Ctrl+Alt+J", say=out.append)
+    check(ok is True, "المحاولة التانية اللي رجعت 6/6 ماتقبلتش")
+    check(not u.keybd, "المسار البديل اشتغل من غير داعي")
+    check(any("رجّع 3 من 6" in l for l in out), "عدد الأحداث مش مطبوع: %r" % out)
+
+    u2 = FakeSender([0, 0, 0])
+    out2 = []
+    ok2 = e2e.press_keys(u2, seq, "Ctrl+Alt+J", say=out2.append)
+    check(ok2 is True, "المسار البديل keybd_event ماشتغلش لما SendInput رجّع صفر")
+    check(len(u2.keybd) == len(seq), "keybd_event مابعتش كل الأحداث: %r" % (u2.keybd,))
+
+    u3 = FakeSender([0, 0, 0], keybd_raises=True)
+    out3 = []
+    ok3 = e2e.press_keys(u3, seq, "Ctrl+Alt+J", say=out3.append)
+    check(ok3 is False, "الإرسال ادّعى نجاح والاتنين فشلوا")
+
+    check(e2e.ENV_CANNOT_INJECT == 3, "كود «البيئة مابتسمحش بالحقن» اتغير: %r" % e2e.ENV_CANNOT_INJECT)
 
     # 3) التحقق: كل حاجة تمام
     rc, out = run_verify(FakeState())
