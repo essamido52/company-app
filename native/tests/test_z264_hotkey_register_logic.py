@@ -31,13 +31,11 @@ class FakeUser32:
     def __init__(self, taken=()):
         self.taken = set(taken)          # تركيبات محجوزة لبرامج تانية
         self.registered = {}             # id -> (mods, vk)
-        self.errors = 0
         self.calls = []
 
     def RegisterHotKey(self, hwnd, hid, mods, vk):
         self.calls.append(("reg", hid, mods, vk))
         if (mods, vk) in self.taken:
-            self.errors = 1409
             return 0
         if hid in self.registered:
             self.errors = 1409
@@ -53,8 +51,6 @@ class FakeUser32:
         self.errors = 1419
         return 0
 
-    def GetLastError(self):
-        return self.errors
 
 
 class FakeHotkey:

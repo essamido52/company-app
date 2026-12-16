@@ -61,6 +61,34 @@ def _key(vk, up=False):
     return inp
 
 
+def last_error():
+    """كود آخر خطأ من ويندوز.
+
+    GetLastError في kernel32 مش user32. النداء الغلط (user32.GetLastError) كان
+    بيرمي AttributeError جوه سطر طباعة، فالسكربت يقع قبل ما يطبع أي حكم — وده اللي
+    حصل على CI. أي فشل هنا بيرجّع 0 بدل ما يوقف الفحص.
+    """
+    getters = []
+    fn = getattr(ctypes, "get_last_error", None)
+    if fn is not None:
+        getters.append(fn)
+    getters.append(lambda: ctypes.windll.kernel32.GetLastError())
+    for g in getters:
+        try:
+            return int(g())
+        except Exception:
+            continue
+    return 0
+
+
+def say_safe(say, msg):
+    """الطباعة تشخيص مش حكم: لو الطباعة نفسها وقعت، الحكم يكمل."""
+    try:
+        say(msg)
+    except Exception:
+        pass
+
+
 def send_events(user32, seq):
     """بتبعت الأحداث بـSendInput وترجّع عدد اللي اتقبل."""
     arr = (INPUT * len(seq))(*seq)
@@ -72,19 +100,20 @@ def press_keys(user32, seq, label, say=print, attempts=3):
     keybd_event كمسار بديل لو SendInput رجّع صفر."""
     for i in range(1, attempts + 1):
         n = send_events(user32, seq)
-        say("   %s: محاولة %d — SendInput رجّع %d من %d (خطأ %d)"
-            % (label, i, n, len(seq), int(user32.GetLastError())))
+        err = last_error()
+        say_safe(say, "   %s: محاولة %d — SendInput رجّع %d من %d (خطأ %d)"
+                 % (label, i, n, len(seq), err))
         if n == len(seq):
             return True
         time.sleep(0.3)
-    say("   %s: SendInput مابعتش كل الأحداث، بجرّب keybd_event" % label)
+    say_safe(say, "   %s: SendInput مابعتش كل الأحداث، بجرّب keybd_event" % label)
     try:
         for inp in seq:
             flags = int(inp.ki.dwFlags)
             user32.keybd_event(int(inp.ki.wVk), 0, flags, 0)
         return True
     except Exception as e:
-        say("   %s: keybd_event فشل كمان: %r" % (label, e))
+        say_safe(say, "   %s: keybd_event فشل كمان: %r" % (label, e))
         return False
 
 

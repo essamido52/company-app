@@ -80,10 +80,8 @@ class FakeSender:
         self.counts = list(counts)
         self.keybd = []
         self.keybd_raises = keybd_raises
-        self.errors = 0
 
     def SendInput(self, n, arr, size):
-        self.errors = 5  # ERROR_ACCESS_DENIED نموذج
         return self.counts.pop(0) if self.counts else 0
 
     def keybd_event(self, vk, scan, flags, extra):
@@ -91,8 +89,6 @@ class FakeSender:
             raise OSError("no desktop")
         self.keybd.append((vk, flags))
 
-    def GetLastError(self):
-        return self.errors
 
 
 def main():
