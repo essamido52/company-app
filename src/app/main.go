@@ -711,6 +711,7 @@ func (g *Gateway) buildHandler() http.Handler {
 	g.registerSettings(mux)
 	g.registerGatewayAuth(mux)
 	g.registerRepair(mux)
+	g.registerGuard(mux)
 	g.registerQuota(mux)
 	g.registerProjectZip(mux)
 	g.registerFolderImport(mux)
@@ -1518,6 +1519,23 @@ func Main() {
 	// z252: مجلد أدوات البرنامج بيتحدد مرة واحدة هنا، قبل أي goroutine تبدأ.
 	SetToolsRoot(root)
 	g, err := newGateway(root)
+	if err == nil && hasArg(os.Args, "-guard") {
+		// z261: نفس الخدمة بدون واجهة: نفس الملف، نفس الكود، نفس التقرير. السيرفر
+		// بعدين = مكان تاني بيشغّل الأمر ده. المشاريع من ZAYNOX_GUARD_PROJECTS.
+		var projects []string
+		for _, p := range strings.Split(os.Getenv("ZAYNOX_GUARD_PROJECTS"), ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				projects = append(projects, p)
+			}
+		}
+		if len(projects) == 0 {
+			fmt.Println("الحارس محتاج مشاريع في ZAYNOX_GUARD_PROJECTS (مفصولة بفاصلة). مابدأش.")
+		} else if gerr := g.guard().Start(projects, GuardEvery); gerr != nil {
+			fmt.Println("الحارس مابدأش:", gerr)
+		} else {
+			fmt.Println("الحارس بدأ يراقب", len(projects), "مشروع. التقرير في", g.guardDir())
+		}
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-selfcheck" && err == nil { // CLI self-test for support
 		rep := g.RunSelfCheck()
 		fmt.Printf("self-test: ناجح %d | فاشل %d | مش متختبرش %d — التقرير في %s\n", rep.Pass, rep.Fail, rep.NotTested, filepath.Join(g.P.Data(), "diagnostics", "latest.txt"))
@@ -1625,4 +1643,14 @@ func Main() {
 func (g *Gateway) regAPI(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 	g.apiRoutes = append(g.apiRoutes, pattern)
 	mux.HandleFunc(pattern, h)
+}
+
+// hasArg: هل العلم موجود في سطر الأوامر.
+func hasArg(args []string, name string) bool {
+	for _, a := range args {
+		if a == name {
+			return true
+		}
+	}
+	return false
 }

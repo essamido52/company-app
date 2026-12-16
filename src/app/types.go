@@ -131,6 +131,8 @@ type Gateway struct {
 	apiRoutes       []string
 	mux             http.Handler // z250: بيتبني مرة واحدة في newGateway
 	toolDir         string       // z252: مجلد أدوات البرنامج، ثابت بعد البناء
+	guardMu         sync.Mutex
+	guardSvc        *Guard // z261: خدمة المراقبة المحلية
 	Accounts        []Account
 	Tiers           []TierRule
 	Models          map[string][]string // provider id -> model ids

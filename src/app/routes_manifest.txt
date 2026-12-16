@@ -148,6 +148,9 @@
 /api/github/status
 /api/github/token
 /api/graph
+/api/guard/start
+/api/guard/status
+/api/guard/stop
 /api/health/heatmap
 /api/ideas
 /api/ideas/add

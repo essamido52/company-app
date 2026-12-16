@@ -313,30 +313,30 @@ func (e *Engine) StartRepair(project string) (RepairDiagnosis, error) {
 	e.loops.Add(1)
 	go func() {
 		defer e.loops.Done()
-		e.repairLoop(ctx, r, project, dir, d)
+		e.repairRun(ctx, r, project, dir, d)
 	}()
 	return d, nil
 }
 
-// repairLoop: كل محاولة بتاخد رد الموديل، بتكتبه، وبتعيد الفحوصات الحقيقية.
-func (e *Engine) repairLoop(ctx context.Context, r *Run, project, dir string, d RepairDiagnosis) {
-	finish := func(status string) {
-		r.set(func(s *RunState) { s.Status = status })
-	}
+// repairRun: الحلقة نفسها — كل محاولة بتاخد رد الموديل، بتكتبه، وبتعيد الفحوصات
+// الحقيقية. بترجّع التشخيص النهائي وعدد المحاولات والملفات اللي اتغيّرت، عشان
+// الحارس يقدر يكتب تقرير من غير ما يقرا اللوج.
+func (e *Engine) repairRun(ctx context.Context, r *Run, project, dir string, d RepairDiagnosis) (RepairDiagnosis, int, []string) {
 	feedback := ""
+	attempts := 0
+	var changed []string
 	for attempt := 1; attempt <= RepairMaxAttempts; attempt++ {
 		if ctx.Err() != nil {
 			e.emit(project, "info", "الإصلاح", "", 0, "الإصلاح اتوقف. اللي اتصلح لحد دلوقتي محفوظ.")
-			finish("stopped")
-			return
+			r.set(func(st *RunState) { st.Status = "stopped" })
+			return d, attempts, changed
 		}
 		line := repairAttemptLine(attempt)
 		e.emit(project, "info", "الإصلاح", "", 0, line)
-		// العدّاد بيظهر كمان في حالة التشغيل، عشان الشاشة تعرضه من غير ما تحتاج
-		// تقرا سجل الأحداث.
 		// العدّاد مرة واحدة في السطر: Attempt سايب صفر لأن الصفحة بتحوّله لـ«محاولة N»
 		// لوحده، والنص هنا فيه «من ٦» كمان.
 		r.set(func(st *RunState) { st.Text = "إصلاح — " + line })
+		attempts = attempt
 		out, cerr := e.call(ctx, r, project, "المصلح", "", 0, []Msg{
 			{"system", builderSystem},
 			{"user", repairPrompt(d, dir, feedback)},
@@ -360,6 +360,7 @@ func (e *Engine) repairLoop(ctx context.Context, r *Run, project, dir string, d 
 		names := make([]string, 0, len(files))
 		for _, f := range files {
 			names = append(names, f.Path)
+			changed = append(changed, f.Path)
 		}
 		e.emit(project, "write", "الإصلاح", "", 0, "كتب: "+strings.Join(names, ", "))
 		d2, derr := e.DiagnoseRepair(project)
@@ -371,12 +372,45 @@ func (e *Engine) repairLoop(ctx context.Context, r *Run, project, dir string, d 
 		if d.Status == "healthy" {
 			e.emit(project, "info", "الإصلاح", "", 0,
 				"المشروع بقى سليم بعد المحاولة "+arabicDigits(attempt)+" من "+arabicDigits(RepairMaxAttempts))
-			finish("done")
-			return
+			r.set(func(st *RunState) { st.Status = "done" })
+			return d, attempts, changed
 		}
 		feedback = d.Message
 		e.emit(project, "info", "الإصلاح", "", 0, "لسه أحمر: "+d.Message)
 	}
 	e.emit(project, "error", "الإصلاح", "", 0, repairCapMessage(d))
-	finish("failed")
+	r.set(func(st *RunState) { st.Status = "failed" })
+	return d, attempts, changed
+}
+
+// RepairProjectSync: إصلاح متزامن — بيستخدمه الحارس عشان يعرف النتيجة قبل ما يكتب
+// تقريره. بيرجّع التشخيص النهائي وعدد المحاولات والملفات اللي اتغيّرت.
+func (e *Engine) RepairProjectSync(ctx context.Context, project string) (RepairDiagnosis, int, []string, error) {
+	dir := e.projDir(project)
+	if !isDir(dir) {
+		return RepairDiagnosis{}, 0, nil, errors.New("المشروع «" + project + "» مش موجود في مجلد المشاريع")
+	}
+	d, err := e.DiagnoseRepair(project)
+	if err != nil {
+		return d, 0, nil, err
+	}
+	if d.Status != "red" {
+		return d, 0, nil, nil
+	}
+	e.mu.Lock()
+	busy := false
+	if cur := e.runs[project]; cur != nil {
+		cur.mu.Lock()
+		busy = cur.st.Status == "running" || cur.st.Status == "waiting" || cur.st.Status == "paused"
+		cur.mu.Unlock()
+	}
+	e.mu.Unlock()
+	if busy {
+		return d, 0, nil, errors.New("المشروع ده شغال بالفعل")
+	}
+	ctx2, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r := &Run{eng: e, cancel: cancel, st: RunState{Project: project, Status: "running"}}
+	final, attempts, changed := e.repairRun(ctx2, r, project, dir, d)
+	return final, attempts, changed, nil
 }
