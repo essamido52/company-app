@@ -69,10 +69,15 @@ if n != 0:
 if killed_pids:
     fails.append("اتقتل محرك مش بتاع النافذة: %r" % (killed_pids,))
 
-# 3) مسار البورت القديم ما بيقتلش: بيتخطى البورت بس
+# 3) z276: مسار البورت القديم بقى يحاول يقفل المحرك القديم (لو مساره جوه مجلد
+# التثبيت)، ولو مقدرش بيقول للمستخدم بصراحة — ممنوع التخطي الصامت.
 src = open(SRC, encoding="utf-8").read()
-if "skipping this port, not killing it" not in src:
-    fails.append("مسار الباك-إند القديم لسه بيقتل بدل ما يتخطى البورت")
+if "close_stale_engine_on_port" not in src:
+    fails.append("مسار الباك-إند القديم مابيحاولش يقفل المحرك القديم")
+if "add_startup_notice" not in src:
+    fails.append("مسار الباك-إند القديم بيتخطى البورت من غير ما يقول للمستخدم")
+if "نسخة قديمة" not in src:
+    fails.append("مفيش رسالة عربية للمستخدم عن النسخة القديمة")
 
 # 4) القفل بينادي الفنكشن من main، مش سطر ميت
 if "shutdown_backend()" not in src.split("def main(", 1)[1]:

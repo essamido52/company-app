@@ -1805,6 +1805,25 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	if err := os.WriteFile(watchPS, []byte(swapWatchScript), 0o644); err != nil {
 		return "", errors.New("مقدرتش أكتب حارس التبديل: " + err.Error())
 	}
+	// z276: قتل مضمون للمحرك القديم + فحص نجاح بالنسخة بدل اسم العملية
+	killPS, verPS := swapKillScriptPath(), swapVersionScriptPath()
+	if err := os.WriteFile(killPS, []byte(swapKillScript), 0o644); err != nil {
+		return "", errors.New("مقدرتش أكتب سكربت قتل المحرك القديم: " + err.Error())
+	}
+	if err := os.WriteFile(verPS, []byte(swapVersionScript), 0o644); err != nil {
+		return "", errors.New("مقدرتش أكتب فحص نسخة التبديل: " + err.Error())
+	}
+	port := swapSelfPort()
+	want := swapStagedVersion(staging)
+	// باكدج من غير رقم نسخة (مش من عندنا، أو من نسخة قديمة) بيتجرّب زي الأول،
+	// بس الحكم ساعتها: اللي بيرد لازم يقول نسخة غير اللي إحنا بنستبدلها. يعني
+	// لسه بالنسخة، مش باسم عملية.
+	replacing := ""
+	if want == "" {
+		replacing = Version
+	}
+	killCall := `powershell -NoProfile -ExecutionPolicy Bypass -File "` + killPS + `" >> ` + logq + ` 2>&1`
+	verCall := `powershell -NoProfile -ExecutionPolicy Bypass -File "` + verPS + `" >> ` + logq + ` 2>&1`
 	// the check runs in its own process with a deadline: past 60 seconds it is stopped and
 	// counted as a failed copy, so no hash read can hold the helper hostage
 	checkLine := `powershell -NoProfile -Command "$q=[char]34; ` +
@@ -1819,6 +1838,8 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"del \"%SWAPOUT%\" >> " + logq + " 2>&1",
 		"del \"%SWAPERR%\" >> " + logq + " 2>&1",
 		"del \"%SWAPRESULT%\" >> " + logq + " 2>&1",
+		"del \"" + killPS + "\" >> " + logq + " 2>&1",
+		"del \"" + verPS + "\" >> " + logq + " 2>&1",
 	}
 	lines := []string{
 		"@echo off",
@@ -1843,6 +1864,14 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"set \"SWAPRESULT=" + resultPS + "\"",
 		"set \"SWAPS=" + stageP + "\"",
 		"set \"SWAPI=" + instP + "\"",
+		// z276: سكربت القتل وفحص النسخة بيقروا من دول، وبيستخدموا قبل النسخ وبعده
+		"set \"SWAPKILLLOG=" + swapLog + "\"",
+		"set \"SWAPKILLINSTALL=" + instP + "\"",
+		"set \"SWAPKILLPORT=" + port + "\"",
+		"set \"SWAPWANTPORT=" + port + "\"",
+		"set \"SWAPWANTVER=" + want + "\"",
+		"set \"SWAPREPLACING=" + replacing + "\"",
+		"set \"SWAPDEFAULTVER=" + unstampedVersion + "\"",
 		"start \"\" /b powershell -NoProfile -ExecutionPolicy Bypass -File \"%SWAPWATCH%\"",
 		// the window is what the owner sees, and it is the process whose files have to be
 		// released: waiting only for the engine left the helper spinning while the window
@@ -1906,7 +1935,10 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		":nokillwin",
 		// no pipe, not even a PowerShell one: the helper hung on a pipe once and a step it
 		// cannot finish is worse than a step written the long way
-		`powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; foreach ($x in @(Get-Process)) { if ($x.Path -and $x.Path.StartsWith('` + installDir + `\')) { Stop-Process -Id $x.Id -Force } }" >> ` + logq + ` 2>&1`,
+		// z276: المقارنة بقت مطبّعة (حالة الحروف، الشكل المختصر، \?\، الشرطة الأخيرة)
+		// والسكربت بيرجّع 1 لو حاجة من المجلد فضلت شغالة، فالسطر في اللوج يقول إيه هي.
+		killCall,
+		"if errorlevel 1 echo %DATE% %TIME% WARNING: something from the install folder survived the first stop >> " + logq,
 		"ping -n 2 127.0.0.1 >nul",
 		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"echo %DATE% %TIME% backing up the current bundle to .prev >> " + logq,
@@ -1948,17 +1980,19 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% stopping any engine still running from this folder >> " + logq,
 		"set KBE=0",
 		":killbe",
-		"powershell -NoProfile -Command \"$ErrorActionPreference='SilentlyContinue'; $n=0; foreach ($x in @(Get-Process zaynox-backend)) { if ($x.Path -and $x.Path.StartsWith('" + installDir + "\\')) { Stop-Process -Id $x.Id -Force; $n++ } }; if ($n -gt 0) { exit 1 } else { exit 0 }\" >> " + logq + " 2>&1",
+		// z276: نفس سكربت القتل (مسار مطبّع + مالك البورت لو مساره جوه المجلد).
+		// 0 = المجلد نضيف والبورت فاضي، 1 = لسه فيه حاجة، والسطر بيقول هي إيه.
+		killCall,
 		"if not errorlevel 1 goto befree",
 		"set /a KBE+=1",
-		"if %KBE% GEQ 20 goto bestuck",
+		"if %KBE% GEQ 3 goto bestuck",
 		"ping -n 2 127.0.0.1 >nul",
 		"goto killbe",
 		":befree",
 		"echo %DATE% %TIME% the port is free, no engine from this folder is running >> " + logq,
 		"goto startnew",
 		":bestuck",
-		"echo %DATE% %TIME% an engine from this folder is still running after %KBE% tries (the port may still be held) — starting the new build anyway >> " + logq,
+		"echo %DATE% %TIME% something from this folder is still running after %KBE% tries; the version check below decides whether the swap counts >> " + logq,
 		":startnew",
 		// the helper's check of the new build is a plain boot, and the new build reads a
 		// fresh lock plus a live helper as a handoff: it would exit at its first line and
@@ -1970,12 +2004,16 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"echo %DATE% %TIME% the copy is done, starting the new build to check it >> " + logq,
 		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
 		"set " + swapProbeEnv + "=1",
-		"echo %DATE% %TIME% starting the new build >> " + logq,
-		"start \"\" \"" + shell + "\"",
-		"echo %DATE% %TIME% checking the new build is still running after 20 seconds >> " + logq,
-		"ping -n 21 127.0.0.1 >nul",
-		"powershell -NoProfile -Command \"if (Get-Process -Name Zaynox -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }\" 2>nul",
+		"echo %DATE% %TIME% starting the new build on port " + port + " >> " + logq,
+		// z276: نفس البورت اللي البرنامج كان شغال عليه. من غيره النافذة الجديدة
+		// بترجع للافتراضي 8787 واللي بيراقب البورت القديم بيفضل يشوف المحرك القديم.
+		"start \"\" \"" + shell + "\" --port " + port,
+		// z276: النجاح بقى بالنسخة اللي بترد من /api/version، مش بوجود عملية اسمها Zaynox.
+		// فحص 30 ثانية جوه السكربت نفسه، ولو الرد فضل قديم بنرجع للمجلد القديم.
+		"echo %DATE% %TIME% checking that port " + port + " answers the staged version " + want + " >> " + logq,
+		verCall,
 		"if errorlevel 1 goto rollback",
+		"echo %DATE% %TIME% the staged version is the one answering >> " + logq,
 		// the outcome line, written before the delete so the app can read it
 		"echo %DATE% %TIME% " + swapDoneMarker + " >> " + logq,
 		"del \"" + lock + "\" >> " + logq + " 2>&1",
@@ -2026,7 +2064,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		"if not \"%RESTRES%\"==\"OK\" goto restorebad",
 		"echo %DATE% %TIME% the backup is back in place, checked against .prev >> " + logq,
 		"del \"" + lock + "\" >> " + logq + " 2>&1",
-		"if exist \"" + shell + "\" start \"\" \"" + shell + "\"",
+		"if exist \"" + shell + "\" start \"\" \"" + shell + "\" --port " + port,
 		"echo %DATE% %TIME% the old build is running again >> " + logq,
 		"goto giveup",
 		// the restore itself failed: say what is true, and where the backup is

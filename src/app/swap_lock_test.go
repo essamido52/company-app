@@ -542,7 +542,8 @@ func TestHelperClearsTheLockBeforeCheckingTheNewBuild(t *testing.T) {
 	}
 	// it goes after the health check passes, and before the helper removes itself
 	started := strings.Index(s, `start "" "`+shell+`"`)
-	health := strings.Index(s, "checking the new build is still running")
+	// z276: الفحص بقى «هل البورت بيرد النسخة الجديدة» بدل «فيه عملية اسمها Zaynox»
+	health := strings.Index(s, "checking that port ")
 	done := strings.Index(s, swapDoneMarker)
 	cleared := strings.Index(s[done:], del)
 	if !(started < health && health < done) || cleared < 0 {
@@ -808,9 +809,10 @@ func TestHelperHasATimeLimitOnEveryStepAndAWatchdog(t *testing.T) {
 	}
 	s := string(b)
 	for _, want := range []string{
-		"GEQ 60",                 // the window wait
-		"%KBE% GEQ 20",           // the engine kill loop
-		"ping -n 21",             // the new build is checked for 20 seconds
+		"GEQ 60",               // the window wait
+		"%KBE% GEQ 3",          // z276: اللفة بره 3، وجواها سكربت القتل بيعمل 10 محاولات
+		"Zaynox-swap-kill.ps1", // z276: القتل والفحص في سكربتات ليها حدودها جواها
+		"Zaynox-swap-version.ps1",
 		"/R:3 /W:1",              // robocopy retries are bounded
 		"WaitForExit(60000)",     // the copy check
 		`start "" /b powershell`, // the watchdog is started with the helper

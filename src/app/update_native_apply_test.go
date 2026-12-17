@@ -242,8 +242,8 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 	}
 	s := string(b)
 	for _, want := range []string{
-		"taskkill /PID ", // targeted, never /T: a tree kill reaches the helper itself // the whole tree under the shell, not just its pid
-		"StartsWith('" + filepath.Join(dir, "Zaynox") + `\')`, // every process running from this install
+		"taskkill /PID ",                          // targeted, never /T: a tree kill reaches the helper itself // the whole tree under the shell, not just its pid
+		"Zaynox-swap-kill.ps1",                    // z276: كل عملية من مجلد التثبيت، بمسار مطبّع
 		`cd /d "%TEMP%"`,                          // never run from inside the folder being replaced
 		"swap helper started",                     // the very first line proves the helper ran at all
 		"waiting for the window to exit",          // the window, not just the engine: the files are its     // it waits for the process, it does not race it
@@ -251,7 +251,8 @@ func TestSwapScriptClearsTheInstallTree(t *testing.T) {
 		"copying the new files over the old ones", // file by file, so a locked folder cannot stop it
 		"copying the exe last",
 		"starting the new build",
-		"checking the new build is still running after 20 seconds",
+		"checking that port",      // z276: النجاح بالنسخة على البورت، مش باسم عملية
+		"Zaynox-swap-version.ps1", // فحص النسخة نفسه
 		"putting the backup back", // a build that dies takes the old one back automatically
 		swapDoneMarker,            // the outcome is written before the helper deletes itself
 		`del "%~f0" & exit /b 0`,  // self-delete and exit on one line: exit 1 was being read as a failure

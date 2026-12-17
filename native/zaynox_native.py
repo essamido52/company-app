@@ -1065,6 +1065,130 @@ def shot_stop_engine():
         logline("shot cleanup kill failed: " + str(e))
 
 
+# z276: إشعارات الإقلاع اللي لازم تبان للمستخدم. قبل كده النافذة كانت بتلاقي محرك
+# قديم ماسك البورت فتتخطاه وتسيب محركها على بورت تاني بهدوء، والمستخدم مش عارف
+# إن فيه نسختين شغالين. دلوقتي: بنحاول نقفل القديم، ولو مقدرناش بنقوله بصراحة.
+STARTUP_NOTICES = []
+
+
+def add_startup_notice(msg):
+    """بيسجل إشعار للمستخدم يتعرض بعد بناء النافذة (قبل كده مفيش واجهة)."""
+    text = str(msg or "").strip()
+    if not text:
+        return
+    STARTUP_NOTICES.append(text)
+    logline("startup notice: " + text)
+
+
+def take_startup_notices():
+    out = list(STARTUP_NOTICES)
+    del STARTUP_NOTICES[:]
+    return out
+
+
+def _long_path(p):
+    """المسار الكامل بدل الشكل المختصر (RUNNER~1)، ومن غير بادئة \\?\.
+
+    أي فشل بيرجّع المسار زي ما هو: المقارنة بتاعة المسار مش مكان تفشل فيه النافذة.
+    """
+    q = str(p or "").strip()
+    if not q:
+        return ""
+    if q.startswith("\\\\?\\"):
+        q = q[4:]
+    if os.name != "nt":
+        return q
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetLongPathNameW(ctypes.c_wchar_p(q), buf, 32768)
+        if n and n < 32768:
+            return buf.value
+    except Exception:
+        pass
+    return q
+
+
+def _norm_path(p):
+    """تطبيع المسار للمقارنة: \\?\\ بتتشال، الفواصل تتوحّد، حروف صغيرة،
+    والشرطة الأخيرة تتشال. مقصود إنه مايعتمدش على نظام التشغيل اللي بيتنفّذ
+    عليه، عشان المنطق نفسه يتختبر في أي مكان."""
+    q = _long_path(p)
+    if not q:
+        return ""
+    q = q.replace("\\", "/")
+    while "//" in q[1:]:
+        q = q.replace("//", "/")
+    return q.rstrip("/").lower()
+
+
+def same_install_path(a, b):
+    """نفس المسار؟ مقارنة غير حساسة لحالة الحروف وبعد تطبيع الشكل المختصر."""
+    na, nb = _norm_path(a), _norm_path(b)
+    if not na or not nb:
+        return False
+    return na == nb or na.startswith(nb + "/") or nb.startswith(na + "/")
+
+
+def port_owner_pid(port):
+    """PID اللي ماسك البورت فعلًا، أو 0."""
+    try:
+        if os.name == "nt":
+            ps = ("$ErrorActionPreference='SilentlyContinue'; "
+                  "$c=Get-NetTCPConnection -LocalPort %d -State Listen -ErrorAction SilentlyContinue | "
+                  "Select-Object -First 1; if ($c) { $c.OwningProcess }" % int(port))
+            out = run_hidden(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                             capture_output=True, text=True, timeout=15).stdout
+            txt = str(out or "").strip().splitlines()
+            if txt:
+                return int(txt[0].strip() or 0)
+    except Exception:
+        pass
+    return 0
+
+
+def process_path(pid):
+    try:
+        if os.name == "nt" and pid:
+            ps = ("$ErrorActionPreference='SilentlyContinue'; "
+                  "(Get-Process -Id %d -ErrorAction SilentlyContinue).Path" % int(pid))
+            out = run_hidden(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                             capture_output=True, text=True, timeout=15).stdout
+            return str(out or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def close_stale_engine_on_port(port):
+    """بيقفل المحرك اللي ماسك البورت لو مساره جوه مجلد التثبيت.
+
+    بيرجّع (اتقفل؟, مسار العملية). مش بيقتل عملية حد تاني: المسار لازم يكون
+    جوه مجلد التثبيت بتاعنا.
+    """
+    pid = port_owner_pid(port)
+    if not pid:
+        return (False, "")
+    path = process_path(pid)
+    if not path:
+        return (False, "")
+    here = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    if not same_install_path(path, here):
+        return (False, path)
+    try:
+        if os.name == "nt":
+            ps = ("$ErrorActionPreference='SilentlyContinue'; Stop-Process -Id %d -Force" % int(pid))
+            run_hidden(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                       capture_output=True, text=True, timeout=20)
+        else:
+            os.kill(pid, 15)
+        logline("closed a stale engine on port %s (pid %d, %s)" % (port, pid, path))
+        return (True, path)
+    except Exception as e:
+        logline("could not close the stale engine on port %s: %s" % (port, e))
+        return (False, path)
+
+
 def backend_start_sync(bp, preferred):
     """Attach to a running engine or launch the bundled one. Returns result dict."""
     global PORT, BASE, BACKEND_PROC
@@ -1090,12 +1214,30 @@ def backend_start_sync(bp, preferred):
     if v is not None:
         answered = str((v or {}).get("version") or "")
         if backend_is_stale(expected, answered):
-            # the new window must never talk to the previous install's engine: it holds
-            # the port, answers with the old version, and the panel then says "up to date"
-            # مش بنقتله: ممكن يكون محرك نافذة تانية حية. بنتخطى البورت وبنشغّل
-            # محركنا على بورت تاني، والنافذة ما بتتكلمش معاه خالص.
-            logline("stale engine on " + str(preferred) + ": answers " + answered +
-                    ", install is " + expected + " — skipping this port, not killing it")
+            # z276: ممنوع التخطي الصامت. بنحاول نقفل المحرك القديم لو مساره جوه
+            # مجلد التثبيت (مش عملية حد تاني)، ولو اتقفل بناخد نفس البورت.
+            closed, path = close_stale_engine_on_port(preferred)
+            if closed:
+                v2 = api("/api/version", timeout=2)
+                answered2 = str((v2 or {}).get("version") or "")
+                if v2 is None or not backend_is_stale(expected, answered2):
+                    logline("stale engine on " + str(preferred) + " was closed; taking the port")
+                    add_startup_notice(
+                        "كان فيه نسخة قديمة من البرنامج شغالة على البورت " + str(preferred) +
+                        " (بترد النسخة " + (answered or "؟") + ")، وقفلتها بنفسي وكملت على نفس البورت.")
+                    v = v2
+                    v2 = None
+                else:
+                    logline("the stale engine on " + str(preferred) + " is still answering after the close attempt")
+            if v is not None and backend_is_stale(expected, answered):
+                where = ("مسارها " + path) if path else "ومش قادر أحدد مسارها"
+                add_startup_notice(
+                    "فيه نسخة قديمة من البرنامج لسه شغالة وماسكة البورت " + str(preferred) +
+                    " وبترد النسخة " + (answered or "؟") + " (المفروض " + (expected or "؟") + "، " + where + "). " +
+                    "اقفلها من مدير المهام (Zaynox.exe و zaynox-backend.exe) وافتح البرنامج تاني. " +
+                    "النسخة الجديدة هتشتغل على بورت تاني لحد ما تقفلها.")
+                logline("stale engine on " + str(preferred) + ": answers " + answered +
+                        ", install is " + expected + " — running on another port and telling the owner")
         else:
             logline("attach: engine already answering on " + str(preferred))
             return {"ok": True, "port": str(preferred), "attached": True}
@@ -1112,6 +1254,10 @@ def backend_start_sync(bp, preferred):
                 # never attach to the previous install's engine, skip the port instead
                 logline("port " + p + " still answered by a stale engine (" + answered +
                         " vs " + expected + ") — skipping it")
+                # z276: التخطي مش صامت: المستخدم لازم يعرف إن فيه نسخة قديمة على البورت ده
+                add_startup_notice(
+                    "البورت " + p + " بيرد بنسخة قديمة (" + (answered or "؟") + ") مش النسخة الجديدة (" +
+                    (expected or "؟") + ")، فسيبت البورت ده ومشيت على بورت تاني.")
                 continue
             PORT, BASE = p, "http://127.0.0.1:" + p
             logline("attach: engine answering on " + p)
@@ -10154,6 +10300,14 @@ class MainWindow(QMainWindow):
             set_boot_phase(False)
             self.timer.start(4000)
             self.refresh()
+            # z276: إشعارات الإقلاع (نسخة قديمة ماسكة البورت) تبان للمستخدم في
+            # مكانها الثابت، مش تتكتب في اللوج بس.
+            try:
+                for msg in take_startup_notices():
+                    self.chat.show_error(msg, "info")
+                    self.home.render([], True, "", note=msg)
+            except Exception as e:
+                logline("could not show the startup notices: " + str(e))
             # اللي اتأجل وقت الإقلاع بيتنفذ دلوقتي (مقاس النافذة المحفوظ)
             if getattr(self, "_geomPending", False):
                 self._geomPending = False

@@ -61,10 +61,19 @@ func TestSwapHelperStopsAStaleEngineBeforeStartingTheNewBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(b)
+	// z276: الضمانات نصها في الـbat ونصها في سكربت القتل، فبنقرا الاتنين
+	if pb, perr := os.ReadFile(swapKillScriptPath()); perr == nil {
+		script += "\r\n" + string(pb)
+	}
+	if vb, verr := os.ReadFile(swapVersionScriptPath()); verr == nil {
+		script += "\r\n" + string(vb)
+	}
 	for _, want := range []string{
 		"zaynox-backend",
 		":killbe",
-		"StartsWith('" + install, // by path, never every backend on the machine
+		// z276: القتل بالمسار المطبّع (حالة الحروف + الشكل المختصر + \\?\\)، ومالك البورت
+		"Zaynox-swap-kill.ps1",
+		"Get-NetTCPConnection",
 		"the port is free",
 		"waiting for the window to exit", // the window, not just the engine
 		"set WINPID=",                    // and only when the parent really is the window
