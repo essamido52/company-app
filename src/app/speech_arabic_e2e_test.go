@@ -118,7 +118,7 @@ func arRequireProductionModel(t *testing.T, g *Gateway, ready bool) string {
 	name, isDefault := arModelLabel(g)
 	t.Logf("الموديل المستخدم: %s (الافتراضي في الإنتاج: %s)", name, whisperModelFile)
 	if !isDefault {
-		t.Skipf("ENV-SKIP: الإثبات العربي بيتشغّل على موديل الإنتاج (%s). الجهاز ده شغال بـ%s، فالتست مايقدرش يدّعي إن الإنتاج اتحقق.", whisperModelFile, name)
+		t.Skipf("ENV-SKIP: الإثبات العربي بيتشغّل على موديل الإنتاج بس. المطلوب: COMPANYAPP_WHISPER_MODEL=<مسار %s> (ومعاه COMPANYAPP_WHISPER=<مسار whisper-cli>). الجهاز ده شغال بـ%s، فالتست مايقدرش يدّعي إن الإنتاج اتحقق.", whisperModelFile, name)
 	}
 	return name
 }
@@ -170,7 +170,7 @@ func TestArabicSpeechComesBackAsArabicText(t *testing.T) {
 			// المحرك موجود والرد فاضي: ده عطل، مش غياب محرك.
 			t.Fatalf("محرك whisper.cpp والموديل موجودين ورد التفريغ فاضي: %s", reason)
 		}
-		t.Skipf("ENV-SKIP: مفيش محرك تفريغ عربي على الجهاز ده، فمفيش إثبات عربي هنا: %s", reason)
+		t.Skipf("ENV-SKIP: مفيش موديل أوفلاين متاح للتفريغ، فمفيش إثبات عربي هنا. المطلوب: COMPANYAPP_WHISPER=<مسار whisper-cli> و COMPANYAPP_WHISPER_MODEL=<مسار %s>. السبب من البرنامج: %s", whisperModelFile, reason)
 	}
 	engine, _ := out["engine"].(string)
 	if engine == "" {
@@ -200,7 +200,7 @@ func TestArabicSpeechSecondClipIsArabicToo(t *testing.T) {
 		if ready {
 			t.Fatalf("محرك whisper.cpp والموديل موجودين ورد التفريغ فاضي: %s", reason)
 		}
-		t.Skipf("ENV-SKIP: مفيش محرك تفريغ عربي على الجهاز ده، فمفيش إثبات عربي هنا: %s", reason)
+		t.Skipf("ENV-SKIP: مفيش موديل أوفلاين متاح للتفريغ، فمفيش إثبات عربي هنا. المطلوب: COMPANYAPP_WHISPER=<مسار whisper-cli> و COMPANYAPP_WHISPER_MODEL=<مسار %s>. السبب من البرنامج: %s", whisperModelFile, reason)
 	}
 	engine, _ := out["engine"].(string)
 	if ready && engine != "whisper" {
