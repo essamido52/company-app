@@ -13,6 +13,9 @@ import (
 )
 
 func TestSpeechSupportTellsTheTruthAboutEverySurface(t *testing.T) {
+	// z274: التست بيقيس الحالة اللي مفيهاش موديل أوفلاين جاهز، فلازم يفرضها
+	// بنفسه. من غير كده أي جهاز فيه COMPANYAPP_WHISPER/MODEL بيكسره.
+	noWhisperEnv(t)
 	g := testGW(t)
 	r := localReq("GET", "http://127.0.0.1/api/speech/support", nil)
 	r.Header.Set("X-Owner-Token", g.ownerToken)

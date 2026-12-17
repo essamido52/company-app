@@ -37,7 +37,8 @@ func TestWhisperStatusIsHonestWhenNothingIsInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("COMPANYAPP_WHISPER", filepath.Join(t.TempDir(), "missing-binary"))
+	// z274: غياب المحرك والموديل الاتنين مفروض هنا، مش متروك للجهاز.
+	noWhisperEnv(t)
 	st := g.whisperModelStatus()
 	if st["binary"] != false || st["model"] != false || st["ready"] != false {
 		t.Fatalf("حالة غير صادقة: %v", st)
@@ -64,6 +65,7 @@ func TestWhisperModelDownloadVerifiesAndBecomesReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("COMPANYAPP_WHISPER", fakeWhisperCLI(t, t.TempDir()))
+	bundleModelOnly(t) // z274: الموديل اللي بيتنزّل هو بتاع الباندل، مش موديل البيئة
 
 	if st := g.whisperModelStatus(); st["ready"] != false {
 		t.Fatalf("قال جاهز قبل التنزيل: %v", st)
@@ -109,6 +111,7 @@ func TestWhisperDownloadThrowsAwayAMismatchedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("COMPANYAPP_WHISPER", fakeWhisperCLI(t, t.TempDir()))
+	bundleModelOnly(t) // z274: موديل البيئة مايتدخلش في موديل الباندل اللي بنجهّزه
 	g.startWhisperDownload()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -143,6 +146,7 @@ func TestTranscribeFallsBackToOfflineWhisper(t *testing.T) {
 	}
 	dir := t.TempDir()
 	t.Setenv("COMPANYAPP_WHISPER", fakeWhisperCLI(t, dir))
+	bundleModelOnly(t) // z274: الموديل اللي التست حاطّه بنفسه، مش موديل البيئة
 	// موديل وهمي بالحجم والبصمة اللي الحالة بتتأكد منهم.
 	model := g.whisperModelPath()
 	os.MkdirAll(filepath.Dir(model), 0o755)

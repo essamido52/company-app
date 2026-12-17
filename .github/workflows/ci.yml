@@ -267,6 +267,36 @@ jobs:
             exit 1
           fi
           cat version.json
+      - name: The Arabic proof on Windows - both clips on the production model (turbo)
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 20
+        env:
+          COMPANYAPP_WHISPER: ${{ env.WHISPER_CLI_PATH }}
+          COMPANYAPP_WHISPER_MODEL: ${{ env.WHISPER_MODEL_PATH }}
+        run: |
+          # المحرك والموديل متظبطين في الخطوة دي بس، والسويت اللي فوق بيلف من غيرهم.
+          # الإثبات مقبول بس لما التستين يقولوا PASS: go test بيرجع 0 لو التست اتخطى،
+          # فبنقرا اللوج بنفسنا ونفشل الخطوة على أي SKIP أو غياب PASS.
+          set -o pipefail
+          echo "whisper-cli: $COMPANYAPP_WHISPER"
+          echo "model: $COMPANYAPP_WHISPER_MODEL"
+          cd src
+          rc=0
+          go test -count=1 -timeout 15m -v -run 'TestArabicSpeechComesBackAsArabicText|TestArabicSpeechSecondClipIsArabicToo' ./app 2>&1 | tee ../arabic-proof.txt || rc=$?
+          ok=1
+          for t in TestArabicSpeechComesBackAsArabicText TestArabicSpeechSecondClipIsArabicToo; do
+            if grep -q -- "--- PASS: $t" ../arabic-proof.txt; then
+              echo "PROOF PASS: $t"
+            else
+              echo "PROOF FAILED: $t did not PASS - a skip is not a proof"
+              grep -n -- "$t" ../arabic-proof.txt | head -5 || true
+              ok=0
+            fi
+          done
+          if [ "$ok" -ne 1 ]; then echo "the Arabic proof did not pass: see the log above"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then echo "go test exited $rc"; exit "$rc"; fi
+          echo "ARABIC PROOF OK: both clips PASS on $(basename "$COMPANYAPP_WHISPER_MODEL")"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -284,22 +314,6 @@ jobs:
             native-checks.txt
             browser-app.log
             arabic-proof.txt
-      - name: The Arabic proof on Windows - both clips on the production model (turbo)
-        if: runner.os == 'Windows'
-        shell: bash
-        timeout-minutes: 20
-        env:
-          COMPANYAPP_WHISPER: ${{ env.WHISPER_CLI_PATH }}
-          COMPANYAPP_WHISPER_MODEL: ${{ env.WHISPER_MODEL_PATH }}
-        run: |
-          # المحرك والموديل متظبطين في الخطوة دي بس. السويت اللي فوق بيلف من غيرهم،
-          # لأن تستات «الحالة الصادقة لما مفيش محرك» لازم تشوف جهاز من غير whisper.
-          # والخطوة دي هي الإثبات: التستين لازم يعدّوا pass هنا، مش يتخطّوا.
-          set -o pipefail
-          echo "whisper-cli: $COMPANYAPP_WHISPER"
-          echo "model: $COMPANYAPP_WHISPER_MODEL"
-          cd src
-          go test -count=1 -timeout 15m -v -run 'TestArabicSpeechComesBackAsArabicText|TestArabicSpeechSecondClipIsArabicToo' ./app 2>&1 | tee ../arabic-proof.txt
       - name: Fail this OS if tests failed
         shell: bash
         run: '[ -z "$GOTEST_FAILED" ] || { echo "go test failed on ${{ matrix.os }}"; exit 1; }'

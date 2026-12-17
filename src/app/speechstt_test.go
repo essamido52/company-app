@@ -23,6 +23,8 @@ func tinyWAV() []byte {
 }
 
 func TestSpeechTranscribeIsHonestWhenTheEngineIsNotThere(t *testing.T) {
+	// z274: «مفيش محرك» بتتشال من البيئة بالقوة، مش بتتفرض بحالة الجهاز.
+	noWhisperEnv(t)
 	g := testGW(t)
 	speechMu.Lock()
 	kept := speechCache
