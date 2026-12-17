@@ -131,6 +131,8 @@ func main() {
 	goRes := map[string]string{}
 	failedTests := 0
 	unexpectedSkips := []string{}
+	envSkips := []string{}
+	skipText := map[string]string{}
 	if *gojson != "" {
 		gf, err := os.Open(*gojson)
 		if err != nil {
@@ -140,9 +142,14 @@ func main() {
 		s2 := bufio.NewScanner(gf)
 		s2.Buffer(make([]byte, 1<<22), 1<<22)
 		for s2.Scan() {
-			var e struct{ Action, Test string }
+			var e struct{ Action, Test, Output string }
 			if json.Unmarshal(s2.Bytes(), &e) != nil || e.Test == "" || strings.Contains(e.Test, "/") {
 				continue
+			}
+			// نص التخطي بيتجمع عشان نعرف سببه: تخطي موسوم ENV-SKIP معناه «البيئة دي
+			// مافيهاش الحاجة» وده متوقع، وتخطي من غير الوسم يفضل غير متوقع ويفشل الشجرة.
+			if e.Action == "output" && e.Output != "" && len(skipText[e.Test]) < 4000 {
+				skipText[e.Test] += e.Output
 			}
 			switch e.Action {
 			case "pass", "fail", "skip":
@@ -151,7 +158,11 @@ func main() {
 					failedTests++
 				}
 				if e.Action == "skip" && !allowedSkips[e.Test] {
-					unexpectedSkips = append(unexpectedSkips, e.Test)
+					if strings.Contains(skipText[e.Test], "ENV-SKIP") {
+						envSkips = append(envSkips, e.Test)
+					} else {
+						unexpectedSkips = append(unexpectedSkips, e.Test)
+					}
 				}
 			}
 		}
@@ -312,7 +323,7 @@ func main() {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Requirement to test matrix\n\n")
 	fmt.Fprintf(&sb, "**Summary: %d requirements, %d covered, %d not built (deferred %d, declined %d), %d uncovered, %.1f%% of the rows that are neither deferred nor declined covered.**  Unclear (not counted): %d.  Principle (excluded by name): %d.\n\n", counted, covered, notBuilt, deferred, declined, counted-notBuilt-covered, pct, countKind(reqs, "unclear"), countKind(reqs, "principle"))
-	fmt.Fprintf(&sb, "Whole go test run: %d tests with a result, %d failed, %d unexpected skips. e2e OS runs: %s.\n\n", len(goRes), failedTests, len(unexpectedSkips), strings.Join(e2eOS, ", "))
+	fmt.Fprintf(&sb, "Whole go test run: %d tests with a result, %d failed, %d unexpected skips, %d environment skips (tagged ENV-SKIP). e2e OS runs: %s.\n\n", len(goRes), failedTests, len(unexpectedSkips), len(envSkips), strings.Join(e2eOS, ", "))
 	fmt.Fprintf(&sb, "Rules: COVERED needs every listed test to exist, run and pass, and the test must drive the real code path. A stub-only or partial test is listed as UNCOVERED (weak test).\n\n")
 	for _, k := range []string{"agreed", "scope", "redteam", "principle", "unclear"} {
 		fmt.Fprintf(&sb, "## %s\n\n| id | area | requirement | status | tests | note |\n|---|---|---|---|---|---|\n", k)
@@ -355,7 +366,7 @@ func main() {
 	os.MkdirAll(filepath.Dir(*out), 0o755)
 	os.WriteFile(*out, []byte(sb.String()), 0o644)
 
-	fmt.Printf("MATRIX: %d requirements, %d covered, %d not built (deferred %d, declined %d), %d uncovered, %.1f%% of non-deferred-and-non-declined (unclear %d, principle %d, go tests failed %d, unexpected skips %d)\n", counted, covered, notBuilt, deferred, declined, counted-notBuilt-covered, pct, countKind(reqs, "unclear"), countKind(reqs, "principle"), failedTests, len(unexpectedSkips))
+	fmt.Printf("MATRIX: %d requirements, %d covered, %d not built (deferred %d, declined %d), %d uncovered, %.1f%% of non-deferred-and-non-declined (unclear %d, principle %d, go tests failed %d, unexpected skips %d, env skips %d)\n", counted, covered, notBuilt, deferred, declined, counted-notBuilt-covered, pct, countKind(reqs, "unclear"), countKind(reqs, "principle"), failedTests, len(unexpectedSkips), len(envSkips))
 	bad := false
 	for _, r := range reqs {
 		if _, ok := deferredLabels[r.Strength]; ok && r.Kind != "unclear" && r.Kind != "principle" {
@@ -374,6 +385,9 @@ func main() {
 			fmt.Printf("  UNCOVERED %s %s %s\n", r.ID, r.Status, strings.Join(r.Why, "; "))
 			bad = true
 		}
+	}
+	for _, s := range envSkips {
+		fmt.Printf("  ENV-SKIP %s (tagged ENV-SKIP: the environment lacks what this test needs)\n", s)
 	}
 	for _, s := range unexpectedSkips {
 		fmt.Println("  UNEXPECTED SKIP", s)
