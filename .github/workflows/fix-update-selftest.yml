@@ -17,7 +17,6 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      SMOKE_RUN_ID: '47978625177'
     steps:
       - uses: actions/checkout@v4
 
@@ -25,9 +24,22 @@ jobs:
         shell: pwsh
         run: |
           $h = @{ Authorization = "token $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $arts = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SMOKE_RUN_ID/artifacts"
+          # مفيش run id ثابت: أرتيفاكت build-and-gate بتاع نفس الكوميت، وبانتظار لحد ما يطلع
+          $runId = ''
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            $runs = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$env:GITHUB_SHA&per_page=50"
+            $cand = @($runs.workflow_runs | Where-Object { $_.name -eq 'build-and-gate' }) | Select-Object -First 1
+            if ($cand) {
+              $arts0 = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($cand.id)/artifacts"
+              if (@($arts0.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }).Count -gt 0) { $runId = [string]$cand.id; break }
+            }
+            Start-Sleep -Seconds 30
+          } while ((Get-Date) -lt $deadline)
+          if (-not $runId) { throw "no build-and-gate run for $env:GITHUB_SHA published a Zaynox-windows-amd64-native artifact within 45 minutes" }
+          $arts = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$runId/artifacts"
           $a = @($arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }) | Select-Object -First 1
-          if (-not $a) { throw "run $env:SMOKE_RUN_ID has no Zaynox-windows-amd64-native artifact" }
+          if (-not $a) { throw "run $runId has no Zaynox-windows-amd64-native artifact" }
           New-Item -ItemType Directory -Force -Path 'C:\zay test' | Out-Null
           & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o "$env:RUNNER_TEMP\native.zip" $a.archive_download_url
           "downloaded $((Get-Item "$env:RUNNER_TEMP\native.zip").Length) bytes"
@@ -187,7 +199,6 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      SMOKE_RUN_ID: '48049876092'
     steps:
       - uses: actions/checkout@v4
 
@@ -203,9 +214,22 @@ jobs:
           $pin = Join-Path $env:RUNNER_TEMP 'pin'
           New-Item -ItemType Directory -Force -Path $pin | Out-Null
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-          $arts = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SMOKE_RUN_ID/artifacts"
+          # مفيش run id ثابت: أرتيفاكت build-and-gate بتاع نفس الكوميت، وبانتظار لحد ما يطلع
+          $runId = ''
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            $runs = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$env:GITHUB_SHA&per_page=50"
+            $cand = @($runs.workflow_runs | Where-Object { $_.name -eq 'build-and-gate' }) | Select-Object -First 1
+            if ($cand) {
+              $arts0 = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($cand.id)/artifacts"
+              if (@($arts0.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }).Count -gt 0) { $runId = [string]$cand.id; break }
+            }
+            Start-Sleep -Seconds 30
+          } while ((Get-Date) -lt $deadline)
+          if (-not $runId) { throw "no build-and-gate run for $env:GITHUB_SHA published a Zaynox-windows-amd64-native artifact within 45 minutes" }
+          $arts = Invoke-RestMethod -Headers $h -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$runId/artifacts"
           $a = @($arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }) | Select-Object -First 1
-          if (-not $a) { throw "run $env:SMOKE_RUN_ID has no Zaynox-windows-amd64-native artifact" }
+          if (-not $a) { throw "run $runId has no Zaynox-windows-amd64-native artifact" }
           & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o "$pin\native.zip" $a.archive_download_url
           # an actions artifact is a container zip: the release zip sits inside it
           Expand-Archive -LiteralPath "$pin\native.zip" -DestinationPath "$pin\art" -Force

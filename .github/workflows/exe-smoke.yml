@@ -11,7 +11,6 @@ on:
   push:
     paths:
       - .github/workflows/exe-smoke.yml
-      - smoke-run-id.txt
   workflow_dispatch:
     inputs:
       release_tag:
@@ -34,7 +33,6 @@ jobs:
       # 145 is published: this job tests the release asset itself, not an artifact
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
       # 166 is not published yet: test the artifact of the run that built it (same bytes a release would carry)
-      SMOKE_RUN_ID: '49158883321'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -45,11 +43,25 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          # a dispatch cannot be fired with this token, so the run to test is a file in the repo:
-          # change smoke-run-id.txt and the push runs this workflow against that run's artifact
+          # مفيش run id ثابت: بنستخدم أرتيفاكت build-and-gate بتاع نفس الكوميت (نفس التاج)،
+          # وبنستنى لحد ما الـnative job يرفعه. قبل كده كان رقم مثبَّت = مقصورة قديمة،
+          # يعني اللي بيتشغّل مش اللي اتبنى في التاج ده.
           $runId = ''
-          if ($env:SMOKE_RUN_ID) { $runId = $env:SMOKE_RUN_ID.Trim() }
-          "SMOKE_RUN_ID=$runId"
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            $runs = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$env:GITHUB_SHA&per_page=50"
+            $cand = @($runs.workflow_runs | Where-Object { $_.name -eq 'build-and-gate' }) | Select-Object -First 1
+            if ($cand) {
+              $arts0 = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($cand.id)/artifacts"
+              if (@($arts0.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }).Count -gt 0) { $runId = [string]$cand.id; break }
+              "waiting for the native artifact of $env:GITHUB_SHA (build-and-gate run $($cand.id))..."
+            } else {
+              "waiting for a build-and-gate run of $env:GITHUB_SHA..."
+            }
+            Start-Sleep -Seconds 30
+          } while ((Get-Date) -lt $deadline)
+          if (-not $runId) { throw "no build-and-gate run for $env:GITHUB_SHA published a Zaynox-windows-amd64-native artifact within 45 minutes" }
+          "native artifact from run $runId (same commit $env:GITHUB_SHA)"
           if ($runId -match '^[0-9]+$' -and $runId -ne '0') {
             # nothing published: the artifact of a run carries the same zip the release would
             "testing the artifact of run $runId (nothing published)"
@@ -264,7 +276,7 @@ jobs:
             }
             & $add ("| setup | UNMEASURED | $($_.Exception.Message -replace '[|\r\n]', ' ') |")
           } finally {
-            $table = @('## على الأرتيفاكت', "Artifact build run: $env:SMOKE_RUN_ID", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
+            $table = @('## على الأرتيفاكت', "Artifact build run: $runId", '| ID | Result | Evidence |', '|---|---|---|') + $rows.ToArray()
             $table | Set-Content -Encoding utf8 (Join-Path $shots 'uia-proof.md')
             $table | ForEach-Object { Write-Host $_ }
             if ($http) { $http.Dispose() }
@@ -792,7 +804,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-smoke-${{ env.SMOKE_RUN_ID != '' && env.SMOKE_RUN_ID != '0' && format('run-{0}', env.SMOKE_RUN_ID) || (github.event.inputs.release_tag || 'native-win-74') }}
+          name: exe-smoke-${{ github.sha }}
           path: |
             ${{ runner.temp }}/shots/*
             ${{ runner.temp }}/exe-stdout.log
@@ -810,7 +822,6 @@ jobs:
     timeout-minutes: 45
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '49084065145'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -821,11 +832,25 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          # a dispatch cannot be fired with this token, so the run to test is a file in the repo:
-          # change smoke-run-id.txt and the push runs this workflow against that run's artifact
+          # مفيش run id ثابت: بنستخدم أرتيفاكت build-and-gate بتاع نفس الكوميت (نفس التاج)،
+          # وبنستنى لحد ما الـnative job يرفعه. قبل كده كان رقم مثبَّت = مقصورة قديمة،
+          # يعني اللي بيتشغّل مش اللي اتبنى في التاج ده.
           $runId = ''
-          if ($env:SMOKE_RUN_ID) { $runId = $env:SMOKE_RUN_ID.Trim() }
-          "SMOKE_RUN_ID=$runId"
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            $runs = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$env:GITHUB_SHA&per_page=50"
+            $cand = @($runs.workflow_runs | Where-Object { $_.name -eq 'build-and-gate' }) | Select-Object -First 1
+            if ($cand) {
+              $arts0 = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($cand.id)/artifacts"
+              if (@($arts0.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }).Count -gt 0) { $runId = [string]$cand.id; break }
+              "waiting for the native artifact of $env:GITHUB_SHA (build-and-gate run $($cand.id))..."
+            } else {
+              "waiting for a build-and-gate run of $env:GITHUB_SHA..."
+            }
+            Start-Sleep -Seconds 30
+          } while ((Get-Date) -lt $deadline)
+          if (-not $runId) { throw "no build-and-gate run for $env:GITHUB_SHA published a Zaynox-windows-amd64-native artifact within 45 minutes" }
+          "native artifact from run $runId (same commit $env:GITHUB_SHA)"
           if ($runId -match '^[0-9]+$' -and $runId -ne '0') {
             # nothing published: the artifact of a run carries the same zip the release would
             "testing the artifact of run $runId (nothing published)"
@@ -1245,7 +1270,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-usage-${{ env.SMOKE_RUN_ID }}
+          name: exe-usage-${{ github.sha }}
           path: |
             ${{ runner.temp }}/usage-proof.md
             ${{ runner.temp }}/usage-home/**
@@ -1259,7 +1284,6 @@ jobs:
     timeout-minutes: 90
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '49158883321'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -1270,11 +1294,25 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          # a dispatch cannot be fired with this token, so the run to test is a file in the repo:
-          # change smoke-run-id.txt and the push runs this workflow against that run's artifact
+          # مفيش run id ثابت: بنستخدم أرتيفاكت build-and-gate بتاع نفس الكوميت (نفس التاج)،
+          # وبنستنى لحد ما الـnative job يرفعه. قبل كده كان رقم مثبَّت = مقصورة قديمة،
+          # يعني اللي بيتشغّل مش اللي اتبنى في التاج ده.
           $runId = ''
-          if ($env:SMOKE_RUN_ID) { $runId = $env:SMOKE_RUN_ID.Trim() }
-          "SMOKE_RUN_ID=$runId"
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            $runs = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$env:GITHUB_SHA&per_page=50"
+            $cand = @($runs.workflow_runs | Where-Object { $_.name -eq 'build-and-gate' }) | Select-Object -First 1
+            if ($cand) {
+              $arts0 = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($cand.id)/artifacts"
+              if (@($arts0.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }).Count -gt 0) { $runId = [string]$cand.id; break }
+              "waiting for the native artifact of $env:GITHUB_SHA (build-and-gate run $($cand.id))..."
+            } else {
+              "waiting for a build-and-gate run of $env:GITHUB_SHA..."
+            }
+            Start-Sleep -Seconds 30
+          } while ((Get-Date) -lt $deadline)
+          if (-not $runId) { throw "no build-and-gate run for $env:GITHUB_SHA published a Zaynox-windows-amd64-native artifact within 45 minutes" }
+          "native artifact from run $runId (same commit $env:GITHUB_SHA)"
           if ($runId -match '^[0-9]+$' -and $runId -ne '0') {
             # nothing published: the artifact of a run carries the same zip the release would
             "testing the artifact of run $runId (nothing published)"
@@ -1836,7 +1874,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-path-${{ env.SMOKE_RUN_ID }}
+          name: exe-path-${{ github.sha }}
           path: |
             ${{ runner.temp }}/path-proof.md
             ${{ runner.temp }}/path-home/**
@@ -1847,7 +1885,6 @@ jobs:
     timeout-minutes: 90
     env:
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
-      SMOKE_RUN_ID: '49158883321'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Download the published asset and check its sha256
@@ -1858,11 +1895,25 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir
           $h = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          # a dispatch cannot be fired with this token, so the run to test is a file in the repo:
-          # change smoke-run-id.txt and the push runs this workflow against that run's artifact
+          # مفيش run id ثابت: بنستخدم أرتيفاكت build-and-gate بتاع نفس الكوميت (نفس التاج)،
+          # وبنستنى لحد ما الـnative job يرفعه. قبل كده كان رقم مثبَّت = مقصورة قديمة،
+          # يعني اللي بيتشغّل مش اللي اتبنى في التاج ده.
           $runId = ''
-          if ($env:SMOKE_RUN_ID) { $runId = $env:SMOKE_RUN_ID.Trim() }
-          "SMOKE_RUN_ID=$runId"
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            $runs = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$env:GITHUB_SHA&per_page=50"
+            $cand = @($runs.workflow_runs | Where-Object { $_.name -eq 'build-and-gate' }) | Select-Object -First 1
+            if ($cand) {
+              $arts0 = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($cand.id)/artifacts"
+              if (@($arts0.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }).Count -gt 0) { $runId = [string]$cand.id; break }
+              "waiting for the native artifact of $env:GITHUB_SHA (build-and-gate run $($cand.id))..."
+            } else {
+              "waiting for a build-and-gate run of $env:GITHUB_SHA..."
+            }
+            Start-Sleep -Seconds 30
+          } while ((Get-Date) -lt $deadline)
+          if (-not $runId) { throw "no build-and-gate run for $env:GITHUB_SHA published a Zaynox-windows-amd64-native artifact within 45 minutes" }
+          "native artifact from run $runId (same commit $env:GITHUB_SHA)"
           if ($runId -match '^[0-9]+$' -and $runId -ne '0') {
             # nothing published: the artifact of a run carries the same zip the release would
             "testing the artifact of run $runId (nothing published)"
@@ -2424,7 +2475,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exe-path-${{ env.SMOKE_RUN_ID }}
+          name: exe-path-${{ github.sha }}
           path: |
             ${{ runner.temp }}/path-proof.md
             ${{ runner.temp }}/path-home/**
@@ -2434,7 +2485,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 75
     env:
-      SMOKE_RUN_ID: '48579944991'
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
       ORIGVER: 'native-win-144e'
@@ -2453,9 +2503,22 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'rel'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $hdr = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $arts = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:SMOKE_RUN_ID/artifacts"
+          $runId = ''
+          $deadline = (Get-Date).AddMinutes(45)
+          do {
+            $runs = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs?head_sha=$env:GITHUB_SHA&per_page=50"
+            $cand = @($runs.workflow_runs | Where-Object { $_.name -eq 'build-and-gate' }) | Select-Object -First 1
+            if ($cand) {
+              $arts0 = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($cand.id)/artifacts"
+              if (@($arts0.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' }).Count -gt 0) { $runId = [string]$cand.id; break }
+            }
+            Start-Sleep -Seconds 30
+          } while ((Get-Date) -lt $deadline)
+          if (-not $runId) { throw "no build-and-gate run for $env:GITHUB_SHA published a Zaynox-windows-amd64-native artifact within 45 minutes" }
+          "native artifact from run $runId (same commit $env:GITHUB_SHA)"
+          $arts = Invoke-RestMethod -Headers $hdr -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$runId/artifacts"
           $art = $arts.artifacts | Where-Object { $_.name -eq 'Zaynox-windows-amd64-native' } | Select-Object -First 1
-          if (-not $art) { throw "run $env:SMOKE_RUN_ID has no Zaynox-windows-amd64-native artifact" }
+          if (-not $art) { throw "run $runId has no Zaynox-windows-amd64-native artifact" }
           $bundle = Join-Path $env:RUNNER_TEMP 'bundle.zip'
           & curl.exe -sSL -H "Authorization: Bearer $env:GH_TOKEN" -o $bundle $art.archive_download_url
           if (-not (Test-Path $bundle) -or (Get-Item $bundle).Length -lt 1000000) { throw "the artifact download failed" }
