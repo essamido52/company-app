@@ -9,12 +9,16 @@ package app
 // الداخلي بيناديها بالمصدر الافتراضي؟
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // nativeQuickAskProbe: بايثون ستاندرد لايبراري بس (مفيش PySide6)، بيرجّع JSON.
@@ -103,40 +107,139 @@ func isWindowsStoreStub(path string) bool {
 	return strings.Contains(l, "/windowsapps/")
 }
 
+// probeForms: الصيغ اللي بنجرّب بيها المفسّر. الترتيب مهم: العادي الأول، وبعده
+// -I (بيتجاهل PYTHONHOME/PYTHONPATH، وأشهر سبب لرفض مفسّر شغال على CI)، وبعده -E -s.
+var probeForms = [][]string{
+	{"-c", "import ast"},
+	{"-I", "-c", "import ast"},
+	{"-E", "-s", "-c", "import ast"},
+}
+
+// probeRun: نتيجة تجربة صيغة واحدة.
+type probeRun struct {
+	OK     bool
+	Reason string
+}
+
+// pyChoice: نتيجة اختيار المفسّر.
+type pyChoice struct {
+	Path     string   // المفسّر الشغال (فاضي لو مفيش)
+	Pre      []string // الصيغة اللي نجحت
+	Tried    []string // كل اللي جرّبناه (للسطر المطبوع)
+	Rejected []string // مسارات موجودة واترفضت — وجودهم معناه فشل مش SKIP
+}
+
+// cleanEnv: بيئة الأمر من غير PYTHONHOME/PYTHONPATH/PYTHONSTARTUP، لأنهم أشهر
+// سبب إن مفسّر شغال يرفض يشتغل في بيئة CI.
+func cleanEnv(env []string) []string {
+	drop := map[string]bool{"PYTHONHOME": true, "PYTHONPATH": true, "PYTHONSTARTUP": true, "PYTHONNOUSERSITE": true}
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		name := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			name = kv[:i]
+		}
+		if drop[strings.ToUpper(name)] {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// runProbeForm: بيشغّل صيغة واحدة وبيرجّع سبب الفشل كامل (كود الخروج + stderr + مهلة).
+func runProbeForm(path string, pre []string, env []string, timeout time.Duration) probeRun {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, append(append([]string{}, pre...), "-c", "import ast")...)
+	cmd.Env = env
+	var stderr, stdout bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.Stdout = &stdout
+	err := cmd.Run()
+	if err == nil {
+		return probeRun{OK: true}
+	}
+	reason := fmt.Sprintf("الصيغة %q: %v", strings.Join(pre, " "), err)
+	if ctx.Err() == context.DeadlineExceeded {
+		reason += fmt.Sprintf(" (خرج بالمهلة بعد %s)", timeout)
+	}
+	if se := strings.TrimSpace(stderr.String()); se != "" {
+		if len(se) > 400 {
+			se = se[:400] + "…"
+		}
+		reason += "; stderr: " + strings.ReplaceAll(se, "\n", " / ")
+	}
+	if so := strings.TrimSpace(stdout.String()); so != "" {
+		if len(so) > 200 {
+			so = so[:200] + "…"
+		}
+		reason += "; stdout: " + strings.ReplaceAll(so, "\n", " / ")
+	}
+	return probeRun{Reason: reason}
+}
+
 // resolveProbePython: بيختار مفسّر بايثون للمسبار.
 //
-// الترتيب: ZAYNOX_PYTHON الأول (الـgate بيصدّره للمفسّر الحقيقي)، وبعده python3
-// ثم python. أي مسار stubs بيتخطى، وأي مفسّر لازم يشتغل فعلًا (canRun) قبل ما نستخدمه.
-// المفاتيح بتتحقن عشان الحالات دي تتفحص من غير ما نعتمد على بيئة الجهاز.
-func resolveProbePython(getenv func(string) string, lookPath func(string) (string, error), canRun func(string) bool) (string, []string) {
-	var tried []string
-	var cands []string
-	if v := strings.TrimSpace(getenv("ZAYNOX_PYTHON")); v != "" {
-		cands = append(cands, v, filepath.FromSlash(v))
+// الترتيب: ZAYNOX_PYTHON الأول (الـgate بيصدّره)، وبعده python3 ثم python ثم py -3.
+// stubs بتاع ويندوز بتتخطى، وكل مفسّر بيتجرّب بثلاث صيغ. مفسّر موجود واترفض كله
+// بيتسجل في Rejected — واللي بيستخدم الدالة بيعتبر ده فشل، مش SKIP.
+func resolveProbePython(getenv func(string) string, lookPath func(string) (string, error),
+	canRun func(path string, pre []string) probeRun) pyChoice {
+	out := pyChoice{}
+	var cands []struct {
+		path string
+		pre  []string
 	}
-	for _, name := range []string{"python3", "python"} {
-		if p, err := lookPath(name); err == nil {
-			cands = append(cands, p)
-		} else {
-			tried = append(tried, name+": مش موجود")
+	if v := strings.TrimSpace(getenv("ZAYNOX_PYTHON")); v != "" {
+		cands = append(cands, struct {
+			path string
+			pre  []string
+		}{v, nil}, struct {
+			path string
+			pre  []string
+		}{filepath.FromSlash(v), nil})
+	}
+	for _, name := range []string{"python3", "python", "py"} {
+		p, err := lookPath(name)
+		if err != nil {
+			out.Tried = append(out.Tried, name+": مش موجود")
+			continue
 		}
+		var pre []string
+		if name == "py" {
+			pre = []string{"-3"}
+		}
+		cands = append(cands, struct {
+			path string
+			pre  []string
+		}{p, pre})
 	}
 	seen := map[string]bool{}
 	for _, c := range cands {
-		if c == "" || seen[c] {
+		if c.path == "" || seen[c.path] {
 			continue
 		}
-		seen[c] = true
-		if isWindowsStoreStub(c) {
-			tried = append(tried, c+": stubs بتاع ويندوز، بيتخطى")
+		seen[c.path] = true
+		if isWindowsStoreStub(c.path) {
+			out.Tried = append(out.Tried, c.path+": stubs بتاع ويندوز، بيتخطى")
 			continue
 		}
-		if canRun(c) {
-			return c, tried
+		var last probeRun
+		for _, form := range probeForms {
+			full := append(append([]string{}, c.pre...), form...)
+			last = canRun(c.path, full)
+			if last.OK {
+				out.Path = c.path
+				out.Pre = full[:len(full)-2] // من غير -c "import ast"
+				out.Tried = append(out.Tried, c.path+": شغال بالصيغة "+strings.Join(full, " "))
+				return out
+			}
 		}
-		tried = append(tried, c+": موجود بس مابيشتغلش")
+		out.Tried = append(out.Tried, c.path+": موجود بس مابيشتغلش")
+		out.Rejected = append(out.Rejected, c.path+": "+last.Reason)
 	}
-	return "", tried
+	return out
 }
 
 // nativeQuickAsk: بيشغّل مسبار البايثون على ملف الواجهة ويرجّع اللي لقاه.
@@ -146,18 +249,27 @@ func nativeQuickAsk(t *testing.T) nativeQuickAskInfo {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("مش لاقي ملف الواجهة %s: %v", path, err)
 	}
-	canRun := func(p string) bool {
-		return exec.Command(p, "-c", "import ast").Run() == nil
+	env := cleanEnv(os.Environ())
+	canRun := func(p string, pre []string) probeRun {
+		return runProbeForm(p, pre, env, 30*time.Second)
 	}
-	py, tried := resolveProbePython(os.Getenv, exec.LookPath, canRun)
-	if py == "" {
-		// غياب بايثون في بيئة الاختبار مش عطل في البرنامج: الفشل الحقيقي هو إن
-		// المفسّر موجود والمسبار بيرمي أو البنية مش موجودة.
-		t.Skipf("SKIP-PROBE: مفيش مفسّر بايثون شغال (جرّبت: %s)", strings.Join(tried, " | "))
+	ch := resolveProbePython(os.Getenv, exec.LookPath, canRun)
+	if ch.Path == "" {
+		if len(ch.Rejected) > 0 {
+			// مفسّر حقيقي موجود واترفض: ده مش سبب يتخطى، ده عطل لازم يبان.
+			t.Fatalf("مفسّر بايثون موجود بس مابيشتغلش (الفحص محتاجه):\n%s", strings.Join(ch.Rejected, "\n"))
+		}
+		// غياب بايثون في بيئة الاختبار مش عطل في البرنامج.
+		t.Skipf("SKIP-PROBE: مفيش مفسّر بايثون على الجهاز (جرّبت: %s)", strings.Join(ch.Tried, " | "))
 	}
-	raw, err := exec.Command(py, "-c", nativeQuickAskProbe, path).Output()
+	args := append(append([]string{}, ch.Pre...), "-c", nativeQuickAskProbe, path)
+	cmd := exec.Command(ch.Path, args...)
+	// نفس البيئة المنضّفة اللي اتفحص بيها: من غير PYTHONHOME/PYTHONPATH، وإلا
+	// المفسّر يعدي الفحص ويفشل في المسبار.
+	cmd.Env = env
+	raw, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("مسبار الواجهة فشل بمفسّر %s: %v", py, err)
+		t.Fatalf("مسبار الواجهة فشل بمفسّر %s: %v", ch.Path, err)
 	}
 	var info nativeQuickAskInfo
 	if err := json.Unmarshal(raw, &info); err != nil {
@@ -166,7 +278,7 @@ func nativeQuickAsk(t *testing.T) nativeQuickAskInfo {
 	return info
 }
 
-// TestProbePythonResolution: اختيار المفسّر نفسه — الحالات اللي كسرت ويندوز.
+// TestProbePythonResolution: اختيار المفسّر — الحالات اللي كسرت ويندوز.
 func TestProbePythonResolution(t *testing.T) {
 	env := func(m map[string]string) func(string) string {
 		return func(k string) string { return m[k] }
@@ -179,49 +291,87 @@ func TestProbePythonResolution(t *testing.T) {
 			return "", os.ErrNotExist
 		}
 	}
-	runOK := func(string) bool { return true }
-	runFail := func(string) bool { return false }
+	okAll := func(string, []string) probeRun { return probeRun{OK: true} }
+	bad := func(string, []string) probeRun { return probeRun{Reason: "exit status 9009"} }
 
 	// 1) ZAYNOX_PYTHON متظبط وشغال: بيتاخد الأول حتى لو python3 موجود
-	got, _ := resolveProbePython(env(map[string]string{"ZAYNOX_PYTHON": "/opt/py/bin/python"}),
-		look(map[string]string{"python3": "/usr/bin/python3"}), runOK)
-	if got != "/opt/py/bin/python" {
-		t.Errorf("لازم ZAYNOX_PYTHON يتاخد الأول، طلع %q", got)
+	ch := resolveProbePython(env(map[string]string{"ZAYNOX_PYTHON": "/opt/py/bin/python"}),
+		look(map[string]string{"python3": "/usr/bin/python3"}), okAll)
+	if ch.Path != "/opt/py/bin/python" {
+		t.Errorf("لازم ZAYNOX_PYTHON يتاخد الأول، طلع %q", ch.Path)
 	}
 
 	// 2) ZAYNOX_PYTHON متظبط بس مش شغال: بينزل للي بعده
-	got, tried := resolveProbePython(env(map[string]string{"ZAYNOX_PYTHON": "/bad/python"}),
+	ch = resolveProbePython(env(map[string]string{"ZAYNOX_PYTHON": "/bad/python"}),
 		look(map[string]string{"python3": "/usr/bin/python3"}),
-		func(p string) bool { return p == "/usr/bin/python3" })
-	if got != "/usr/bin/python3" {
-		t.Errorf("لازم ينزل للمفسّر الشغال، طلع %q (جرّب: %v)", got, tried)
+		func(p string, _ []string) probeRun {
+			if p == "/usr/bin/python3" {
+				return probeRun{OK: true}
+			}
+			return probeRun{Reason: "boom"}
+		})
+	if ch.Path != "/usr/bin/python3" {
+		t.Errorf("لازم ينزل للمفسّر الشغال، طلع %q (جرّب: %v)", ch.Path, ch.Tried)
 	}
 
 	// 3) stubs بتاع ويندوز بس: بيتخطى والنتيجة فاضية (يعني SKIP مش فشل)
-	got, tried = resolveProbePython(env(nil),
+	ch = resolveProbePython(env(nil),
 		look(map[string]string{
 			"python3": `C:\Users\runner\AppData\Local\Microsoft\WindowsApps\python3.exe`,
 			"python":  `C:\Users\runner\AppData\Local\Microsoft\WindowsApps\python.exe`,
-		}), runOK)
-	if got != "" {
-		t.Errorf("stubs بتاع ويندوز لازم تتخطى، طلع %q", got)
+		}), okAll)
+	if ch.Path != "" {
+		t.Errorf("stubs بتاع ويندوز لازم تتخطى، طلع %q", ch.Path)
 	}
-	if !strings.Contains(strings.Join(tried, " | "), "stubs") {
-		t.Errorf("السبب مش مذكور: %v", tried)
+	if len(ch.Rejected) != 0 {
+		t.Errorf("stubs مش مفسّر مرفوض، Rejected لازم تفضل فاضية: %v", ch.Rejected)
+	}
+	if !strings.Contains(strings.Join(ch.Tried, " | "), "stubs") {
+		t.Errorf("السبب مش مذكور: %v", ch.Tried)
 	}
 
 	// 4) مفيش أي مفسّر: فاضي، والسبب فيه المحاولات
-	got, tried = resolveProbePython(env(nil), look(nil), runOK)
-	if got != "" {
-		t.Errorf("من غير أي مفسّر لازم ترجع فاضية، طلعت %q", got)
+	ch = resolveProbePython(env(nil), look(nil), okAll)
+	if ch.Path != "" || len(ch.Rejected) != 0 {
+		t.Errorf("من غير أي مفسّر لازم فاضي: %q %v", ch.Path, ch.Rejected)
 	}
-	if len(tried) == 0 {
+	if len(ch.Tried) == 0 {
 		t.Errorf("لازم تقول جرّبت إيه")
 	}
 
-	// 5) مفسّر موجود بس مابيشتغلش (زي الـstub وقت التنفيذ): مابيتاخدش
-	got, _ = resolveProbePython(env(nil), look(map[string]string{"python3": "/stub/python3"}), runFail)
-	if got != "" {
-		t.Errorf("مفسّر بيرمي مابيتاخدش، طلع %q", got)
+	// 5) مفسّر بيرفض -c import ast بس بيقبل -I: بيتاخد
+	ch = resolveProbePython(env(nil), look(map[string]string{"python3": "/hosted/python3"}),
+		func(_ string, pre []string) probeRun {
+			if len(pre) > 0 && pre[0] == "-I" {
+				return probeRun{OK: true}
+			}
+			return probeRun{Reason: "exit status 1; stderr: Python path configuration"}
+		})
+	if ch.Path != "/hosted/python3" {
+		t.Fatalf("-I لازم يقبل المفسّر، طلع %q (جرّب: %v | %v)", ch.Path, ch.Tried, ch.Rejected)
+	}
+	if len(ch.Pre) == 0 || ch.Pre[0] != "-I" {
+		t.Errorf("الصيغة الناجحة لازم تتحفظ: %v", ch.Pre)
+	}
+
+	// 6) مفسّر موجود وكل الصيغ رفضته: Rejected فيها السبب (وده فشل مش SKIP)
+	ch = resolveProbePython(env(nil), look(map[string]string{"python3": "/hosted/python3"}), bad)
+	if ch.Path != "" {
+		t.Errorf("مفسّر بيرمي مابيتاخدش، طلع %q", ch.Path)
+	}
+	if len(ch.Rejected) != 1 || !strings.Contains(ch.Rejected[0], "9009") {
+		t.Errorf("سبب الرفض لازم يتسجل: %v", ch.Rejected)
+	}
+
+	// 7) py -3 كمرشح أخير
+	ch = resolveProbePython(env(nil), look(map[string]string{"py": `C:\Windows\py.exe`}),
+		func(_ string, pre []string) probeRun {
+			if len(pre) > 0 && pre[0] == "-3" {
+				return probeRun{OK: true}
+			}
+			return probeRun{Reason: "no version"}
+		})
+	if ch.Path != `C:\Windows\py.exe` || len(ch.Pre) == 0 || ch.Pre[0] != "-3" {
+		t.Errorf("py -3 لازم يكون مرشح: %q %v", ch.Path, ch.Pre)
 	}
 }
