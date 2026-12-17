@@ -2841,6 +2841,13 @@ jobs:
               if (Test-Path $vf) { "value=" + ((Get-Content $vf -Raw) -replace "`r?`n", '') }
             }
             if (-not $swapped) { throw "the swap never brought $env:TESTVER up (last /api/version: $(GetVersion))" }
+            # الماركر هو مصدر النسخة اللي المستخدم بيشوفها؛ في 252 اختفى من مجلد التثبيت بعد التبديل،
+            # فالحكم لازم يتأكد إنه اتبدّل فعلًا (مش بس إن المحرك الجديد بيرد).
+            $markerFile = Join-Path $installDir '.zaynox-version'
+            if (-not (Test-Path $markerFile)) { throw "the install has no .zaynox-version after the swap: the staged marker never landed" }
+            $markerVal = ((Get-Content $markerFile -Raw) -replace "`r?`n", '').Trim()
+            "marker after the swap: '$markerVal' (wanted '$env:TESTVER')"
+            if ($markerVal -ne $env:TESTVER) { throw "the install marker says '$markerVal', wanted '$env:TESTVER'" }
             Start-Sleep -Seconds 4
             $p1.Refresh()
             if (-not $p1.HasExited) { throw "the original process $($p1.Id) is still running after the swap" }
