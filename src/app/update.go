@@ -1822,8 +1822,13 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 	if want == "" {
 		replacing = Version
 	}
-	killCall := `powershell -NoProfile -ExecutionPolicy Bypass -File "` + killPS + `" >> ` + logq + ` 2>&1`
-	verCall := `powershell -NoProfile -ExecutionPolicy Bypass -File "` + verPS + `" >> ` + logq + ` 2>&1`
+	stepOut := filepath.Join(os.TempDir(), "Zaynox-swap-step.out")
+	killCall := `powershell -NoProfile -ExecutionPolicy Bypass -File "` + killPS + `" > "` + stepOut + `" 2>&1`
+	verCall := `powershell -NoProfile -ExecutionPolicy Bypass -File "` + verPS + `" > "` + stepOut + `" 2>&1`
+	// z276b: مخرجات الخطوتين بتتنقل للوج بعد ما تخلص. الإضافة المباشرة للوج من
+	// جوه PowerShell كانت بترمي IOException (الـbat ماسك الملف للإضافة)، واللوج
+	// نفسه كان بيبقى ناقص سطور.
+	stepFlush := "if exist \"" + stepOut + "\" type \"" + stepOut + "\" >> " + logq
 	// the check runs in its own process with a deadline: past 60 seconds it is stopped and
 	// counted as a failed copy, so no hash read can hold the helper hostage
 	checkLine := `powershell -NoProfile -Command "$q=[char]34; ` +
@@ -1938,6 +1943,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// z276: المقارنة بقت مطبّعة (حالة الحروف، الشكل المختصر، \?\، الشرطة الأخيرة)
 		// والسكربت بيرجّع 1 لو حاجة من المجلد فضلت شغالة، فالسطر في اللوج يقول إيه هي.
 		killCall,
+		stepFlush,
 		"if errorlevel 1 echo %DATE% %TIME% WARNING: something from the install folder survived the first stop >> " + logq,
 		"ping -n 2 127.0.0.1 >nul",
 		"echo " + pid + " %DATE% %TIME% > \"" + lock + "\"",
@@ -1954,6 +1960,10 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// /C keeps xcopy going past a single locked file, which a retry loop wants, but it
 		// also makes xcopy's errorlevel useless: what landed is compared with what was staged
 		"xcopy \"" + staging + "\\*\" \"" + installDir + "\\\" /E /Y /R /C /I >> " + logq + " 2>&1",
+		"echo %DATE% %TIME% copying the version label >> " + logq,
+		// z276b: الملف ده بيتنسخ بالاسم صريح، مش بالوايلدكارد: النافذة بتقرا منه
+		// لما BUILD_VERSION يبقى فاضي، ونقصه معناه إن النسخة الجديدة مش معروفة.
+		"if exist \"" + filepath.Join(staging, stagedVersionFile) + "\" copy /Y \"" + filepath.Join(staging, stagedVersionFile) + "\" \"" + filepath.Join(installDir, stagedVersionFile) + "\" >> " + logq + " 2>&1",
 		"echo %DATE% %TIME% copying the exe last >> " + logq,
 		"copy /Y \"" + filepath.Join(staging, exeRel) + "\" \"" + filepath.Join(installDir, exeRel) + "\" >> " + logq + " 2>&1",
 		// the proof, not the exit code: the installed exe and every staged file must match.
@@ -1983,6 +1993,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// z276: نفس سكربت القتل (مسار مطبّع + مالك البورت لو مساره جوه المجلد).
 		// 0 = المجلد نضيف والبورت فاضي، 1 = لسه فيه حاجة، والسطر بيقول هي إيه.
 		killCall,
+		stepFlush,
 		"if not errorlevel 1 goto befree",
 		"set /a KBE+=1",
 		"if %KBE% GEQ 3 goto bestuck",
@@ -2012,6 +2023,7 @@ func writeSwapScript(installDir, staging, exePath string) (string, error) {
 		// فحص 30 ثانية جوه السكربت نفسه، ولو الرد فضل قديم بنرجع للمجلد القديم.
 		"echo %DATE% %TIME% checking that port " + port + " answers the staged version " + want + " >> " + logq,
 		verCall,
+		stepFlush,
 		"if errorlevel 1 goto rollback",
 		"echo %DATE% %TIME% the staged version is the one answering >> " + logq,
 		// the outcome line, written before the delete so the app can read it

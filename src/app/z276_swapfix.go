@@ -58,7 +58,13 @@ $install = $env:SWAPKILLINSTALL
 $port = $env:SWAPKILLPORT
 $log = $env:SWAPKILLLOG
 function Say([string]$s) {
-    if ($log) { try { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('HH:mm:ss') + ' ' + $s) } catch { } }
+    # z276b: كتابة اللوج ممكن تفشل (الملف مقفول لحظة)، وممنوع تفشل الخطوة نفسها
+    if ($log) {
+        for ($k = 0; $k -lt 3; $k++) {
+            try { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('HH:mm:ss') + ' ' + $s); break }
+            catch { Start-Sleep -Milliseconds 150 }
+        }
+    }
     Write-Output $s
 }
 function Norm([string]$p) {
@@ -172,40 +178,61 @@ const swapVersionScript = `$ErrorActionPreference = 'Continue'
 $port = $env:SWAPWANTPORT
 $want = $env:SWAPWANTVER
 $log = $env:SWAPKILLLOG
+$install = $env:SWAPKILLINSTALL
+$replacing = [string]$env:SWAPREPLACING
 $default = [string]$env:SWAPDEFAULTVER
 function Say([string]$s) {
-    if ($log) { try { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('HH:mm:ss') + ' ' + $s) } catch { } }
+    if ($log) {
+        for ($k = 0; $k -lt 3; $k++) {
+            try { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('HH:mm:ss') + ' ' + $s); break }
+            catch { Start-Sleep -Milliseconds 150 }
+        }
+    }
     Write-Output $s
 }
-$replacing = [string]$env:SWAPREPLACING
 if (-not $want -and -not $replacing) {
     Say 'no version is recorded for the staged bundle, so the swap cannot be confirmed'
     exit 1
 }
+function InstalledLabel {
+    if (-not $install) { return '' }
+    $p = Join-Path $install '.zaynox-version'
+    for ($k = 0; $k -lt 3; $k++) {
+        try { if (Test-Path -LiteralPath $p) { return ([System.IO.File]::ReadAllText($p)).Trim() } } catch { }
+        Start-Sleep -Milliseconds 150
+    }
+    return ''
+}
 $url = 'http://127.0.0.1:' + $port + '/api/version'
+# الحكم على نسخة المحرك (backend_version) + ملف النسخة في مجلد التثبيت.
+# نسخة النافذة (version) بتتكتب في اللوج بس: الهارنس بيبني الباك-إند بس،
+# فالنافذة ممكن تفضل بنسختها القديمة وهي شغالة بالملفات الجديدة.
 for ($i = 1; $i -le 30; $i++) {
     $v = $null
     try { $v = Invoke-RestMethod -Uri $url -TimeoutSec 2 } catch { }
     if ($v) {
-        $got = [string]$v.version
-        $back = [string]$v.backend_version
-        Say ('version on port ' + $port + ': ' + $got + ' (engine ' + $back + '), wanted ' + $want)
+        $shell = [string]$v.version
+        $engine = [string]$v.backend_version
+        $label = InstalledLabel
+        Say ('version on port ' + $port + ': window ' + $shell + ', engine ' + $engine + ', install label ' + $label + ', wanted ' + $want)
         if (-not $want) {
-            # باكدج من غير رقم: النجاح معناه إن اللي بيرد مش النسخة اللي بنستبدلها
-            if ($got -and $got -ne $replacing) {
-                Say ('the build answering is not the one being replaced (' + $replacing + '), so the swap took')
+            # باكدج من غير رقم: النجاح معناه إن المحرك اللي بيرد مش النسخة اللي بنستبدلها
+            if ($engine -and $engine -ne $replacing) {
+                Say ('the engine answering is not the one being replaced (' + $replacing + '), so the swap took')
                 exit 0
             }
             Start-Sleep -Milliseconds 1000
             continue
         }
-        if ($got -eq $want) {
-            if ($back -and $back -ne $want -and $back -ne $default) {
-                Say 'the engine answering is a different build from the staged one'
-                exit 1
-            }
-            Say 'the new build is answering with the staged version'
+        if ($engine -eq $want -and $label -eq $want) {
+            Say 'the new engine is answering and the install label says the staged version'
             exit 0
+        }
+        if ($engine -eq $want -and $label -ne $want) {
+            Say ('the engine is the new one but the install label is wrong (' + $label + '), so the swap is not complete')
+        }
+        if ($engine -and $engine -ne $default -and $engine -ne $want) {
+            Say 'the engine answering is a different build from the staged one'
         }
     }
     Start-Sleep -Milliseconds 1000

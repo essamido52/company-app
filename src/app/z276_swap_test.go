@@ -160,11 +160,60 @@ func TestZ276SwapWithoutALabelStillJudgesByVersion(t *testing.T) {
 	for _, want := range []string{
 		`set "SWAPREPLACING=`, // النسخة اللي بنستبدلها
 		"$env:SWAPREPLACING",  // وفحص النسخة بيقراها
-		"the build answering is not the one being replaced",
+		"the engine answering is not the one being replaced",
 	} {
 		if !strings.Contains(all, want) {
 			t.Fatalf("الباكدج من غير رقم نسخة مافيهوش %q", want)
 		}
+	}
+}
+
+// z276b: الملف اللي النافذة بتقرا منه النسخة لازم يوصل مجلد التثبيت بنفسه،
+// مش بالوايلدكارد. والفحص بيقيس نسخة المحرك (backend_version) + الملف، لأن
+// هارنس الـCI بيبني الباك-إند بس والنافذة بتفضل بنسختها القديمة.
+func TestZ276SwapCopiesTheVersionLabelAndChecksTheEngine(t *testing.T) {
+	bat, install, staging := z276Script(t)
+	for _, want := range []string{
+		`copy /Y "` + filepath.Join(staging, stagedVersionFile) + `" "` + filepath.Join(install, stagedVersionFile) + `"`,
+		"copying the version label",
+	} {
+		if !strings.Contains(bat, want) {
+			t.Fatalf("سكربت التبديل مافيهوش نسخ صريح لملف النسخة (%q)", want)
+		}
+	}
+	// الفحص: الحكم على نسخة المحرك + الملف، ونسخة النافذة للمعلومة بس
+	for _, want := range []string{
+		"backend_version",
+		"InstalledLabel",
+		".zaynox-version",
+		"the new engine is answering and the install label says the staged version",
+		"the engine is the new one but the install label is wrong",
+	} {
+		if !strings.Contains(swapVersionScript, want) {
+			t.Fatalf("فحص النسخة مافيهوش %q", want)
+		}
+	}
+	if strings.Contains(swapVersionScript, "if ($got -eq $want)") {
+		t.Fatalf("الفحص لسه بيحكم بنسخة النافذة")
+	}
+}
+
+// مخرجات خطوات القتل/الفحص بتتنقل للوج بعد ما تخلص، عشان الكتابة المباشرة
+// على اللوج من جوه PowerShell بترمي IOException واللوج بيبقى ناقص.
+func TestZ276SwapStepsDoNotWriteTheLogFromInsidePowerShell(t *testing.T) {
+	bat, _, _ := z276Script(t)
+	for _, line := range strings.Split(bat, "\r\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "del ") {
+			continue // تنضيف الملفات مش تشغيل الخطوة
+		}
+		if strings.Contains(line, "Zaynox-swap-kill.ps1") || strings.Contains(line, "Zaynox-swap-version.ps1") {
+			if strings.Contains(line, ">> \"") && !strings.Contains(line, "type \"") {
+				t.Fatalf("سطر بينادي سكربت وبيوجّه خرجه على اللوج مباشرة: %s", line)
+			}
+		}
+	}
+	if !strings.Contains(bat, "type \"") || !strings.Contains(bat, "Zaynox-swap-step.out") {
+		t.Fatalf("مفيش نقل لمخرجات الخطوات للوج")
 	}
 }
 
