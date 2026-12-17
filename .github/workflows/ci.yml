@@ -70,7 +70,7 @@ jobs:
           # choco puts ffmpeg.exe in C:\ProgramData\chocolatey\bin, already on PATH for every later step
           choco install ffmpeg -y --no-progress --limit-output || { echo "choco failed once, retrying"; sleep 5; choco install ffmpeg -y --no-progress --limit-output; }
           ffmpeg -version | head -n 1
-      - name: Arabic proof engine on Windows (whisper.cpp + ggml-base.bin, exported to the tests)
+      - name: Arabic proof engine on Windows (whisper.cpp + the production model, exported to the tests)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -91,13 +91,14 @@ jobs:
           New-Item -ItemType Directory -Force $bin | Out-Null
           Copy-Item $built.FullName $bin -Force
           Get-ChildItem -Path $built.Directory -Filter '*.dll' -ErrorAction SilentlyContinue | Copy-Item -Destination $bin -Force
-          # الموديل الصغير: المطلوب إن النص العربي يرجع عربي فعلًا، والدقة مش المقصودة هنا
-          $model = Join-Path $env:RUNNER_TEMP 'ggml-base.bin'
-          & curl.exe -sSL --retry 3 --retry-delay 5 -o $model 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin'
-          if (-not (Test-Path $model) -or (Get-Item $model).Length -lt 100MB) { throw "ggml-base.bin did not download whole: $(if (Test-Path $model) { (Get-Item $model).Length } else { 0 }) bytes" }
+          # نفس موديل الإنتاج: turbo. القياس على ar-112001 أثبت إن turbo بيرجّع «قل هو الله أحد»
+          # بالحرف، وbase كان بيقلب الكلمات — فالإثبات بقى على الموديل اللي البرنامج بيستخدمه.
+          $model = Join-Path $env:RUNNER_TEMP 'ggml-large-v3-turbo-q5_0.bin'
+          & curl.exe -sSL --retry 3 --retry-delay 5 -o $model 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
+          if (-not (Test-Path $model) -or (Get-Item $model).Length -lt 400MB) { throw "ggml-large-v3-turbo-q5_0.bin did not download whole: $(if (Test-Path $model) { (Get-Item $model).Length } else { 0 }) bytes" }
           $cli = Join-Path $bin 'whisper-cli.exe'
           "whisper-cli: $cli ($((Get-Item $cli).Length) bytes)"
-          "ggml-base.bin: $model ($((Get-Item $model).Length) bytes)"
+          "ggml-large-v3-turbo-q5_0.bin: $model ($((Get-Item $model).Length) bytes)"
           "COMPANYAPP_WHISPER=$cli" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "COMPANYAPP_WHISPER_MODEL=$model" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           # دليل إن المحرك بيشتغل قبل ما التستات تعتمد عليه
