@@ -760,6 +760,99 @@ jobs:
             ${{ runner.temp }}/pages-stderr.log
           if-no-files-found: warn
 
+  speech-bench:
+    # قياس زمن تفريغ الكلام على المعالج، على runner بـ4 vCPU — أقرب حاجة لجهاز مو
+    # (جهاز البيلدر نواة واحدة فمش قادر يقيس). ده **قياس مش اختبار**: الجوب مايفشلش
+    # لو الموديل الكبير بطيء أو خرج بالمهلة، بس بيفشل لو السكربت نفسه رمى.
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The machine under measurement
+        shell: pwsh
+        run: |
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          "CPU: $($cpu.Name)"
+          "physical cores: $($cpu.NumberOfCores)"
+          "logical processors: $((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors)"
+          "NUMBER_OF_PROCESSORS: $env:NUMBER_OF_PROCESSORS"
+          "RAM GB: " + [math]::Round(((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB), 1)
+          "nproc: $((Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors)"
+      - name: Build the same whisper-cli the bundle ships (v1.9.6)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $wc = Join-Path $env:RUNNER_TEMP 'whispercpp'
+          git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp $wc
+          if ($LASTEXITCODE -ne 0) { throw "could not clone whisper.cpp v1.9.6" }
+          "whisper.cpp commit: $((git -C $wc rev-parse HEAD).Trim())"
+          cmake -S $wc -B (Join-Path $wc 'build') -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=ON
+          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: cmake configure failed" }
+          cmake --build (Join-Path $wc 'build') --config Release --target whisper-cli
+          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: building whisper-cli failed" }
+          $built = Get-ChildItem -Path (Join-Path $wc 'build') -Recurse -Filter 'whisper-cli.exe' | Select-Object -First 1
+          if (-not $built) { throw "whisper.cpp: no whisper-cli.exe after the build" }
+          $bin = Join-Path $env:RUNNER_TEMP 'wbin'
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          Copy-Item $built.FullName $bin -Force
+          Get-ChildItem -Path $built.Directory -Filter '*.dll' -ErrorAction SilentlyContinue | Copy-Item -Destination $bin -Force
+          "whisper-cli: $(Join-Path $bin 'whisper-cli.exe')"
+          "ZAYNOX_WHISPER=$(Join-Path $bin 'whisper-cli.exe')" >> $env:GITHUB_ENV
+      - name: Download the three ggml models and check they are whole
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'models'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $want = @(
+            @{ name = 'ggml-large-v3-turbo-q5_0.bin'; min = 400MB },
+            @{ name = 'ggml-small.bin';               min = 300MB },
+            @{ name = 'ggml-base.bin';                min = 100MB }
+          )
+          $ok = @()
+          foreach ($m in $want) {
+            $out = Join-Path $dir $m.name
+            $url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$($m.name)"
+            try {
+              & curl.exe -sSL --retry 3 --retry-delay 5 -o $out $url
+              if (-not (Test-Path $out)) { throw "no file written" }
+              $len = (Get-Item $out).Length
+              "MODEL $($m.name): $len bytes (min $($m.min))"
+              if ($len -lt $m.min) { throw "too small: $len bytes, expected at least $($m.min)" }
+              $ok += $out
+            } catch {
+              "MODEL_MISSING $($m.name): $($_.Exception.Message)"
+            }
+          }
+          if ($ok.Count -eq 0) { throw "none of the three models downloaded - the bench cannot measure anything" }
+          if ($ok.Count -lt $want.Count) { "MODELS_INCOMPLETE $($ok.Count) of $($want.Count) - the table below covers only what arrived" }
+          "ZAYNOX_WHISPER_MODELS=" + ($ok -join ';') >> $env:GITHUB_ENV
+      - name: The table - model, threads, seconds, the Arabic that came back
+        shell: pwsh
+        run: |
+          $models = $env:ZAYNOX_WHISPER_MODELS -split ';'
+          $out = Join-Path $env:RUNNER_TEMP 'speech-bench.txt'
+          $log = & py -3 native/tests/slow/bench_whisper.py --models $models --threads 1 2 4 8 --timeout 300 2>&1
+          $code = $LASTEXITCODE
+          $log | Tee-Object -FilePath $out
+          if ($code -ne 0) { throw "the bench script itself failed (exit $code)" }
+          # سطر صريح لكل خلية خرجت بالمهلة: ممنوع نسكت على موديل ماخلصش
+          foreach ($line in $log) {
+            if ("$line" -match '\s(\d+)\s+([0-9.]+)\s+مهلة') {
+              "TIMEOUT >300s $line"
+            }
+          }
+          if (($log -join "`n") -match 'SKIP') { "BENCH_SKIPPED: the script said SKIP - no measurement happened" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: speech-bench
+          path: ${{ runner.temp }}/speech-bench.txt
+          if-no-files-found: warn
+
   native-transition:
     # Proves the update path the owner actually uses, on a real Windows machine:
     # install the published native-win-20 bundle (the one he runs), start it, let it find
