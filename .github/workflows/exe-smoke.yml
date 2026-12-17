@@ -1085,7 +1085,7 @@ jobs:
             }
 
             # 3) the chat: ask up to three times, 90s each, and when no answer appears read the app's own log
-            $asks = @('write a python function that prints hello', 'اكتب ٣٠٠٠ كلمة عن تاريخ القاهرة')
+            $asks = @('write a python function that prints hello', 'اكتب ٥٠٠٠ كلمة عن تاريخ القاهرة')
             $anyAnswer = $false; $anyCode = $false; $anyFence = $false
             try {
               $chatNav = & $findId '.nav-chat'
@@ -1231,11 +1231,18 @@ jobs:
                 $rowsAll = @($hist)
                 $companyRows = @($rowsAll | Where-Object { $_.who -ne 'user' })
                 $lastRow = $companyRows | Select-Object -Last 1
-                $note = [string]$lastRow.trunc_note
-                $tr = $lastRow.truncated
+                $truncRows = @($companyRows | Where-Object { $_.truncated -eq $true })
+                $anyTrunc = $truncRows.Count
+                $note = [string](($truncRows | Select-Object -Last 1).trunc_note)
                 $tlen = ([string]$lastRow.text).Length
-                $tv = if ($tr -eq $true -and $note -match 'الرد ناقص') { 'PASS' } elseif ($lastRow) { 'FAIL' } else { 'UNVERIFIED' }
-                & $add ("| U/trunc-note | $tv | history-rows=$($rowsAll.Count); company-rows=$($companyRows.Count); last-truncated=$tr; reason='$($lastRow.trunc_reason)'; note='$note'; text-len=$tlen |")
+                $maxLen = 0
+                foreach ($r in $companyRows) { $l = ([string]$r.text).Length; if ($l -gt $maxLen) { $maxLen = $l } }
+                # PASS: فيه صف مقطوع وعليه علامة «الرد ناقص».
+                # FAIL: فيه صف مقطوع من غير علامة — ده العيب الحقيقي.
+                # UNVERIFIED: مفيش صف مقطوع أصلاً — اللي مانع القطع ساعتها المزود مش المنتج.
+                $tv = if ($anyTrunc -gt 0 -and $note -match 'الرد ناقص') { 'PASS' } elseif ($anyTrunc -gt 0) { 'FAIL' } else { 'UNVERIFIED' }
+                $why = if ($anyTrunc -eq 0) { "مفيش صف مقطوع: أطول رد $maxLen حرف وماوصلش للسقف، فمفيش علامة تتفحص" } else { "صفوف مقطوعة=$anyTrunc; note='$note'" }
+                & $add ("| U/trunc-note | $tv | history-rows=$($rowsAll.Count); company-rows=$($companyRows.Count); truncated-rows=$anyTrunc; longest-text=$maxLen; last-truncated=$($lastRow.truncated); reason='$($lastRow.trunc_reason)'; $why |")
               } catch {
                 & $add ("| U/trunc-note | UNVERIFIED | /api/chat/history did not answer: $($_.Exception.Message -replace '[|\r\n]', ' ') |")
               }
