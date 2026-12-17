@@ -99,8 +99,10 @@ jobs:
           $cli = Join-Path $bin 'whisper-cli.exe'
           "whisper-cli: $cli ($((Get-Item $cli).Length) bytes)"
           "ggml-large-v3-turbo-q5_0.bin: $model ($((Get-Item $model).Length) bytes)"
-          "COMPANYAPP_WHISPER=$cli" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "COMPANYAPP_WHISPER_MODEL=$model" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # المسارات بتتسجل بأسماء خاصة بالخطوة دي: السويت الكامل بيتشغّل من غير COMPANYAPP_WHISPER،
+          # لأن تستات «الحالة الصادقة لما مفيش محرك» لازم تشوف جهاز من غير whisper (فشلت في 245 لما كانت عامة).
+          "WHISPER_CLI_PATH=$cli" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "WHISPER_MODEL_PATH=$model" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           # دليل إن المحرك بيشتغل قبل ما التستات تعتمد عليه
           & $cli --help | Select-Object -First 3
           if ($LASTEXITCODE -ne 0) { throw "whisper-cli --help failed with exit $LASTEXITCODE (the engine the tests will use does not run)" }
@@ -281,6 +283,23 @@ jobs:
             browser-chat-out/
             native-checks.txt
             browser-app.log
+            arabic-proof.txt
+      - name: The Arabic proof on Windows - both clips on the production model (turbo)
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 20
+        env:
+          COMPANYAPP_WHISPER: ${{ env.WHISPER_CLI_PATH }}
+          COMPANYAPP_WHISPER_MODEL: ${{ env.WHISPER_MODEL_PATH }}
+        run: |
+          # المحرك والموديل متظبطين في الخطوة دي بس. السويت اللي فوق بيلف من غيرهم،
+          # لأن تستات «الحالة الصادقة لما مفيش محرك» لازم تشوف جهاز من غير whisper.
+          # والخطوة دي هي الإثبات: التستين لازم يعدّوا pass هنا، مش يتخطّوا.
+          set -o pipefail
+          echo "whisper-cli: $COMPANYAPP_WHISPER"
+          echo "model: $COMPANYAPP_WHISPER_MODEL"
+          cd src
+          go test -count=1 -timeout 15m -v -run 'TestArabicSpeechComesBackAsArabicText|TestArabicSpeechSecondClipIsArabicToo' ./app 2>&1 | tee ../arabic-proof.txt
       - name: Fail this OS if tests failed
         shell: bash
         run: '[ -z "$GOTEST_FAILED" ] || { echo "go test failed on ${{ matrix.os }}"; exit 1; }'

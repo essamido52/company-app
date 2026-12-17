@@ -93,6 +93,50 @@ func arOfflineReady(g *Gateway) bool {
 	return ok
 }
 
+// arModelLabel: اسم الموديل اللي المسار الأوفلاين شغال بيه فعلًا، وهل هو
+// موديل الإنتاج الافتراضي. اللوج لازم يقول الموديل، عشان اللي بيقرا نتيجة
+// التست يعرف على أنهي موديل اتحقق، مش يفترض إنه الافتراضي.
+func arModelLabel(g *Gateway) (string, bool) {
+	p, ok := g.whisperActiveModelPath()
+	if !ok {
+		return "", false
+	}
+	base := filepath.Base(p)
+	return base, base == whisperModelFile
+}
+
+// arLogModel بيطبع الموديل، وبيحذّر لو مش موديل الإنتاج (من غير ما يفشل).
+func arLogModel(t *testing.T, g *Gateway, ready bool) string {
+	t.Helper()
+	if !ready {
+		return ""
+	}
+	name, isDefault := arModelLabel(g)
+	t.Logf("الموديل المستخدم: %s (الافتراضي في الإنتاج: %s)", name, whisperModelFile)
+	if !isDefault {
+		t.Logf("تحذير: الإثبات ده على موديل غير الافتراضي (%s) — الإنتاج بيستخدم %s، فالنتيجة مش إثبات للموديل الافتراضي.", name, whisperModelFile)
+	}
+	return name
+}
+
+// arRequireAllWords: كل كلمة معروفة في الملف لازم تكون في النص الراجع.
+// الشرط واحد للملفين ومفيش استثناء لموديل أصغر: موديل الإنتاج (turbo) طلّع
+// «قل هو الله أحد» مطابق بالحرف على نفس المقطع، فالكلمات كلها شرط عادل.
+func arRequireAllWords(t *testing.T, text string, want []string, model string) {
+	t.Helper()
+	got := arNormalize(text)
+	missing := []string{}
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			missing = append(missing, w)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("ناقص %d كلمة من %d (%v) — الموديل %s رجّع: %q",
+			len(missing), len(want), missing, model, text)
+	}
+}
+
 // transcribeArabicFixture بيرفع الملف على نفس مسار المايك ويرجّع الرد مفكوك.
 func transcribeArabicFixture(t *testing.T, g *Gateway, wav []byte) map[string]any {
 	t.Helper()
@@ -136,18 +180,9 @@ func TestArabicSpeechComesBackAsArabicText(t *testing.T) {
 	if !hasArabicLetters(text) {
 		t.Fatalf("النص الراجع مش عربي (%s): %q", engine, text)
 	}
-	got := arNormalize(text)
-	hit := 0
-	for _, w := range want {
-		if strings.Contains(got, w) {
-			hit++
-		}
-	}
-	if hit < 2 {
-		t.Fatalf("النص الراجع مافيهوش كلمات من اللي اتقالت (%d من %d: %v) — المحرك %s رجّع: %q",
-			hit, len(want), want, engine, text)
-	}
-	t.Logf("المحرك %s رجّع: %q (طابق %d من %d كلمة)", engine, text, hit, len(want))
+	model := arLogModel(t, g, ready)
+	arRequireAllWords(t, text, want, model)
+	t.Logf("المحرك %s رجّع: %q (طابق %d من %d كلمة)", engine, text, len(want), len(want))
 }
 
 func TestArabicSpeechSecondClipIsArabicToo(t *testing.T) {
@@ -170,19 +205,10 @@ func TestArabicSpeechSecondClipIsArabicToo(t *testing.T) {
 	if !hasArabicLetters(text) {
 		t.Fatalf("النص الراجع مش عربي: %q", text)
 	}
-	// نفس حكم الملف الأول: عربي + كلمتين معروفتين على الأقل.
-	// الموديل الصغير (base) بيقلب بعض الكلمات (سجّل: «قل هو الله أحد» طلعت
-	// «الهو الله أحدة» على base)، فشرط «كل كلمة» بيقيس دقة الموديل مش عطل
-	// في البرنامج. الإثبات المطلوب: النص عربي وفيه كلام من اللي اتقال.
-	got := arNormalize(text)
-	hit := 0
-	for _, w := range want {
-		if strings.Contains(got, w) {
-			hit++
-		}
-	}
-	if hit < 2 {
-		t.Fatalf("النص الراجع مافيهوش كلمتين من اللي اتقالت (%d من %d: %v): %q", hit, len(want), want, text)
-	}
-	t.Logf("الملف التاني رجّع: %q (طابق %d من %d كلمة)", text, hit, len(want))
+	// نفس حكم الملف الأول بالحرف: كل الكلمات المعروفة، مفيش استثناء لموديل.
+	// turbo (الافتراضي في الإنتاج) طلّع المقطع ده مطابق على runner ويندوز،
+	// فالشرط بيقيس المسار مش دقة موديل صغير.
+	model := arLogModel(t, g, ready)
+	arRequireAllWords(t, text, want, model)
+	t.Logf("الملف التاني رجّع: %q (طابق %d من %d كلمة)", text, len(want), len(want))
 }
