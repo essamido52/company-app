@@ -2662,9 +2662,27 @@ jobs:
           $env:HTTPS_PROXY = 'http://127.0.0.1:9'
           $env:NO_PROXY = '127.0.0.1,localhost'
 
+          # الحكم في الهارنس ده على نسخة **المحرك** (backend_version)، مش نسخة النافذة:
+          # الجوب بيعيد بناء الباك-إند بس، والنافذة (Zaynox.exe) هي اللي جاية في الباندل بنسختها
+          # المترجمة جواها، فمستحيل تتغير هنا. يعني شرط المنتج «نسخة النافذة لازم تبقى الجديدة»
+          # **مش مغطى في الهارنس ده** — ومكتوب صريح في اللوج. اللي بنغطيه: الملفات اتبدلت
+          # والمحرك الجديد هو اللي بيرد على نفس البورت.
+          $script:saidVersionOnce = $false
           function GetVersion {
             foreach ($p in @(8899) + (8787..8800)) {
-              try { $r = Invoke-RestMethod -Uri "http://127.0.0.1:$p/api/version" -TimeoutSec 2; if ($r.version) { return [string]$r.version } } catch { }
+              try {
+                $r = Invoke-RestMethod -Uri "http://127.0.0.1:$p/api/version" -TimeoutSec 2
+                if ($r) {
+                  $win = [string]$r.version
+                  $eng = [string]$r.backend_version
+                  if (-not $script:saidVersionOnce) {
+                    "version on port $p : window='$win' engine='$eng' - success is judged on the engine (this job rebuilds only the backend)"
+                    $script:saidVersionOnce = $true
+                  }
+                  if ($eng) { return $eng }
+                  if ($win) { return $win }
+                }
+              } catch { }
             }
             return $null
           }
