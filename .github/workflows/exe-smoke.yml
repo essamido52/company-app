@@ -2807,6 +2807,21 @@ jobs:
             "=== state next to the exe: $(Test-Path $exeState) at $exeState ==="
             if (Test-Path $exeState) { Get-Content $exeState }
             if (Test-Path $upd) { Copy-Item -Force $upd (Join-Path $install 'Zaynox-update.log') }
+            # تشخيص الفرق بالاسم: ملفات في التثبيت مش في الباندل المستجد، وملفات ناقصة، وملف الإصدار في المكانين
+            if (Test-Path $staging) {
+              $rel = { param($root) Get-ChildItem -Path $root -Recurse -File | ForEach-Object { $_.FullName.Substring($root.Length).TrimStart('\') } }
+              $stagedList = @(& $rel $staging)
+              $instList = @(& $rel $installDir)
+              $extra = @($instList | Where-Object { $stagedList -notcontains $_ })
+              $missing = @($stagedList | Where-Object { $instList -notcontains $_ })
+              "=== DIFF staged=$($stagedList.Count) install=$($instList.Count) extra=$($extra.Count) missing=$($missing.Count) ==="
+              foreach ($e in $extra) { "EXTRA-IN-INSTALL $e" }
+              foreach ($m in $missing) { "MISSING-IN-INSTALL $m" }
+            } else { "=== DIFF: the staging folder is gone ($staging), cannot diff ===" }
+            foreach ($vf in @((Join-Path $installDir '.zaynox-version'), (Join-Path $installDir '_internal\.zaynox-version'), (Join-Path $staging '.zaynox-version'), (Join-Path $staging '_internal\.zaynox-version'))) {
+              "=== version file $vf : $(Test-Path $vf) ==="
+              if (Test-Path $vf) { "value=" + ((Get-Content $vf -Raw) -replace "`r?`n", '') }
+            }
             if (-not $swapped) { throw "the swap never brought $env:TESTVER up (last /api/version: $(GetVersion))" }
             Start-Sleep -Seconds 4
             $p1.Refresh()
