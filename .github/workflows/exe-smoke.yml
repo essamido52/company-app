@@ -32,6 +32,9 @@ jobs:
     env:
       # 145 is published: this job tests the release asset itself, not an artifact
       RELEASE_TAG: ${{ github.event.inputs.release_tag || 'native-win-145' }}
+      # النسخة اللي المفروض الأرتيفاكت يردّ بيها. فاضية = تتشتق من التاج نفسه (nativebuild-N -> native-win-N)،
+      # عشان مفيش رقم إصدار مثبَّت هنا يخلّي الجوب يدوّر على بناء مش اللي نزّله.
+      EXPECTVER: ${{ github.event.inputs.expect_version || '' }}
       # 166 is not published yet: test the artifact of the run that built it (same bytes a release would carry)
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -119,7 +122,9 @@ jobs:
           $r = Get-Content $out -Raw | ConvertFrom-Json
           "PUBLISHED_AUDIT frozen=$($r.frozen) total=$($r.total) pass=$($r.pass) fail=$($r.fail) exe=$($r.exe)"
           foreach ($row in @($r.rows | Where-Object { $_.status -ne 'PASS' })) { "NON-PASS $($row.id) $($row.status) $($row.note)" }
-          if ($code -ne 0 -or $r.fail -ne 0 -or $r.total -ne 54 -or $r.pass -ne 54) { throw "the audit inside the published asset is not clean: exit=$code total=$($r.total) pass=$($r.pass) fail=$($r.fail)" }
+          # عدد صفوف الفحص بيكبر مع كل فحص جديد، والمطلوب إنه يطلع نضيف مش إنه يفضل 54.
+          # الحد الأدنى بيمنع إن الفحص يقلّ بصمت.
+          if ($code -ne 0 -or $r.fail -ne 0 -or $r.total -ne $r.pass -or $r.total -lt 54) { throw "the audit inside the published asset is not clean: exit=$code total=$($r.total) pass=$($r.pass) fail=$($r.fail)" }
 
       - name: UI Automation proof on the packaged exe
         shell: pwsh
@@ -134,6 +139,15 @@ jobs:
           $null = New-Item -ItemType Directory -Force $shots
           $rows = [System.Collections.Generic.List[string]]::new()
           $add = { param($t) $rows.Add($t); Write-Host $t }
+          # الأرتيفاكت بيحمل نسخة التاج اللي بناه (ci.yml: nativebuild-N -> native-win-N).
+          # رقم مثبَّت هنا معناه إن الجوب بيدوّر على بناء تاني غير اللي نزّله.
+          $expect = $env:EXPECTVER
+          if (-not $expect) {
+            if ($env:GITHUB_REF_NAME -match '^nativebuild-(?<n>.+)$') { $expect = "native-win-$($Matches['n'])" }
+            elseif ($env:GITHUB_REF_NAME -match '^winbuild-(?<n>.+)$') { $expect = "native-win-$($Matches['n'])" }
+            else { $expect = $env:RELEASE_TAG }
+          }
+          "expecting the artifact to answer version $expect (ref $env:GITHUB_REF_NAME)"
           $p = $null
           try {
             Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
@@ -208,7 +222,7 @@ jobs:
                   $null = $pending.Remove($pt)
                   if ($req.Status -ne [System.Threading.Tasks.TaskStatus]::RanToCompletion) { continue }
                   $v0 = $req.Result | ConvertFrom-Json -ErrorAction SilentlyContinue
-                  if ($v0.version -notmatch '^native-win-144e$') { continue }
+                  if ($v0.version -notmatch ('^' + [regex]::Escape($expect) + '$')) { continue }
                   $apiPort = $pt; $apiVersion = [string]$v0.version; $apiAt = $clock.ElapsedMilliseconds
                   Write-Host "STARTUP API first matching reply t=${apiAt}ms port=$apiPort version=$apiVersion"
                   Snapshot 'startup-api-first'
@@ -2487,10 +2501,30 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INSTALL: 'C:\zay test'
-      ORIGVER: 'native-win-144e'
-      TESTVER: 'native-win-144e-test'
+      # فاضيين: بيتشتقوا من التاج في أول خطوة (nativebuild-N -> native-win-N).
+      # الرقم المثبَّت هنا كان بيخلّي الجوب يستنى نسخة مش النسخة اللي نزّلها.
+      ORIGVER: ${{ github.event.inputs.origver || '' }}
+      TESTVER: ${{ github.event.inputs.testver || '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Derive the version under test from the tag
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:ORIGVER
+          if (-not $v) {
+            if ($env:GITHUB_REF_NAME -match '^nativebuild-(?<n>.+)$') { $v = "native-win-$($Matches['n'])" }
+            elseif ($env:GITHUB_REF_NAME -match '^winbuild-(?<n>.+)$') { $v = "native-win-$($Matches['n'])" }
+            elseif ($env:GITHUB_REF_NAME -match '^native-win-(?<n>.+)$') { $v = "native-win-$($Matches['n'])" }
+            else { throw "cannot tell which version this run builds from ref $env:GITHUB_REF_NAME" }
+            "ORIGVER=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          $t = $env:TESTVER
+          if (-not $t) {
+            $t = "$v-test"
+            "TESTVER=$t" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          "the bundle under test answers $v (ref $env:GITHUB_REF_NAME); the test build answers $t"
       - uses: actions/setup-go@v5
         with:
           go-version-file: src/go.mod
