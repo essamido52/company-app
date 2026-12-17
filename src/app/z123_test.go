@@ -125,7 +125,7 @@ func fakeGoToolchain(t *testing.T) *httptest.Server {
 // بيسّمّي go، ومفيش ولا واحد منهم في PassedIDs، والقبول مرفوض برسالة بتسمّي الأداة.
 func TestZ123MissingGoRefusesAcceptance(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("PATH swap is unix-only")
+		t.Skip("ENV-SKIP: PATH swap is unix-only")
 	}
 	dir, files := z123Project(t)
 	z123NoPath(t)
@@ -167,7 +167,7 @@ func TestZ123MissingGoRefusesAcceptance(t *testing.T) {
 // فعلًا، والقبول بيفتح بعدهم بس.
 func TestZ123InstalledGoIsUsedThenAcceptance(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("PATH swap is unix-only")
+		t.Skip("ENV-SKIP: PATH swap is unix-only")
 	}
 	dir, files := z123Project(t)
 	z123NoPath(t)

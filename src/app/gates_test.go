@@ -181,7 +181,7 @@ func TestPlanMapGate(t *testing.T) {
 
 func TestBootGate(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node not installed")
+		t.Skip("ENV-SKIP: node not installed")
 	}
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"x","main":"srv.js","scripts":{"start":"node srv.js"}}`), 0o644)
@@ -205,7 +205,7 @@ func TestVulnGateNotApplicable(t *testing.T) {
 
 func TestPerfAndIntegrationGates(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node not installed")
+		t.Skip("ENV-SKIP: node not installed")
 	}
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"x","main":"srv.js","scripts":{"test":"node --test"}}`), 0o644)

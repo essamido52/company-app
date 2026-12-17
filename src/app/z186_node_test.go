@@ -8,7 +8,7 @@ import (
 // z186: مشروع Node فيه سكربت test، والتست بيفشل: الفحص بيمسكه ويقول الأمر وكود الخروج.
 func TestZ186FailingNodeTestIsCaughtWithTheRealOutput(t *testing.T) {
 	if _, ok := toolPath("npm"); !ok {
-		t.Skip("npm مش منصب على الجهاز ده")
+		t.Skip("ENV-SKIP: npm مش منصب على الجهاز ده")
 	}
 	dir := t.TempDir()
 	pkg := `{"name":"x","version":"1.0.0","scripts":{"test":"node --test"}}`
@@ -37,7 +37,7 @@ func TestZ186FailingNodeTestIsCaughtWithTheRealOutput(t *testing.T) {
 // z186: مشروع Node بيعمل: الفحص بيعدي، والأمر وكود الخروج بيتسجلوا.
 func TestZ186PassingNodeTestPassesAndLogsTheCommand(t *testing.T) {
 	if _, ok := toolPath("npm"); !ok {
-		t.Skip("npm مش منصب على الجهاز ده")
+		t.Skip("ENV-SKIP: npm مش منصب على الجهاز ده")
 	}
 	dir := t.TempDir()
 	if err := writeFileForTest(dir, "package.json", `{"name":"y","version":"1.0.0","scripts":{"test":"node --test"}}`); err != nil {

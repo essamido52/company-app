@@ -10,7 +10,7 @@ import (
 
 func TestStreamCGitMilestoneCommit(t *testing.T) {
 	if !scGitReady() {
-		t.Skip("git مش متسطب في البيئة دي")
+		t.Skip("ENV-SKIP: git مش متسطب في البيئة دي")
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("first\n"), 0o644); err != nil {

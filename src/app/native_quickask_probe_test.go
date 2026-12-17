@@ -260,7 +260,7 @@ func nativeQuickAsk(t *testing.T) nativeQuickAskInfo {
 			t.Fatalf("مفسّر بايثون موجود بس مابيشتغلش (الفحص محتاجه):\n%s", strings.Join(ch.Rejected, "\n"))
 		}
 		// غياب بايثون في بيئة الاختبار مش عطل في البرنامج.
-		t.Skipf("SKIP-PROBE: مفيش مفسّر بايثون على الجهاز (جرّبت: %s)", strings.Join(ch.Tried, " | "))
+		t.Skipf("ENV-SKIP: SKIP-PROBE: مفيش مفسّر بايثون على الجهاز (جرّبت: %s)", strings.Join(ch.Tried, " | "))
 	}
 	args := append(append([]string{}, ch.Pre...), "-c", nativeQuickAskProbe, path)
 	cmd := exec.Command(ch.Path, args...)

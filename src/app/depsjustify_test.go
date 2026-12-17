@@ -89,7 +89,7 @@ func TestSQLiteBeatsJSONStoreOnRealSizes(t *testing.T) {
 	for i := 1; i <= n; i++ {
 		if _, err := m.DB.Exec(`INSERT INTO events(project, ts, kind, role, model, item, text)
 			VALUES(?,?,?,?,?,?,?)`, "bench", time.Now().UTC().Format(time.RFC3339), "step", "المدير", "m1", i, "النقطة "+fmt.Sprint(i)); err != nil {
-			t.Skipf("events schema differs from this benchmark: %v", err)
+			t.Skipf("ENV-SKIP: events schema differs from this benchmark: %v", err)
 		}
 	}
 	sqlWrite := time.Since(t0)

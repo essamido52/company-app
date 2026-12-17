@@ -91,7 +91,7 @@ func TestZ198CoverageIsANoteNotAnItemGate(t *testing.T) {
 	dir := covProject(t, "node --test")
 	r := gateCoverage(dir, nil)
 	if r.Unverified || !r.Applicable {
-		t.Skip("node --test --experimental-test-coverage مش متاح هنا: " + r.Why)
+		t.Skip("ENV-SKIP: node --test --experimental-test-coverage مش متاح هنا: " + r.Why)
 	}
 	if !r.Passed {
 		t.Fatalf("التغطية وقفت المشروع من غير ما المشروع يطلب حد أدنى: %+v", r.Findings)
@@ -116,7 +116,7 @@ func TestZ198CoverageEnforcedWhenProjectAsks(t *testing.T) {
 	dir := covProject(t, "node --test --test-coverage-lines=100")
 	r := gateCoverage(dir, nil)
 	if r.Unverified {
-		t.Skip("node --test --experimental-test-coverage مش متاح هنا: " + r.Why)
+		t.Skip("ENV-SKIP: node --test --experimental-test-coverage مش متاح هنا: " + r.Why)
 	}
 	if r.Passed {
 		t.Fatalf("المشروع طالب ١٠٠٪ والتغطية أقل، والفحص عدّى: %q", r.Note)

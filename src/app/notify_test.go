@@ -28,7 +28,7 @@ func TestStreamCNotifyOnlyForLongTasks(t *testing.T) {
 
 func TestStreamCNotifyPlatformOnThisOS(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("windows branch is not tested here")
+		t.Skip("ENV-SKIP: windows branch is not tested here")
 	}
 	ok, detail := scPlatformNotify("عنوان", "نص")
 	if ok {

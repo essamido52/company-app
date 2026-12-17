@@ -60,7 +60,7 @@ func TestTierOfLockedThresholds(t *testing.T) {
 // must pass them, and every buggy starter must fail at least one of them.
 func TestBenchTasksGroundTruth(t *testing.T) {
 	if !haveNode() {
-		t.Skip("node not installed")
+		t.Skip("ENV-SKIP: node not installed")
 	}
 	for _, tk := range bench2Tasks {
 		t.Run(tk.ID+"/ref-passes", func(t *testing.T) {

@@ -910,6 +910,10 @@ jobs:
           if (-not (Test-Path $exe)) { throw 'the downloaded asset has no Zaynox.exe' }
           $env:COMPANYAPP_HOME = Join-Path $env:RUNNER_TEMP 'usage-home'
           $null = New-Item -ItemType Directory -Force $env:COMPANYAPP_HOME
+          # سقف التوكنز صغير عن قصد: الفحص عايز يشوف رد مقطوع (finish_reason=length)
+          # وعلامته «الرد ناقص». البرنامج بيقرا engine.json من data/.
+          $null = New-Item -ItemType Directory -Force (Join-Path $env:COMPANYAPP_HOME 'data')
+          Set-Content -Path (Join-Path $env:COMPANYAPP_HOME 'data\engine.json') -Value '{"max_tokens": 256}' -Encoding utf8
           Remove-Item Env:COMPANYAPP_PORT -ErrorAction SilentlyContinue
           $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
           $listener.Start(); $port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port; $listener.Stop()
@@ -1081,8 +1085,8 @@ jobs:
             }
 
             # 3) the chat: ask up to three times, 90s each, and when no answer appears read the app's own log
-            $asks = @('write a python function that prints hello')
-            $anyAnswer = $false; $anyCode = $false
+            $asks = @('write a python function that prints hello', 'اكتب ٣٠٠٠ كلمة عن تاريخ القاهرة')
+            $anyAnswer = $false; $anyCode = $false; $anyFence = $false
             try {
               $chatNav = & $findId '.nav-chat'
               if ($chatNav) { [void](& $press $chatNav); Start-Sleep -Milliseconds 2500 }
@@ -1198,9 +1202,11 @@ jobs:
                 }
                 & $add ("| U/prep/try-$try | $(if ($pp.line) {'PASS'} else {'UNVERIFIED'}) | answer-first-seen=$($answerAt)s; prep-line-at=$($prepAt)s-after-send; file='$($pp.file)'; line='$($pp.line)' |")
                 $hasCode = $answer -match 'def |print\(|```'
+                $hasFence = $answer -match '```'
                 if ($answer) {
                   $anyAnswer = $true
                   if ($hasCode) { $anyCode = $true }
+                  if ($hasFence) { $anyFence = $true }
                   $trim = if ($answer.Length -gt 500) { $answer.Substring(0, 500) } else { $answer }
                   $waitNote = $waitSeen
                   & $add ("| U/wait-note/try-$try | $(if ($waitNote) {'PASS'} else {'UNVERIFIED'}) | first-seen-at=${waitAt}s; note='$waitNote' |")
@@ -1214,7 +1220,25 @@ jobs:
                   & $add ("| U/log/try-$try | $(if ($g.lines) {'PASS'} else {'UNVERIFIED'}) | file='$($g.file)'; last-10='$($g.lines)' |")
                 }
               }
-              & $add ("| U/code-in-answer | $(if ($anyCode) {'PASS'} elseif ($anyAnswer) {'FAIL'} else {'UNVERIFIED'}) | any-answer=$anyAnswer; any-code=$anyCode |")
+              # A53/A52: الشات بيستقبل ويوضّح، والكود بيطلع من التنفيذ بعد المواصفات والخطة.
+              # فسؤال «اكتب لي كود» في الشات لازم يرجّع رد استقبال، مش كود.
+              $intake = if (-not $anyAnswer) { 'UNVERIFIED' } elseif ($anyFence) { 'FAIL' } else { 'PASS' }
+              & $add ("| U/chat-intake-not-code | $intake | any-answer=$anyAnswer; any-fenced-code=$anyFence; any-code-ish=$anyCode |")
+              # z273: الرد اللي الموديل قطعه (finish_reason=length) لازم يوصل للشاشة والسجل موسوم، مش كأنه كامل.
+              # السقف متظبط 256 في engine.json وآخر سؤال طويل، فالسجل لازم فيه صف مقطوع.
+              try {
+                $hist = (& $api ("/api/chat/history?project=" + $projName)) | ConvertFrom-Json
+                $rowsAll = @($hist)
+                $companyRows = @($rowsAll | Where-Object { $_.who -ne 'user' })
+                $lastRow = $companyRows | Select-Object -Last 1
+                $note = [string]$lastRow.trunc_note
+                $tr = $lastRow.truncated
+                $tlen = ([string]$lastRow.text).Length
+                $tv = if ($tr -eq $true -and $note -match 'الرد ناقص') { 'PASS' } elseif ($lastRow) { 'FAIL' } else { 'UNVERIFIED' }
+                & $add ("| U/trunc-note | $tv | history-rows=$($rowsAll.Count); company-rows=$($companyRows.Count); last-truncated=$tr; reason='$($lastRow.trunc_reason)'; note='$note'; text-len=$tlen |")
+              } catch {
+                & $add ("| U/trunc-note | UNVERIFIED | /api/chat/history did not answer: $($_.Exception.Message -replace '[|\r\n]', ' ') |")
+              }
               $beatLines = ''
               if (Test-Path $uiLog) {
                 $beatLines = ((@(Get-Content $uiLog -Tail 3000 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ui freeze|render slow|chat wait|chat prep|chat stream' } | Select-Object -Last 12)) -join ' ;; ')

@@ -17,7 +17,7 @@ import (
 
 func TestTTSRendersTheTextToARealWAVFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in voice below is a shell script; Windows has its own SAPI path")
+		t.Skip("ENV-SKIP: the stand-in voice below is a shell script; Windows has its own SAPI path")
 	}
 	dir := t.TempDir()
 	// a stand-in for the machine's voice: it writes a real WAV file, so the route's own
@@ -44,7 +44,7 @@ func TestTTSRendersTheTextToARealWAVFile(t *testing.T) {
 
 func TestTTSIsHonestWhenTheMachineHasNoVoice(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows looks for powershell, which is always there")
+		t.Skip("ENV-SKIP: Windows looks for powershell, which is always there")
 	}
 	t.Setenv("PATH", t.TempDir()) // a machine with no voice command on it
 	g := testGW(t)

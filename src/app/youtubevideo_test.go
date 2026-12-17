@@ -116,10 +116,10 @@ func TestYTShortClipSaysWhyThereAreNoChapters(t *testing.T) {
 
 func TestYTSaveRendersARealVideoWhenFfmpegExists(t *testing.T) {
 	if lookPathFn == nil {
-		t.Skip("no lookPathFn")
+		t.Skip("ENV-SKIP: no lookPathFn")
 	}
 	if _, err := lookPathFn("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not installed here, the package files are still covered above")
+		t.Skip("ENV-SKIP: ffmpeg not installed here, the package files are still covered above")
 	}
 	g := testGW(t)
 	dir := t.TempDir()

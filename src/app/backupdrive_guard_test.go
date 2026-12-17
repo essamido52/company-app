@@ -41,7 +41,7 @@ func TestBackupDriveRefusesSymlinkIntoProjects(t *testing.T) {
 	os.WriteFile(filepath.Join(projects, "demo", "a.txt"), []byte("data"), 0o644)
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(projects, link); err != nil {
-		t.Skipf("symlinks are not available here: %v", err)
+		t.Skipf("ENV-SKIP: symlinks are not available here: %v", err)
 	}
 	mux := http.NewServeMux()
 	g.registerBackupDrive(mux)

@@ -62,11 +62,15 @@ func (g *Gateway) whisperModelPath() string { return filepath.Join(g.whisperDir(
 // whisperCLIPath بيدوّر على الملف التنفيذي في أماكن الباندل المعروفة.
 // env COMPANYAPP_WHISPER بيسبق الكل (للتست وللتشغيل من السورس).
 func whisperCLIPath() string {
-	if v := strings.TrimSpace(os.Getenv("COMPANYAPP_WHISPER")); v != "" {
-		if st, err := os.Stat(v); err == nil && !st.IsDir() {
-			return v
+	// COMPANYAPP_WHISPER هو الاسم الأساسي، وZAYNOX_WHISPER نفس المعنى
+	// (الاسم اللي بيتقال في التشغيل من السورس وعلى CI).
+	for _, k := range []string{"COMPANYAPP_WHISPER", "ZAYNOX_WHISPER"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			if st, err := os.Stat(v); err == nil && !st.IsDir() {
+				return v
+			}
+			return ""
 		}
-		return ""
 	}
 	var roots []string
 	if exe, err := os.Executable(); err == nil {
@@ -93,6 +97,35 @@ func whisperCLIPath() string {
 	return ""
 }
 
+// whisperEnvModel بيرجّع موديل متحدد من البيئة لو الملف موجود فعلًا.
+// ده للتست وللتشغيل من السورس: تقدر تجرّب ggml-base.bin من غير ما تنزّل
+// موديل الباندل (574 ميجا)، والمسار اللي بيشتغل هو نفس مسار الإنتاج.
+func whisperEnvModel() (string, bool) {
+	for _, k := range []string{"COMPANYAPP_WHISPER_MODEL", "ZAYNOX_WHISPER_MODEL"} {
+		v := strings.TrimSpace(os.Getenv(k))
+		if v == "" {
+			continue
+		}
+		if st, err := os.Stat(v); err == nil && !st.IsDir() && st.Size() > 0 {
+			return v, true
+		}
+		return "", false
+	}
+	return "", false
+}
+
+// whisperActiveModelPath هو الموديل اللي المسار الأوفلاين بيستخدمه فعلًا:
+// الموديل المتحدد من البيئة الأول، وبعده موديل الباندل لو متحمّل.
+func (g *Gateway) whisperActiveModelPath() (string, bool) {
+	if p, ok := whisperEnvModel(); ok {
+		return p, true
+	}
+	if g.whisperModelInstalled() {
+		return g.whisperModelPath(), true
+	}
+	return "", false
+}
+
 // whisperModelInstalled بيعتبر الموديل موجود لو حجمه مطابق بالظبط. البصمة
 // بتتحقق بعد التنزيل، وبنحفظ جنبها علامة صغيرة عشان ما نقراش 547 ميجا كل تشغيل.
 func (g *Gateway) whisperModelInstalled() bool {
@@ -109,6 +142,11 @@ func (g *Gateway) whisperModelInstalled() bool {
 func (g *Gateway) whisperModelStatus() map[string]any {
 	cli := whisperCLIPath()
 	installed := g.whisperModelInstalled()
+	// موديل من البيئة: الباندل ممكن يكون مش متحمّل والمسار شغال بيه.
+	envModel, hasEnvModel := whisperEnvModel()
+	if hasEnvModel {
+		installed = true
+	}
 	whisperJob.mu.Lock()
 	dl, got, total, jerr := whisperJob.downloading, whisperJob.got, whisperJob.total, whisperJob.err
 	whisperJob.mu.Unlock()
@@ -133,6 +171,19 @@ func (g *Gateway) whisperModelStatus() map[string]any {
 		"percent":     pct,
 		"size":        whisperModelSize,
 		"file":        whisperModelFile,
+	}
+	if hasEnvModel {
+		// الحالة لازم تبقى صادقة: بنقول إن الشغل بموديل محدد من الإعدادات،
+		// مش إن موديل الباندل متحمّل (لأنه مش متحمّل).
+		out["file"] = filepath.Base(envModel)
+		out["custom"] = true
+		out["size"] = 0
+		if cli == "" {
+			out["note"] = "موديل محدد من الإعدادات موجود، بس محرك whisper.cpp مش جوه النسخة دي."
+		} else {
+			out["note"] = "الصوت الأوفلاين جاهز بموديل محدد من الإعدادات: " + filepath.Base(envModel)
+		}
+		return out
 	}
 	switch {
 	case cli == "" && installed:
@@ -353,10 +404,14 @@ func cleanWhisperText(raw string) string {
 // transcribeOffline بيجرّب المسار الأوفلاين لو الاتنين موجودين.
 func (g *Gateway) transcribeOffline(ctx context.Context, wav []byte) (string, bool) {
 	cli := whisperCLIPath()
-	if cli == "" || !g.whisperModelInstalled() {
+	if cli == "" {
 		return "", false
 	}
-	text, err := whisperRun(ctx, cli, g.whisperModelPath(), wav)
+	model, ok := g.whisperActiveModelPath()
+	if !ok {
+		return "", false
+	}
+	text, err := whisperRun(ctx, cli, model, wav)
 	if err != nil {
 		return "", false
 	}

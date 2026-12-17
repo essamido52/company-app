@@ -15,7 +15,7 @@ var fakePause time.Duration
 // z124: التنزيل بيبلّغ عن تقدمه من الـContent-Length الحقيقي، وبيقوl «واقف» لما النت يسكت.
 func TestZ124DownloadReportsProgressAndStall(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("PATH swap is unix-only")
+		t.Skip("ENV-SKIP: PATH swap is unix-only")
 	}
 	z123Project(t)
 	z123NoPath(t)

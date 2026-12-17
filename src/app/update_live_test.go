@@ -27,7 +27,7 @@ import (
 // the release's own version stamped, so the next check does not offer the same update again.
 func TestLiveReleaseChannel(t *testing.T) {
 	if os.Getenv("ZX_LIVE_UPDATE_CHECK") != "1" {
-		t.Skip("live release check: set ZX_LIVE_UPDATE_CHECK=1")
+		t.Skip("ENV-SKIP: live release check: set ZX_LIVE_UPDATE_CHECK=1")
 	}
 	oldVer, oldRepo := Version, DefaultRepo
 	t.Cleanup(func() { Version, DefaultRepo = oldVer, oldRepo })

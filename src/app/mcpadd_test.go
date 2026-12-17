@@ -84,7 +84,7 @@ func TestMCPAddAndDeleteFromInterface(t *testing.T) {
 // which is exactly what the card shows after saving.
 func TestMCPAddShowsToolsOfARealServer(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the helper is started through sh here")
+		t.Skip("ENV-SKIP: the helper is started through sh here")
 	}
 	g := testGW(t)
 	// sh runs the test binary as a tiny MCP server (see TestMCPHelperProcess)

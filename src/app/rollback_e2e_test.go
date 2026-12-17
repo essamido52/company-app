@@ -23,7 +23,7 @@ import (
 // serve on the port, the bad version must be recorded, and it must not be reinstalled.
 func TestEndToEndBadUpdateRollsBack(t *testing.T) {
 	if testing.Short() {
-		t.Skip("slow subprocess test")
+		t.Skip("ENV-SKIP: slow subprocess test")
 	}
 	dir := t.TempDir()
 	bindir, home := filepath.Join(dir, "bin"), filepath.Join(dir, "home")

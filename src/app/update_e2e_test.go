@@ -42,7 +42,7 @@ func TestEndToEndSelfUpdateReleaseShape(t *testing.T) {
 
 func runSelfUpdateE2E(t *testing.T, oldVer, newVer string, releaseShape bool) {
 	if testing.Short() {
-		t.Skip("end-to-end subprocess test is slow; run without -short")
+		t.Skip("ENV-SKIP: end-to-end subprocess test is slow; run without -short")
 	}
 	dir := t.TempDir()
 	bindir := filepath.Join(dir, "bin")

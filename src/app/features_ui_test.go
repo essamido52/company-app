@@ -14,7 +14,7 @@ func TestFeaturesCatalogPathsExist(t *testing.T) {
 	g := testGW(t)
 	sm, ok := g.Handler().(*http.ServeMux) // registers every route in this binary
 	if !ok {
-		t.Skip("handler is wrapped; mux pattern check not available")
+		t.Skip("ENV-SKIP: handler is wrapped; mux pattern check not available")
 	}
 	mux := sm
 	// Ask the mux itself, so routes registered either through regAPI or directly

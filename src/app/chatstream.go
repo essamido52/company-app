@@ -107,6 +107,36 @@ func assembleOpenAIStream(b []byte) string {
 	return out.String()
 }
 
+// streamFinishReason بيقرا آخر finish_reason من ستريم OpenAI SSE.
+// بيرجّع "" لو كل الأجزاء من غير سبب (يعني الرد كامل).
+func streamFinishReason(raw []byte) string {
+	reason := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var ch struct {
+			Choices []struct {
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal([]byte(payload), &ch) != nil {
+			continue
+		}
+		for _, c := range ch.Choices {
+			if r := strings.TrimSpace(c.FinishReason); r != "" {
+				reason = r
+			}
+		}
+	}
+	return reason
+}
+
 func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 	mux.HandleFunc("/api/chat/stream", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Project, Text string }
@@ -240,7 +270,9 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 			fmt.Fprintf(w, "\nevent: error\ndata: %s\n\n", mustJSON(map[string]string{"error": msg}))
 			return
 		}
-		g.addChat(in.Project, "company", reply)
+		// z273: الرد المقطوع بيتحفظ معلّم، والواجهة بتستلم السبب في حدث النهاية.
+		trunc := cutReason(streamFinishReason(tap.buf.Bytes()))
+		g.addChatTrunc(in.Project, "company", reply, trunc)
 		// 173: بناء الاقتراحات بيقرا ملفات المشروع، وعلى مشروع كبير (ويندوز) خد 83 ثانية
 		// والرد كان جاهز ومبعت — بس الستريم فضل مفتوح لحد ما يخلص، فالواجهة مااعتبرتش
 		// الرد خلص غير بعد 83 ثانية. الاقتراحات بقت بميزانية 1.5 ثانية: اللي يخلص
@@ -256,7 +288,13 @@ func (g *Gateway) registerChatStream(mux *http.ServeMux) {
 		case <-time.After(1500 * time.Millisecond):
 			g.updateLog("chat hints: skipped after 1500ms (the reply was already sent)")
 		}
-		fmt.Fprintf(w, "\nevent: done\ndata: %s\n\n", mustJSON(map[string]any{"reply": reply, "hints": hints}))
+		done := map[string]any{"reply": reply, "hints": hints}
+		if trunc != "" {
+			done["truncated"] = true
+			done["truncated_reason"] = trunc
+			done["truncated_note"] = truncNote(trunc)
+		}
+		fmt.Fprintf(w, "\nevent: done\ndata: %s\n\n", mustJSON(done))
 	})
 }
 

@@ -16,7 +16,7 @@ import (
 // with MCP_FAKE=1, and the child answers initialize + tools/list on stdin/stdout.
 func TestMCPFakeServer(t *testing.T) {
 	if os.Getenv("MCP_FAKE") != "1" {
-		t.Skip("child process mode")
+		t.Skip("ENV-SKIP: child process mode")
 	}
 	mcpFakeMain()
 }

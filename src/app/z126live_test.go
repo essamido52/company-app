@@ -21,7 +21,7 @@ import (
 // بره البرنامج. اختياري: ZX_LIVE=1.
 func TestZ126LiveKeylessBuildProducesBuildableCode(t *testing.T) {
 	if os.Getenv("ZX_LIVE") != "1" {
-		t.Skip("live network check: set ZX_LIVE=1")
+		t.Skip("ENV-SKIP: live network check: set ZX_LIVE=1")
 	}
 	g := testGW(t)
 	g.Mem = openTestStore(t, g.P.Root)
@@ -100,7 +100,7 @@ func TestZ126LiveKeylessBuildProducesBuildableCode(t *testing.T) {
 // account, the program's own request path. Skipped unless ZX_LIVE=1.
 func TestZ125RealKeylessReply(t *testing.T) {
 	if os.Getenv("ZX_LIVE") != "1" {
-		t.Skip("live network check: set ZX_LIVE=1")
+		t.Skip("ENV-SKIP: live network check: set ZX_LIVE=1")
 	}
 	g, _ := engGW(t, buildLLM(nil))
 	p := pollinationsDefault()

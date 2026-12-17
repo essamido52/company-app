@@ -77,6 +77,9 @@ func OpenMemory(root string) (*Memory, error) {
 	// ALTER fails when the column is there, which is exactly what we want on a fresh
 	// one, so the error is ignored on purpose.
 	db.Exec(`ALTER TABLE pageviews ADD COLUMN visitor TEXT`)
+	// z273: الرد المقطوع بيتحفظ وهو معلّم إنه مقطوع. العمود فاضي = رد كامل،
+	// وقيمته سبب القطع (length مثلاً). من غير كده الرد الناقص بيتقرا كامل.
+	db.Exec(`ALTER TABLE chat_msgs ADD COLUMN trunc TEXT`)
 	return &Memory{DB: db, Root: root}, nil
 }
 

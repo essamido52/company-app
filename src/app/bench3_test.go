@@ -13,7 +13,7 @@ import (
 // while the starter code fails them.
 func TestBenchLadderGroundTruth(t *testing.T) {
 	if !haveNode() {
-		t.Skip("node not installed")
+		t.Skip("ENV-SKIP: node not installed")
 	}
 	ladder := benchLadder(1, 1)
 	if len(ladder) != 10 {
@@ -35,7 +35,7 @@ func TestBenchLadderGroundTruth(t *testing.T) {
 // Each fallback must also be real and at its declared difficulty.
 func TestBenchFallbacksGroundTruth(t *testing.T) {
 	if !haveNode() {
-		t.Skip("node not installed")
+		t.Skip("ENV-SKIP: node not installed")
 	}
 	fb := benchFallbacks(1)
 	if len(fb) != 2 {
@@ -54,7 +54,7 @@ func runBenchProjectCheck(t *testing.T, tk benchTask2) {
 	}
 	o, _, ran := run(dir, 30*time.Second, "node", "--test")
 	if !ran {
-		t.Skip("node not installed")
+		t.Skip("ENV-SKIP: node not installed")
 	}
 	pass, fail, ok := parseTap(o)
 	if !ok || fail != 0 || pass == 0 {
@@ -151,7 +151,7 @@ func TestSolveScoreAttempts(t *testing.T) {
 // node, across multiple attempts, and that unsafe code is never executed.
 func TestRunBench3TaskWithFakeModel(t *testing.T) {
 	if !haveNode() {
-		t.Skip("node not installed")
+		t.Skip("ENV-SKIP: node not installed")
 	}
 	tk := benchLadder(1, 1)[0]
 	calls := 0

@@ -72,11 +72,31 @@ func (g *Gateway) chatHistory(project string, n int) []Msg {
 }
 
 func (g *Gateway) addChat(project, who, text string) {
+	g.addChatTrunc(project, who, text, "")
+}
+
+// addChatTrunc: نفس addChat، ومعاها سبب القطع لما الرد يكون ناقص.
+// سبب فاضي = الرد كامل. السبب بيتحفظ مع الرسالة عشان السطر يفضل ظاهر
+// لما الشات يترسم تاني، مش بس في اللحظة اللي وصل فيها.
+func (g *Gateway) addChatTrunc(project, who, text, trunc string) {
 	if !g.Mem.ready() {
 		return
 	}
 
-	g.Mem.DB.Exec(`INSERT INTO chat_msgs(project,ts,who,text) VALUES(?,?,?,?)`, project, time.Now().Format(time.RFC3339), who, text)
+	g.Mem.DB.Exec(`INSERT INTO chat_msgs(project,ts,who,text,trunc) VALUES(?,?,?,?,?)`,
+		project, time.Now().Format(time.RFC3339), who, text, trunc)
+}
+
+// truncNote: الجملة اللي بتتعرض للمستخدم تحت الرد الناقص.
+func truncNote(reason string) string {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "length", "max_tokens":
+		return "الرد ناقص — الموديل وقف عند سقف التوكنز (max_tokens)، والباقي ماجاش."
+	case "":
+		return ""
+	default:
+		return "الرد ناقص — الموديل وقف قبل ما يكمّل (" + reason + ")."
+	}
 }
 
 func (g *Gateway) registerCompany(mux *http.ServeMux) {
@@ -195,6 +215,8 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		modelStart := time.Now()
 		// 156: صندوق اسم المزود البديل مربوط بالطلب ده لوحده
 		vctx, vbox := withViaBox(ctx)
+		// z273: صندوق سبب القطع لنفس الطلب، بيتقرا بعد الرد.
+		vctx, tbox := withTruncBox(vctx)
 		txt, model, err := e().llm(vctx, "auto", in.Project, msgs)
 		via := viaOf(vbox) // فاضي لو مفيش فشل لمزود المستخدم
 		modelMs := time.Since(modelStart).Milliseconds()
@@ -215,10 +237,18 @@ func (g *Gateway) registerCompany(mux *http.ServeMux) {
 		if via != "" {
 			txt += "\n\nالرد ده جه من مزود بديل (" + via + ")."
 		}
-		g.addChat(in.Project, "company", txt)
+		// z273: رد مقطوع مايتحفظش ولا يتعرض كأنه كامل.
+		trunc := truncOf(tbox)
+		g.addChatTrunc(in.Project, "company", txt, trunc)
 		// 46: the company speaks up while it answers, and every hint it says has a trace
 		hints := chatHints(filepath.Join(g.P.Root, "projects", in.Project), in.Text, txt)
-		jsonOut(w, map[string]any{"reply": txt, "model": model, "hints": hints})
+		out := map[string]any{"reply": txt, "model": model, "hints": hints}
+		if strings.TrimSpace(trunc) != "" {
+			out["truncated"] = true
+			out["truncated_reason"] = trunc
+			out["truncated_note"] = truncNote(trunc)
+		}
+		jsonOut(w, out)
 	})
 	mux.HandleFunc("/api/spec/get", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("project")
@@ -609,18 +639,25 @@ document.addEventListener('click',function(e){if(!on)return;e.preventDefault();e
 // The old keys (who/text/ts) are untouched; id is an added field.
 func (g *Gateway) chatHistoryRows(project string) []map[string]any {
 	out := []map[string]any{}
-	rows, err := g.Mem.DB.Query(`SELECT id,who,text,ts FROM chat_msgs WHERE project=? ORDER BY id`, project)
+	rows, err := g.Mem.DB.Query(`SELECT id,who,text,ts,COALESCE(trunc,'') FROM chat_msgs WHERE project=? ORDER BY id`, project)
 	if err != nil || rows == nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var who, text, ts string
-		if rows.Scan(&id, &who, &text, &ts) != nil {
+		var who, text, ts, trunc string
+		if rows.Scan(&id, &who, &text, &ts, &trunc) != nil {
 			continue
 		}
-		out = append(out, map[string]any{"id": id, "who": who, "text": text, "ts": ts})
+		row := map[string]any{"id": id, "who": who, "text": text, "ts": ts}
+		// z273: الرد المقطوع بيوصل للشاشة معلّم، مش كأنه كامل.
+		if strings.TrimSpace(trunc) != "" {
+			row["truncated"] = true
+			row["trunc_reason"] = trunc
+			row["trunc_note"] = truncNote(trunc)
+		}
+		out = append(out, row)
 	}
 	return out
 }

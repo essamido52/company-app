@@ -289,7 +289,7 @@ func TestStreamF5LintGate(t *testing.T) {
 		t.Fatalf("must fail: %+v", rep)
 	}
 	if rep.Engine == "golangci-lint" {
-		t.Skip("golangci-lint present, native fallback assertions skipped")
+		t.Skip("ENV-SKIP: golangci-lint present, native fallback assertions skipped")
 	}
 	srcs := map[string]bool{}
 	for _, i := range rep.Issues {

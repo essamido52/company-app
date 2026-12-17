@@ -192,6 +192,51 @@ func setViaInCtx(ctx context.Context, name string) {
 	b.mu.Unlock()
 }
 
+// truncBox بيشيل سبب قطع الرد (finish_reason) لطلب واحد. نفس فكرة viaBox:
+// كل طلب له صندوقه، فمفيش حالة مشتركة بين طلبين شغالين في نفس اللحظة.
+type truncBox struct {
+	mu     sync.Mutex
+	reason string
+}
+
+type truncCtxKey struct{}
+
+// withTruncBox بيربط صندوق سبب القطع بالطلب ويرجّعه.
+func withTruncBox(ctx context.Context) (context.Context, *truncBox) {
+	b := &truncBox{}
+	return context.WithValue(ctx, truncCtxKey{}, b), b
+}
+
+func setTruncInCtx(ctx context.Context, reason string) {
+	b, _ := ctx.Value(truncCtxKey{}).(*truncBox)
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.reason = strings.TrimSpace(reason)
+	b.mu.Unlock()
+}
+
+// truncOf بيقرا سبب القطع: فاضي معناها الرد كامل.
+func truncOf(b *truncBox) string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.reason
+}
+
+// cutReason بيحوّل finish_reason لسبب قطع مفهوم، وفاضي لو الرد كامل.
+func cutReason(fr string) string {
+	switch strings.ToLower(strings.TrimSpace(fr)) {
+	case "", "stop", "end_turn", "eos":
+		return ""
+	default:
+		return fr
+	}
+}
+
 // viaOf بيقرا اسم المزود البديل من صندوق الطلب، وفاضي لو مفيش فشل لمزود المستخدم.
 func viaOf(b *viaBox) string {
 	if b == nil {
@@ -259,11 +304,14 @@ func (g *Gateway) chatLLMFull(ctx context.Context, model, project string, msgs [
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Choices) == 0 {
 		return "", "", "", errors.New("رد الموديل مش مفهوم")
 	}
+	// z273: سبب القطع من المزود نفسه. اللي طلب الرد بيقراه من صندوقه.
+	setTruncInCtx(ctx, cutReason(out.Choices[0].FinishReason))
 	via := strings.TrimSpace(rec.Header().Get("X-Gateway-Provider"))
 	from := strings.TrimSpace(rec.Header().Get("X-Zaynox-Fallback-From"))
 	if from == "" {

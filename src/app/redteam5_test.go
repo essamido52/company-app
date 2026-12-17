@@ -211,7 +211,7 @@ func TestPatchApplyKeepsCRLF(t *testing.T) {
 // 7. ast-grep older than 0.50.0 (or of unknown version) is never run on a project.
 func TestAstGrepVersionGate(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the fake ast-grep here is a shell script")
+		t.Skip("ENV-SKIP: the fake ast-grep here is a shell script")
 	}
 	dir := t.TempDir()
 	fWrite(t, dir, "a.py", "print(1)\n")
@@ -341,7 +341,7 @@ func TestDocTextUsesWorkbookOrder(t *testing.T) {
 // sgconfig.yml from its working directory.
 func TestAuditAstGrepProbeRunsOutsideTheProject(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the fake ast-grep here is a shell script")
+		t.Skip("ENV-SKIP: the fake ast-grep here is a shell script")
 	}
 	proj := t.TempDir()
 	fWrite(t, proj, "sgconfig.yml", "ruleDirs: []\n")

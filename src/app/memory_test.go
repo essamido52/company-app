@@ -178,7 +178,7 @@ func TestBackupAndRestore(t *testing.T) {
 
 func TestGitCommitLogRestore(t *testing.T) {
 	if !gitAvailable() {
-		t.Skip("no git")
+		t.Skip("ENV-SKIP: no git")
 	}
 	dir := t.TempDir()
 	if err := GitInit(dir); err != nil {

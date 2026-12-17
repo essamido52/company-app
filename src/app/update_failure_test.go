@@ -92,10 +92,10 @@ func TestFailureModeUnwritableInstallDir(t *testing.T) {
 		// the wrong reason. The Windows case (an ACL deny, antivirus) cannot be simulated in
 		// CI; what the Windows leg does prove is the message itself, through
 		// TestFailureModeDiskFullIsPlain, which checks the classifier both platforms use.
-		t.Skip("a read-only directory is a POSIX permission model: the Windows equivalent (ACL deny) is not reproducible in CI")
+		t.Skip("ENV-SKIP: a read-only directory is a POSIX permission model: the Windows equivalent (ACL deny) is not reproducible in CI")
 	}
 	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permissions")
+		t.Skip("ENV-SKIP: root ignores directory permissions")
 	}
 	dir := t.TempDir()
 	install := filepath.Join(dir, "Zaynox")

@@ -71,7 +71,7 @@ func TestQROffersChatAndStatusPages(t *testing.T) {
 
 func TestTrayRefusesOffWindowsAndDoesNotSaveOn(t *testing.T) {
 	if traySupported {
-		t.Skip("windows: the real icon is not created in tests")
+		t.Skip("ENV-SKIP: windows: the real icon is not created in tests")
 	}
 	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {

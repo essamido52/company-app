@@ -125,7 +125,7 @@ func TestQuickAskBoxWiring(t *testing.T) {
 func TestAlwaysOnTopIsHonestOffWindows(t *testing.T) {
 	uiWant(t, uiIndex(t), "aotSet(", "النافذة فوق كل النوافذ")
 	if windowTopmostSupported {
-		t.Skip("windows: needs a real window")
+		t.Skip("ENV-SKIP: windows: needs a real window")
 	}
 	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {

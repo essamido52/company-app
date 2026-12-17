@@ -47,10 +47,10 @@ func TestSearchFilesNeverReadsAKeyFileThroughALink(t *testing.T) {
 	keyFile := filepath.Join(keyDir, "id_rsa")
 	os.WriteFile(keyFile, []byte("PRIVATEKEY-real-secret\n"), 0o600)
 	if err := os.Symlink(keyFile, filepath.Join(proj, "k.txt")); err != nil {
-		t.Skipf("symlinks are not available here: %v", err)
+		t.Skipf("ENV-SKIP: symlinks are not available here: %v", err)
 	}
 	if err := os.Symlink(keyDir, filepath.Join(proj, "keys")); err != nil {
-		t.Skipf("symlinks are not available here: %v", err)
+		t.Skipf("ENV-SKIP: symlinks are not available here: %v", err)
 	}
 	code, out := guardCall(t, g, (*Gateway).registerFileSearch, "GET", "/api/search/files?q=PRIVATEKEY", "")
 	if code != 200 {
@@ -88,7 +88,7 @@ func TestFolderImportRefusesAKeyFolderLink(t *testing.T) {
 	os.WriteFile(filepath.Join(keyDir, "id_rsa"), []byte("k"), 0o600)
 	link := filepath.Join(t.TempDir(), "link-to-keys")
 	if err := os.Symlink(keyDir, link); err != nil {
-		t.Skipf("symlinks are not available here: %v", err)
+		t.Skipf("ENV-SKIP: symlinks are not available here: %v", err)
 	}
 	// the custom mode makes the link's folder an allowed root, so the only thing
 	// left standing between the import and the keys is the keys rule itself

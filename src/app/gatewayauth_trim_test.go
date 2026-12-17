@@ -43,7 +43,7 @@ func TestGatewayKeyCiphertextIsNeverTrimmed(t *testing.T) {
 		}
 	}
 	if edge == 0 {
-		t.Skip("no whitespace-edged ciphertext in 400 tries; the guard is still in place but unproven this run")
+		t.Skip("ENV-SKIP: no whitespace-edged ciphertext in 400 tries; the guard is still in place but unproven this run")
 	}
 	t.Logf("hit %d ciphertexts whose first or last byte was whitespace", edge)
 }

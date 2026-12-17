@@ -108,7 +108,7 @@ func TestZ187ShellTestScriptRunsForReal(t *testing.T) {
 	// z247: السكربت ده بيتشغل بـsh. على ويندوز sh مش مضمون (بيجي مع Git Bash بس)،
 	// فالتست بيتخطى بكلام واضح بدل ما يفشل على منصة مفيهاش الأداة.
 	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("sh مش موجود على " + runtime.GOOS + " — الفحص ده بيتحقق على المنصات اللي فيها sh")
+		t.Skip("ENV-SKIP: sh مش موجود على " + runtime.GOOS + " — الفحص ده بيتحقق على المنصات اللي فيها sh")
 	}
 	dir := t.TempDir()
 	if err := writeFileForTest(dir, "test.sh", "#!/bin/sh\necho running-my-tests\nexit 0\n"); err != nil {

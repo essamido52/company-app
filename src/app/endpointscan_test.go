@@ -118,7 +118,7 @@ func TestEndpointCountUsesSourceWhenPresent(t *testing.T) {
 func TestRoutesManifestMatchesSource(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil || len(files) == 0 {
-		t.Skip("source not present next to the tests")
+		t.Skip("ENV-SKIP: source not present next to the tests")
 	}
 	found := map[string]bool{}
 	for _, f := range files {

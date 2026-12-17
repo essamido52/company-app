@@ -70,6 +70,39 @@ jobs:
           # choco puts ffmpeg.exe in C:\ProgramData\chocolatey\bin, already on PATH for every later step
           choco install ffmpeg -y --no-progress --limit-output || { echo "choco failed once, retrying"; sleep 5; choco install ffmpeg -y --no-progress --limit-output; }
           ffmpeg -version | head -n 1
+      - name: Arabic proof engine on Windows (whisper.cpp + ggml-base.bin, exported to the tests)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # الإثبات العربي على نفس محرك البرنامج (whisper.cpp v1.9.6) أوفلاين، مش محرك ويندوز:
+          # المحرك ده هو اللي البرنامج بيستخدمه فعلًا، فالتست بيقيس المسار الحقيقي.
+          $wc = Join-Path $env:RUNNER_TEMP 'whispercpp'
+          git clone --depth 1 --branch v1.9.6 https://github.com/ggml-org/whisper.cpp $wc
+          if ($LASTEXITCODE -ne 0) { throw "could not clone whisper.cpp v1.9.6" }
+          "whisper.cpp commit: $((git -C $wc rev-parse HEAD).Trim())"
+          cmake -S $wc -B (Join-Path $wc 'build') -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=ON
+          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: cmake configure failed" }
+          cmake --build (Join-Path $wc 'build') --config Release --target whisper-cli
+          if ($LASTEXITCODE -ne 0) { throw "whisper.cpp: building whisper-cli failed" }
+          $built = Get-ChildItem -Path (Join-Path $wc 'build') -Recurse -Filter 'whisper-cli.exe' | Select-Object -First 1
+          if (-not $built) { throw "whisper.cpp: no whisper-cli.exe after the build" }
+          $bin = Join-Path $env:RUNNER_TEMP 'wbin'
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          Copy-Item $built.FullName $bin -Force
+          Get-ChildItem -Path $built.Directory -Filter '*.dll' -ErrorAction SilentlyContinue | Copy-Item -Destination $bin -Force
+          # الموديل الصغير: المطلوب إن النص العربي يرجع عربي فعلًا، والدقة مش المقصودة هنا
+          $model = Join-Path $env:RUNNER_TEMP 'ggml-base.bin'
+          & curl.exe -sSL --retry 3 --retry-delay 5 -o $model 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin'
+          if (-not (Test-Path $model) -or (Get-Item $model).Length -lt 100MB) { throw "ggml-base.bin did not download whole: $(if (Test-Path $model) { (Get-Item $model).Length } else { 0 }) bytes" }
+          $cli = Join-Path $bin 'whisper-cli.exe'
+          "whisper-cli: $cli ($((Get-Item $cli).Length) bytes)"
+          "ggml-base.bin: $model ($((Get-Item $model).Length) bytes)"
+          "COMPANYAPP_WHISPER=$cli" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "COMPANYAPP_WHISPER_MODEL=$model" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # دليل إن المحرك بيشتغل قبل ما التستات تعتمد عليه
+          & $cli --help | Select-Object -First 3
+          if ($LASTEXITCODE -ne 0) { throw "whisper-cli --help failed with exit $LASTEXITCODE (the engine the tests will use does not run)" }
       - name: Release gate (vet, all tests, e2e against the built binary, matrix check)
         shell: bash
         env:
@@ -846,11 +879,30 @@ jobs:
             }
           }
           if (($log -join "`n") -match 'SKIP') { "BENCH_SKIPPED: the script said SKIP - no measurement happened" }
+      - name: The second clip (ar-112001) on the model production actually uses
+        shell: pwsh
+        run: |
+          # المقطع التاني («قل هو الله أحد») على turbo — الموديل اللي البرنامج بيستخدمه في الإنتاج.
+          # السكربت بيقارن عمود «مطابق» بنص المقطع الأول، فهو مش حكم على المقطع ده؛ النص الراجع هو الحكم.
+          $ErrorActionPreference = 'Stop'
+          $models = $env:ZAYNOX_WHISPER_MODELS -split ';'
+          $turbo = @($models | Where-Object { $_ -match 'large-v3-turbo' }) | Select-Object -First 1
+          $out = Join-Path $env:RUNNER_TEMP 'speech-bench-2.txt'
+          if (-not $turbo) { "TURBO_MISSING: الموديل الكبير مانزلش، فمفيش قياس للمقطع التاني" | Tee-Object -FilePath $out; exit 0 }
+          "الصوت: src/app/testdata/ar-112001.wav - المطلوب: قل هو الله أحد" | Tee-Object -FilePath $out
+          "الموديل: $(Split-Path $turbo -Leaf) - العمود «مطابق» جوه السكربت بيقارن بنص المقطع الأول" | Tee-Object -FilePath $out -Append
+          $log = & py -3 native/tests/slow/bench_whisper.py --models $turbo --threads 1 2 4 8 --timeout 300 --wav src/app/testdata/ar-112001.wav 2>&1
+          $code = $LASTEXITCODE
+          $log | Tee-Object -FilePath $out -Append
+          if ($code -ne 0) { throw "the bench script itself failed on the second clip (exit $code)" }
+          foreach ($line in $log) { if ("$line" -match '\s(\d+)\s+([0-9.]+)\s+مهلة') { "TIMEOUT >300s $line" } }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: speech-bench
-          path: ${{ runner.temp }}/speech-bench.txt
+          path: |
+            ${{ runner.temp }}/speech-bench.txt
+            ${{ runner.temp }}/speech-bench-2.txt
           if-no-files-found: warn
 
   native-transition:

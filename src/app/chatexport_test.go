@@ -36,7 +36,7 @@ func TestStreamCChatExportHandler(t *testing.T) {
 	}
 	mem, err := OpenMemory(t.TempDir())
 	if err != nil {
-		t.Skipf("memory غير متاح هنا: %v", err)
+		t.Skipf("ENV-SKIP: memory غير متاح هنا: %v", err)
 	}
 	defer mem.Close()
 	g.Mem = mem

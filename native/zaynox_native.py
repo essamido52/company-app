@@ -3547,6 +3547,24 @@ class ChatPage(QWidget):
                 row2.addStretch(1)
                 row2.addWidget(bub)
             wrap.addLayout(row2)
+            # z273: الرد المقطوع بيتعلّم تحته بسطر واضح. السطر لابل لوحده
+            # لأن اللابل الملتف جوه صف مش بيقول طوله الحقيقي.
+            _note = str(m.get("trunc_note") or "").strip()
+            if (not user) and _note:
+                note = QLabel("⚠ " + _note)
+                note.setObjectName("bubbleMeta")
+                note.setWordWrap(True)
+                note.setMinimumWidth(240)
+                note.setMaximumWidth(560)
+                note.setProperty("znTrunc", True)
+                row3 = QHBoxLayout()
+                if user:
+                    row3.addWidget(note)
+                    row3.addStretch(1)
+                else:
+                    row3.addStretch(1)
+                    row3.addWidget(note)
+                wrap.addLayout(row3)
             # 144 + 141: على كل رد «اسمع»، وعلى كل رسالة «فرّع»
             acts = QHBoxLayout()
             acts.setSpacing(8)
@@ -12103,6 +12121,7 @@ class MainWindow(QMainWindow):
                                               "Accept": "text/event-stream"})
         reply = ""
         got_any = False
+        trunc_note = ""  # z273: سبب القطع اللي السيرفر بيبعته في حدث النهاية
         # 168: الطلب بيتسجل بوقته هنا (عميل)، والمحرك بيسجل وصوله في update.log.
         # الفجوة بين نهاية رد وبداية الطلب اللي بعده كانت 92 ثانية ومحدش عارف فين،
         # والسطرين دول بيقولوا: الفجوة عند العميل ولا عند المحرك.
@@ -12159,6 +12178,8 @@ class MainWindow(QMainWindow):
                         if len(cand) >= len(reply):
                             reply = cand
                         got_any = True
+                        # z273: السيرفر بيقول إن الرد مقطوع وليه
+                        trunc_note = str(obj.get("truncated_note") or "").strip()
                         # 173: الرد كامل عندنا — مانستناش قفل الاتصال. قبل كده كان
                         # بيستنى لحد ما السيرفر يقفل، والرد كان جاهز من زمان.
                         break
@@ -12180,7 +12201,10 @@ class MainWindow(QMainWindow):
             return None
         if not got_any and not reply:
             return None
-        return {"reply": reply}
+        out = {"reply": reply}
+        if trunc_note:
+            out["truncated_note"] = trunc_note
+        return out
 
     def _on_chat_delta(self, piece):
         try:

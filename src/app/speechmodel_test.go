@@ -22,7 +22,7 @@ import (
 func fakeWhisperCLI(t *testing.T, dir string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skip("السكربت الوهمي مش بيشتغل على ويندوز")
+		t.Skip("ENV-SKIP: السكربت الوهمي مش بيشتغل على ويندوز")
 	}
 	p := filepath.Join(dir, "whisper-cli")
 	body := "#!/bin/sh\n# args: -m model -f file -l ar -nt -np\nfor a in \"$@\"; do case \"$a\" in ar) echo 'عايز أضيف ميزة البحث' ;; esac; done\n"
@@ -135,7 +135,7 @@ func TestWhisperDownloadThrowsAwayAMismatchedFile(t *testing.T) {
 // من غير مفتاح Groq ومن غير شبكة: التفريغ بيتم على الجهاز وبيرجّع النص.
 func TestTranscribeFallsBackToOfflineWhisper(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("السكربت الوهمي مش بيشتغل على ويندوز")
+		t.Skip("ENV-SKIP: السكربت الوهمي مش بيشتغل على ويندوز")
 	}
 	g, err := newTestGateway(t, t.TempDir())
 	if err != nil {

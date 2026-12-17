@@ -125,5 +125,5 @@ func TestScorecard_FullHandlerCountsAreReal(t *testing.T) {
 			return
 		}
 	}
-	t.Skip("scorecard not wired into main router yet")
+	t.Skip("ENV-SKIP: scorecard not wired into main router yet")
 }

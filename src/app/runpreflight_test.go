@@ -107,7 +107,7 @@ func TestThePreflightTurnsGreenStepByStep(t *testing.T) {
 		}
 	}
 	if stepOK(steps, "key") {
-		t.Skip("this gateway has a provider key configured, so the key step is green here")
+		t.Skip("ENV-SKIP: this gateway has a provider key configured, so the key step is green here")
 	}
 	sum := preflightSummary(steps)
 	if !strings.Contains(sum, "مفتاح مزود") {

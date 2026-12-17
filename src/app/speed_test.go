@@ -36,7 +36,7 @@ func slowMCPConfig(t *testing.T, g *Gateway, n int, sleep string) {
 
 func TestMCPServersProbedInParallel(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the helper is started through sh here")
+		t.Skip("ENV-SKIP: the helper is started through sh here")
 	}
 	g := testGW(t)
 	const n = 3
@@ -68,7 +68,7 @@ func TestMCPServersProbedInParallel(t *testing.T) {
 
 func TestMCPServerNotAskedAgainWhenUnchanged(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the helper is started through sh here")
+		t.Skip("ENV-SKIP: the helper is started through sh here")
 	}
 	g := testGW(t)
 	slowMCPConfig(t, g, 2, "0.4")
